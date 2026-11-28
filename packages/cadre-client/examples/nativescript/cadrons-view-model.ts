@@ -5,12 +5,12 @@
  * `client` is `createCadreClient(...)` from `@serfab/cadre-client/sereus`.
  */
 import { Observable } from '@nativescript/core';
-import { cadreStore, cadronPresence, shortPeerId, type CadreMachine, type CadronPresence } from '@serfab/cadre-client';
+import { cadreStore, cadronPresence, shortPeerId, suggestedName, type CadreMachine, type CadronPresence } from '@serfab/cadre-client';
 import type { CadreClient } from '@serfab/cadre-client/sereus';
 
 const DOT: Record<CadronPresence, string> = { connected: '#2c8a3f', recent: '#c98a00', quiet: '#888888', unknown: '#dddddd' };
 const PRESENCE: Record<CadronPresence, string> = {
-	connected: 'Connected', recent: 'Running', quiet: 'Not heard from lately', unknown: 'Not heard from yet',
+	connected: 'Connected', recent: 'Seen recently', quiet: 'Not seen lately', unknown: 'Not seen yet',
 };
 
 interface CadronRow {
@@ -26,8 +26,12 @@ function row(m: CadreMachine): CadronRow {
 	const presence = cadronPresence(m);
 	return {
 		peerId: m.peerId,
-		title: m.thisDevice ? 'This device' : m.name || `Machine ${shortPeerId(m.peerId)}`,
-		subtitle: m.thisDevice ? '' : [PRESENCE[presence], m.alwaysOn ? 'Always on' : null].filter(Boolean).join(' · '),
+		title: m.thisDevice ? 'This device' : m.name || suggestedName(m) || `Machine ${shortPeerId(m.peerId)}`,
+		subtitle: [
+			suggestedName(m), shortPeerId(m.peerId),
+			m.thisDevice ? null : m.trusted === false ? 'Not verified' : PRESENCE[presence],
+			m.alwaysOn ? 'Always on' : null,
+		].filter(Boolean).join(' · '),
 		dot: DOT[presence],
 		star: m.preferred ? '★' : '☆',
 		thisDevice: m.thisDevice,

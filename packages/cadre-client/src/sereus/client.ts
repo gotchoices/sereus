@@ -90,6 +90,14 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 	const removedListeners = new Set<(peerId: string) => void>();
 	const announceRemoved = (peerId: string) => { for (const l of [...removedListeners]) l(peerId); };
 	let knownCadrons: Set<string> | null = null;
+	// Changes this client makes itself: a claim, a relay change applied or failed.
+	const cadreListeners = new Set<() => void>();
+	const announceCadre = () => { for (const l of [...cadreListeners]) l(); };
+	const reachListeners = new Set<() => void>();
+	const announceReach = () => { for (const l of [...reachListeners]) l(); };
+	let relayError: string | null = null;
+	// Cadrons absent from one complete read: reported removed if the next is the same.
+	const missingOnce = new Set<string>();
 	const log = opts.log ?? console;
 	let claiming = false;
 	let ownMachine: { node: CadreNode; at: number; answers: boolean } | null = null;
@@ -135,7 +143,10 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 		async get(): Promise<Reachability> {
 			const via = await reachedVia(false);
 			const relays = await host.node.getRelayAddrs().catch(() => [] as string[]);
-			return { reachable: via !== null, via, relayPending: via === null && relays.length > 0, relays, relayStatus: host.node.relayStatus() };
+			return {
+				reachable: via !== null, via, relayPending: via === null && relays.length > 0 && relayError === null, relays,
+				relayStatus: host.node.relayStatus(), relayError,
+			};
 		},
 	};
 
@@ -156,37 +167,43 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 					withTimeout(node.listMembers(), controlReadMs, 'listMembers').catch(() => partial<Awaited<ReturnType<CadreNode['listMembers']>>[number]>()),
 					withTimeout(node.listMachines(), controlReadMs, 'listMachines').catch(() => partial<Awaited<ReturnType<CadreNode['listMachines']>>[number]>()),
 				]);
+				// Addresses from each member row (stored comma-joined); the machine list is the
+				// authority on who is a cadron (`trusted`: this node's membership check).
+				const rowAddrs = new Map(members.map(m => [m.peerId, m.multiaddr ? m.multiaddr.split(',').map(a => a.trim()).filter(Boolean) : []]));
 				const record = new Map(records.map(r => [r.peerId, r]));
-				// Who this device holds a control connection to now.
 				const connected = new Set(node.getControlNode()?.getConnections().map(c => c.remotePeer.toString()) ?? []);
-				const seen = new Set<string>(peerId ? [peerId] : []);
-				for (const m of members) {
-					if (seen.has(m.peerId)) continue;
-					seen.add(m.peerId);
-					const r = record.get(m.peerId);
-					machines.push({
-						peerId: m.peerId, thisDevice: false,
-						// Stored comma-joined.
-						addresses: m.multiaddr ? m.multiaddr.split(',').map(a => a.trim()).filter(Boolean) : [],
+				const ids = [...new Set([...records.filter(r => !r.isSelf).map(r => r.peerId), ...members.map(m => m.peerId)])].filter(id => id !== peerId);
+				const others = await Promise.all(ids.map(async (id): Promise<CadreMachine> => {
+					const r = record.get(id);
+					let addresses = rowAddrs.get(id) ?? [];
+					// No row addresses: its signed record's, so an app can show which machine it is.
+					if (addresses.length === 0) {
+						addresses = (await withTimeout(Promise.resolve().then(() => node.resolvePeerAddrs(id)), controlReadMs, 'resolvePeerAddrs')
+							.catch(() => [])).map(a => a.toString());
+					}
+					return {
+						peerId: id, thisDevice: false, addresses,
 						alwaysOn: r?.alwaysOn ?? null,
 						lastSeenAt: r?.lastPublishedAt ?? null,
-						connected: connected.has(m.peerId),
-					});
-				}
-				for (const r of records) {
-					if (r.isSelf || seen.has(r.peerId)) continue;
-					seen.add(r.peerId);
-					machines.push({
-						peerId: r.peerId, thisDevice: false, addresses: [], alwaysOn: r.alwaysOn, lastSeenAt: r.lastPublishedAt,
-						connected: connected.has(r.peerId),
-					});
-				}
+						connected: connected.has(id),
+						trusted: r ? r.trusted : null,
+						publicKey: r?.publicKey ?? null,
+					};
+				}));
+				machines.push(...others);
 			}
-			// A cadron gone between two complete reads was removed (here or by another device). A read
-			// that timed out is incomplete and compares nothing.
+			// A cadron gone from two complete reads in a row was removed (here or on another device).
+			// One short read (the control database still replicating after a restart) reports nothing;
+			// a read that timed out is incomplete and compares nothing.
 			if (node && complete) {
 				const now = new Set(machines.filter(m => !m.thisDevice).map(m => m.peerId));
-				if (knownCadrons) for (const gone of knownCadrons) if (!now.has(gone)) announceRemoved(gone);
+				for (const id of [...missingOnce]) if (now.has(id)) missingOnce.delete(id);
+				if (knownCadrons) {
+					for (const gone of knownCadrons) {
+						if (now.has(gone)) continue;
+						if (missingOnce.has(gone)) { missingOnce.delete(gone); announceRemoved(gone); } else { missingOnce.add(gone); now.add(gone); }
+					}
+				}
 				knownCadrons = now;
 			}
 			// The person's own names and preferred cadrons.
@@ -214,6 +231,15 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 				{ reason: reading.problem });
 			}
 			const { peerId, multiaddrs } = reading.payload;
+			// A code for a machine already known: say so now, not after a refused claim.
+			const node = host.node.node;
+			if (node?.peerId?.toString() === peerId) {
+				return cadreFail('invalid-node-code', 'This is the code of this device.', { reason: 'this-device' });
+			}
+			const known = node ? await withTimeout(node.listMachines(), controlReadMs, 'listMachines').catch(() => []) : [];
+			if (known.some(m => m.peerId === peerId)) {
+				return cadreFail('invalid-node-code', 'This machine is already in your network.', { reason: 'already-a-cadron' });
+			}
 			const ownerKey = host.node.node?.getOwnerSigner()?.publicKey;
 			return cadreOk({
 				peerId, addresses: multiaddrs, reach: nodeReach(multiaddrs),
@@ -254,6 +280,7 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 				}
 				ownMachine = null; // a new machine may answer for this device now
 				log.info('[cadre-client] ✓ node accepted the claim:', reading.payload.peerId);
+				announceCadre(); // the list gains it now, not at the next connection event or poll
 				return cadreOk();
 			} finally {
 				claiming = false;
@@ -316,6 +343,7 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 			}
 			ownMachine = null;
 			knownCadrons?.delete(peerId);
+			missingOnce.delete(peerId);
 			announceRemoved(peerId);
 			return {
 				withdrawnInvitations: result.withdrawnInvitations.length,
@@ -338,8 +366,13 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 		get: () => host.node.getRelayAddrs().catch(() => [] as string[]),
 		async set(addrs) {
 			// Applying relays can rebuild the node, so it is not awaited: the caller returns at once
-			// and the node reconnects behind it.
-			void host.node.applyRelays(addrs).catch(err => log.warn('[cadre-client] applying relays failed:', err));
+			// and the node reconnects behind it. A failure (the node could not be rebuilt with them)
+			// shows as `Reachability.relayError`, with a reachability change.
+			relayError = null;
+			void host.node.applyRelays(addrs).then(
+				() => { relayError = null; announceReach(); },
+				err => { relayError = describeThrown(err); log.warn('[cadre-client] applying relays failed:', relayError); announceReach(); },
+			);
 			return cadreOk();
 		},
 	};
@@ -393,8 +426,9 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 			cadre: onChange => {
 				const offControl = onControl(onChange);
 				const offPeers = onPeers(onChange); // `connected` in the machine list
+				cadreListeners.add(onChange);
 				const offPrefs = onInvitations(onChange); // names and preferred show in the machine list
-				return () => { offControl(); offPeers(); offPrefs(); };
+				return () => { offControl(); offPeers(); offPrefs(); cadreListeners.delete(onChange); };
 			},
 			invitations: onInvitations,
 			removed(onRemoved) {
@@ -404,7 +438,8 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 			reachability(onChange) {
 				const offAddrs = host.node.onReachabilityChange(onChange);
 				const offControl = onControl(() => { ownMachine = null; onChange(); });
-				return () => { offAddrs(); offControl(); };
+				reachListeners.add(onChange); // a relay change applied or failed
+				return () => { offAddrs(); offControl(); reachListeners.delete(onChange); };
 			},
 		},
 		async invitable() {

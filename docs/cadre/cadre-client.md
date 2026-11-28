@@ -32,6 +32,16 @@ New platform-neutral logic belongs here, not in a kit.
 Every operation returns a result with a stable error `kind` rather than throwing, and each piece of
 screen state comes as a store that any UI framework binds to.
 
+## Which machine a cadron is
+
+A person matches a cadron to the machine it runs on by what both sides show. The client gives an
+app three things to show: the cadron's host name (`suggestedName`: the first DNS host it is reached
+at directly, `kjeib.com`; a relayed address names the relay, so it is skipped), its short peer id
+(`shortPeerId`: an ellipsis and the last 8 characters), and the network id and owner fingerprint,
+which match across the person's devices. Each cadron's addresses come from its member row, or its
+address record when the row has none. A cadron carries `trusted`: whether it passes this device's
+membership check, so a row that does not is shown as such.
+
 ## Adding a cadron
 
 Three ways, for three kinds of node ([Adding and removing machines](membership.md)):
@@ -75,8 +85,9 @@ as one state for a status dot:
 - **Connected:** this device holds a control-network connection to the cadron now. Every machine
   dials the always-on machines, so for an always-on cadron this is the answer.
 - **Recent:** not connected, but its address record was published within 15 minutes, the record's
-  freshness window; a running machine re-publishes every 7.5. Two phones rarely connect to each
-  other even while both run, so a phone usually reads this way.
+  freshness window; a running machine re-publishes every 7.5. A screen says "seen recently", not
+  "running": a cadron stays recent for up to 15 minutes after it stops. Two phones rarely connect
+  to each other even while both run, so a phone usually reads this way.
 - **Quiet:** heard from, longer ago. **Unknown:** its record has not reached this device.
 
 This device counts as connected while its own node runs. The machine list re-reads when a cadron

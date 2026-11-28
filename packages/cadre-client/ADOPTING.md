@@ -130,6 +130,10 @@ const host: CadreHost = {
 
 Rules for the screen:
 
+- **Say which machine a cadron is.** Title a row with the person's name for it, else its host name
+  (`suggestedName(machine)`, e.g. `kjeib.com`), and under it the host and the short id
+  (`shortPeerId`) they can match against the machine's own host. Name a new cadron after its host
+  right after the claim. Mark a cadron whose `trusted` is false as not verified.
 - **Never claim on a code alone.** A link or QR code can come from anyone: show what
   `inspectNodeCode` says (the cadron's short id, whether it is reachable from anywhere, and this
   cadre's network id and owner fingerprint, which the node shows once it joins) and claim only
@@ -141,7 +145,11 @@ Rules for the screen:
   says what the poll is for.
 - **Never log a node code or an invitation link**; they carry secrets. Log peer ids.
 - **The status dot:** connected (green) means this device holds a connection to the cadron now;
-  recent (amber) that it is running elsewhere. Another phone usually shows recent, not connected.
+  recent (amber) that it was seen within the last 15 minutes (label it "Seen recently", not
+  "Running": it stays recent for a while after the machine stops). Another phone usually shows
+  recent, not connected.
+- **Relays:** `relays.set` returns at once and the node rebuilds behind it; a failure shows as
+  `Reachability.relayError`, with a reachability change.
 
 ## 4. Invitations
 
@@ -172,11 +180,19 @@ const token = node.encodeInvitation(await client.invitations.withBootstrap(invit
 
 Every operation returns `CadreResult<T>`; render `error.kind` (and `reason` where given) through
 the app's own strings, and fall back to `error.message`. `CADRE_ERROR_KINDS` lists every kind for a
-catalog: `unreachable`, `unavailable`, `invalid-node-code` (`reason`: `not-node-code`,
-`newer-version`, `damaged`), `node-unreachable` (`reason`: `anywhere`, `home-network`),
-`claim-refused`, `claim-failed` (`reason` `busy`), `removal-refused` (`reason`: `not-an-owner`,
-`self`), `invalid-address` (`reason`: `unparsable`, `no-peer-id`), `not-supported`, `unexpected`.
-`retryable` says whether trying again can help.
+catalog; `retryable` says whether trying again can help.
+
+| Kind | `reason` |
+|---|---|
+| `unreachable` | |
+| `unavailable` | `owner-not-ready` (owner genesis has not finished; try again shortly) |
+| `invalid-node-code` | `not-node-code`, `newer-version`, `damaged`; for a good code of a known machine, `this-device`, `already-a-cadron` |
+| `node-unreachable` | `anywhere`, `home-network` (the node's reach) |
+| `claim-refused` | the node's refusal code, when it sent one (e.g. `claim-rate-limited`) |
+| `claim-failed` | `busy` (a claim is already running) |
+| `removal-refused` | `not-an-owner`, `self` |
+| `invalid-address` | `unparsable`, `no-peer-id` |
+| `not-supported`, `unexpected` | |
 
 ## 6. Checklist
 

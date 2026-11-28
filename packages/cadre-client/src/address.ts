@@ -107,3 +107,19 @@ function isPrivateIp6(ip: string): boolean {
 	return (first & 0xfe00) === 0xfc00 // fc00::/7 unique local
 		|| (first & 0xffc0) === 0xfe80; // fe80::/10 link local
 }
+
+/**
+ * A name for a machine from its addresses: the first DNS host it is reached at directly
+ * (`kjeib.com`), or null. A relayed address names the relay, not the machine, so it is skipped;
+ * so is `localhost`. For the claim prompt ("Add kjeib.com?"), a row's subtitle, and the name
+ * dialog's starting text.
+ */
+export function suggestedName(machine: { addresses: readonly string[] }): string | null {
+	for (const addr of machine.addresses) {
+		const components = addressComponents(addr);
+		if (!components || components.some(c => c.name === 'p2p-circuit')) continue;
+		const host = components[0];
+		if (host && DNS.has(host.name) && host.value && host.value !== 'localhost') return host.value;
+	}
+	return null;
+}

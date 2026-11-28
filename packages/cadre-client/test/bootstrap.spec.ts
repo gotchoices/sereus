@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addressKind } from '../src/address.js';
+import { addressKind, suggestedName } from '../src/address.js';
 import { DEFAULT_CADRON_PREFERENCES, normalizePreferences, planBootstrap, type CadronCandidate } from '../src/bootstrap.js';
 import { describeInvitation, qrVersionFor } from '../src/invitation-text.js';
 import { cadronPresence, RECENT_RECORD_MS } from '../src/model.js';
@@ -128,5 +128,13 @@ describe('cadronPresence', () => {
 		expect(cadronPresence({ connected: false, lastSeenAt: now - 60_000 }, now)).toBe('recent');
 		expect(cadronPresence({ connected: false, lastSeenAt: now - RECENT_RECORD_MS }, now)).toBe('quiet');
 		expect(cadronPresence({ connected: false, lastSeenAt: null }, now)).toBe('unknown');
+	});
+});
+
+describe('suggestedName', () => {
+	it("is the machine's own DNS host, not a relay's or localhost", () => {
+		expect(suggestedName({ addresses: [`/ip4/10.0.0.2/tcp/1/ws/p2p/${KJEIB}`, `/dns4/kjeib.com/tcp/443/wss/p2p/${KJEIB}`] })).toBe('kjeib.com');
+		expect(suggestedName({ addresses: [phoneRelay, `/dns4/localhost/tcp/1/ws/p2p/${PHONE}`] })).toBeNull();
+		expect(suggestedName({ addresses: [] })).toBeNull();
 	});
 });

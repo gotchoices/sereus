@@ -14,7 +14,10 @@ export type CadreErrorKind =
 	| 'unreachable'
 	/** The cadre could not be read or written right now (a peer, the control network, a timeout). */
 	| 'unavailable'
-	/** A node code that cannot be used; `reason`: `not-node-code`, `newer-version` or `damaged`. */
+	/**
+	 * A node code that cannot be used; `reason`: `not-node-code`, `newer-version`, `damaged`, or (a
+	 * good code for a machine already known) `this-device`, `already-a-cadron`.
+	 */
 	| 'invalid-node-code'
 	/** Claiming a node: no address answered. `reason`: the node's reach, `anywhere` or `home-network`. */
 	| 'node-unreachable'

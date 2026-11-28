@@ -21,7 +21,7 @@ import type { CadreNode } from '@serfab/cadre-core';
 import { CADRON_PREFERENCES_FORMAT, normalizePreferences, planBootstrap, type CadronCandidate, type CadronPreferences } from '../bootstrap.js';
 import { describeInvitation } from '../invitation-text.js';
 import type { InvitationReadiness, InvitationsModel } from '../model.js';
-import { cadreAttempt, CadreFailure, withTimeout } from '../result.js';
+import { cadreAttempt, CadreFailure, describeThrown, withTimeout } from '../result.js';
 import type { CadreHost } from './host.js';
 
 /** `addr` ending in `/p2p/<peerId>` (a claim's or a connection's address may not); unchanged when it does not parse. */
@@ -49,18 +49,26 @@ export function createInvitations({ host, controlReadMs, log }: InvitationsDeps)
 
 	// Preferences: per device, in the host's slot. Without one, kept in memory for the session.
 	let prefs: CadronPreferences | null = null;
-	async function loadPrefs(): Promise<CadronPreferences> {
-		if (prefs) return prefs;
-		let raw: Partial<CadronPreferences> | null = null;
-		try {
-			const text = await host.preferences?.load();
-			raw = text ? JSON.parse(text) as Partial<CadronPreferences> : null;
-		} catch (err) {
-			log.warn('[cadre-client] cadron preferences unreadable; using defaults:', err instanceof Error ? err.message : err);
-		}
-		prefs = normalizePreferences(raw);
-		return prefs;
+	// One first read, however many callers ask at once.
+	let loading: Promise<CadronPreferences> | null = null;
+	function loadPrefs(): Promise<CadronPreferences> {
+		if (prefs) return Promise.resolve(prefs);
+		loading ??= (async () => {
+			let raw: Partial<CadronPreferences> | null = null;
+			try {
+				const text = await host.preferences?.load();
+				raw = text ? JSON.parse(text) as Partial<CadronPreferences> : null;
+			} catch (err) {
+				log.warn('[cadre-client] cadron preferences unreadable; using defaults:', describeThrown(err));
+			}
+			prefs ??= normalizePreferences(raw);
+			return prefs;
+		})();
+		return loading;
 	}
+	// Writes one after another: each merges into the result of the one before, so two changes made
+	// in quick succession (two stars) both stay.
+	let writing: Promise<unknown> = Promise.resolve();
 
 	// Strands with a commit held elsewhere this session.
 	const held = new Set<string>();
@@ -127,13 +135,17 @@ export function createInvitations({ host, controlReadMs, log }: InvitationsDeps)
 	const invitations: InvitationsModel = {
 		preferences: loadPrefs,
 
-		setPreferences: changes => cadreAttempt(async () => {
-			const next = normalizePreferences({ ...(await loadPrefs()), ...changes });
-			if (host.preferences) await host.preferences.save(JSON.stringify({ format: CADRON_PREFERENCES_FORMAT, ...next }));
-			prefs = next;
-			changed();
-			return next;
-		}),
+		setPreferences: changes => {
+			const write = writing.then(() => cadreAttempt(async () => {
+				const next = normalizePreferences({ ...(await loadPrefs()), ...changes });
+				if (host.preferences) await host.preferences.save(JSON.stringify({ format: CADRON_PREFERENCES_FORMAT, ...next }));
+				prefs = next;
+				changed();
+				return next;
+			}));
+			writing = write;
+			return write;
+		},
 
 		bootstrapPlan: () => cadreAttempt(plan),
 

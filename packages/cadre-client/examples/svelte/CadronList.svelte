@@ -10,6 +10,7 @@
 		cadronPresence,
 		MAX_BOOTSTRAP_ADDRS,
 		shortPeerId,
+		suggestedName,
 		type CadreMachine,
 		type CadronPresence,
 		type CadronPreferences,
@@ -29,7 +30,7 @@
 
 	const DOT: Record<CadronPresence, string> = { connected: '#2c8a3f', recent: '#c98a00', quiet: '#888888', unknown: '#dddddd' };
 	const PRESENCE: Record<CadronPresence, string> = {
-		connected: 'Connected', recent: 'Running', quiet: 'Not heard from lately', unknown: 'Not heard from yet',
+		connected: 'Connected', recent: 'Seen recently', quiet: 'Not seen lately', unknown: 'Not seen yet',
 	};
 
 	function toggleStar(m: CadreMachine) {
@@ -56,8 +57,9 @@
 			<li>
 				<span class="dot" style:background={DOT[presence]}></span>
 				<span class="grow">
-					{m.thisDevice ? 'This device' : m.name || `Machine ${shortPeerId(m.peerId)}`}
-					{#if !m.thisDevice}<small>{PRESENCE[presence]}{m.alwaysOn ? ' · Always on' : ''}</small>{/if}
+					{m.thisDevice ? 'This device' : m.name || suggestedName(m) || `Machine ${shortPeerId(m.peerId)}`}
+					<small>{[suggestedName(m), shortPeerId(m.peerId)].filter(Boolean).join(' · ')}</small>
+					{#if !m.thisDevice}<small>{m.trusted === false ? 'Not verified' : PRESENCE[presence]}{m.alwaysOn ? ' · Always on' : ''}</small>{/if}
 				</span>
 				{#if !m.thisDevice}
 					<button onclick={() => toggleStar(m)} aria-label="Preferred for invitations">{m.preferred ? '★' : '☆'}</button>

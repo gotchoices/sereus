@@ -6,7 +6,10 @@ and plain styles an app replaces with its own.
 
 | | React Native | Svelte 5 | NativeScript |
 |---|---|---|---|
-| The person's cadrons: status dot, name, star, removal, adding one by its code, addresses per invitation | [`CadronList.tsx`](react-native/CadronList.tsx) | [`CadronList.svelte`](svelte/CadronList.svelte) | [`cadrons-view-model.ts`](nativescript/cadrons-view-model.ts) + [`cadrons-page.xml`](nativescript/cadrons-page.xml) |
+| The person's cadrons with a status dot, a name (else the host name) and what to match them by (host, short id) | [`CadronList.tsx`](react-native/CadronList.tsx) | [`CadronList.svelte`](svelte/CadronList.svelte) | [`cadrons-view-model.ts`](nativescript/cadrons-view-model.ts) + [`cadrons-page.xml`](nativescript/cadrons-page.xml) |
+| Starring a cadron (preferred in invitations) | ✔ | ✔ | ✔ |
+| Addresses per invitation | ✔ | ✔ | |
+| Renaming, removal (with its plan), adding one by its code (named after its host) | ✔ | | |
 | Beside a minted invitation: ready to hand out, what it names, the QR code full screen | [`InvitationPanel.tsx`](react-native/InvitationPanel.tsx) | [`InvitationPanel.svelte`](svelte/InvitationPanel.svelte) | |
 | Binding a store | [`useStore.ts`](react-native/useStore.ts) (`useSyncExternalStore`) | `$store` (the store contract) | `subscribe` into an `Observable` |
 

@@ -33,6 +33,14 @@ export type CadreMachine = {
 	connected: boolean;
 	/** The person's own name for it (`CadronPreferences.names`), or null. */
 	name?: string | null;
+	/**
+	 * It passes this device's membership check (an owner vouched for it, or it redeemed a valid
+	 * invitation); false for a row that does not, null before its record has reached this device.
+	 * Show an untrusted cadron as such, not like the others.
+	 */
+	trusted?: boolean | null;
+	/** Its identity key (base64url), or null when not known. */
+	publicKey?: string | null;
 	/** Named first in invitations (`CadronPreferences.preferred`). */
 	preferred?: boolean;
 };
@@ -171,6 +179,11 @@ export type Reachability = {
 	 * when there is no node (a mock, or before start).
 	 */
 	relayStatus: 'none' | 'dialing' | 'reserved' | 'retrying' | 'error' | (string & {}) | null;
+	/**
+	 * Why the relays last set could not be applied (the node could not be rebuilt with them), or
+	 * null. `relays.set` returns at once; this is where its failure shows.
+	 */
+	relayError?: string | null;
 };
 
 export interface ReachabilityModel {

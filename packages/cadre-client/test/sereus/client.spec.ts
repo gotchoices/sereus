@@ -179,7 +179,9 @@ describe('removing a cadron', () => {
 		await client.cadre.status(); // incomplete: compares nothing
 		failRead = false;
 		machines.length = 0; // 'other' removed on another device
-		await client.cadre.status();
+		await client.cadre.status(); // one short read (still replicating, say) reports nothing yet
+		expect(removed).toEqual(['server']);
+		await client.cadre.status(); // the second read agrees
 		expect(removed).toEqual(['server', 'other']);
 	});
 });
@@ -235,5 +237,61 @@ describe('cadron preferences', () => {
 		const client = createCadreClient(fakeHost({ host: { preferences: { load: async () => undefined, save: async t => { saved = t; } } } }));
 		await client.invitations.setPreferences({ maxAddrs: 3 });
 		expect(JSON.parse(saved)).toMatchObject({ format: 1, maxAddrs: 3 });
+	});
+});
+
+describe('the cadron list, and what a client change announces', () => {
+	it('carries each cadron\'s trust, and its record\'s addresses when its row has none', async () => {
+		const stranger: Machine = { ...server, peerId: 'stranger', trusted: false };
+		const client = createCadreClient(fakeHost({
+			machines: [server, stranger],
+			extra: { resolvePeerAddrs: async (id: string) => (id === 'server' ? [{ toString: () => '/dns4/kjeib.com/tcp/443/wss/p2p/server' }] : []) },
+		}));
+		const r = await client.cadre.status();
+		const rows = r.ok ? r.value.machines.filter(m => !m.thisDevice).map(m => [m.peerId, m.trusted, m.addresses]) : [];
+		expect(rows).toEqual([['server', true, ['/dns4/kjeib.com/tcp/443/wss/p2p/server']], ['stranger', false, []]]);
+	});
+
+	it('says up front when a code is for this device or a cadron already in the network', async () => {
+		const { encodeNodeClaimPayload } = await import('@serfab/cadre-core');
+		const code = (peerId: string) => encodeNodeClaimPayload({ peerId, multiaddrs: [`/dns4/n.example.com/tcp/443/wss/p2p/${peerId}`], secret: randomBytes(32).toString('base64url') });
+		const known = '12D3KooWHA9QDCHrzvezCn4oHuqUfDgdwwQaRdn7bMAyenKmofdM';
+		const client = createCadreClient(fakeHost({ machines: [{ ...server, peerId: known }] }));
+		const r = await client.cadre.inspectNodeCode(code(known));
+		expect(r.ok ? null : [r.error.kind, r.error.reason]).toEqual(['invalid-node-code', 'already-a-cadron']);
+	});
+
+	it('reports a failed relay change through reachability', async () => {
+		const client = createCadreClient(fakeHost({ host: {} }));
+		(client as unknown as { relays: { set(a: string[]): Promise<unknown> } }).relays.set(['/dns4/r.example/tcp/443/wss/p2p/r']);
+		await new Promise(r => setTimeout(r, 10));
+		expect((await client.reachability.get()).relayError ?? null).toBeNull(); // the fake applies fine
+		const failing = createCadreClient({ ...fakeHost({}), node: { ...fakeHost({}).node, applyRelays: async () => { throw new Error('the node is not running'); } } });
+		let changes = 0;
+		failing.changes.reachability(() => { changes++; });
+		await failing.relays.set(['/dns4/r.example/tcp/443/wss/p2p/r']);
+		await new Promise(r => setTimeout(r, 10));
+		expect((await failing.reachability.get()).relayError).toBe('the node is not running');
+		expect(changes).toBe(1);
+	});
+
+	it('keeps both of two preference changes made at once', async () => {
+		let saved = '';
+		const client = createCadreClient(fakeHost({ host: { preferences: { load: async () => undefined, save: async t => { await new Promise(r => setTimeout(r, 5)); saved = t; } } } }));
+		await Promise.all([client.invitations.setPreferences({ preferred: ['a'] }), client.invitations.setPreferences({ maxAddrs: 4 })]);
+		expect(JSON.parse(saved)).toMatchObject({ preferred: ['a'], maxAddrs: 4 });
+	});
+});
+
+describe('after a claim', () => {
+	it('announces a cadre change, so the list gains the cadron at once', async () => {
+		const { encodeNodeClaimPayload } = await import('@serfab/cadre-core');
+		const peerId = '12D3KooWHA9QDCHrzvezCn4oHuqUfDgdwwQaRdn7bMAyenKmofdM';
+		const code = encodeNodeClaimPayload({ peerId, multiaddrs: [`/dns4/n.example.com/tcp/443/wss/p2p/${peerId}`], secret: randomBytes(32).toString('base64url') });
+		const client = createCadreClient(fakeHost({ extra: { claimNode: async () => {} } }), { log: { info() {}, warn() {} } });
+		let changes = 0;
+		client.changes.cadre(() => { changes++; });
+		expect((await client.cadre.claimNode(code)).ok).toBe(true);
+		expect(changes).toBe(1);
 	});
 });

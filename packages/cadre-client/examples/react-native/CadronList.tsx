@@ -1,10 +1,12 @@
 /**
  * Example (React Native): a person's cadrons. Copy and adapt; it is not built or published.
  *
- * - Each cadron with a status dot (`cadronPresence`), the person's name for it, a star to name it
- *   first in invitations, and removal.
- * - Adding a cadron by its node code: read it, show what it says, claim only after the person
- *   approves (a code can arrive from anyone).
+ * - Each cadron with a status dot (`cadronPresence`), the person's name for it (else its host name,
+ *   `suggestedName`), the host and short id it can be matched by, a star to name it first in
+ *   invitations, renaming, and removal.
+ * - Adding a cadron by its node code: read it, show which machine it is and which cadre it joins,
+ *   claim only after the person approves (a code can arrive from anyone), and name it after its
+ *   host.
  * - How many addresses an invitation names.
  *
  * `client` is `createCadreClient(...)` from `@serfab/cadre-client/sereus`. Strings are inline
@@ -17,6 +19,7 @@ import {
 	cadronPresence,
 	MAX_BOOTSTRAP_ADDRS,
 	shortPeerId,
+	suggestedName,
 	type CadreMachine,
 	type CadronPresence,
 	type CadronPreferences,
@@ -25,11 +28,12 @@ import type { CadreClient } from '@serfab/cadre-client/sereus';
 import { useStore } from './useStore';
 
 const DOT: Record<CadronPresence, string> = { connected: '#2c8a3f', recent: '#c98a00', quiet: '#888888', unknown: '#dddddd' };
+// "Seen recently", not "running": a cadron's record stays recent for up to 15 minutes after it stops.
 const PRESENCE: Record<CadronPresence, string> = {
 	connected: 'Connected',
-	recent: 'Running',
-	quiet: 'Not heard from lately',
-	unknown: 'Not heard from yet',
+	recent: 'Seen recently',
+	quiet: 'Not seen lately',
+	unknown: 'Not seen yet',
 };
 
 export function CadronList({ client }: { client: CadreClient }) {
@@ -76,17 +80,21 @@ export function CadronList({ client }: { client: CadreClient }) {
 			<Text style={styles.header}>{status.running ? 'Running' : 'Not running'} · {status.machines.length} machine(s)</Text>
 			{status.machines.map(m => {
 				const presence = cadronPresence(m);
+				const host = suggestedName(m);
 				return (
 					<View key={m.peerId} style={styles.row}>
 						<View style={[styles.dot, { backgroundColor: DOT[presence] }]} />
 						<View style={styles.grow}>
-							<Text style={styles.title}>{m.thisDevice ? 'This device' : m.name || `Machine ${shortPeerId(m.peerId)}`}</Text>
+							<Text style={styles.title}>{m.thisDevice ? 'This device' : m.name || host || `Machine ${shortPeerId(m.peerId)}`}</Text>
+							{/* What it can be matched by on its own host: its host name and short id. */}
+							<Text style={styles.subtitle}>{[host, shortPeerId(m.peerId)].filter(Boolean).join(' · ')}</Text>
 							{!m.thisDevice && (
 								<Text style={styles.subtitle}>
-									{[PRESENCE[presence], m.alwaysOn ? 'Always on' : null, m.preferred ? 'Preferred' : null].filter(Boolean).join(' · ')}
+									{[m.trusted === false ? 'Not verified' : PRESENCE[presence], m.alwaysOn ? 'Always on' : null, m.preferred ? 'Preferred' : null].filter(Boolean).join(' · ')}
 								</Text>
 							)}
 						</View>
+						{!m.thisDevice && <Rename client={client} machine={m} prefs={prefs} />}
 						{!m.thisDevice && <Pressable onPress={() => toggleStar(m)}><Text>{m.preferred ? '★' : '☆'}</Text></Pressable>}
 						{!m.thisDevice && <Pressable onPress={() => { void remove(m); }}><Text style={styles.danger}>Remove</Text></Pressable>}
 					</View>
@@ -114,12 +122,19 @@ function AddCadron({ client, disabled }: { client: CadreClient; disabled: boolea
 	const [code, setCode] = useState('');
 	const [busy, setBusy] = useState(false);
 	const review = async () => {
+		// Already in the network, or this device: the error says so (kind invalid-node-code).
 		const preview = await client.cadre.inspectNodeCode(code);
 		if (!preview.ok) { Alert.alert('That code cannot be used', preview.error.message); return; }
-		const where = preview.value.reach === 'home-network'
+		const p = preview.value;
+		const host = suggestedName(p);
+		const where = p.reach === 'home-network'
 			? 'It can only be reached on its own network: be on the same Wi-Fi as it.'
 			: 'It can be reached from anywhere.';
-		Alert.alert('Add this machine?', `Machine ${shortPeerId(preview.value.peerId)} will join your network.\n\n${where}`, [
+		// Which machine, and which cadre it joins: the network id and owner key match what the
+		// person's other devices (and the node's own host, once it joins) show.
+		const what = `${host ? `${host} (${shortPeerId(p.peerId)})` : `Machine ${shortPeerId(p.peerId)}`} will join your network`
+			+ (p.partyId ? ` ${p.partyId}` : '') + (p.ownerFingerprint ? `, owned by your key ${p.ownerFingerprint}` : '') + '.';
+		Alert.alert('Add this machine?', `${what}\n\n${where}`, [
 			{ text: 'Cancel', style: 'cancel' },
 			{
 				text: 'Add',
@@ -127,8 +142,13 @@ function AddCadron({ client, disabled }: { client: CadreClient; disabled: boolea
 					setBusy(true);
 					const claimed = await client.cadre.claimNode(code); // can take up to two minutes
 					setBusy(false);
-					if (claimed.ok) setCode('');
-					else Alert.alert('Could not add the machine', claimed.error.message); // kinds: node-unreachable, claim-refused, claim-failed
+					if (!claimed.ok) { Alert.alert('Could not add the machine', claimed.error.message); return; } // node-unreachable, claim-refused, claim-failed
+					setCode('');
+					// Named after its host straight away; the person can rename it in the list.
+					if (host) {
+						const prefs = await client.invitations.preferences();
+						void client.invitations.setPreferences({ names: { ...prefs.names, [p.peerId]: host } });
+					}
 				},
 			},
 		]);
@@ -140,6 +160,23 @@ function AddCadron({ client, disabled }: { client: CadreClient; disabled: boolea
 			<Pressable onPress={review} disabled={busy || disabled || !code.trim()}><Text>{busy ? 'Adding…' : 'Add'}</Text></Pressable>
 		</View>
 	);
+}
+
+/** Rename a cadron in place; an empty name clears it. Names are kept on this device. */
+function Rename({ client, machine, prefs }: { client: CadreClient; machine: CadreMachine; prefs: CadronPreferences | null }) {
+	const [editing, setEditing] = useState(false);
+	const [text, setText] = useState('');
+	if (!prefs) return null;
+	if (!editing) {
+		return <Pressable onPress={() => { setText(machine.name ?? suggestedName(machine) ?? ''); setEditing(true); }}><Text>Rename</Text></Pressable>;
+	}
+	const save = () => {
+		const names = { ...prefs.names };
+		if (text.trim()) names[machine.peerId] = text.trim(); else delete names[machine.peerId];
+		void client.invitations.setPreferences({ names });
+		setEditing(false);
+	};
+	return <TextInput style={styles.input} value={text} onChangeText={setText} onSubmitEditing={save} onBlur={save} autoFocus />;
 }
 
 function AddressCount({ client, prefs }: { client: CadreClient; prefs: CadronPreferences }) {
