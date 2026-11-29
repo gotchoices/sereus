@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { generatePrivateKey, getPublicKey } from '@optimystic/quereus-plugin-crypto';
 import type { Database } from '@quereus/quereus';
 import { StrandInstanceManager } from '../src/strand-instance-manager.js';
+import { StrandAwaitingFirstSyncError } from '../src/strand-first-sync-gate.js';
 import { signSchema } from '../src/schema-verification.js';
 import { generateStrandMemberKey, strandMemberKeyPair } from '../src/strand-member-key.js';
 import type { StrandRow, SAppConfig } from '../src/types.js';
@@ -25,7 +26,9 @@ import { NODE_ROLE_PRESETS } from '../src/node-roles.js';
  * lifecycle must match the enforcer's (stopped on quiesce/stop, rebuilt on
  * resume), its deps must be the lazy per-pass reads of the instance's live
  * handles, and a launch held back by the first-sync write gate must get ONE
- * extra pass the moment its database is published. Same doubles as `strand-instance-manager-revocation.spec.ts` — no
+ * extra pass the moment its database is published. The PUBLISH HOLD is here for the same
+ * reason: it is the manager's decision, keyed on a reconciler report the mock can fire by hand.
+ * Same doubles as `strand-instance-manager-revocation.spec.ts` — no
  * real libp2p node, database, or reconciler is needed to observe the wiring.
  */
 const mocks = vi.hoisted(() => {
@@ -142,6 +145,12 @@ function createStartConfig(strandId: string, type: 'o' | 'c', overrides?: Partia
     defaultLatencyHint: 'interactive',
     ...overrides,
   };
+}
+
+/** The StrandDatabase the most recent launch built — what a publish hands over. */
+function lastStrandDatabase(): unknown {
+  const results = mocks.StrandDatabase.mock.results;
+  return results[results.length - 1]!.value;
 }
 
 /** The (deps, config) pair the most recent reconciler construction received. */
@@ -294,6 +303,70 @@ describe('membership reconciler arming', () => {
     await vi.waitFor(() => { expect(instance.status).toBe('active'); });
 
     expect(mocks.reconcilerReconcile).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('withholding the database until the party\'s seat is decided', () => {
+  /** A launch whose party still holds a staged formation invitation for the strand. */
+  function joinerWithStagedInvite(strandId: string, overrides?: Partial<StartStrandConfig>): StartStrandConfig {
+    return createStartConfig(strandId, 'c', {
+      partyMemberPrivateKey: partyKey,
+      pendingMembershipInvite: { get: () => ({ inviteKey: 'ik', invitePrivateKey: 'ipk' }), clear: () => {} },
+      firstSync: { backstopMs: 10 },
+      ...overrides,
+    });
+  }
+
+  it('keeps a synced joiner \'syncing\' until the loop reports the seat, then hands the database over', async () => {
+    // The race this withholding closes: the app was told it could write in the same turn the
+    // redemption of its own invitation was merely STARTED, so its first transaction competed
+    // with that redemption for the strand's one serialized Database.
+    mocks.gateState.headerHeld = false;
+    const manager = new StrandInstanceManager();
+    const instance = await manager.startStrand(joinerWithStagedInvite('mem-race'));
+
+    expect(instance.status).toBe('syncing');
+
+    // The Header arrives; the gate opens — and hands the database to the LOOP, not the app.
+    mocks.gateState.headerHeld = true;
+    await vi.waitFor(() => { expect(mocks.reconcilerReconcile).toHaveBeenCalledTimes(1); });
+    expect(instance.database).toBeUndefined();
+    expect(instance.status).toBe('syncing');
+    expect(manager.isAwaitingFirstSync('mem-race')).toBe(true);
+
+    // A waiter whose budget runs out while nothing is decided gets the retryable rejection,
+    // not a database its party is not seated on.
+    await expect(manager.whenWritable('mem-race', { timeoutMs: 100 }))
+      .rejects.toThrow(StrandAwaitingFirstSyncError);
+    expect(instance.database).toBeUndefined();
+
+    // The loop reports the seat: the database goes to the app and the waiters resolve.
+    const writable = manager.whenWritable('mem-race', { timeoutMs: 5_000 });
+    lastReconcilerArgs()[0].onMembershipDecided!('seated');
+    await expect(writable).resolves.toBe(instance);
+    expect(instance.status).toBe('active');
+    expect(instance.database).toBe(lastStrandDatabase());
+  });
+
+  it('releases on \'unobtainable\' too — a dead invitation never leaves the app withheld with no error', async () => {
+    mocks.gateState.headerHeld = false;
+    const onWritable = vi.fn();
+    const manager = new StrandInstanceManager();
+    const instance = await manager.startStrand(joinerWithStagedInvite('mem-dead', { onWritable }));
+    mocks.gateState.headerHeld = true;
+    await vi.waitFor(() => { expect(mocks.reconcilerReconcile).toHaveBeenCalledTimes(1); });
+    expect(instance.database).toBeUndefined();
+
+    lastReconcilerArgs()[0].onMembershipDecided!('unobtainable');
+
+    expect(instance.status).toBe('active');
+    expect(instance.database).toBe(lastStrandDatabase());
+    expect(onWritable).toHaveBeenCalledWith('mem-dead');
+
+    // The loop reports once per pass and keeps no latch of its own, so the manager owns the
+    // once-only: a second report finds nothing held.
+    lastReconcilerArgs()[0].onMembershipDecided!('seated');
+    expect(onWritable).toHaveBeenCalledTimes(1);
   });
 });
 

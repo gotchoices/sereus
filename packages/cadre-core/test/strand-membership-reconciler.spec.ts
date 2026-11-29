@@ -133,6 +133,7 @@ interface ReconcilerOverrides {
   isSelfRevoked?: () => boolean;
   onRejoinBlocked?: () => void;
   onPendingKeySeated?: () => void;
+  onMembershipDecided?: (outcome: 'seated' | 'unobtainable') => void;
   scheduler?: TimeoutScheduler;
   pollIntervalMs?: number;
   partyMemberPrivateKey?: string;
@@ -208,6 +209,7 @@ function reconcilerOver(db: Database | undefined, partyKey: string, overrides: R
     isSelfRevoked: overrides.isSelfRevoked,
     onRejoinBlocked: overrides.onRejoinBlocked,
     onPendingKeySeated: overrides.onPendingKeySeated,
+    onMembershipDecided: overrides.onMembershipDecided,
     scheduler: overrides.scheduler,
   }, overrides.pollIntervalMs === undefined ? undefined : { pollIntervalMs: overrides.pollIntervalMs });
 }
@@ -470,6 +472,35 @@ describe('waiting and failure classification', () => {
     slot.set({ inviteKey: invite.inviteKey, invitePrivateKey: invite.invitePrivateKey });
     await reconciler.reconcile();
     expect(reconciler.done).toBe(true);
+    expect(await isStrandMember(db, joiner.pair.publicKeyB64)).toBe(true);
+  }, 30_000);
+
+  it('reports the seat only once it is decided: nothing while a redemption is still being retried', async () => {
+    // This is the half that must not drift. `StrandInstanceManager` withholds a joiner's
+    // database from the app until this report arrives, so reporting a redemption that is
+    // merely going to be retried puts back the race the withholding exists to close: the app's
+    // first transaction against the strand's one serialized Database, versus this redemption.
+    const { db, founder } = await openClosedStrand();
+    const joiner = await freshParty();
+    const decided: Array<'seated' | 'unobtainable'> = [];
+    const slot = inviteSlot(phantomInvite());
+    const reconciler = reconcilerOver(db, joiner.privateKey, {
+      pendingInvite: slot.source,
+      getOwnPeerId: () => 'joiner-machine',
+      onMembershipDecided: (outcome) => { decided.push(outcome); },
+    });
+
+    // The Invite row has not replicated here, so the redemption is refused retryably.
+    await reconciler.reconcile();
+    expect(decided).toEqual([]);
+    expect(await isStrandMember(db, joiner.pair.publicKeyB64)).toBe(false);
+
+    // The replicated invitation arrives: the pass that redeems it decides the seat.
+    const invite = await issueInvite(db, { managerKeyPair: founder });
+    slot.set({ inviteKey: invite.inviteKey, invitePrivateKey: invite.invitePrivateKey });
+    await reconciler.reconcile();
+
+    expect(decided).toEqual(['seated']);
     expect(await isStrandMember(db, joiner.pair.publicKeyB64)).toBe(true);
   }, 30_000);
 

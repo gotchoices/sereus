@@ -265,7 +265,7 @@ export class StrandDatabase {
   }
 
   /**
-   * The database was handed to the app (`StrandInstanceManager.publishDatabase`): report the
+   * The database was handed to the app (`StrandInstanceManager.publishToApp`): report the
    * queue's state, since restored transactions' `queued` statuses were delivered before anything
    * subscribed, and an `App` schema apply still held back.
    */

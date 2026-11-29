@@ -341,8 +341,9 @@ export async function readStrandRevocationRows(db: Database): Promise<StrandRevo
  * The per-strand revoked-peer deny set and the synchronous predicates over it.
  *
  * Lifecycle: created in `StrandInstanceManager.buildStrandRuntime` (closed
- * strands only), started when `publishDatabase` hands the strand's database to
- * the app, stopped and dropped in `releaseRuntime` — so quiesce → resume
+ * strands only), started when a publish makes the strand's database readable —
+ * which is not always when the app gets it, since a joiner's may be withheld for
+ * its party's seat — stopped and dropped in `releaseRuntime` — so quiesce → resume
  * rebuilds it with a fresh snapshot. The snapshot starts EMPTY (admit
  * everything) and repopulates on the first successful read; a revoked peer
  * therefore gets a short admit window per resume at the connection level.

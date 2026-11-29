@@ -56,7 +56,9 @@
  * `releaseRuntime` (so a quiesce → resume rebuild re-probes over the same store), and opened
  * by `publishDatabase` whenever the database is published without its loop — a launch that
  * needed no gate, or a founder request that ran the bootstrap against the still-gated
- * database (`foundExistingStrand`).
+ * database (`foundExistingStrand`). Opening the gate is not the same as the app getting the
+ * database: a joiner holding a staged membership invitation is withheld once more, until its
+ * membership loop decides the party's seat (`StrandInstanceManager`'s publish hold).
  *
  * NOTE: the gate covers app and membership tables, not the schema catalog. A launch with no
  * seed writes the catalog collection (`optimystic/schema` plus two hash-named blocks,

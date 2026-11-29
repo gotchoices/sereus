@@ -15,11 +15,16 @@
  *   seam where a transport peer id and a live `Database` both exist), and every pass is
  *   fully contained: a joiner at that instant has typically not synced the founder's rows
  *   and may lack write quorum, so failure means "retry next tick", never a throw.
- * - **Kicked the moment its database appears.** A joining machine's first pass runs while
- *   the first-sync write gate still withholds `instance.database`, so it finds no database
- *   and returns at once. `StrandInstanceManager.publishDatabase` calls `reconcile()` as it
- *   hands the database to the app, which is what makes the join finish about a second after
- *   the strand becomes writable rather than on the next timer.
+ * - **It runs against a database the app does not hold yet.** A joining machine's first pass
+ *   runs while the first-sync write gate still withholds the database, so it finds none and
+ *   returns at once. Once the gate retires, a machine with a staged invitation does not get its
+ *   database handed to the app until a pass has decided the party's seat
+ *   ({@link StrandMembershipReconcilerDeps.onMembershipDecided}): `StrandInstanceManager`
+ *   withholds it and kicks this loop, so the redemption lands before the app's first
+ *   transaction can compete with it for the one serialized `Database`
+ *   (docs/strands/membership.md → "How the runtime completes a join"). Every other publish
+ *   kicks the loop as it hands the database over, so a join with nothing staged still finishes
+ *   about a second after the strand becomes writable rather than on the next timer.
  * - **Retries fast while the join is unfinished, slowly while it is only waiting.** A pass
  *   that leaves the join unfinished re-arms on a ladder starting at
  *   {@link INITIAL_JOIN_RETRY_INTERVAL_MS} and doubling, capped at the configured poll
@@ -115,7 +120,10 @@
  *   was admitted after the removal, or runs on an ephemeral identity; or the read failed): the
  *   step neither consumes nor burns. A staged invitation stays staged, with one debug line, for
  *   a machine that can read the key to redeem; the pass is idle, and it does not count toward
- *   the probable blocked re-join report below — it left the invitation staged on purpose.
+ *   the probable blocked re-join report below — it left the invitation staged on purpose. The
+ *   seat is nonetheless reported `'unobtainable'`, so a database withheld for the decision is
+ *   published: the only key this machine could sign with is the one being retired, so the party
+ *   is a member under its current key or it is not, and no waiting by this machine changes that.
  * - **Pending, the key opened**: with K' already a member (admitted by hand, or seated by a
  *   sibling's redemption), a staged invitation is burned against K' and the rotation driver is
  *   kicked ({@link StrandMembershipReconcilerDeps.onPendingKeySeated}); with K' not yet a member
@@ -463,6 +471,19 @@ export interface StrandMembershipReconcilerDeps {
    */
   onPendingKeySeated?: () => void;
   /**
+   * The party's seat in this strand is decided for now: `'seated'` when a `Strand.Member`
+   * row under the party's current or pending key is visible locally, `'unobtainable'` when
+   * this loop will not seat one without outside action. Never called while a redemption is
+   * merely waiting to be retried.
+   *
+   * `StrandInstanceManager` wires it to the release of its membership publish hold: a joiner
+   * with a staged invitation does not get its database until a pass has decided, so reporting
+   * a redemption that is still being retried would hand the app the database the redemption
+   * is competing for. Called at most once per pass, from the pass's `finally`; the receiver
+   * acts on the first call and ignores the rest.
+   */
+  onMembershipDecided?: (outcome: 'seated' | 'unobtainable') => void;
+  /**
    * Whether the revocation enforcer currently flags THIS node's own party as revoked.
    * When it does and nothing is staged, the loop stops rather than fight the enforcer;
    * with an invitation staged it reports the blocked re-join and keeps trying — see the
@@ -536,6 +557,14 @@ export class StrandMembershipReconciler {
    * count toward the probable blocked re-join report. Reset at the head of every pass.
    */
   private inviteLeftStagedDeliberately = false;
+  /**
+   * What the pass in flight decided about the party's seat, for
+   * {@link StrandMembershipReconcilerDeps.onMembershipDecided}. Reset at the head of every pass
+   * and reported from its `finally`. `undefined` means the pass decided nothing — a redemption
+   * still waiting to be retried, a read that threw, no database — which is the one outcome that
+   * must NOT be reported.
+   */
+  private passDecision: 'seated' | 'unobtainable' | undefined;
   /** Whether this cycle has logged that the loop stays live for a pending rotation (one line per re-arm cycle). */
   private pendingRotationLogged = false;
   /**
@@ -625,8 +654,8 @@ export class StrandMembershipReconciler {
    * Run one pass now. Never rejects. Serialized: concurrent calls chain, so no two
    * passes overlap and each explicit call gets a pass that STARTS after the call. On a
    * started loop the pass re-arms the retry timer where it settles, so an explicit call —
-   * `StrandInstanceManager.publishDatabase`'s kick when a joiner's database is finally
-   * published — REPLACES the pending timer rather than running alongside it.
+   * `StrandInstanceManager`'s kick when a joiner's database finally becomes readable —
+   * REPLACES the pending timer rather than running alongside it.
    */
   reconcile(): Promise<void> {
     return this.enqueue(() => this.doPass());
@@ -683,6 +712,7 @@ export class StrandMembershipReconciler {
   private async doPass(): Promise<void> {
     if (this.stoppedFlag || this.doneFlag) return;
     this.lastPassIdle = false;
+    this.passDecision = undefined;
     try {
       if (this.deps.isSelfRevoked?.() === true && !this.stagedInviteBlockedBySelfRevocation()) {
         // NOTE: the enforcer's flag lags a re-admission by up to one of its polls. If the
@@ -702,8 +732,32 @@ export class StrandMembershipReconciler {
     } catch (error) {
       log('[%s] reconcile pass failed — retrying next tick: %o', this.deps.label, error);
     } finally {
+      this.reportMembershipDecision();
       this.scheduleNext();
     }
+  }
+
+  /**
+   * Report this pass's seat decision ({@link StrandMembershipReconcilerDeps.onMembershipDecided}).
+   * Called from the pass's `finally`, so the stops that happen before {@link attempt} — the
+   * step-1 self-revocation stop, an undecodable party key — are covered by the same seam: a
+   * pass that decided nothing and ends with the loop stopped has reached a dead end, and reports
+   * `'unobtainable'`. A pass that decided nothing and left the loop running is the retryable
+   * case the seam exists to withhold, and reports nothing.
+   */
+  private reportMembershipDecision(): void {
+    const outcome = this.passDecision ?? (this.stoppedFlag ? 'unobtainable' : undefined);
+    if (!outcome) return;
+    try {
+      this.deps.onMembershipDecided?.(outcome);
+    } catch (error) {
+      log('[%s] the membership-decided callback threw: %s', this.deps.label, describeThrown(error));
+    }
+  }
+
+  /** Record this pass's seat decision; the first decision of a pass wins. */
+  private decide(outcome: 'seated' | 'unobtainable'): void {
+    this.passDecision ??= outcome;
   }
 
   /**
@@ -719,8 +773,11 @@ export class StrandMembershipReconciler {
   private async attempt(db: Database, keyPair: Ed25519KeyPair): Promise<void> {
     this.inviteLeftStagedDeliberately = false;
     try {
-      const pending = await this.readPendingKeyState();
-      if (!(await this.ensureMembership(db, keyPair, pending))) return;
+      // Started, not awaited: it is a CONTROL-database read, and `ensureMembership` awaits it
+      // only after its own local strand read (see the NOTE there). It never rejects.
+      const pendingRead = this.readPendingKeyState();
+      if (!(await this.ensureMembership(db, keyPair, pendingRead))) return;
+      const pending = await pendingRead;
       // NOTE: accepted tradeoff — the redemption (`Member` + `ConsumedInvite`) and the binding
       // below stay two SEPARATE commits on purpose. Merging them would save one commit: its
       // serial latency and, since Optimystic 1.19.0 pends and commits a transaction's collections
@@ -808,12 +865,28 @@ export class StrandMembershipReconciler {
    * invitation). While a rotation is pending the staged invitation is spent under the pending
    * key instead, or left alone ("Redeeming under the pending key" in the module doc), and the
    * answer is only whether the current key is still a member.
+   *
+   * One hoisted read of the party's own member row serves both branches, and it runs BEFORE
+   * `pendingRead` is awaited.
+   *
+   * NOTE: keep that order. `pendingRead` is a CONTROL-database read, and a joiner's database is
+   * withheld from the app until this step has decided the party's seat (the membership publish
+   * hold in `strand-instance-manager.ts`), so a control read put back in front of the local
+   * strand read is a control read in the critical path of every joiner's first write.
    */
-  private async ensureMembership(db: Database, keyPair: Ed25519KeyPair, pending: PendingPartyKeyState): Promise<boolean> {
-    if (!pending.pending) {
-      return this.ensureMembershipUnderOwnKey(db, keyPair);
-    }
+  private async ensureMembership(
+    db: Database,
+    keyPair: Ed25519KeyPair,
+    pendingRead: Promise<PendingPartyKeyState>
+  ): Promise<boolean> {
     const isMember = await isStrandMember(db, keyPair.publicKeyB64);
+    const pending = await pendingRead;
+    if (!pending.pending) {
+      return this.ensureMembershipUnderOwnKey(db, keyPair, isMember);
+    }
+    if (isMember) {
+      this.decide('seated');
+    }
     if (pending.key === null) {
       this.leaveInviteStaged();
     } else {
@@ -822,15 +895,22 @@ export class StrandMembershipReconciler {
     return isMember;
   }
 
-  /** Step 2 with no rotation pending: the member row under the party's own key, seated from the staged invitation if need be. */
-  private async ensureMembershipUnderOwnKey(db: Database, keyPair: Ed25519KeyPair): Promise<boolean> {
-    if (await isStrandMember(db, keyPair.publicKeyB64)) {
+  /**
+   * Step 2 with no rotation pending: the member row under the party's own key, seated from the
+   * staged invitation if need be. `isMember` is {@link ensureMembership}'s hoisted read of it.
+   */
+  private async ensureMembershipUnderOwnKey(db: Database, keyPair: Ed25519KeyPair, isMember: boolean): Promise<boolean> {
+    if (isMember) {
+      this.decide('seated');
       await this.burnLeftoverInvite(db, keyPair);
       return true;
     }
     const invite = this.deps.pendingInvite?.get();
     if (!invite) {
       this.noteIdlePass();
+      // Nobody has admitted this party and it holds nothing to redeem: no pass of this loop
+      // seats it until a manager acts.
+      this.decide('unobtainable');
       return false;
     }
     try {
@@ -844,6 +924,7 @@ export class StrandMembershipReconciler {
       return false;
     }
     this.deps.pendingInvite?.clear(invite);
+    this.decide('seated');
     log('[%s] redeemed the staged membership invitation — Member row seated under this party\'s key', this.deps.label);
     return true;
   }
@@ -852,9 +933,14 @@ export class StrandMembershipReconciler {
    * Step 2 while a rotation is pending whose key this machine cannot read: nothing is seated or
    * burned, since the only key this machine could sign with is the one being retired. A staged
    * invitation is left for a machine that can read the key, and the pass is idle.
+   *
+   * The seat is therefore decided as far as this machine goes: the party is a member under its
+   * current key or it is not, and no waiting here changes that — so a withheld database is
+   * published rather than held for a redemption this machine will never make.
    */
   private leaveInviteStaged(): void {
     this.waitForPoll();
+    this.decide('unobtainable');
     if (this.deps.pendingInvite?.get()) {
       this.inviteLeftStagedDeliberately = true;
       log('[%s] the staged invitation is left staged: the party is moving to a key this machine cannot read', this.deps.label);
@@ -870,6 +956,7 @@ export class StrandMembershipReconciler {
     const newKey = strandMemberKeyPair(opened.privateKey);
     const invite = this.deps.pendingInvite?.get();
     if (await isStrandMember(db, newKey.publicKeyB64)) {
+      this.decide('seated');
       if (invite) {
         await this.burnLeftoverInvite(db, newKey);
       } else {
@@ -880,6 +967,9 @@ export class StrandMembershipReconciler {
     }
     if (!invite) {
       this.waitForPoll();
+      // Neither key is seated and nothing is staged: the host has to re-invite the party, which
+      // no pass of this loop can bring about.
+      this.decide('unobtainable');
       return;
     }
     try {
@@ -893,6 +983,7 @@ export class StrandMembershipReconciler {
       return;
     }
     this.deps.pendingInvite?.clear(invite);
+    this.decide('seated');
     log('[%s] redeemed the staged membership invitation under the party\'s PENDING key — the rotation can finish', this.deps.label);
     this.kickRotationDriver('the pending key was just seated');
   }
@@ -1144,10 +1235,13 @@ export class StrandMembershipReconciler {
         return;
       case 'half-committed':
         this.reportHalfCommittedJoin(failure, error, invite);
+        // The invitation is spent and dropped, so no pass of this loop can seat the party from it.
+        this.decide('unobtainable');
         return;
       case 'sealed':
         // The staged credential is dead with the seal; drop it so the cache stays honest.
         this.deps.pendingInvite?.clear(invite);
+        this.decide('unobtainable');
         if (under === 'pending-key') {
           log('[%s] the strand is sealed, so the party\'s pending key can never be admitted there — the staged '
             + 'invitation is dead and dropped; the rotation stays pending', this.deps.label);
@@ -1165,6 +1259,9 @@ export class StrandMembershipReconciler {
         log('[%s] the staged invitation is dead (expired, cancelled, or consumed elsewhere) — dropping it; '
           + 'a fresh formation stages a new one: %s', this.deps.label, describeThrown(error));
         this.deps.pendingInvite?.clear(invite);
+        // Dropped, so this pass settles the seat question: another formation, or a manager
+        // admission, is what seats the party now.
+        this.decide('unobtainable');
         return;
       case 'retry':
         log('[%s] consumeInvite failed — retrying next tick (Invite row not yet replicated here, the cohort '

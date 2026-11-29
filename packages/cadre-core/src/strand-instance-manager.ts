@@ -105,15 +105,23 @@ interface WritableWaiter {
 }
 
 /**
- * Whether a tracked instance is launched but waiting for its first sync: the runtime is
- * up (`libp2pNode` set) while the database is still withheld (`database` unset). That
- * is the first-sync gate's state regardless of what `status` says — the hibernation
- * manager's idle timer can flip a long-gated joiner to `'idle'` without changing it.
+ * Whether a tracked instance is launched but the database is still withheld from the app: the
+ * runtime is up (`libp2pNode` set) while `database` is unset. Two phases read as this, and the
+ * predicate deliberately does not tell them apart — in both, the app holds no handle and a
+ * {@link StrandInstanceManager.whenWritable} waiter is still waiting:
+ *
+ * - **waiting for the first sync**, the first-sync gate's own state; and
+ * - **waiting for this party's seat**, a synced joiner whose database
+ *   {@link StrandInstanceManager.membershipPublishHolds} withholds until the membership loop
+ *   decides (`strand-membership-reconciler.ts`).
+ *
+ * Either is the state regardless of what `status` says — the hibernation manager's idle timer
+ * can flip a long-withheld joiner to `'idle'` without changing it.
  *
  * NOTE: `status` is therefore not the source of truth for "gated": a joiner that reaches
  * nobody for `idleTimeout` (5 min at the interactive hint) reads `'idle'`, then
  * `'hibernating'`, while still holding no database. Harmless today — every decision the
- * runtime makes goes through this predicate, {@link StrandInstanceManager.publishDatabase}
+ * runtime makes goes through this predicate, {@link StrandInstanceManager.publishToApp}
  * announces on the idle-flipped instance exactly as on a `'syncing'` one, and an app that
  * shows "waiting for the other member" on `'syncing'` merely sees "idle" instead after
  * five minutes. If an app ever needs the gated LABEL to survive the idle flip, make the
@@ -125,12 +133,45 @@ export function isAwaitingFirstSync(instance: StrandInstance): boolean {
 
 /**
  * The status a LIVE instance (runtime rebuilt or woken) should report: `'active'` once its
- * database is published, `'syncing'` while the first-sync gate still withholds it. Every
- * site that would otherwise write `'active'` after a build or a wake goes through this,
- * so a gated joiner never reads as writable.
+ * database is handed to the app, `'syncing'` while it is withheld — by the first-sync gate, or
+ * for this party's seat ({@link isAwaitingFirstSync}). Every site that would otherwise write
+ * `'active'` after a build or a wake goes through this, so a joiner whose database the app does
+ * not hold never reads as writable.
  */
 export function liveStrandStatus(instance: StrandInstance): 'active' | 'syncing' {
   return instance.database ? 'active' : 'syncing';
+}
+
+/**
+ * Whether a launch arms the closed-strand membership reconciler
+ * (`strand-membership-reconciler.ts`): a closed strand carrying the party's own membership key,
+ * with the loop enabled. Factored out because the publish hold below is the same gate plus one
+ * term, and the two must not drift — a hold nothing can release would withhold a database for
+ * good.
+ *
+ * A type predicate, so the caller that builds the loop reads the key off the narrowed config
+ * rather than re-asserting it.
+ */
+function armsMembershipReconciler(
+  config: StartStrandConfig
+): config is StartStrandConfig & { partyMemberPrivateKey: string } {
+  return config.strandRow.Type === 'c'
+    && config.partyMemberPrivateKey !== undefined
+    && config.membershipReconciliation?.enabled !== false;
+}
+
+/**
+ * Whether this launch's database must be withheld from the app until the membership loop has
+ * decided the party's seat: the loop is armed AND a formation invitation is still staged, so
+ * this machine's own redemption is outstanding. See
+ * {@link StrandInstanceManager.membershipPublishHolds} for what the hold is and why.
+ *
+ * Synchronous and narrow, because `publishDatabase` must stay synchronous: it asks the retained
+ * launch config, never the reconciler, since a launch that is never gated publishes before the
+ * reconciler is constructed.
+ */
+function holdsPublishForMembership(config: StartStrandConfig): boolean {
+  return armsMembershipReconciler(config) && config.pendingMembershipInvite?.get() !== undefined;
 }
 
 /**
@@ -529,7 +570,7 @@ export class StrandInstanceManager {
   /**
    * The per-strand revoked-peer enforcer (closed strands only), keyed by strand
    * id. Same lifecycle rationale as {@link backfills}: created in
-   * `buildStrandRuntime`, started in {@link publishDatabase}, stopped and dropped
+   * `buildStrandRuntime`, started in {@link startDatabaseBackedLoops}, stopped and dropped
    * in `releaseRuntime`, so quiesce → resume rebuilds it with a fresh (initially
    * empty, fail-open) snapshot.
    */
@@ -546,17 +587,38 @@ export class StrandInstanceManager {
    * The per-strand first-sync gate (`strand-first-sync-gate.ts`), keyed by strand id:
    * holds a launch's `StrandDatabase` while it is NOT yet published on the instance.
    * Present from the moment the database object exists in `buildStrandRuntime` until
-   * {@link publishDatabase} hands it to the app — so it doubles as the rollback handle
+   * {@link publishDatabase} retires the gate — so it doubles as the rollback handle
    * for a failed `initialize()` — and, for a joiner that holds no `Strand.Header` yet,
    * for as long as the launch stays `'syncing'`. Same lifecycle as {@link backfills}:
    * stopped (its database closed) and dropped in `releaseRuntime`, so a quiesce →
-   * resume rebuild re-probes over the same store. An entry and `instance.database`
-   * are mutually exclusive.
+   * resume rebuild re-probes over the same store. An entry, a
+   * {@link membershipPublishHolds} entry and `instance.database` are mutually exclusive.
    */
   private firstSyncGates: Map<string, StrandFirstSyncGate> = new Map();
   /**
+   * The database of a launch that is synced but NOT yet handed to the app, because the
+   * membership reconciler has not decided the party's seat ({@link holdsPublishForMembership}),
+   * keyed by strand id. Present from stage 1 of {@link publishDatabase} until stage 2
+   * ({@link publishToApp}), which the loop's own `onMembershipDecided` report — wired in
+   * {@link armMembershipReconciler} — is what reaches.
+   *
+   * Why the hold exists: the loop's redemption of a joiner's staged invitation and the app's
+   * first transaction compete for the strand's one serialized `Database`, and an app
+   * transaction open at that moment refuses the redemption outright (the reconciler's writes
+   * pass `joinOpenTransaction: false`). Withholding the database means the app holds no handle
+   * to compete with, so `addStrand` resolving means the join is finished rather than started
+   * (docs/strands/formation.md → "Joining: no writes before the first sync").
+   *
+   * An entry, `instance.database` and a {@link firstSyncGates} entry are mutually exclusive:
+   * stage 1 moves the handle from the gate to here, stage 2 from here to the instance. Every
+   * INTERNAL reader of the live database therefore has to see this map too ({@link liveDatabase},
+   * the enforcer's closure in `buildStrandRuntime`, the reconciler's `getDatabase` dep), and
+   * {@link releaseRuntime} closes a held database as it does a gated or a published one.
+   */
+  private membershipPublishHolds: Map<string, StrandDatabase> = new Map();
+  /**
    * Callers blocked in {@link whenWritable}, keyed by strand id. Resolved by
-   * {@link publishDatabase}, rejected by {@link stopStrand}; each waiter also carries
+   * {@link publishToApp}, rejected by {@link stopStrand}; each waiter also carries
    * its own timeout. Deliberately NOT cleared by `releaseRuntime`: a waiter outlives a
    * quiesce → resume cycle, since the rebuild is what may finally publish the database.
    */
@@ -977,25 +1039,32 @@ export class StrandInstanceManager {
     // The CLOSED-strand revoked-peer gate (see strand-revocation-enforcer.ts).
     // Constructed BEFORE the libp2p node because the node's options embed its
     // predicates; its deny set starts empty (admit everything — fail-open, same
-    // posture as bring-up everywhere here) and is first populated once
-    // `publishDatabase` starts it. Registered in the map immediately so the
+    // posture as bring-up everywhere here) and is first populated once a publish
+    // makes a database readable and starts it. Registered in the map immediately so the
     // failure rollback (releaseRuntime) tears it down like every other runtime
     // component, and so every publish path finds it. Open strands skip it
     // entirely: their Member/MemberPeer tables are empty by schema
     // (`OnlyClosed`), so there is nothing to derive a deny set from.
+    //
+    // The published database, else one withheld for the party's seat
+    // ({@link StrandInstanceManager.membershipPublishHolds}) — stage 1 of `publishDatabase`
+    // starts this enforcer against that one. Deliberately NOT the first-sync gate's: the
+    // enforcer is never started while that withholds the database, so reading it would only
+    // widen this closure past what any caller can reach.
     const liveDatabase = (): StrandDatabase => {
-      if (!instance.database) {
+      const database = instance.database ?? this.membershipPublishHolds.get(strandId);
+      if (!database) {
         throw new Error(`strand ${strandId} has no live database`);
       }
-      return instance.database;
+      return database;
     };
     const revocationEnforcer =
       config.strandRow.Type === 'c' && config.revocationEnforcement?.enabled !== false
         ? new StrandRevocationEnforcer({
             label: strandId,
             readRows: () => readStrandRevocationRows(liveDatabase().getDatabase()),
-            // The tables `readStrandRevocationRows` reads. Called by `start()`, which
-            // `publishDatabase` runs right after setting `instance.database`.
+            // The tables `readStrandRevocationRows` reads. Called by `start()`, which a publish
+            // runs as soon as the database is readable — through the hold, or the instance.
             watchChanges: (onChange, options) => liveDatabase().watchTables(['Strand.Member', 'Strand.MemberPeer'], onChange, options),
             cohortBreadth: strandClusterSize,
             // Read per sweep, never captured: this closure is built BEFORE the
@@ -1345,7 +1414,10 @@ export class StrandInstanceManager {
         // Armed only now that the build is over: a retry firing mid-build would find the
         // build in flight.
         this.deferUnreachableJoin(instance);
-      } else if (instance.status === 'syncing') {
+      } else if (this.firstSyncGates.has(strandId)) {
+        // A registered gate is precisely "the FIRST-SYNC gate withholds the database". The other
+        // reason a launch reads `'syncing'` here — its database withheld for this party's seat —
+        // logged its own line at stage 1 of the publish and has its Header already.
         log('Strand %s launched as a joiner with no Strand.Header held yet — writes are withheld until ' +
           'a member of the strand is reached', strandId);
       }
@@ -1465,9 +1537,11 @@ export class StrandInstanceManager {
     // too. Publishing the database is what makes the strand writable to the app; until
     // then the instance stays `'syncing'` and the gate re-probes when data lands. This first
     // probe goes through the gate, so what it finds held is not read again. Everything armed
-    // after the database phase reads `instance.database` lazily, so the reconciler and
-    // enforcer wait with it — and `publishDatabase` kicks the reconciler when the wait ends,
-    // so a joiner's membership rows land with the strand rather than one retry later.
+    // after the database phase reads the live database lazily, so the reconciler and enforcer
+    // wait with it — and a publish kicks the reconciler when the wait ends, so a joiner's
+    // membership rows land with the strand rather than one retry later. A joiner holding a
+    // staged invitation goes further: its database is withheld from the APP until that pass
+    // decides the party's seat ({@link membershipPublishHolds}).
     //
     // A first join (the store held nothing when this build began) on which nothing has landed yet
     // skips this probe: a member's peer-join catch-up is pushing it the same blocks, and the probe
@@ -1664,8 +1738,11 @@ export class StrandInstanceManager {
     // Every strand node is built by `buildStrandRuntime`, as a node carrying db-p2p's attachments
     // (a client's without a coordinated repo).
     const node = instance.libp2pNode as Libp2pNodeWithRepo | undefined;
-    if (!config || !node || !this.isCurrentRuntime(instance, node) || instance.database
-      || this.firstSyncGates.has(strandId) || this.isQuiescing(strandId)) {
+    // `liveDatabase` covers all three places a database this runtime already built can be:
+    // published, withheld for the party's seat, or behind the first-sync gate. Rebuilding over
+    // any of them would strand an open database.
+    if (!config || !node || !this.isCurrentRuntime(instance, node) || this.liveDatabase(strandId)
+      || this.isQuiescing(strandId)) {
       return;
     }
     let build: StrandDatabaseBuild;
@@ -1791,14 +1868,25 @@ export class StrandInstanceManager {
       this.membershipReconcilers.delete(instance.strandId);
     }
     // A still-gated database (a joiner that never received the Header, or a launch whose
-    // initialize() failed) is closed through its gate; a published one through the
-    // instance. Never both — publishing moves the handle from the gate to the instance.
+    // initialize() failed) is closed through its gate; one withheld for the party's seat
+    // through the hold; a published one through the instance. Never more than one — a publish
+    // moves the handle from the gate to the hold, and from the hold to the instance.
     const gate = this.firstSyncGates.get(instance.strandId);
     if (gate) {
       gate.stop();
       this.firstSyncGates.delete(instance.strandId);
       this.rememberQueue(instance.strandId, gate.database);
       await gate.database.close();
+    }
+    // Forgotten BEFORE the first await of a held strand's release — `stop()` above does not
+    // wait out the pass in flight, and that pass reports `'unobtainable'` on its way out (it
+    // ends with the loop stopped), which would otherwise announce a strand being torn down as
+    // writable. A held strand has no gate, so nothing above this awaits.
+    const held = this.membershipPublishHolds.get(instance.strandId);
+    if (held) {
+      this.membershipPublishHolds.delete(instance.strandId);
+      this.rememberQueue(instance.strandId, held);
+      await held.close();
     }
     if (instance.database) {
       this.rememberQueue(instance.strandId, instance.database);
@@ -1967,7 +2055,7 @@ export class StrandInstanceManager {
     config: StartStrandConfig,
     revocationEnforcer: StrandRevocationEnforcer | undefined
   ): void {
-    if (config.strandRow.Type !== 'c' || !config.partyMemberPrivateKey || config.membershipReconciliation?.enabled === false) {
+    if (!armsMembershipReconciler(config)) {
       return;
     }
     const strandId = instance.strandId;
@@ -1975,8 +2063,11 @@ export class StrandInstanceManager {
       label: strandId,
       partyMemberPrivateKey: config.partyMemberPrivateKey,
       // Read per pass, never captured — same lifecycle argument as the
-      // enforcer's getNetwork: quiesce drops both handles.
-      getDatabase: () => instance.database?.getDatabase(),
+      // enforcer's getNetwork: quiesce drops both handles. A database withheld for this
+      // party's seat counts, since deciding that seat is what releases it. NEVER the
+      // first-sync gate's database: writing before the first sync is the fork that gate exists
+      // to prevent, and the hold only ever holds a database whose first sync has completed.
+      getDatabase: () => (instance.database ?? this.membershipPublishHolds.get(strandId))?.getDatabase(),
       getOwnPeerId: () => instance.libp2pNode?.peerId.toString(),
       pendingInvite: config.pendingMembershipInvite,
       partyPeers: config.partyPeers,
@@ -1990,7 +2081,10 @@ export class StrandInstanceManager {
           }
         : undefined,
       onRejoinBlocked: () => config.onRejoinBlocked?.(strandId),
-      onPendingKeySeated: () => config.onPartyKeySeated?.(strandId)
+      onPendingKeySeated: () => config.onPartyKeySeated?.(strandId),
+      // Wired HERE rather than captured when the hold was taken, so the reconciler `rekeyParty`
+      // rebuilds over a running instance keeps the hold releasable.
+      onMembershipDecided: (outcome) => this.releaseMembershipPublishHold(instance, outcome)
     }, config.membershipReconciliation);
     this.membershipReconcilers.set(strandId, reconciler);
     reconciler.start();
@@ -2400,7 +2494,9 @@ export class StrandInstanceManager {
     // A fresh object rather than mutating in place: startStrand retains the CALLER'S
     // config object, which is not ours to rewrite.
     this.launchConfigs.set(strandId, { ...config, founder: true, partyMemberPrivateKey });
-    if (this.isQuiescing(strandId) || (!instance.database && !this.firstSyncGates.has(strandId))) {
+    // A live database in any of its three states (published, withheld for the party's seat,
+    // behind the first-sync gate) can be founded in place; only a strand with none needs a wake.
+    if (this.isQuiescing(strandId) || !this.liveDatabase(strandId)) {
       return 'needs-resume';
     }
     try {
@@ -2472,7 +2568,7 @@ export class StrandInstanceManager {
     // config object, which is not ours to rewrite.
     this.launchConfigs.set(strandId, { ...config, sAppConfig });
     this.unappliedAttaches.set(strandId, { sAppConfig, latencyHint: instance.latencyHint });
-    const database = instance.database ?? this.firstSyncGates.get(strandId)?.database;
+    const database = this.liveDatabase(strandId);
     if (database) {
       await this.applyClaimedSchema(instance, database, sAppConfig);
     } else {
@@ -2538,12 +2634,13 @@ export class StrandInstanceManager {
   }
 
   /**
-   * Whether `strandId` is launched but still waiting for its first sync — a joiner whose
-   * runtime is up while its database is withheld (status `'syncing'`, or `'idle'` after
-   * the hibernation manager's idle timer fired on it), including one whose database build
-   * waits for a machine that can answer for the strand to be reachable
-   * ({@link deferUnreachableJoin}). `false` for a writable,
-   * quiesced, or untracked strand. The predicate {@link whenWritable}'s callers gate on.
+   * Whether `strandId` is launched but its database is still withheld from the app — a joiner
+   * whose runtime is up while it waits for its first sync or for this party's seat
+   * (status `'syncing'`, or the `'idle'` after the hibernation manager's idle timer fired on
+   * it), including one whose database build waits for a machine that can answer for the strand
+   * to be reachable ({@link deferUnreachableJoin}). `false` for a writable, quiesced, or
+   * untracked strand. The predicate {@link whenWritable}'s callers gate on; see
+   * {@link isAwaitingFirstSync} for the two phases it does not tell apart.
    */
   isAwaitingFirstSync(strandId: string): boolean {
     const instance = this.instances.get(strandId);
@@ -2551,14 +2648,17 @@ export class StrandInstanceManager {
   }
 
   /**
-   * Resolve once the strand's database is published to the app — immediately for a
-   * writable strand — or reject with {@link StrandAwaitingFirstSyncError} after
-   * `timeoutMs` (default: the retained launch config's `firstSync.timeoutMs`, else
-   * {@link DEFAULT_STRAND_FIRST_SYNC_TIMEOUT_MS}). The rejection is RETRYABLE: nothing is
-   * torn down, the gate keeps probing, and a later call waits afresh. A quiesced
-   * (hibernating) strand is not woken here — the wait spans a resume, so a caller that
-   * wants one wakes it (`CadreNode.wakeStrand`) and waits. Rejects immediately for an
-   * untracked strand, and whenever the strand is stopped while a wait is pending.
+   * Resolve once the strand's database is handed to the app — immediately for a writable
+   * strand — or reject with {@link StrandAwaitingFirstSyncError} after `timeoutMs` (default:
+   * the retained launch config's `firstSync.timeoutMs`, else
+   * {@link DEFAULT_STRAND_FIRST_SYNC_TIMEOUT_MS}). The budget is shared by the two phases a
+   * database can be withheld in ({@link isAwaitingFirstSync}): waiting for the first sync, and
+   * waiting for the membership loop to decide this party's seat. The rejection is RETRYABLE
+   * whichever phase it lands in: nothing is torn down, the gate keeps probing and the
+   * membership loop keeps going, and a later call — or `strand:writable` — waits afresh. A
+   * quiesced (hibernating) strand is not woken here — the wait spans a resume, so a caller that
+   * wants one wakes it (`CadreNode.wakeStrand`) and waits. Rejects immediately for an untracked
+   * strand, and whenever the strand is stopped while a wait is pending.
    */
   whenWritable(strandId: string, options?: { timeoutMs?: number }): Promise<StrandInstance> {
     const instance = this.instances.get(strandId);
@@ -2587,7 +2687,15 @@ export class StrandInstanceManager {
         reject: (error) => { settle(); reject(error); }
       };
       const timer = setTimeout(
-        () => waiter.reject(new StrandAwaitingFirstSyncError(strandId, Date.now() - startedAt)),
+        () => {
+          // Which phase the budget ran out in: the error is the same retryable one either way,
+          // but the remedies differ (a peer to sync from, versus a member row to be seated).
+          log('Strand %s: a writable wait gave up after %dms, %s', strandId, Date.now() - startedAt,
+            this.membershipPublishHolds.has(strandId)
+              ? 'with the strand synced and the membership loop still deciding this party\'s seat'
+              : 'with the strand still waiting for its first sync');
+          waiter.reject(new StrandAwaitingFirstSyncError(strandId, Date.now() - startedAt));
+        },
         timeoutMs);
       (timer as { unref?: () => void }).unref?.();
       waiters.add(waiter);
@@ -2607,29 +2715,26 @@ export class StrandInstanceManager {
   }
 
   /**
-   * Hand a launch's database to the app: set `instance.database`, retire the gate that
-   * held it, release every {@link whenWritable} waiter, and — when the launch had already
-   * been reported gated — flip it `'active'` and announce it through the retained config's
-   * `onWritable`. "Reported gated" is any status but `'starting'`: `'syncing'`, or the
-   * `'idle'` the hibernation manager's idle timer flips a long-gated joiner to (see
-   * {@link isAwaitingFirstSync}) — the Header arriving after that flip must announce too,
-   * or an app hanging on `strand:writable` never learns the strand opened. A publish that
-   * lands while the instance is still `'starting'` (the Header arrived during the rest of
-   * bring-up) announces nothing: `startStrand` / `resumeStrand` are about to report the
-   * strand `'active'`, and `strand:writable` is defined as the follow-up to a gated
-   * launch, never a duplicate of `strand:started`.
+   * Stage 1 of handing a launch's database over: retire the first-sync gate that held it, then
+   * either withhold it from the app until the party's seat is decided
+   * ({@link holdsPublishForMembership}, {@link membershipPublishHolds}) or go straight to
+   * {@link publishToApp}. Either way the database is now live to the RUNTIME, so this is the
+   * one seam where a withheld database becomes available: the revoked-peer enforcer is started
+   * and the membership reconciler kicked, in whichever branch made it readable.
    *
-   * It is also the one seam where a WITHHELD database becomes available, so it starts the
-   * revoked-peer enforcer and kicks the membership reconciler. The enforcer is registered
-   * before the database phase, so every publish path — a launch never gated, the gate's
-   * `onHeaderHeld`, {@link ensureFounderBootstrap}, a deferred join's retry, a hibernation
-   * wake's rebuild — starts it here, and its change subscription needs the published
-   * database. The reconciler's own immediate pass, on a gated launch, ran while
-   * `instance.database` was still unset, found no database, and would otherwise not try
-   * again until its retry timer fired. A launch that was never gated publishes here BEFORE
-   * the reconciler is constructed, so there is nothing registered to kick and the loop's own
-   * immediate pass already sees the database — which is why the kick needs no `wasGated`
-   * test of its own.
+   * The enforcer is registered before the database phase, so every publish path — a launch
+   * never gated, the gate's `onHeaderHeld`, {@link ensureFounderBootstrap}, a deferred join's
+   * retry, a hibernation wake's rebuild — starts it here, and its change subscription needs a
+   * readable database. The reconciler's own immediate pass, on a gated launch, ran while the
+   * database was still withheld, found none, and would otherwise not try again until its retry
+   * timer fired. A launch that was never gated reaches here BEFORE the reconciler is
+   * constructed, so there is nothing registered to kick and the loop's own immediate pass
+   * already sees the database — through the hold when one was taken, which is why the kick
+   * needs no `wasGated` test of its own.
+   *
+   * Idempotent for a database the hold already holds: {@link ensureFounderBootstrap} publishes
+   * a database that may be held, and re-running stage 1 would start the enforcer and kick the
+   * loop a second time.
    */
   private publishDatabase(instance: StrandInstance, database: StrandDatabase): void {
     const strandId = instance.strandId;
@@ -2638,7 +2743,37 @@ export class StrandInstanceManager {
       gate.open();
       this.firstSyncGates.delete(strandId);
     }
+    if (this.membershipPublishHolds.get(strandId) === database) {
+      return;
+    }
+    const config = this.launchConfigs.get(strandId);
+    if (config && holdsPublishForMembership(config)) {
+      this.membershipPublishHolds.set(strandId, database);
+      log('Strand %s has synced but holds a staged membership invitation — its database is withheld from the app ' +
+        'until the membership loop decides this party\'s seat', strandId);
+      this.startDatabaseBackedLoops(strandId);
+      return;
+    }
+    this.publishToApp(instance, database);
+  }
+
+  /**
+   * Stage 2: hand `database` to the app — set `instance.database`, drop any hold on it, release
+   * every {@link whenWritable} waiter, and — when the launch had already been reported gated —
+   * flip it `'active'` and announce it through the retained config's `onWritable`. "Reported
+   * gated" is any status but `'starting'`: `'syncing'`, or the `'idle'` the hibernation
+   * manager's idle timer flips a long-gated joiner to (see {@link isAwaitingFirstSync}) — the
+   * Header arriving after that flip must announce too, or an app hanging on `strand:writable`
+   * never learns the strand opened. A publish that lands while the instance is still
+   * `'starting'` (the Header arrived during the rest of bring-up) announces nothing:
+   * `startStrand` / `resumeStrand` are about to report the strand `'active'`, and
+   * `strand:writable` is defined as the follow-up to a gated launch, never a duplicate of
+   * `strand:started`.
+   */
+  private publishToApp(instance: StrandInstance, database: StrandDatabase): void {
+    const strandId = instance.strandId;
     instance.database = database;
+    this.membershipPublishHolds.delete(strandId);
     const wasGated = instance.status !== 'starting';
     if (wasGated) {
       // A Header delivered by a peer is strand activity; a publish during bring-up is not
@@ -2658,11 +2793,39 @@ export class StrandInstanceManager {
       this.launchConfigs.get(strandId)?.onWritable?.(strandId);
     }
     database.reportPublished();
-    // Neither throws nor awaits: publishing must stay synchronous. `start()` is a no-op on an
-    // enforcer already started or stopped, and the reconciler pass chains on the loop's own
-    // tail, so it cannot overlap a pass already in flight.
+    this.startDatabaseBackedLoops(strandId);
+  }
+
+  /**
+   * Start the loops that need a readable database, once a publish has made one readable —
+   * through the hold at stage 1, or through the instance at stage 2. Neither throws nor awaits:
+   * publishing must stay synchronous. `start()` is a no-op on an enforcer already started or
+   * stopped, and the reconciler pass chains on the loop's own tail, so it cannot overlap a pass
+   * already in flight.
+   */
+  private startDatabaseBackedLoops(strandId: string): void {
     this.revocationEnforcers.get(strandId)?.start();
     void this.membershipReconcilers.get(strandId)?.reconcile();
+  }
+
+  /**
+   * The membership loop has decided this party's seat in the strand — `'seated'`, or
+   * `'unobtainable'` because no pass of that loop can seat it without outside action — so a
+   * database withheld for the decision ({@link membershipPublishHolds}) goes to the app now.
+   *
+   * The loop reports once per pass with no bookkeeping of its own, so this releases the first
+   * hold it is called for and every later call finds nothing held. A strand whose runtime was
+   * released meanwhile (a quiesce) also holds nothing: {@link releaseRuntime} closed and forgot
+   * the held database.
+   */
+  private releaseMembershipPublishHold(instance: StrandInstance, outcome: 'seated' | 'unobtainable'): void {
+    const held = this.membershipPublishHolds.get(instance.strandId);
+    if (!held) {
+      return;
+    }
+    log('Strand %s: the membership loop reports this party\'s seat %s — handing the database to the app',
+      instance.strandId, outcome === 'seated' ? 'seated' : 'unobtainable without outside action');
+    this.publishToApp(instance, held);
   }
 
   /**
@@ -2721,9 +2884,16 @@ export class StrandInstanceManager {
     return this.liveDatabase(strandId)?.discardQueuedTransactions();
   }
 
-  /** A strand's database: the published one, else the one still behind the first-sync gate. */
+  /**
+   * A strand's database: the published one, else the one withheld for the party's seat
+   * ({@link membershipPublishHolds}), else the one still behind the first-sync gate. The three
+   * are mutually exclusive — one definition for every internal reader of "whatever database
+   * this strand has, published or not".
+   */
   private liveDatabase(strandId: string): StrandDatabase | undefined {
-    return this.instances.get(strandId)?.database ?? this.firstSyncGates.get(strandId)?.database;
+    return this.instances.get(strandId)?.database
+      ?? this.membershipPublishHolds.get(strandId)
+      ?? this.firstSyncGates.get(strandId)?.database;
   }
 
   /** Keep what a closing database's queue lists, for {@link queuedTransactionIds}; one with no queue changes nothing. */
@@ -2784,8 +2954,7 @@ export class StrandInstanceManager {
     if (!instance) {
       throw new Error(`Cannot run the founder bootstrap for strand ${strandId}: not tracked`);
     }
-    const gate = this.firstSyncGates.get(strandId);
-    const database = instance.database ?? gate?.database;
+    const database = this.liveDatabase(strandId);
     if (!database) {
       throw new Error(
         `Cannot run the founder bootstrap for strand ${strandId}: it has no live database to ` +
