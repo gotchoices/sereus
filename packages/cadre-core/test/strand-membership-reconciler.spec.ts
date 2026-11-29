@@ -624,14 +624,26 @@ describe('waiting and failure classification', () => {
     expect(await tableCount(db, 'MemberPeer')).toBe(0);
   }, 30_000);
 
-  it('an undecodable party key is terminal with a log, never a throw', async () => {
+  it('an undecodable party key is terminal with a log, never a throw, and answers every later kick', async () => {
     const { db } = await openClosedStrand();
-    const reconciler = reconcilerOver(db, 'not-a-protobuf-key');
+    const decided: Array<'seated' | 'unobtainable'> = [];
+    const reconciler = reconcilerOver(db, 'not-a-protobuf-key', {
+      onMembershipDecided: (outcome) => { decided.push(outcome); },
+    });
 
     await expect(reconciler.reconcile()).resolves.toBeUndefined();
 
     expect(reconciler.stopped).toBe(true);
     expect(reconciler.done).toBe(false);
+    expect(decided).toEqual(['unobtainable']);
+
+    // A kick at an ALREADY stopped loop must answer too: `StrandInstanceManager` withholds a
+    // joiner's database on a hold it takes after the stop whenever the stop landed first (here,
+    // on the pass that ran while the first-sync gate still held the database), and a hold
+    // nothing answers withholds that database for the life of the runtime.
+    await expect(reconciler.reconcile()).resolves.toBeUndefined();
+
+    expect(decided).toEqual(['unobtainable', 'unobtainable']);
   }, 30_000);
 
   it('a pass with no live database (quiesce race) simply waits for the next tick', async () => {

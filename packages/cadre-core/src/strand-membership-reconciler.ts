@@ -479,8 +479,10 @@ export interface StrandMembershipReconcilerDeps {
    * `StrandInstanceManager` wires it to the release of its membership publish hold: a joiner
    * with a staged invitation does not get its database until a pass has decided, so reporting
    * a redemption that is still being retried would hand the app the database the redemption
-   * is competing for. Called at most once per pass, from the pass's `finally`; the receiver
-   * acts on the first call and ignores the rest.
+   * is competing for. Called at most once per pass, from the pass's `finally` — and once per
+   * {@link StrandMembershipReconciler.reconcile} refused because the loop has already stopped,
+   * repeating that loop's standing answer so a hold taken after the stop is still released. The
+   * receiver therefore acts on the first call and ignores the rest.
    */
   onMembershipDecided?: (outcome: 'seated' | 'unobtainable') => void;
   /**
@@ -562,7 +564,8 @@ export class StrandMembershipReconciler {
    * {@link StrandMembershipReconcilerDeps.onMembershipDecided}. Reset at the head of every pass
    * and reported from its `finally`. `undefined` means the pass decided nothing — a redemption
    * still waiting to be retried, a read that threw, no database — which is the one outcome that
-   * must NOT be reported.
+   * must NOT be reported. Deliberately NOT cleared after the report: once the loop stops it is
+   * the standing answer a later kick reports again ({@link reportMembershipDecision}).
    */
   private passDecision: 'seated' | 'unobtainable' | undefined;
   /** Whether this cycle has logged that the loop stays live for a pending rotation (one line per re-arm cycle). */
@@ -710,7 +713,16 @@ export class StrandMembershipReconciler {
 
   /** One serialized pass; contains every failure (contract: never rejects). */
   private async doPass(): Promise<void> {
-    if (this.stoppedFlag || this.doneFlag) return;
+    if (this.stoppedFlag || this.doneFlag) {
+      // A kick at a loop that has already reached its end still has to ANSWER the seat
+      // question: `StrandInstanceManager` takes its publish hold after a stop whenever the stop
+      // landed first (a launch still behind the first-sync gate whose key does not decode, or
+      // whose binding was cleared), and a hold nothing answers withholds the database for the
+      // life of the runtime. The last pass's decision stands — a stopped loop runs no further
+      // pass — and a stop with no decision is a dead end.
+      this.reportMembershipDecision();
+      return;
+    }
     this.lastPassIdle = false;
     this.passDecision = undefined;
     try {
@@ -744,6 +756,10 @@ export class StrandMembershipReconciler {
    * pass that decided nothing and ends with the loop stopped has reached a dead end, and reports
    * `'unobtainable'`. A pass that decided nothing and left the loop running is the retryable
    * case the seam exists to withhold, and reports nothing.
+   *
+   * Also called for a pass refused because the loop had already stopped, where
+   * {@link passDecision} is the LAST pass's — which is the standing answer, since a stopped loop
+   * runs no further pass.
    */
   private reportMembershipDecision(): void {
     const outcome = this.passDecision ?? (this.stoppedFlag ? 'unobtainable' : undefined);

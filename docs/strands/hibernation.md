@@ -19,14 +19,14 @@ Each strand a node runs has a `StrandInstance` with a `status`. Hibernation move
 
 | State | Meaning | Strand-network resources |
 |-------|---------|--------------------------|
-| `syncing` | A joining machine that has not finished its first sync ([Joining: no writes before the first sync](formation.md#joining-no-writes-before-the-first-sync)) | The libp2p node and background loops run. The database exists but is withheld from the app (`StrandInstance.database` is unset) |
+| `syncing` | A joining machine whose database is still withheld: it has not finished its first sync, or a closed strand's membership loop has not yet decided its party's seat ([Joining: no writes before the first sync](formation.md#joining-no-writes-before-the-first-sync)) | The libp2p node and background loops run. The database exists but is withheld from the app (`StrandInstance.database` is unset) |
 | `active` | In use | libp2p node and `StrandDatabase` running |
 | `idle` | No activity for the idle timeout | Unchanged. The node and database keep running; `idle` is a status flag only |
 | `hibernating` | No activity for a further hibernate timeout, or hibernated on request | Released. The libp2p node is stopped and the database closed, so the strand holds no connections, transports or database handles. The instance record and its launch configuration are kept |
 
 ```mermaid
 stateDiagram-v2
-    syncing --> active : first sync complete
+    syncing --> active : database handed to the app
     active --> idle : idle timeout
     syncing --> idle : idle timeout
     idle --> active : activity
@@ -48,7 +48,7 @@ Under the timers, activity restarts the idle timer of an `active` strand and wak
 - **`CadreNode.recordStrandActivity(strandId)`** is the app's call. It counts only while the timers are on. With the timers on or off it also triggers the [server fan-out](#server-fan-out) on a node that has one, which wakes the party's other machines for this strand.
 - **`CadreNode.wakeStrand(strandId)`** counts with the timers on or off, so a strand woken on request is not hibernated again by a window that happens to hold it. A wake request from another machine of the party runs the same call.
 - **The offline queue sending a transaction** counts while the timers are on. A queue that is only waiting to reach other machines does not, or an offline phone would never hibernate. See [Sending is activity](writes.md#sending-is-activity).
-- **A joiner's first sync completing** counts with the timers on or off, so the idle timer that ran while it was `syncing` does not hibernate a strand the app has just been handed.
+- **A joiner's database being handed to the app** counts with the timers on or off, so the idle timer that ran while it was `syncing` does not hibernate a strand the app has just been handed. On a closed-strand joiner that is when its seat is decided, which is after the sync itself.
 - **An authorized closed-strand formation redemption** counts on the host strand while the timers are on, which keeps the host up for the joiner's first sync. It wakes a hibernating host strand in either case ([Local wake](#local-wake)).
 
 Rebuilding a strand's runtime is not activity.
@@ -123,7 +123,7 @@ A mobile app cannot rely on timers, because the operating system suspends it. `C
 - **`wakeStrand(strandId)`** brings a strand back up ([Local wake](#local-wake)).
 - **`serviceWake(strandId, { windowMs })`** runs one check-in on demand: wake, hold for the window, hibernate again unless activity arrived ([What counts as activity](#what-counts-as-activity)). Its own wake does not count as activity. It returns a `ServiceWakeResult` and never throws, so a background task can branch on the result. A strand it hibernates again gets back a check-in schedule only if it had one before, so a strand that was hibernated on request stays down until the next wake.
 
-On an edge node the timers are off, so the only activity a `serviceWake` window sees is a `wakeStrand` call, a wake request from another machine, or a first sync completing. A read, a write, `recordStrandActivity` or the offline queue sending during the window does not keep the strand up.
+On an edge node the timers are off, so the only activity a `serviceWake` window sees is a `wakeStrand` call, a wake request from another machine, or a joiner's database being handed to the app. A read, a write, `recordStrandActivity` or the offline queue sending during the window does not keep the strand up.
 
 `@serfab/cadre-client/lifecycle` provides a `BackgroundRunner` (`createBackgroundRunner` in `packages/cadre-client/src/lifecycle/background-runner.ts`), platform-neutral over the app's app-state events; `@serfab/cadre-rn/lifecycle` adds its hooks over a phone node. It calls `hibernateAll` when the app goes to the background. When the app returns to the foreground it starts the node again if the operating system stopped it and waits a bounded time for the control network. It does not wake the strands it hibernated: the app calls `wakeStrand` for each strand it needs.
 

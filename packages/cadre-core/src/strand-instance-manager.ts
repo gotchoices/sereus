@@ -1046,13 +1046,11 @@ export class StrandInstanceManager {
     // entirely: their Member/MemberPeer tables are empty by schema
     // (`OnlyClosed`), so there is nothing to derive a deny set from.
     //
-    // The published database, else one withheld for the party's seat
-    // ({@link StrandInstanceManager.membershipPublishHolds}) — stage 1 of `publishDatabase`
-    // starts this enforcer against that one. Deliberately NOT the first-sync gate's: the
-    // enforcer is never started while that withholds the database, so reading it would only
-    // widen this closure past what any caller can reach.
+    // Stage 1 of `publishDatabase` starts this enforcer as soon as the database is readable,
+    // which on a joiner holding its seat is before the app has it — hence
+    // {@link StrandInstanceManager.loopDatabase} rather than `instance.database`.
     const liveDatabase = (): StrandDatabase => {
-      const database = instance.database ?? this.membershipPublishHolds.get(strandId);
+      const database = this.loopDatabase(instance);
       if (!database) {
         throw new Error(`strand ${strandId} has no live database`);
       }
@@ -2063,11 +2061,8 @@ export class StrandInstanceManager {
       label: strandId,
       partyMemberPrivateKey: config.partyMemberPrivateKey,
       // Read per pass, never captured — same lifecycle argument as the
-      // enforcer's getNetwork: quiesce drops both handles. A database withheld for this
-      // party's seat counts, since deciding that seat is what releases it. NEVER the
-      // first-sync gate's database: writing before the first sync is the fork that gate exists
-      // to prevent, and the hold only ever holds a database whose first sync has completed.
-      getDatabase: () => (instance.database ?? this.membershipPublishHolds.get(strandId))?.getDatabase(),
+      // enforcer's getNetwork: quiesce drops both handles.
+      getDatabase: () => this.loopDatabase(instance)?.getDatabase(),
       getOwnPeerId: () => instance.libp2pNode?.peerId.toString(),
       pendingInvite: config.pendingMembershipInvite,
       partyPeers: config.partyPeers,
@@ -2195,7 +2190,15 @@ export class StrandInstanceManager {
       reconciler.stop();
       await reconciler.settle();
     }
-    const db = instance.database?.getDatabase();
+    // A database withheld for the party's seat counts: the loop is stopped and settled, and the
+    // app holds no handle at all, so nothing competes for it.
+    //
+    // NOTE: a hold still in place here is deliberately NOT released. `unpublishStrand`, the only
+    // caller, detaches the strand on the next line, and announcing a strand writable as it is
+    // torn down would be worse than the hold its release closes anyway. A future caller that
+    // leaves the strand RUNNING must release the hold itself — the loop it would otherwise wait
+    // on is now permanently stopped.
+    const db = this.loopDatabase(instance)?.getDatabase();
     const peerId = instance.libp2pNode?.peerId.toString();
     if (!db || !peerId) {
       log('clearOwnMemberPeerBinding: strand %s has no live runtime — own MemberPeer binding left in place', strandId);
@@ -2755,6 +2758,7 @@ export class StrandInstanceManager {
       return;
     }
     this.publishToApp(instance, database);
+    this.startDatabaseBackedLoops(strandId);
   }
 
   /**
@@ -2793,15 +2797,17 @@ export class StrandInstanceManager {
       this.launchConfigs.get(strandId)?.onWritable?.(strandId);
     }
     database.reportPublished();
-    this.startDatabaseBackedLoops(strandId);
   }
 
   /**
-   * Start the loops that need a readable database, once a publish has made one readable —
-   * through the hold at stage 1, or through the instance at stage 2. Neither throws nor awaits:
-   * publishing must stay synchronous. `start()` is a no-op on an enforcer already started or
-   * stopped, and the reconciler pass chains on the loop's own tail, so it cannot overlap a pass
-   * already in flight.
+   * Start the loops that need a readable database, at the one seam where a database first
+   * becomes readable: stage 1 of {@link publishDatabase}, in whichever branch made it so — the
+   * hold, or the straight-through publish. Releasing a hold does NOT come back here: the pass
+   * that decided the seat is the pass these loops wanted.
+   *
+   * Neither throws nor awaits: publishing must stay synchronous. `start()` is a no-op on an
+   * enforcer already started or stopped, and the reconciler pass chains on the loop's own tail,
+   * so it cannot overlap a pass already in flight.
    */
   private startDatabaseBackedLoops(strandId: string): void {
     this.revocationEnforcers.get(strandId)?.start();
@@ -2894,6 +2900,20 @@ export class StrandInstanceManager {
     return this.instances.get(strandId)?.database
       ?? this.membershipPublishHolds.get(strandId)
       ?? this.firstSyncGates.get(strandId)?.database;
+  }
+
+  /**
+   * The database this manager's own per-strand loops read: the published one, else one withheld
+   * for the party's seat ({@link membershipPublishHolds}) — deciding that seat is what releases
+   * it, so a loop that cannot read it cannot decide.
+   *
+   * Deliberately NOT {@link liveDatabase}: the first-sync gate's database is excluded, because
+   * writing before the first sync is the fork that gate exists to prevent, and a hold only ever
+   * holds a database whose first sync has completed. One definition for every reader of that
+   * pair, so they cannot drift from it one at a time.
+   */
+  private loopDatabase(instance: StrandInstance): StrandDatabase | undefined {
+    return instance.database ?? this.membershipPublishHolds.get(instance.strandId);
   }
 
   /** Keep what a closing database's queue lists, for {@link queuedTransactionIds}; one with no queue changes nothing. */
