@@ -56,6 +56,10 @@ Proposed text for the two schema comments under C: "`'o'` open | `'c'` closed. A
 
 Whichever option is chosen, a closed strand is readable by a non-member that learns its id and reaches a serving machine. If closed strands are meant to be confidential against such a peer, the mechanism already described on the board is `feat-strand-member-allowlist-admission` (admit only machines bound to a current member), which needs no shared secret. If that ticket is the intended answer, C or B is sufficient here and A is unnecessary. If confidentiality must also hold for data at rest on, or passing through, machines that are not members, only A's content encryption gives it.
 
+## A use case for option A (sereus#69)
+
+[gotchoices/sereus#69](https://github.com/gotchoices/sereus/issues/69) reproduced a stranger reading and writing a closed strand; that part is now `plan/feat-strand-member-allowlist-admission`. The reporter's case is a private health record shared with professionals who can later be removed. They listed encryption with the read secret as the third thing such an app needs, after the allowlist and writes limited to members: it would let storage or relay machines that are not members hold the record without being able to read it. That is the "data at rest on non-member machines" case above, and only A's content encryption answers it. It also asks for the key to be replaced when a member is removed, which A already names as the larger half of the work.
+
 ## If nothing is decided
 
 Behaviour stays as documented. The schema and code comments keep contradicting the documents, the key keeps being stored and sent, and the next reader of the code is likely to assume, as the allowlist ticket's evidence section did, that reading a closed strand requires it.

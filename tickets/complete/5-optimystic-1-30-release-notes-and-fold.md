@@ -21,7 +21,7 @@ Last of the five tickets adopting Optimystic 1.30.0 (tickets 1–4 were the code
 
 Its subject was the "one `IRawStorage` for every scope" form of `storage.provider`, which ticket 2 removed outright: `OpenNodeStorage` carries a `close()` a shared instance would have closed once per scope, `levelDbNodeStorage` refuses a second call over one handle, and an embedder that wants sharing now gets it from `fileNodeStorage`'s holder counting. The counting invariant the ticket existed to protect moved upstream into `withReadCache` and is tested there. There is no longer a code path for the ticket to exercise.
 
-## The reply to gotchoices/sereus#67 — ready for a human to post, NOT posted
+## The reply to gotchoices/sereus#67 — never posted; superseded by the reply posted 2026-11-29
 
 Posting was deliberately left to a human: the issue is outward-facing. The issue's own two gaps were the unregistered `blobref` type (already fixed in 1.24) and blobs lost on hibernate; the reporter's follow-up comment then asked for three things in priority order, and this release answers the first. Suggested text:
 

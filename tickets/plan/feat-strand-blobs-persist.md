@@ -1,8 +1,14 @@
 description: Apps can attach a large file (a photo, a document) to a row, and those files now survive a restart, but an app still has no supported way to hand us the bytes or read them back — and a phone keeps every file its group shares rather than only the ones it sent or opened.
 architecture: docs/schema-guide.md#limits-and-accepted-tradeoffs
 files: packages/cadre-core/src/strand-instance-manager.ts (the strand node's options), packages/cadre-core/src/node-roles.ts, packages/cadre-core/src/types.ts, packages/quereus-plugin-sereus/src/compose-strand.ts, docs/strands/app-schema.md, docs/schema-guide.md, ../optimystic/docs/blobs.md
-tradeoffs: No Sereus app asks for attachments yet, and the remaining work still needs a per-node-class decision about how much of other people's files a phone keeps, so it can wait until an app needs it.
+prereq: adopt-optimystic-1-31-0
 ----
+
+**Pulled from backlog for [gotchoices/sereus#67](https://github.com/gotchoices/sereus/issues/67).** The backlog tradeoff ("no Sereus app asks for attachments yet") no longer holds: sereus-chat sends photo and file attachments, and a shared drive per strand, on phones today over its own file layer, and will move them onto `blobref` once the items below land ([#62](https://github.com/gotchoices/sereus/issues/62) is their earlier proposal and comparison). The reporter's priorities, after persistence: (2) `hold: 'on-demand'` for the `device` class, (3) the strand node's blob service reachable from the app without reaching into `instance.libp2pNode.blobs`. They offer to test on a Galaxy S7 and S21 from a branch or prerelease.
+
+**What Optimystic 1.31.0 adds, through `adopt-optimystic-1-31-0`.** Putting and reading a blob by file path (`node.blobs.paths`, `SqlBlobService.pathAccess()`, the registration setting `blob_paths`: `'off'` by default, `'verify'` or `'trust'`), so the bytes do not cross the JavaScript bridge as base64. Chat measured a 1 MB photo on an S7 at 1.1–1.4 s through JavaScript against 0.18–0.57 s natively. The app-facing API below should offer the path forms where the node's piece store supports them. Only `FilePieceStore` (Node) offers file access today, so on React Native, NativeScript and the browser the path forms are absent until those stores offer it; say so in the API's docs. Decide which `blob_paths` mode each node class gets, with `'verify'` as the default where it is on.
+
+**Before planning:** ask the reporter to re-run `blob-survives-hibernate.mjs` on 1.25.0 (the 1.30 adoption should already make it pass); the draft reply in `tickets/complete/5-optimystic-1-30-release-notes-and-fold.md` asks the same and was never posted.
 
 # Strand blobs an app can actually use
 
