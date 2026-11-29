@@ -83,7 +83,9 @@ const mocks = vi.hoisted(() => {
     };
   });
   const createRevocationConnectionGater = vi.fn(() => ({ composed: true }));
-  const readStrandRevocationRows = vi.fn(async () => ({ memberKeys: new Set<string>(), bindings: [] }));
+  const readStrandRevocationRows = vi.fn(async () => ({
+    memberKeys: new Set<string>(), bindings: [], redeemableInviteKeys: new Set<string>()
+  }));
   const removeMemberPeer = vi.fn(async () => {});
   return {
     stop, fakeDb, gateState, createLibp2pNode, StrandDatabase,

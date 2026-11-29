@@ -1,9 +1,41 @@
 /**
- * Strand revoked-peer enforcement: a per-strand deny gate that refuses the
- * network nodes of a REMOVED party, so removal means "we stop talking to you"
- * rather than only deleting a row.
+ * Closed-strand admission: the in-memory membership snapshot a strand node
+ * keeps, the deny gate it drives today — so removal means "we stop talking to
+ * you" rather than only deleting a row — and the admission verdict that is
+ * derived here but wired to nothing yet.
  *
- * ## The deny set is revocation-keyed, never membership-keyed
+ * ## The snapshot has two halves
+ *
+ * One refresh reads the strand's membership rows and derives two DISJOINT
+ * peer-id sets ({@link deriveAdmissionSets}):
+ *
+ * - **revoked** — peer ids this machine has positive evidence against. Every
+ *   gate in this file reads this half and nothing else, which is why landing
+ *   the other half changes nobody's access.
+ * - **admitted** — peer ids this machine has positive evidence for: a
+ *   `MemberPeer` binding under a live `Member` key, which is that key's own
+ *   signed statement that the peer id is one of its machines.
+ *
+ * A peer id in neither half is UNCLAIMED. {@link
+ * StrandRevocationEnforcer.isAdmitted} is the allowlist verdict over all three
+ * cases, plus the launch window ({@link StrandRevocationEnforcer.ready}) and the
+ * in-band proof grants below. **Nothing reads it yet** — not the connection
+ * gater here, not the per-stream gate, not the cohort predicate, not
+ * `PeerJoinBackfill`. Flipping those is
+ * `strand-closed-admission-is-an-allowlist`; until then an unclaimed peer is
+ * served exactly as before.
+ *
+ * The refresh also reads the strand's redeemable invitation keys, which no
+ * peer-id set is derived from — an invitation names no machine. They are read so
+ * that a machine with no binding yet can PROVE its claim in-band
+ * (`strand-admission-proof.ts`): a signature by a live member key or a
+ * redeemable invitation key, placed by
+ * {@link StrandRevocationEnforcer.placeAdmissionProof}, records a short-lived
+ * grant that `isAdmitted` honours. That is what keeps the eventual allowlist
+ * from closing the door on a joiner whose first sync must travel through the
+ * machines judging it.
+ *
+ * ## Why the deny half is revocation-keyed, never membership-keyed
  *
  * A strand node maintains a materialized in-memory set of revoked peer ids:
  * every `Strand.MemberPeer.PeerId` whose `MemberKey` has no live `Strand.Member`
@@ -25,12 +57,15 @@
  *   `StrandInstanceManager` additionally skips arming this enforcer entirely for
  *   `Type !== 'c'`, so an open strand neither subscribes nor reads.
  * - **A joining party mid-admission is admitted** (it has no orphaned binding).
- *   An allowlist ("only peers bound to live members") was considered and
+ *   A bare allowlist ("only peers bound to live members") was considered and
  *   rejected: a joiner's first membership writes must travel through the very
  *   cohort an allowlist would close to it — the same mutual-denial trap the
- *   control network's gater doc describes (`membership-connection-gater.ts`),
- *   with no enrollment window to carve out. A deny-list on positive evidence
- *   has no such trap.
+ *   control network's gater doc describes (`membership-connection-gater.ts`).
+ *   A deny-list on positive evidence has no such trap. What resolves the trap
+ *   WITHOUT staying a deny list is the carve-out this file now derives the facts
+ *   for: the in-band admission proof, which gives a joiner something to present
+ *   at every machine it dials. `strand-closed-admission-is-an-allowlist` is
+ *   where the verdict actually changes.
  * - **Stale-view failure direction: fail-open.** A remaining member that has not
  *   yet replicated the revocation keeps serving the removed party until the
  *   tombstoned state arrives — bounded by replication, consistent with
@@ -53,7 +88,7 @@
  * communicated with": a long-lived strand connection may never re-dial, so
  * without teardown a removed party keeps whatever session it already holds.
  * Teardown rides the snapshot refresh itself, which runs when the membership
- * tables change (see "When the deny set is refreshed"). `refresh()` is public
+ * tables change (see "When the snapshot is refreshed"). `refresh()` is public
  * for a caller that wants to await the cut
  * (`StrandInstanceManager.refreshRevocationEnforcement` →
  * `CadreNode.refreshRevocationEnforcement`): it resolves only after the sweep.
@@ -86,15 +121,21 @@
  * Best-effort by nature: a removed party learns only if the tombstone
  * replicated to it before the cut.
  *
- * ## When the deny set is refreshed
+ * ## When the snapshot is refreshed
  *
  * Every refresh runs on one table change subscription (`table-change-watch.ts`),
  * single-flight, so no two scheduled refreshes overlap:
  *
- * - **On a change** to `Strand.Member` or `Strand.MemberPeer`. App writes
- *   (`revokeMember`, `leaveStrand`) commit on the same Quereus `Database` the
- *   subscription is on, so a local removal is acted on within the coalescing
- *   window; a replicated one when this node's storage takes it in.
+ * - **On a change** to any of the five tables the snapshot reads —
+ *   `Strand.Member` and `Strand.MemberPeer` for the two peer-id sets,
+ *   `Strand.Invite`, `Strand.ConsumedInvite` and `Strand.CancelledInvite` for
+ *   the redeemable invitation keys. App writes (`revokeMember`, `leaveStrand`,
+ *   `issueInvite`, `cancelInvite`) commit on the same Quereus `Database` the
+ *   subscription is on, so a local change is acted on within the coalescing
+ *   window; a replicated one when this node's storage takes it in. The
+ *   invitation tables matter because the machine that ISSUED an invitation is
+ *   the one a joiner dials seconds later, and it must be able to place that
+ *   joiner's proof without waiting for the backstop.
  * - **Once at start**, when the strand's database is published.
  * - **On a backstop** ({@link DEFAULT_REVOCATION_BACKSTOP_MS} after the last
  *   refresh settled), for a change that raised no event.
@@ -133,10 +174,13 @@
  * Does NOT transfer — every stranger carve-out (enrollment window, formation
  * window, delegate grants). None of those protocols exist on a strand node.
  *
- * Unlike the control stream gate, no empty-snapshot carve-out is needed: an
- * empty deny set means "nothing revoked", which correctly admits everyone — the
- * deny-list shape makes the cold-start case and the steady case the same code
- * path.
+ * Unlike the control stream gate, no empty-snapshot carve-out is needed for the
+ * DENY half: an empty deny set means "nothing revoked", which correctly admits
+ * everyone — the deny-list shape makes the cold-start case and the steady case
+ * the same code path. The admitted half does need one, because an empty claim
+ * set means "no evidence", not "nobody belongs"; that carve-out is the
+ * {@link StrandRevocationEnforcer.ready} flag, which {@link
+ * StrandRevocationEnforcer.isAdmitted} reads and nothing else does yet.
  */
 
 import debug from 'debug';
@@ -146,11 +190,19 @@ import { decideWithinDeadline } from './membership-connection-gater.js';
 import { ADMISSION_DECISION_TIMEOUT_MS } from './link-budget.js';
 import { scheduleRuns, type TableChangeWatch, type TableChangeWatchOptions } from './table-change-watch.js';
 import type { TimeoutScheduler } from './timeout-scheduler.js';
+import { listOutstandingInvites } from './strand-membership-writer.js';
+import {
+  StrandAdmissionGrants,
+  verifyAdmissionProof,
+  type StrandAdmissionKeys,
+  type StrandAdmissionProof,
+  type StrandAdmissionProofKind
+} from './strand-admission-proof.js';
 
 const log = debug('sereus:cadre:strand-revocation');
 
 /**
- * Default longest wait between two deny-set refreshes when no membership change
+ * Default longest wait between two snapshot refreshes when no membership change
  * is heard. Overridable via {@link StrandRevocationEnforcementConfig.backstopMs}.
  *
  * NOTE: the backstop covers two paths the change subscription does not: a
@@ -201,18 +253,39 @@ export interface StrandRevocationEnforcementConfig {
   autoRefresh?: boolean;
 }
 
-/** One `Strand.MemberPeer` row, as the deny-set derivation consumes it. */
+/** One `Strand.MemberPeer` row, as the snapshot derivation consumes it. */
 export interface StrandMemberPeerBinding {
   memberKey: string;
   peerId: string;
 }
 
-/** The membership rows one deny-set derivation reads. */
+/** The membership rows one snapshot derivation reads. */
 export interface StrandRevocationRows {
   /** Every live `Strand.Member.Key`. */
   memberKeys: ReadonlySet<string>;
   /** Every `Strand.MemberPeer` row (live-membered and orphaned alike). */
   bindings: readonly StrandMemberPeerBinding[];
+  /**
+   * The public key of every invitation that can still be redeemed here —
+   * `listOutstandingInvites`' three rules (not consumed, not cancelled, not
+   * expired). Read for admission PROOFS only: nothing derives a peer-id set
+   * from it, because an invitation names no machine.
+   */
+  redeemableInviteKeys: ReadonlySet<string>;
+}
+
+/**
+ * The two peer-id sets one snapshot derives: who this machine has positive
+ * evidence FOR, and who it has positive evidence AGAINST. See
+ * {@link deriveAdmissionSets} for the disjointness invariant, and
+ * {@link StrandRevocationEnforcer.isAdmitted} for what a peer id in NEITHER set
+ * means.
+ */
+export interface StrandAdmissionSets {
+  /** Peer ids with at least one binding whose member key has a live `Member` row. */
+  admitted: ReadonlySet<string>;
+  /** Peer ids with at least one orphaned binding and no live-membered one. */
+  revoked: ReadonlySet<string>;
 }
 
 /**
@@ -235,7 +308,7 @@ export interface StrandRevocationEnforcerDeps {
   /** Log tag naming which strand this enforcer serves (the strand id). */
   label: string;
   /**
-   * Read the membership rows the deny set is derived from. Injectable so the
+   * Read the membership rows the snapshot is derived from. Injectable so the
    * enforcer unit-tests without a strand database; production wires
    * {@link readStrandRevocationRows} over the strand's live DB. A throw or
    * rejection KEEPS the previous snapshot (never clears it) — the control
@@ -272,7 +345,9 @@ export interface StrandRevocationEnforcerDeps {
    */
   onSelfRestored?: () => void;
   /**
-   * Subscribe `onChange` to changes in `Strand.Member` and `Strand.MemberPeer`
+   * Subscribe `onChange` to changes in the five tables the snapshot reads —
+   * `Strand.Member`, `Strand.MemberPeer`, `Strand.Invite`,
+   * `Strand.ConsumedInvite` and `Strand.CancelledInvite`
    * (`StrandDatabase.watchTables`). Absent, or throwing: refreshes come from
    * start, the backstop, retries and wide-strand follow-ups only (unit tests).
    */
@@ -305,16 +380,17 @@ async function scanMemberKeys(db: Database): Promise<Set<string>> {
 }
 
 /**
- * Read the deny-set inputs from a strand database: full-scan
+ * Read the snapshot inputs from a strand database: full-scan
  * `Strand.MemberPeer` and `Strand.Member`, to be joined in JavaScript by the
- * enforcer. Scan-and-filter, never seek — the composite-PK point-lookup
+ * enforcer, then the redeemable invitations an admission proof can be placed
+ * against. Scan-and-filter, never seek — the composite-PK point-lookup
  * unreliability documented at `scanMemberPeers` in `strand-membership-writer.ts`
  * applies, so correctness depends only on each scan returning a superset of the
  * live rows.
  *
- * **Scan order is load-bearing, and it is BINDINGS FIRST.** The two scans are
- * separate reads with nothing holding them to one snapshot, so a write that
- * lands between them is seen by the second scan and not the first. A member
+ * **Scan order is load-bearing, and it is BINDINGS FIRST.** The two membership
+ * scans are separate reads with nothing holding them to one snapshot, so a write
+ * that lands between them is seen by the second scan and not the first. A member
  * joins as `Member` row then `MemberPeer` row (`MemberExists` forces that
  * order; the module doc says why it holds on the network), so reading `Member`
  * first would let a join that commits mid-read produce a binding whose member
@@ -325,33 +401,53 @@ async function scanMemberKeys(db: Database): Promise<Set<string>> {
  * lands mid-read is still seen (the key is missing from the NEWER key scan).
  * Every skew window then resolves fail-open, matching the module doc.
  *
- * NOTE: two whole-table scans per refresh (on each membership change and each
- * backstop, per closed strand). Fine at strand scale (a handful of members and bindings); if
- * membership churn ever makes these tables large, the fix is a reliable
- * filtered read — which needs the networked point-lookup gap closed
- * (`debt-composite-pk-point-lookup-unreliable-untracked`) — not a bigger scan.
+ * The invitation read comes AFTER both, so that pair's skew is undisturbed, and
+ * it is `listOutstandingInvites` rather than three hand-rolled scans: that
+ * function already applies the three redeemability rules against the same
+ * canonical datetime encoding the rows are stored in. A newly issued invitation
+ * a refresh reads too early is simply absent from that snapshot; the next
+ * refresh — which the `Strand.Invite` subscription raises for exactly that write
+ * — picks it up.
+ *
+ * NOTE: five whole-table scans per refresh (on each membership or invitation
+ * change and each backstop, per closed strand). Fine at strand scale (a handful
+ * of members, bindings and invitations); if churn ever makes these tables large,
+ * the fix is a reliable filtered read — which needs the networked point-lookup
+ * gap closed (`debt-composite-pk-point-lookup-unreliable-untracked`) — not a
+ * bigger scan.
  */
 export async function readStrandRevocationRows(db: Database): Promise<StrandRevocationRows> {
   const bindings = await scanBindings(db);
   const memberKeys = await scanMemberKeys(db);
-  return { memberKeys, bindings };
+  const outstanding = await listOutstandingInvites(db);
+  return { memberKeys, bindings, redeemableInviteKeys: new Set(outstanding.map((invite) => invite.inviteKey)) };
 }
 
 /**
- * The per-strand revoked-peer deny set and the synchronous predicates over it.
+ * The per-strand membership snapshot and the synchronous predicates over it.
  *
  * Lifecycle: created in `StrandInstanceManager.buildStrandRuntime` (closed
  * strands only), started when a publish makes the strand's database readable —
  * which is not always when the app gets it, since a joiner's may be withheld for
  * its party's seat — stopped and dropped in `releaseRuntime` — so quiesce → resume
- * rebuilds it with a fresh snapshot. The snapshot starts EMPTY (admit
- * everything) and repopulates on the first successful read; a revoked peer
- * therefore gets a short admit window per resume at the connection level.
- * Accepted: fail-open posture, and resume is never blocked on a refresh.
+ * rebuilds it with a fresh snapshot. The snapshot starts EMPTY and not
+ * {@link StrandRevocationEnforcer.ready} (admit everything, either predicate)
+ * and repopulates on the first successful read; a revoked peer therefore gets a
+ * short admit window per resume at the connection level. Accepted: fail-open
+ * posture, and resume is never blocked on a refresh. Closing that window across
+ * a restart is `debt-strand-admission-snapshot-survives-a-restart`.
  */
 export class StrandRevocationEnforcer {
   /** The materialized deny set — peer ids with an orphaned binding and no live one. */
   private revokedPeerIds: ReadonlySet<string> = new Set();
+  /** The materialized claim set — peer ids bound under a live member key. */
+  private admittedPeerIds: ReadonlySet<string> = new Set();
+  /** The keys an admission proof is placed against — the last read's, verbatim. */
+  private proofKeys: StrandAdmissionKeys = { memberKeys: new Set(), redeemableInviteKeys: new Set() };
+  /** Peer ids admitted by a proof they presented, rather than by a recorded binding. */
+  private readonly grants = new StrandAdmissionGrants();
+  /** True from the first successful {@link StrandRevocationEnforcerDeps.readRows}; never cleared. */
+  private snapshotReady = false;
   private readonly backstopMs: number;
   private readonly autoRefresh: boolean;
   /** Tail of the refresh chain — what serializes refreshes (no two reads in flight). */
@@ -377,8 +473,32 @@ export class StrandRevocationEnforcer {
   }
 
   /**
+   * Has any read of the membership rows succeeded on this enforcer?
+   *
+   * It exists because the snapshot cannot be read before the strand's database
+   * is published, and that database cannot be built without talking to the
+   * strand's other machines. So every launch — and every resume, which rebuilds
+   * this enforcer — has a window in which this machine holds no evidence at all,
+   * and the only posture consistent with "deny only on evidence held locally" is
+   * to admit during it ({@link isAdmitted}). Once true it never goes back: a
+   * later failed read keeps the previous snapshot, which is still the best
+   * evidence this machine holds.
+   *
+   * Also what tells a proof handler to answer "come back later" rather than
+   * "refused" — a proof cannot place against key sets that have never been read.
+   */
+  get ready(): boolean {
+    return this.snapshotReady;
+  }
+
+  /** Number of live admission grants — test/diagnostic surface. */
+  get grantCount(): number {
+    return this.grants.size;
+  }
+
+  /**
    * Subscribe to membership changes and run one refresh at once (not awaited —
-   * bring-up never blocks on it); the module doc's "When the deny set is
+   * bring-up never blocks on it); the module doc's "When the snapshot is
    * refreshed" has the full schedule. Call once the strand's database is
    * published. A second call, or one after {@link stop}, is a no-op.
    */
@@ -390,17 +510,23 @@ export class StrandRevocationEnforcer {
     log('[%s] revocation enforcer started (backstop %dms)', this.deps.label, this.backstopMs);
   }
 
-  /** Stop scheduling refreshes; a read already in flight completes but its result is discarded. */
+  /**
+   * Stop scheduling refreshes; a read already in flight completes but its result
+   * is discarded. Admission grants go with it: a grant is evidence shown over a
+   * transport this runtime is dropping, so a quiesce → resume re-proves rather
+   * than inheriting grants recorded against a transport that no longer exists.
+   */
   stop(): void {
     if (this.stopped) return;
     this.stopped = true;
     this.watch?.dispose();
     this.watch = undefined;
+    this.grants.clear();
     log('[%s] revocation enforcer stopped', this.deps.label);
   }
 
   /**
-   * Refresh the deny set now. Never rejects. Serialized: concurrent calls chain,
+   * Refresh the snapshot now. Never rejects. Serialized: concurrent calls chain,
    * so no two reads overlap, and each explicit call gets a read that STARTS
    * after the call (an on-demand refresh after a revocation commit observes that
    * commit). A failed or slow read keeps the previous snapshot — never clears it.
@@ -418,6 +544,65 @@ export class StrandRevocationEnforcer {
    */
   isRevoked(remotePeerId: string): boolean {
     return this.revokedPeerIds.has(remotePeerId);
+  }
+
+  /**
+   * May `remotePeerId` be served? Synchronous for the same reason as
+   * {@link isRevoked}. The verdict ladder, in order:
+   *
+   *  - **Revoked** → false. Positive evidence against wins over everything;
+   *    a grant cannot buy back a peer id a removal cut.
+   *  - **Admitted** → true. A binding under a live member key is the strand's
+   *    own record of the claim. (It can never also be revoked — see
+   *    {@link deriveAdmissionSets}' disjointness invariant.)
+   *  - **A live admission grant** → true. The peer proved a claim in-band
+   *    (`strand-admission-proof.ts`) and this machine has not forgotten it yet.
+   *  - **Not {@link ready}** → true. The launch window: no evidence held, so
+   *    nothing to deny on.
+   *  - Otherwise false — UNCLAIMED on a snapshot this machine has actually read.
+   *
+   * **Nothing in this repo reads this yet.** It is wired to no gate, no cohort
+   * predicate and no backfill; `strand-closed-admission-is-an-allowlist` is the
+   * ticket that flips those, which is why landing this changes nobody's access.
+   */
+  isAdmitted(remotePeerId: string): boolean {
+    if (this.revokedPeerIds.has(remotePeerId)) {
+      return false;
+    }
+    if (this.admittedPeerIds.has(remotePeerId) || this.grants.has(remotePeerId)) {
+      return true;
+    }
+    return !this.snapshotReady;
+  }
+
+  /**
+   * Place `proof` against the CURRENT snapshot, recording a grant for its peer
+   * id when it holds; what it turned out to prove, or false.
+   *
+   * `strandId` is a parameter rather than a field because it is the value the
+   * proof's signature is checked AGAINST: the caller asserts "this proof must be
+   * for my strand" and this verifies the signature over that assertion. The
+   * enforcer's `label` is a log tag and deliberately not load-bearing here.
+   *
+   * The caller must have already checked that `proof.peerId` is the peer that
+   * presented it — only the stream handler holds the connection that can
+   * establish that, and without it a proof places for whatever peer id it names
+   * ({@link verifyAdmissionProof}'s doc says the same).
+   *
+   * Reads nothing but memory, so an unproven peer cannot make this machine do a
+   * database read. Before the first successful refresh the key sets are empty and
+   * every proof refuses; a handler should check {@link ready} first and tell the
+   * prover to come back rather than reporting a refusal it cannot act on.
+   */
+  placeAdmissionProof(proof: StrandAdmissionProof, strandId: string): StrandAdmissionProofKind | false {
+    const kind = verifyAdmissionProof(proof, strandId, this.proofKeys);
+    if (!kind) {
+      log('[%s] admission proof for %s did not place', this.deps.label, proof.peerId);
+      return false;
+    }
+    this.grants.grant(proof.publicKey, proof.peerId);
+    log('[%s] admission proof placed as %s — granting %s', this.deps.label, kind, proof.peerId);
+    return kind;
   }
 
   /**
@@ -475,15 +660,20 @@ export class StrandRevocationEnforcer {
     try {
       const rows = await this.deps.readRows();
       if (this.stopped) return;
-      this.revokedPeerIds = deriveRevokedPeerIds(rows);
-      log('[%s] deny set refreshed: %d revoked peer(s)', this.deps.label, this.revokedPeerIds.size);
+      const { admitted, revoked } = deriveAdmissionSets(rows);
+      this.admittedPeerIds = admitted;
+      this.revokedPeerIds = revoked;
+      this.proofKeys = { memberKeys: rows.memberKeys, redeemableInviteKeys: rows.redeemableInviteKeys };
+      this.snapshotReady = true;
+      log('[%s] snapshot refreshed: %d revoked, %d admitted peer(s), %d redeemable invite(s)',
+        this.deps.label, revoked.size, admitted.size, rows.redeemableInviteKeys.size);
       this.followUpWideStrand(rows);
       // Awaited inside the refresh, so an on-demand refresh() resolves only once
       // the cut has been made — that is what makes "revoke, then refresh" an
       // immediate teardown for the caller rather than a scheduled one.
       await this.tearDownRevoked(this.revokedPeerIds);
     } catch (error) {
-      log('[%s] deny-set refresh failed — keeping previous snapshot: %o', this.deps.label, error);
+      log('[%s] snapshot refresh failed — keeping previous snapshot: %o', this.deps.label, error);
       this.scheduleFollowUp(REVOCATION_REFRESH_RETRY_MS, 'refresh failed');
     }
   }
@@ -644,15 +834,29 @@ function connectedRevokedPeers(
 }
 
 /**
- * Derive the deny set: a peer id is revoked iff it has at least one ORPHANED
- * binding (a `MemberPeer` row whose member key has no live `Member` row) AND no
- * live-membered binding. The second conjunct is what lets a peer id bound to
- * TWO member keys — revoked under one, live under the other — keep serving the
- * live member: a machine serving a live member must not be cut. Per-binding,
- * not per-member, so every machine of a multi-device removed party lands in
- * the set.
+ * Derive the two peer-id sets one snapshot supports:
+ *
+ * - **admitted** — every peer id with at least one binding whose member key has
+ *   a live `Member` row. That binding is the member key's own signed statement
+ *   that the peer id is one of its machines (`registerMemberPeer`), so it is
+ *   the strand's durable claim record.
+ * - **revoked** — every peer id with at least one ORPHANED binding (a
+ *   `MemberPeer` row whose member key has no live `Member` row) AND no
+ *   live-membered one.
+ *
+ * **The two sets are disjoint by construction.** A peer id bound under both a
+ * live and a dead member key lands in `admitted` and is removed from `revoked`
+ * by the same rule — a machine serving a live member must not be cut. Callers
+ * rely on this: a judge that had to decide which of two verdicts wins would need
+ * a precedence rule, and there is none to get wrong. Per-binding, not
+ * per-member, so every machine of a multi-device removed party lands in
+ * `revoked` and every machine of a live party in `admitted`.
+ *
+ * A peer id in NEITHER set is UNCLAIMED — this machine holds no evidence about
+ * it either way. {@link StrandRevocationEnforcer.isAdmitted} decides what that
+ * means.
  */
-function deriveRevokedPeerIds(rows: StrandRevocationRows): Set<string> {
+export function deriveAdmissionSets(rows: StrandRevocationRows): StrandAdmissionSets {
   const orphaned = new Set<string>();
   const live = new Set<string>();
   for (const binding of rows.bindings) {
@@ -661,11 +865,15 @@ function deriveRevokedPeerIds(rows: StrandRevocationRows): Set<string> {
   for (const peerId of live) {
     orphaned.delete(peerId);
   }
-  return orphaned;
+  return { admitted: live, revoked: orphaned };
 }
 
-/** The one capability the gater composition needs from the enforcer. */
-export type StrandRevocationJudge = Pick<StrandRevocationEnforcer, 'isRevoked'>;
+/**
+ * The capabilities a composition needs from the enforcer: the deny verdict for
+ * the connection gater below, and the admission verdict for the per-stream gate
+ * and cohort predicate that `strand-closed-admission-is-an-allowlist` wires.
+ */
+export type StrandRevocationJudge = Pick<StrandRevocationEnforcer, 'isRevoked' | 'isAdmitted'>;
 
 /**
  * Build a closed strand's connection gater: the caller-supplied gater (if any)
@@ -706,7 +914,7 @@ export type StrandRevocationJudge = Pick<StrandRevocationEnforcer, 'isRevoked'>;
  * e.g. `{ denyDialMultiaddr: () => false }`, keep working unchanged).
  */
 export function createRevocationConnectionGater(
-  enforcer: StrandRevocationJudge,
+  enforcer: Pick<StrandRevocationJudge, 'isRevoked'>,
   base?: ConnectionGater,
   decisionTimeoutMs: number = ADMISSION_DECISION_TIMEOUT_MS
 ): ConnectionGater {

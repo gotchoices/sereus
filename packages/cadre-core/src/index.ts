@@ -312,24 +312,44 @@ export {
 // (`CadreNodeConfig.strandReactivity`).
 export { strandCohortTopicOption, type StrandReactivityConfig } from './strand-reactivity.js';
 
-// Closed-strand revoked-peer enforcement (deny the network nodes of removed
-// members at the stream and connection layers, and hang up the sessions they
-// already hold — see the module doc for the settled deny-list design, the
-// teardown seam, and the fail directions).
+// Closed-strand membership snapshot and revoked-peer enforcement (deny the
+// network nodes of removed members at the stream and connection layers, hang up
+// the sessions they already hold, and derive the admission verdict that
+// `strand-closed-admission-is-an-allowlist` will wire — see the module doc for
+// the two halves of the snapshot, the teardown seam, and the fail directions).
 export {
   StrandRevocationEnforcer,
   createRevocationConnectionGater,
   readStrandRevocationRows,
+  deriveAdmissionSets,
   DEFAULT_REVOCATION_BACKSTOP_MS,
   REVOCATION_REFRESH_RETRY_MS,
   REVOCATION_WIDE_STRAND_REFRESH_MS,
   type StrandRevocationEnforcementConfig,
   type StrandRevocationEnforcerDeps,
   type StrandRevocationRows,
+  type StrandAdmissionSets,
   type StrandMemberPeerBinding,
   type StrandRevocationJudge,
   type StrandRevocationNetwork
 } from './strand-revocation-enforcer.js';
+
+// The signed claim a closed strand's machine presents when no binding for it has
+// reached the machine it is dialling, and the short-lived grants a placed proof
+// records. The exchange that carries a proof is `strand-admission-protocol.ts`
+// (`strand-admission-proof-protocol`).
+export {
+  StrandAdmissionGrants,
+  signAdmissionProof,
+  verifyAdmissionProof,
+  STRAND_ADMISSION_PROOF_DOMAIN,
+  STRAND_ADMISSION_GRANT_TTL_MS,
+  MAX_STRAND_ADMISSION_GRANTS_PER_KEY,
+  MAX_STRAND_ADMISSION_GRANTS,
+  type StrandAdmissionProof,
+  type StrandAdmissionProofKind,
+  type StrandAdmissionKeys
+} from './strand-admission-proof.js';
 
 // Closed-strand membership reconciliation: the bring-up loop that finishes a
 // party's join on every machine — redeem the staged formation invitation, then
@@ -442,6 +462,7 @@ export {
   signStrandPayload,
   verifyStrandPayload,
   signStrandApproval,
+  verifyStrandApproval,
   generateStrandStampId,
   bootstrapFounderMembership,
   PreSplitStrandIdentityError,

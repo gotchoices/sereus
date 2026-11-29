@@ -110,6 +110,36 @@ export function signStrandApproval(fields: ReadonlyArray<string | number>, priva
 }
 
 /**
+ * The verifier counterpart to {@link signStrandApproval}, standing to it exactly as
+ * {@link verifyStrandPayload} stands to {@link signStrandPayload}: the same variadic
+ * digest, computed as base64url rather than bytes, checked by `verify(...)`'s default
+ * base64url decoding — so signer and verifier operate on identical bytes.
+ *
+ * `fields` must be passed exactly as the signer received them, PRESERVING TYPE (the
+ * digest framing is type-tagged — see {@link signStrandApproval}).
+ *
+ * The on-engine `Authorized` constraints are the authority for rows; this is for the
+ * off-engine checks that have no row to hang a constraint on — the closed-strand
+ * admission proof (`strand-admission-proof.ts`), which is a live signature over a
+ * domain-tagged statement rather than an approval for an insert.
+ *
+ * @param fields - The digest elements, in the same order the signer used.
+ * @param signatureB64 - The base64url ed25519 signature to check.
+ * @param publicKeyB64 - The base64url ed25519 public key to verify against.
+ * @returns `true` iff the signature is valid for that digest under that key.
+ * @throws If the crypto plugin rejects the signature or key encoding — a caller
+ *   verifying UNTRUSTED input must contain that itself.
+ */
+export function verifyStrandApproval(
+  fields: ReadonlyArray<string | number>,
+  signatureB64: string,
+  publicKeyB64: string
+): boolean {
+  const fieldsDigest = digest(fields, 'sha256', 'base64url') as string;
+  return verify(fieldsDigest, signatureB64, publicKeyB64, 'ed25519', 'base64url', 'base64url', 'base64url');
+}
+
+/**
  * Mint a fresh per-row authorization nonce (StampId) for a `Strand.Member`,
  * `Strand.Manager`, or `Strand.MemberPeer` row.
  *

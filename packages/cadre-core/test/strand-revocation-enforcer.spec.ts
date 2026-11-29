@@ -5,12 +5,14 @@ import {
   StrandRevocationEnforcer,
   createRevocationConnectionGater,
   readStrandRevocationRows,
+  deriveAdmissionSets,
   REVOCATION_REFRESH_RETRY_MS,
   REVOCATION_WIDE_STRAND_REFRESH_MS,
   type StrandRevocationRows,
   type StrandRevocationNetwork,
   type StrandRevocationEnforcerDeps
 } from '../src/strand-revocation-enforcer.js';
+import { signAdmissionProof } from '../src/strand-admission-proof.js';
 import type { TableChangeWatch, TableChangeWatchOptions } from '../src/table-change-watch.js';
 import type { TimeoutScheduler } from '../src/timeout-scheduler.js';
 import {
@@ -22,11 +24,17 @@ import {
 import { freshKeyPair, openStrand } from './strand-spec-helpers.js';
 
 /**
- * Component coverage for the closed-strand revoked-peer gate: the deny-set
- * derivation, the refresh contract (serialized; a failed read keeps the
+ * Component coverage for the closed-strand membership snapshot: both halves of
+ * the derivation (the deny set, and the admitted/revoked split with its
+ * disjointness), the admission verdict over the launch window and the in-band
+ * proof grants, the refresh contract (serialized; a failed read keeps the
  * previous snapshot; the schedule driven through an injected change
  * subscription), the
  * synchronous stream predicate, and the connection-gater composition.
+ *
+ * The proof format itself and the grant store's caps and expiry are
+ * `strand-admission-proof.spec.ts`; here a proof only appears as the thing that
+ * moves `isAdmitted`.
  *
  * The pure sections drive an injected `readRows` — no database, no libp2p. The
  * final section derives the deny set from a REAL closed strand DB via the
@@ -35,12 +43,20 @@ import { freshKeyPair, openStrand } from './strand-spec-helpers.js';
  * level; the real-network proof is the e2e ticket.
  */
 
-function rows(memberKeys: string[], bindings: Array<[memberKey: string, peerId: string]>): StrandRevocationRows {
+function rows(
+  memberKeys: string[],
+  bindings: Array<[memberKey: string, peerId: string]>,
+  redeemableInviteKeys: string[] = []
+): StrandRevocationRows {
   return {
     memberKeys: new Set(memberKeys),
-    bindings: bindings.map(([memberKey, peerId]) => ({ memberKey, peerId }))
+    bindings: bindings.map(([memberKey, peerId]) => ({ memberKey, peerId })),
+    redeemableInviteKeys: new Set(redeemableInviteKeys)
   };
 }
+
+/** The strand id an admission proof here is minted for and placed against. */
+const STRAND_UNDER_TEST = 'strand-under-test';
 
 function enforcerOver(source: StrandRevocationRows | (() => Promise<StrandRevocationRows>)): StrandRevocationEnforcer {
   const readRows = typeof source === 'function' ? source : async () => source;
@@ -101,6 +117,91 @@ describe('deny-set derivation', () => {
     current = rows(['party-key'], [['party-key', 'party-peer']]);
     await enforcer.refresh();
     expect(enforcer.isRevoked('party-peer')).toBe(false);
+  });
+});
+
+describe('admission-set derivation (deriveAdmissionSets)', () => {
+  it('sorts every peer class into admitted, revoked, or neither — and never into both', () => {
+    const { admitted, revoked } = deriveAdmissionSets(rows(
+      ['live-key'],
+      [
+        ['live-key', 'claimed-peer'],
+        ['gone-key', 'orphan-peer'],
+        // Bound under one live and one dead member key: the live binding wins, so
+        // this peer must be admitted and must NOT also appear as revoked — the
+        // disjointness the allowlist flip relies on, since a judge holding both
+        // verdicts would need a precedence rule.
+        ['live-key', 'shared-peer'],
+        ['gone-key', 'shared-peer']
+      ]
+    ));
+
+    expect([...admitted].sort()).toEqual(['claimed-peer', 'shared-peer']);
+    expect([...revoked]).toEqual(['orphan-peer']);
+    // A peer with no binding at all is UNCLAIMED: in neither set, which is what
+    // lets `isAdmitted` decide its fate from the launch window and the grants.
+    expect(admitted.has('unbound-peer')).toBe(false);
+    expect(revoked.has('unbound-peer')).toBe(false);
+  });
+});
+
+describe('admission verdict (isAdmitted)', () => {
+  it('admits everyone until a read lands, then only the claimed — and never un-readies', async () => {
+    let fail = false;
+    const enforcer = enforcerOver(() => fail
+      ? Promise.reject(new Error('cohort unreachable'))
+      : Promise.resolve(rows(['live'], [['live', 'claimed-peer'], ['gone', 'orphan-peer']])));
+
+    // The launch window: the snapshot cannot be read before the strand's database
+    // is published, and that needs the strand's other machines, so there is an
+    // interval per launch with no evidence held at all.
+    expect(enforcer.ready).toBe(false);
+    expect(enforcer.isAdmitted('unclaimed-peer')).toBe(true);
+
+    await enforcer.refresh();
+    expect(enforcer.ready).toBe(true);
+    expect(enforcer.isAdmitted('claimed-peer')).toBe(true);
+    expect(enforcer.isAdmitted('unclaimed-peer')).toBe(false);
+    expect(enforcer.isAdmitted('orphan-peer')).toBe(false);
+
+    // A later failed read keeps the snapshot it had, so it also keeps `ready`:
+    // that snapshot is still the best evidence this machine holds, and dropping
+    // back into the launch window would re-admit everyone on a transient error.
+    fail = true;
+    await enforcer.refresh();
+    expect(enforcer.ready).toBe(true);
+    expect(enforcer.isAdmitted('unclaimed-peer')).toBe(false);
+  });
+
+  it('admits a peer with no binding once it has proved a claim in-band', async () => {
+    const member = freshKeyPair();
+    const enforcer = enforcerOver(rows([member.publicKeyB64], []));
+    await enforcer.refresh();
+    expect(enforcer.isAdmitted('proving-peer')).toBe(false);
+
+    const kind = enforcer.placeAdmissionProof(
+      signAdmissionProof(STRAND_UNDER_TEST, 'proving-peer', member),
+      STRAND_UNDER_TEST
+    );
+
+    expect(kind).toBe('member');
+    expect(enforcer.isAdmitted('proving-peer')).toBe(true);
+  });
+
+  it('refuses a REVOKED peer that holds a grant — positive evidence against wins', async () => {
+    // The member key proves fine; the peer id it names is one a removal already
+    // cut. A grant must not buy that back, or a removed party could hand its own
+    // machines access with any still-live member key it had captured.
+    const member = freshKeyPair();
+    const enforcer = enforcerOver(rows([member.publicKeyB64], [['gone-key', 'orphan-peer']]));
+    await enforcer.refresh();
+
+    expect(enforcer.placeAdmissionProof(
+      signAdmissionProof(STRAND_UNDER_TEST, 'orphan-peer', member),
+      STRAND_UNDER_TEST
+    )).toBe('member');
+    expect(enforcer.grantCount).toBe(1);
+    expect(enforcer.isAdmitted('orphan-peer')).toBe(false);
   });
 });
 
@@ -642,25 +743,38 @@ describe('connection gater composition', () => {
 
 /**
  * A `Database` double whose membership tables gain a newly joined member
- * (`M2` + its binding `P2`) the moment the FIRST of the two scans has been
- * issued — so one table is read pre-join and the other post-join. Nothing holds
- * the two scans to a single snapshot in production either, which is why
- * `readStrandRevocationRows` fixes their order.
+ * (`M2` + its binding `P2`) the moment the FIRST of the two MEMBERSHIP scans
+ * has been issued — so one table is read pre-join and the other post-join.
+ * Nothing holds the two scans to a single snapshot in production either, which
+ * is why `readStrandRevocationRows` fixes their order. The invitation reads it
+ * also answers are empty: they come after both membership scans precisely so
+ * they cannot disturb this skew.
  */
 function joinBetweenScansDb(): Database {
-  let scansIssued = 0;
-  const joined = (): boolean => scansIssued > 1;
+  let membershipScansIssued = 0;
+  const joined = (): boolean => membershipScansIssued > 1;
   return {
     eval: (sql: string) => {
-      scansIssued++;
-      const rows = sql.includes('Strand.MemberPeer')
-        ? (joined()
+      if (sql.includes('Strand.MemberPeer')) {
+        membershipScansIssued++;
+        return rowsOf(joined()
           ? [{ MemberKey: 'M1', PeerId: 'P1' }, { MemberKey: 'M2', PeerId: 'P2' }]
-          : [{ MemberKey: 'M1', PeerId: 'P1' }])
-        : (joined() ? [{ Key: 'M1' }, { Key: 'M2' }] : [{ Key: 'M1' }]);
-      return (async function* () { yield* rows; })();
+          : [{ MemberKey: 'M1', PeerId: 'P1' }]);
+      }
+      if (sql.includes('Strand.Member')) {
+        membershipScansIssued++;
+        return rowsOf(joined() ? [{ Key: 'M1' }, { Key: 'M2' }] : [{ Key: 'M1' }]);
+      }
+      // `listOutstandingInvites`: its canonical-datetime round trip, then the
+      // three invitation tables, none of which this fixture populates.
+      return rowsOf(sql.includes('datetime') ? [{ Canonical: '2026-01-01T00:00:00' }] : []);
     }
   } as unknown as Database;
+}
+
+/** An async-iterable row sequence, as `Database.eval` returns one. */
+function rowsOf(values: Array<Record<string, unknown>>): AsyncIterable<Record<string, unknown>> {
+  return (async function* () { yield* values; })();
 }
 
 describe('read skew between the two scans (readStrandRevocationRows ordering)', () => {

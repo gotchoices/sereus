@@ -1061,9 +1061,18 @@ export class StrandInstanceManager {
         ? new StrandRevocationEnforcer({
             label: strandId,
             readRows: () => readStrandRevocationRows(liveDatabase().getDatabase()),
-            // The tables `readStrandRevocationRows` reads. Called by `start()`, which a publish
+            // The five tables `readStrandRevocationRows` reads: the two membership tables the
+            // admitted and revoked peer sets come from, and the three invitation tables whose
+            // join decides which invitation keys an admission proof can still be placed
+            // against. The invitation tables are watched because the machine that ISSUED an
+            // invitation is the one a joiner dials seconds later — it must hear its own commit
+            // rather than wait out the backstop. Called by `start()`, which a publish
             // runs as soon as the database is readable — through the hold, or the instance.
-            watchChanges: (onChange, options) => liveDatabase().watchTables(['Strand.Member', 'Strand.MemberPeer'], onChange, options),
+            watchChanges: (onChange, options) => liveDatabase().watchTables(
+              ['Strand.Member', 'Strand.MemberPeer', 'Strand.Invite', 'Strand.ConsumedInvite', 'Strand.CancelledInvite'],
+              onChange,
+              options
+            ),
             cohortBreadth: strandClusterSize,
             // Read per sweep, never captured: this closure is built BEFORE the
             // libp2p node exists (its options embed the enforcer's predicates),
