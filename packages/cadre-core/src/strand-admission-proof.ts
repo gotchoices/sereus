@@ -76,6 +76,16 @@ export const STRAND_ADMISSION_PROOF_DOMAIN = 'sereus.strand-admission.v1';
  * over-shooting costs little: a lapse is self-healing because the prover
  * re-presents, so the TTL is sized to avoid a MID-JOIN lapse, not to expire
  * promptly.
+ *
+ * NOTE: this is also the longest a grant outlives the authority behind it. A
+ * grant is placed once and never re-checked, so a key removed or an invitation
+ * cancelled after the fact leaves the peer id it proved admitted until the TTL
+ * runs out. Bounded and deliberate, and the same posture `DelegateAdmissionStore`
+ * takes (`delegate-admission.ts`): the deny set always wins over a grant, so a
+ * removed party's own recorded machines are cut at once, and what lingers is only
+ * an UNCLAIMED peer id a since-removed key had vouched for. If that window ever
+ * needs closing, drop every grant whose proving key left the snapshot on refresh —
+ * do not shorten the TTL, which would reintroduce mid-join lapses.
  */
 export const STRAND_ADMISSION_GRANT_TTL_MS = 30 * 60_000;
 
@@ -224,6 +234,12 @@ interface StrandAdmissionGrant {
  * without fake timers. A close parallel of `DelegateAdmissionStore`
  * (`delegate-admission.ts`), deliberately: same caps-with-eviction shape, same
  * session-scoped lifetime, different key.
+ *
+ * NOTE: that parallel is now a duplicate — `size`, `clear`, `prune` and
+ * `evictAtCap` are the same code in both classes, and only `grant` and `has`
+ * differ. Two copies of 40 lines is cheaper than the indirection that would
+ * remove them; a THIRD store of this shape is the point at which to extract a
+ * shared TTL-with-caps base and have both of these extend it.
  */
 export class StrandAdmissionGrants {
   private readonly grants = new Map<string, StrandAdmissionGrant>();

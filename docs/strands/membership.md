@@ -247,7 +247,7 @@ for (const { inviteKey } of await listOutstandingInvites(db)) {
 
 `wasIssuedToRemovedParty` stands for the app's own record of whom it gave each invitation to.
 
-**When each machine acts.** A machine rebuilds its deny set when a change to `Member` or `MemberPeer` reaches its storage, which is immediate on the machine that wrote the removal. It also rebuilds at least every 5 minutes. On a strand with more bound machines than its cluster size, a machine may store none of the membership data and so see no change; there it rebuilds every 30 seconds. `CadreNodeConfig.strandRevocationEnforcement` sets `backstopMs`, and `enabled: false` turns the deny set off for the node's strands.
+**When each machine acts.** One refresh reads the strand's membership and invitation rows together, so a machine rebuilds its deny set when a change to any of them reaches its storage, which is immediate on the machine that wrote the removal. It also rebuilds at least every 5 minutes. On a strand with more bound machines than its cluster size, a machine may store none of the membership data and so see no change; there it rebuilds every 30 seconds. `CadreNodeConfig.strandRevocationEnforcement` sets `backstopMs`, and `enabled: false` turns the deny set off for the node's strands.
 
 **What the removed party is told.** A node that finds its own strand peer id in its deny set emits `strand:revoked`, for a party that left as well as for one that was removed. The node stops nothing: the strand keeps running against its local data and its writes no longer reach anyone. Whether to stop the strand, warn the user or keep a read-only copy is the app's decision.
 

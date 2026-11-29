@@ -19,7 +19,9 @@ import {
   addMemberByManager,
   revokeMember,
   leaveStrand,
-  registerMemberPeer
+  registerMemberPeer,
+  issueInvite,
+  cancelInvite
 } from '../src/strand-membership-writer.js';
 import { freshKeyPair, openStrand } from './strand-spec-helpers.js';
 
@@ -791,7 +793,7 @@ describe('read skew between the two scans (readStrandRevocationRows ordering)', 
   });
 });
 
-describe('deny-set derivation from a REAL closed strand DB (readStrandRevocationRows)', () => {
+describe('snapshot derivation from a REAL closed strand DB (readStrandRevocationRows)', () => {
   it('manager revocation denies every peer of the removed party; re-admission clears them', async () => {
     const { db, founder } = await openStrand('c');
     await registerMemberPeer(db, { memberKeyPair: founder, peerId: 'founder-peer' });
@@ -849,5 +851,31 @@ describe('deny-set derivation from a REAL closed strand DB (readStrandRevocation
     });
     await enforcer.refresh();
     expect(enforcer.revokedCount).toBe(0);
+  }, 30_000);
+
+  it('surfaces a live invitation as a placeable proof key, and stops once it is cancelled', async () => {
+    // The production read is the only place the three redeemability rules reach the
+    // proof verifier, and `listOutstandingInvites` compares expiry against the engine's
+    // own canonical datetime — neither of those survives an injected-rows double.
+    const { db, founder, strandId } = await openStrand('c');
+    const enforcer = new StrandRevocationEnforcer({
+      label: 'real-db-invite',
+      readRows: () => readStrandRevocationRows(db)
+    });
+
+    // A joining party's first machine: no `Member` row for it exists anywhere yet, so
+    // the invitation's own keypair is the only thing it can prove a claim with.
+    const { inviteKey, invitePrivateKey } = await issueInvite(db, { managerKeyPair: founder });
+    const proof = signAdmissionProof(strandId, 'joiner-peer', {
+      publicKeyB64: inviteKey, privateKeyB64: invitePrivateKey
+    });
+    await enforcer.refresh();
+
+    expect(enforcer.placeAdmissionProof(proof, strandId)).toBe('invite');
+
+    await cancelInvite(db, { managerKeyPair: founder, inviteKey });
+    await enforcer.refresh();
+
+    expect(enforcer.placeAdmissionProof(proof, strandId)).toBe(false);
   }, 30_000);
 });
