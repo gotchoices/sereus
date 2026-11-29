@@ -499,6 +499,15 @@ export interface StrandMembershipReconcilerDeps {
    */
   onRejoinBlocked?: () => void;
   /**
+   * Called each time the loop latches its DONE state — the member row, this machine's own
+   * binding and every known sibling's are all in place. `StrandInstanceManager` stops the
+   * strand's admission presenter here: the durable bindings now admit this machine, so
+   * presenting a proof buys nothing (`strand-admission-protocol.ts`). A {@link rearm} can
+   * reopen the loop and a later pass can latch done again, so this may fire more than once
+   * per runtime; what it stops is idempotent. A throw is logged and swallowed.
+   */
+  onDone?: () => void;
+  /**
    * Timer seam for the retry ladder; omit for real (unref'd) timeouts. Timeouts rather
    * than the enforcer's repeating interval because the delay changes per pass and the next
    * pass is armed only once the previous one settles, so a slow pass never stacks ticks
@@ -1227,7 +1236,17 @@ export class StrandMembershipReconciler {
       return;
     }
     this.doneFlag = true;
+    this.notifyDone();
     this.finish('member row, own MemberPeer binding and every known sibling binding are in place', false);
+  }
+
+  /** Report the done latch ({@link StrandMembershipReconcilerDeps.onDone}); a throwing listener must not derail the stop. */
+  private notifyDone(): void {
+    try {
+      this.deps.onDone?.();
+    } catch (error) {
+      log('[%s] the membership-done callback threw: %s', this.deps.label, describeThrown(error));
+    }
   }
 
   /** Re-arm the next pass on the flat poll interval, for a wait no faster retry can shorten. */

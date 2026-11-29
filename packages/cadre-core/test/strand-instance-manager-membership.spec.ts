@@ -50,6 +50,10 @@ const mocks = vi.hoisted(() => {
     getConnections: () => [],
     addEventListener: () => {},
     removeEventListener: () => {},
+    // The strand's admission-proof handler is registered on the node as soon as it
+    // exists (`strand-admission-protocol.ts`), so a node double has to accept one.
+    handle: async () => {},
+    unhandle: async () => {},
   }));
   const StrandDatabase = vi.fn(function StrandDatabaseMock() {
     return {

@@ -18,6 +18,10 @@ import {
   type StrandRevocationEnforcementConfig
 } from './strand-revocation-enforcer.js';
 import {
+  StrandAdmissionService,
+  StrandAdmissionPresenter
+} from './strand-admission-protocol.js';
+import {
   StrandMembershipReconciler,
   type PendingMembershipInviteSource,
   type StrandMembershipReconciliationConfig
@@ -26,6 +30,7 @@ import { removeMemberPeer } from './strand-membership-writer.js';
 import type { PartyStrandPeer, PartyStrandPeerSource } from './strand-party-peers.js';
 import { StrandPartyMachines, cohortGateWaitingForMachines, watchRemovedMachinesInSeed } from './strand-party-machines.js';
 import { strandMemberKeyPair } from './strand-member-key.js';
+import type { Ed25519KeyPair } from './ed25519-key.js';
 import { assertSchemaSignature } from './schema-verification.js';
 import { assertStrandScopeKey } from './storage-scope.js';
 import {
@@ -172,6 +177,28 @@ function armsMembershipReconciler(
  */
 function holdsPublishForMembership(config: StartStrandConfig): boolean {
   return armsMembershipReconciler(config) && config.pendingMembershipInvite?.get() !== undefined;
+}
+
+/**
+ * The keys this launch can prove a claim on the strand with, for the admission presenter
+ * (`strand-admission-protocol.ts`): the party's own membership key, a staged formation
+ * invitation, or both.
+ *
+ * Both are offered rather than one guessed, because the two cover different halves of the same
+ * sequence: a joining party's own key has no `Strand.Member` row anywhere yet, and once the join
+ * is finished the invitation is spent. The membership key comes FIRST — a seated party's
+ * machines are the common case, and the presenter stops at the first proof a peer grants.
+ */
+function admissionProvingKeys(config: StartStrandConfig): readonly Ed25519KeyPair[] {
+  const keys: Ed25519KeyPair[] = [];
+  if (config.partyMemberPrivateKey !== undefined) {
+    keys.push(strandMemberKeyPair(config.partyMemberPrivateKey));
+  }
+  const invite = config.pendingMembershipInvite?.get();
+  if (invite) {
+    keys.push({ privateKeyB64: invite.invitePrivateKey, publicKeyB64: invite.inviteKey });
+  }
+  return keys;
 }
 
 /**
@@ -575,6 +602,21 @@ export class StrandInstanceManager {
    * empty, fail-open) snapshot.
    */
   private revocationEnforcers: Map<string, StrandRevocationEnforcer> = new Map();
+  /**
+   * The per-strand inbound admission-proof handler (closed strands only), keyed by strand id.
+   * Registered on the strand's libp2p node in `buildStrandRuntime` as soon as the node exists,
+   * unregistered and dropped in `releaseRuntime` — so a quiesce → resume registers it on the
+   * new node rather than leaving a handler against a transport that is gone.
+   */
+  private admissionServices: Map<string, StrandAdmissionService> = new Map();
+  /**
+   * The per-strand admission-proof presenter (closed strands holding a provable key), keyed by
+   * strand id. Started in `buildStrandRuntime` right after the node and BEFORE the database
+   * phase, stopped by the membership reconciler's done latch or by `releaseRuntime` — so a
+   * resume re-presents from scratch, which it must: the grants it earned were cleared with the
+   * enforcer that held them.
+   */
+  private admissionPresenters: Map<string, StrandAdmissionPresenter> = new Map();
   /**
    * The per-strand membership reconciler (closed strands launched with a party
    * key only), keyed by strand id. Same lifecycle rationale as {@link backfills}:
@@ -1259,6 +1301,18 @@ export class StrandInstanceManager {
 
       instance.libp2pNode = node;
 
+      // The in-band admission exchange, both halves, before anything reads or writes the
+      // strand (`strand-admission-protocol.ts`). Closed strands only. The handler needs no
+      // database: until the enforcer's first successful read it answers `'unavailable'`,
+      // which is harmless — nothing is refused yet, and from
+      // `strand-closed-admission-is-an-allowlist` on, a machine that holds no evidence
+      // admits anyway. The presenter starts here, before `buildStrandDatabase`, and that
+      // ordering is the point: a joiner's proof has to reach the machines it is about to
+      // read from before it reads from them.
+      if (revocationEnforcer) {
+        await this.startAdmissionExchange(strandId, node, config, revocationEnforcer, relayDialAddrs);
+      }
+
       // This machine's statement of its peer id in the strand, for the party's control
       // database (`StrandPeer`): a background write that never fails or delays the launch.
       // The seam defers it while a write could fork the party and retries it on cohort
@@ -1849,6 +1903,15 @@ export class StrandInstanceManager {
     // in flight, so a hibernating strand holds no ICE negotiation open.
     this.webrtcUpgrades.get(instance.strandId)?.stop();
     this.webrtcUpgrades.delete(instance.strandId);
+    // The admission presenter here, with the other things that dial: it opens no further stream
+    // against a node being stopped. Its handler half is unregistered further down, immediately
+    // before the node stop — everything between the membership reconciler's stop below and the
+    // publish hold's release must stay synchronous (see that block's comment). The grants a
+    // proof earned go with the enforcer below, which clears them in stop(): a grant is evidence
+    // shown over a transport this runtime is dropping, so a resume re-proves rather than
+    // inheriting grants against a session that no longer exists.
+    this.admissionPresenters.get(instance.strandId)?.stop();
+    this.admissionPresenters.delete(instance.strandId);
     // The party-machine tracker with the loop and gate that read it; a resume reads afresh.
     this.partyMachines.get(instance.strandId)?.stop();
     this.partyMachines.delete(instance.strandId);
@@ -1900,6 +1963,13 @@ export class StrandInstanceManager {
       await instance.database.close();
       instance.database = undefined;
     }
+    // The admission handler, last before the node it is registered on: a resume registers it
+    // afresh rather than leaving one bound to a transport that is gone.
+    const admissionService = this.admissionServices.get(instance.strandId);
+    if (admissionService) {
+      this.admissionServices.delete(instance.strandId);
+      await admissionService.shutdown();
+    }
     if (instance.libp2pNode) {
       await instance.libp2pNode.stop();
       instance.libp2pNode = undefined;
@@ -1940,6 +2010,47 @@ export class StrandInstanceManager {
       timeoutMs,
       ...(announce && { beforeRedrive: () => announce(strandId, relayAddr, delegatePeerId) })
     }));
+  }
+
+  /**
+   * Register this strand's inbound admission handler and, when this machine holds a key it can
+   * prove with, start its presenter (`strand-admission-protocol.ts`). Gated on the caller
+   * holding an enforcer, which is the same gate the deny set has: a closed strand with
+   * enforcement armed. A node that disarmed enforcement neither judges proofs nor presents
+   * one, which is what keeps `enabled: false` a complete opt-out.
+   *
+   * Both go into their maps before anything can fail, so the failure rollback
+   * ({@link releaseRuntime}) tears them down like every other runtime component. The handler's
+   * registration is awaited — it is the one part a build must not continue without, since a
+   * strand that cannot answer a proof silently refuses every machine that needs one. The
+   * presenter is not awaited: its first sweep dials the strand's other machines, and bring-up
+   * must not wait on them.
+   */
+  private async startAdmissionExchange(
+    strandId: string,
+    node: Libp2pNodeWithRepo,
+    config: StartStrandConfig,
+    revocationEnforcer: StrandRevocationEnforcer,
+    relayDialAddrs: readonly string[]
+  ): Promise<void> {
+    const service = new StrandAdmissionService({ strandId, judge: revocationEnforcer });
+    this.admissionServices.set(strandId, service);
+    await service.initialize(node);
+
+    const presenter = new StrandAdmissionPresenter({
+      strandId,
+      node,
+      // Read per sweep, never captured: a staged invitation is settled between sweeps, and
+      // `rekeyParty` replaces the retained config under a running instance.
+      provingKeys: () => admissionProvingKeys(this.launchConfigs.get(strandId) ?? config),
+      bootstrapAddrs: config.bootstrapNodes ?? [],
+      // The strand's relays serve no admission handler, and this node stays connected to each
+      // of them — the same exclusion the redial loop makes, by the same peer ids.
+      excluded: new Set(groupAddrsByPeerId([...relayDialAddrs]).keys()),
+      linkRoundTripMs: config.network?.linkRoundTripMs
+    });
+    this.admissionPresenters.set(strandId, presenter);
+    presenter.start();
   }
 
   /**
@@ -2086,6 +2197,11 @@ export class StrandInstanceManager {
         : undefined,
       onRejoinBlocked: () => config.onRejoinBlocked?.(strandId),
       onPendingKeySeated: () => config.onPartyKeySeated?.(strandId),
+      // The join is finished: this machine's own binding is in place and replicating, so the
+      // allowlist is the durable answer and an in-band proof buys nothing. Looked up at call
+      // time, so a reconciler `rekeyParty` rebuilt over a running instance still stops the
+      // presenter that instance started.
+      onDone: () => this.admissionPresenters.get(strandId)?.stop(),
       // Wired HERE rather than captured when the hold was taken, so the reconciler `rekeyParty`
       // rebuilds over a running instance keeps the hold releasable.
       onMembershipDecided: (outcome) => this.releaseMembershipPublishHold(instance, outcome)

@@ -351,6 +351,25 @@ export {
   type StrandAdmissionKeys
 } from './strand-admission-proof.js';
 
+// The in-band exchange that carries a proof: the handler a closed strand's machine
+// registers, the client call, and the presenter that offers this machine's proof to
+// every peer it meets.
+export {
+  StrandAdmissionService,
+  StrandAdmissionPresenter,
+  presentAdmissionProof,
+  STRAND_ADMIT_PROTOCOL,
+  STRAND_ADMISSION_PRESENT_INTERVAL_MS,
+  type StrandAdmitRequest,
+  type StrandAdmitResponse,
+  type StrandAdmitStatus,
+  type StrandAdmitOutcome,
+  type StrandAdmissionJudge,
+  type StrandAdmissionServiceOptions,
+  type StrandAdmissionPresenterDeps,
+  type PresentAdmissionProofOptions
+} from './strand-admission-protocol.js';
+
 // Closed-strand membership reconciliation: the bring-up loop that finishes a
 // party's join on every machine — redeem the staged formation invitation, then
 // write the durable machine→party MemberPeer binding — without ever blocking
