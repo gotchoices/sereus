@@ -1,21 +1,26 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { generateKeyPair } from '@libp2p/crypto/keys';
 import { peerIdFromPrivateKey } from '@libp2p/peer-id';
 import type { Libp2p, PeerId } from '@libp2p/interface';
+import type { Multiaddr } from '@multiformats/multiaddr';
 import {
   StrandAdmissionService,
+  StrandAdmissionPresenter,
   presentAdmissionProof,
   type StrandAdmissionJudge,
   type StrandAdmitResponse
 } from '../src/strand-admission-protocol.js';
-import { signAdmissionProof, type StrandAdmissionProof } from '../src/strand-admission-proof.js';
+import { signAdmissionProof } from '../src/strand-admission-proof.js';
 import { StrandRevocationEnforcer, type StrandRevocationRows } from '../src/strand-revocation-enforcer.js';
+import type { TimeoutScheduler } from '../src/timeout-scheduler.js';
 import { frameMessage, decodeFrames, duplexPair, CapturingStream, PausableStream } from './wake-stream-helpers.js';
 import { freshKeyPair } from './strand-spec-helpers.js';
 
 /**
- * Coverage for the receiver of the closed-strand admission exchange: what it
- * grants, what it refuses, and what it does with a request it cannot read.
+ * Coverage for the closed-strand admission exchange: what the receiver grants,
+ * what it refuses, what it does with a request it cannot read, and the one
+ * presenter behaviour whose breakage is silent (a peer presented to once per
+ * sweep, and again on the next).
  *
  * The judge is a REAL `StrandRevocationEnforcer` over an injected row read, so a
  * granted proof is one that actually moved `isAdmitted` — the proof format and
@@ -102,22 +107,11 @@ describe('StrandAdmissionService.decide — the decision matrix', () => {
     expect(judge.grantCount).toBe(0);
   });
 
-  it('refuses a tampered signature', async () => {
-    const member = freshKeyPair();
-    const judge = await judgeOver([member.publicKeyB64]);
-    const peerId = await freshPeerId();
-    const proof = signAdmissionProof(STRAND, peerId, member);
-    const tampered: StrandAdmissionProof = { ...proof, signature: flipLastChar(proof.signature) };
-
-    const status = serviceOver(judge).decide(tampered, peerId);
-
-    expect(status).toBe('refused');
-    expect(judge.grantCount).toBe(0);
-  });
-
-  it('refuses a key the snapshot cannot place', async () => {
-    // A stranger's key, a removed member's, or a spent invitation's: all the same
-    // answer, because all of them are absent from both halves of the snapshot.
+  it('refuses a proof the judge cannot place', async () => {
+    // A stranger's key, a removed member's, a spent invitation's and a tampered
+    // signature are all one answer here: whatever the verifier declines
+    // (`strand-admission-proof.spec.ts` separates those cases) becomes `refused`
+    // rather than a throw out of the decision.
     const stranger = freshKeyPair();
     const judge = await judgeOver([freshKeyPair().publicKeyB64]);
     const peerId = await freshPeerId();
@@ -142,12 +136,6 @@ describe('StrandAdmissionService.decide — the decision matrix', () => {
     expect(judge.grantCount).toBe(0);
   });
 });
-
-/** Change the last character of a base64url value to something else in the alphabet. */
-function flipLastChar(value: string): string {
-  const last = value.slice(-1);
-  return `${value.slice(0, -1)}${last === 'A' ? 'B' : 'A'}`;
-}
 
 describe('StrandAdmissionService.handleStream — unreadable requests and the stream cap', () => {
   it('resets the stream on a malformed frame, answering nothing and granting nothing', async () => {
@@ -215,3 +203,87 @@ describe('StrandAdmissionService.handleStream — unreadable requests and the st
     for (const stream of held) stream.release();
   });
 });
+
+/**
+ * A scheduler that fires nothing on its own; `fire()` runs the one pending sweep.
+ * `armed()` is how a test waits for a sweep to SETTLE: the presenter arms its
+ * successor only once the pass it is running has finished presenting.
+ */
+function fakeScheduler(): TimeoutScheduler & { fire(): void; armed(): number } {
+  const pending: Array<() => void> = [];
+  return {
+    armed: () => pending.length,
+    setTimeout: (fn) => { pending.push(fn); return fn; },
+    clearTimeout: (handle) => {
+      const index = pending.indexOf(handle as () => void);
+      if (index >= 0) pending.splice(index, 1);
+    },
+    fire: () => {
+      const fn = pending.shift();
+      expect(fn, 'no sweep was armed').toBeDefined();
+      fn!();
+    }
+  };
+}
+
+describe('StrandAdmissionPresenter — one presentation per peer per sweep', () => {
+  it('presents once per peer however many targets name it, and again on the next sweep', async () => {
+    // The dedupe set and the clearing of it are the pair whose breakage is silent:
+    // forget to dedupe and a peer named by both a bootstrap address and an open
+    // connection — which is the normal case for a joiner's seed machine — is
+    // presented to twice a sweep; forget to clear and a grant lapses at the TTL
+    // with the presenter still running and nothing refreshing it. The bootstrap
+    // target below overlaps `getConnections`, so both halves are under assertion.
+    const member = freshKeyPair();
+    const judge = await judgeOver([member.publicKeyB64]);
+    const service = serviceOver(judge);
+    const own = await receiverPeerId();
+    const peers = await Promise.all([receiverPeerId(), receiverPeerId()]);
+    const dialed: string[] = [];
+    const node = {
+      peerId: own,
+      getConnections: () => peers.map((remotePeer) => ({ remotePeer })),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dialProtocol: async (target: PeerId | Multiaddr[]) => {
+        dialed.push(dialedPeerId(target));
+        const { clientStream, serverStream } = duplexPair();
+        void runHandleStream(service, serverStream, own.toString());
+        return clientStream;
+      }
+    } as unknown as Libp2p;
+    const scheduler = fakeScheduler();
+    const presenter = new StrandAdmissionPresenter({
+      strandId: STRAND,
+      node,
+      provingKeys: () => [member],
+      bootstrapAddrs: [`/ip4/127.0.0.1/tcp/4001/p2p/${peers[0]!.toString()}`],
+      repeatMs: 1_000,
+      scheduler
+    });
+
+    presenter.start();
+    await vi.waitFor(() => expect(scheduler.armed()).toBe(1));
+    expect(dialed.length).toBe(2);
+    expect(presenter.presentedCount).toBe(2);
+    // One grant, not two: the store is keyed by peer id, and both receivers judged
+    // the SAME prover, so each holds one entry for it.
+    expect(judge.grantCount).toBe(1);
+
+    scheduler.fire();
+    await vi.waitFor(() => expect(scheduler.armed()).toBe(1));
+
+    presenter.stop();
+    expect(dialed.filter((id) => id === peers[0]!.toString()).length).toBe(2);
+    expect(dialed.filter((id) => id === peers[1]!.toString()).length).toBe(2);
+  });
+});
+
+/** The peer id a recorded dial target names, whether it was a peer id or a group of its addresses. */
+function dialedPeerId(target: PeerId | Multiaddr[]): string {
+  if (!Array.isArray(target)) {
+    return target.toString();
+  }
+  const p2p = target[0]!.getComponents().find((component) => component.name === 'p2p');
+  return p2p?.value ?? '<addresses naming no peer>';
+}

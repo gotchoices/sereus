@@ -2201,6 +2201,16 @@ export class StrandInstanceManager {
       // allowlist is the durable answer and an in-band proof buys nothing. Looked up at call
       // time, so a reconciler `rekeyParty` rebuilt over a running instance still stops the
       // presenter that instance started.
+      //
+      // NOTE: "replicating" is read off THIS machine's database, so stopping here assumes the
+      // binding reaches the machines this one reads from before the last grant lapses (30
+      // minutes, `STRAND_ADMISSION_GRANT_TTL_MS`). On a strand with more machines than its
+      // cluster size that arrival is not bounded (`docs/strands/membership.md` → "Limits and
+      // accepted tradeoffs", ticket `debt-replication-proof-above-cohort-size`), so once
+      // `strand-closed-admission-is-an-allowlist` makes the verdict real, a far machine could
+      // refuse a bound peer whose binding has not reached it. If that is ever observed, keep
+      // the presenter sweeping until every peer answers `granted` or the binding is confirmed
+      // read back from a peer, rather than lengthening the grant TTL.
       onDone: () => this.admissionPresenters.get(strandId)?.stop(),
       // Wired HERE rather than captured when the hold was taken, so the reconciler `rekeyParty`
       // rebuilds over a running instance keeps the hold releasable.

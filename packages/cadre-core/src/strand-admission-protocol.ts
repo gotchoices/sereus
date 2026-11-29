@@ -511,11 +511,20 @@ export class StrandAdmissionPresenter {
    * A machine holding neither the party's membership key nor a staged invitation
    * can prove nothing, so it stays inert — no listener, no timer, no streams. It
    * is bound by a sibling instead (`docs/strands/membership.md` → "Binding the
-   * party's machines"). Decided once, here, from the keys it holds at launch: a
-   * strand that stages an invitation later always carries the party key too
-   * (`armsMembershipReconciler`), so it is never the inert case. The proofs minted
-   * to answer the question are discarded, which costs less than a second
-   * key-reading path beside {@link mintProofs}.
+   * party's machines"), which is the fallback the design names for exactly this
+   * machine. The proofs minted to answer the question are discarded, which costs
+   * less than a second key-reading path beside {@link mintProofs}.
+   *
+   * NOTE: inertness is decided once, from the keys held at launch, while
+   * {@link StrandAdmissionPresenterDeps.provingKeys} is read per sweep everywhere
+   * else. A machine that launches with neither key and acquires one afterwards
+   * therefore presents nothing until its next launch or wake — a closed strand
+   * joined on another machine of the party stages its invitation here as soon as
+   * the pending-join row replicates (`CadreNode.stageMembershipInvitesFromPendingJoins`),
+   * on a machine whose `StrandPartyKey` row may not have arrived yet. Harmless
+   * while a sibling binds it. If a joiner is ever seen waiting on that, start
+   * unconditionally and let each sweep's empty key list keep the presenter quiet;
+   * the cost is one listener and one timer per closed strand that can never prove.
    */
   start(): void {
     if (this.listening || this.stopped) return;
