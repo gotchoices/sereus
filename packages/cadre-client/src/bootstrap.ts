@@ -104,6 +104,11 @@ export type BootstrapWarning =
 
 export interface BootstrapPlan {
 	entries: BootstrapEntry[];
+	/**
+	 * Usable addresses the plan left out, best first: cadrons' addresses past the cap, then this
+	 * device's when it was not wanted. What a person can add to one invitation by hand.
+	 */
+	others: BootstrapEntry[];
 	warnings: BootstrapWarning[];
 }
 
@@ -159,21 +164,21 @@ export function planBootstrap(input: BootstrapInput): BootstrapPlan {
 
 	// Round robin: each cadron's best address, then each one's second, until the slots are filled.
 	const entries: BootstrapEntry[] = [];
-	for (let round = 0; entries.length < cadronSlots; round++) {
-		let added = false;
+	const others: BootstrapEntry[] = [];
+	const rounds = Math.max(0, ...cadrons.map(c => c.addrs.length));
+	for (let round = 0; round < rounds; round++) {
 		for (const c of cadrons) {
 			const a = c.addrs[round];
-			if (!a || entries.length >= cadronSlots) continue;
-			entries.push({ addr: a.addr, peerId: c.peerId, thisDevice: false, kind: a.kind, source: a.source, preferred: c.preferred, alwaysOn: c.alwaysOn });
-			added = true;
+			if (!a) continue;
+			const entry: BootstrapEntry = { addr: a.addr, peerId: c.peerId, thisDevice: false, kind: a.kind, source: a.source, preferred: c.preferred, alwaysOn: c.alwaysOn };
+			(entries.length < cadronSlots ? entries : others).push(entry);
 		}
-		if (!added) break;
 	}
-	if (wantOwn) for (const a of own) { if (entries.length >= prefs.maxAddrs) break; entries.push(ownEntry(a)); }
+	for (const a of own) (wantOwn && entries.length < prefs.maxAddrs ? entries : others).push(ownEntry(a));
 
 	const warnings: BootstrapWarning[] = [];
 	if (!anywhereCadron) warnings.push('no-cadron-reachable-from-anywhere');
 	if (entries.some(e => e.source === 'claim')) warnings.push('cadron-record-not-yet-published');
 	if (!entries.some(e => reachesAnywhere(e.kind))) warnings.push('unreachable');
-	return { entries, warnings };
+	return { entries, others, warnings };
 }

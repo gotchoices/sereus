@@ -101,7 +101,10 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 	const log = opts.log ?? console;
 	let claiming = false;
 	let ownMachine: { node: CadreNode; at: number; answers: boolean } | null = null;
-	const { invitations, onChange: onInvitations } = createInvitations({ host, controlReadMs, log });
+	const { invitations, onChange: onInvitations } = createInvitations({
+		host, controlReadMs, log,
+		machines: async () => { const s = await cadre.status(); return s.ok ? s.value.machines : []; },
+	});
 
 	const requireNode = (): CadreNode => {
 		const node = host.node.node;

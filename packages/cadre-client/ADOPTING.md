@@ -173,7 +173,16 @@ const token = node.encodeInvitation(await client.invitations.withBootstrap(invit
   when this invitation founded the strand just now. Show "ready to hand out" only on `ready`; on
   `no-cadron`, say only this device can answer.
 - **The readable invitation:** `client.invitations.describe(token, link)`, behind a "What's in this
-  invitation" control.
+  invitation" control. Show `cadrons`: each machine as the cadre screen shows it (its label, its
+  `presence` dot, "your machine" or, when `yours` is false, "not one of your machines"), with its
+  addresses under it. Say how many it names against `maxAddrs`, and when `cadronAddrsLeftOut` is 0
+  that the person's machines have no other usable address, so a short list does not look like a
+  fault.
+- **Changing one invitation's addresses:** each address can be a checkbox, the ones it names
+  (`included`) checked and the others it could name unchecked. A change calls
+  `client.invitations.rebootstrap(token, addrs)` and the app rebuilds its link and QR code from the
+  returned token and keeps it with the invitation. The token and terms do not change, so a link
+  already handed out still works with its old addresses. Keep at least one checked.
 - **The QR code:** let a tap open it full screen, dark on white.
 
 ## 5. Errors

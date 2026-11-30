@@ -240,6 +240,31 @@ describe('cadron preferences', () => {
 	});
 });
 
+describe('changing one invitation\'s addresses', () => {
+	const A = '/dns4/kjeib.com/tcp/1003/wss/p2p/12D3KooWHA9QDCHrzvezCn4oHuqUfDgdwwQaRdn7bMAyenKmofdM';
+	const B = '/dns4/relay.sereus.org/tcp/4011/ws/p2p/12D3KooWMD7E7UH4rkCqiFE69n7FNqrKo1Xx3yDUU8JvwtaH39bD/p2p-circuit/p2p/12D3KooWBvpz6JpSf4vTeT7v1weVcGJVjhBVHHE4j2VrcKeqDFHS';
+	const codec = {
+		decodeInvitation: (t: string) => JSON.parse(t),
+		encodeInvitation: (i: unknown) => JSON.stringify(i),
+	};
+
+	it('re-encodes the same token with the chosen list, in order, once each', async () => {
+		const client = createCadreClient(fakeHost({ extra: codec }));
+		const token = JSON.stringify({ token: 't', expiration: '2026-12-01T00:00:00.000Z', bootstrap: [A] });
+		const r = await client.invitations.rebootstrap(token, [B, A, B]);
+		expect(r.ok && JSON.parse(r.value)).toEqual({ token: 't', expiration: '2026-12-01T00:00:00.000Z', bootstrap: [B, A] });
+	});
+
+	it('refuses an empty list, or an address naming no peer', async () => {
+		const client = createCadreClient(fakeHost({ extra: codec }));
+		const token = JSON.stringify({ token: 't', expiration: '2026-12-01T00:00:00.000Z', bootstrap: [A] });
+		for (const addrs of [[], ['/dns4/kjeib.com/tcp/1003/wss']]) {
+			const r = await client.invitations.rebootstrap(token, addrs);
+			expect(!r.ok && r.error.kind).toBe('invalid-address');
+		}
+	});
+});
+
 describe('the cadron list, and what a client change announces', () => {
 	it('carries each cadron\'s trust, and its record\'s addresses when its row has none', async () => {
 		const stranger: Machine = { ...server, peerId: 'stranger', trusted: false };

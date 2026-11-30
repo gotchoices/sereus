@@ -10,7 +10,7 @@ and plain styles an app replaces with its own.
 | Starring a cadron (preferred in invitations) | ✔ | ✔ | ✔ |
 | Addresses per invitation | ✔ | ✔ | |
 | Renaming, removal (with its plan), adding one by its code (named after its host) | ✔ | | |
-| Beside a minted invitation: ready to hand out, what it names, the QR code full screen | [`InvitationPanel.tsx`](react-native/InvitationPanel.tsx) | [`InvitationPanel.svelte`](svelte/InvitationPanel.svelte) | |
+| Beside a minted invitation: ready to hand out, the machines it names (each address a checkbox, the ones it could name unchecked), the QR code full screen | [`InvitationPanel.tsx`](react-native/InvitationPanel.tsx) | [`InvitationPanel.svelte`](svelte/InvitationPanel.svelte) | |
 | Binding a store | [`useStore.ts`](react-native/useStore.ts) (`useSyncExternalStore`) | `$store` (the store contract) | `subscribe` into an `Observable` |
 
 Each takes a `client`, `createCadreClient(...)` from `@serfab/cadre-client/sereus`. Wiring that

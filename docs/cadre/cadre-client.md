@@ -142,9 +142,15 @@ the package.
 
 ### The readable invitation
 
-`describe` turns an encoded invitation into one line per address (the cadron's name or short peer
-id, the address kind, host and port), the expiry, the link's length and the smallest QR version
-that holds it.
+`describe` turns an encoded invitation into words: each address with its cadron's name (the
+person's name for it, else its host name, else its short peer id), kind, host and port; the same
+grouped by machine, each machine as the cadre screen shows it (presence, always on, whether it is
+one of the person's); the expiry, the link's length and the smallest QR version that holds it.
+
+It also lists the usable addresses the invitation leaves out (past the cap, or this device's when
+it was not needed), so a screen can offer them. `rebootstrap` re-encodes the same invitation with
+the list the person chose; the token and its terms do not change, so a link already handed out
+keeps working with the addresses it had.
 
 ## What re-reads a store
 

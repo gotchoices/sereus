@@ -54,6 +54,16 @@ describe('planBootstrap', () => {
 		expect(plan.warnings).toContain('no-cadron-reachable-from-anywhere');
 	});
 
+	it('reports what it left out: cadron addresses past the cap, then this device', () => {
+		const home = { addr: `/dns4/home.example.net/tcp/443/wss/p2p/${KJEIB}`, source: 'record' as const };
+		const plan = planBootstrap({
+			cadrons: [kjeib({ addrs: [...kjeibRecord.map(addr => ({ addr, source: 'record' as const })), home] })],
+			thisDevice: { peerId: PHONE, addrs: [phoneRelay] }, prefs: prefs({ maxAddrs: 1 }),
+		});
+		expect(plan.entries.map(e => e.addr)).toEqual([`/ip4/107.170.255.209/tcp/10007/ws/p2p/${KJEIB}`]);
+		expect(plan.others.map(e => [e.addr, e.thisDevice])).toEqual([[home.addr, false], [phoneRelay, true]]);
+	});
+
 	it('puts this device in the last slot when asked to always', () => {
 		const plan = planBootstrap({ cadrons: [kjeib()], thisDevice: { peerId: PHONE, addrs: [phoneRelay] }, prefs: prefs({ thisDevice: 'always', maxAddrs: 2 }) });
 		expect(plan.entries.map(e => e.thisDevice)).toEqual([false, true]);
@@ -118,6 +128,33 @@ describe('describeInvitation', () => {
 		expect(text.qrVersion).toBe(qrVersionFor(link.length));
 		expect(qrVersionFor(2331)).toBe(40);
 		expect(qrVersionFor(2332)).toBeNull();
+	});
+});
+
+describe('describeInvitation, grouped by machine', () => {
+	const kjeibWs = `/ip4/107.170.255.209/tcp/10007/ws/p2p/${KJEIB}`;
+	const kjeibName = `/dns4/kjeib.com/tcp/1003/wss/p2p/${KJEIB}`;
+	const machines = [
+		{ peerId: PHONE, thisDevice: true, addresses: [], alwaysOn: null, lastSeenAt: null, connected: true },
+		{ peerId: KJEIB, thisDevice: false, addresses: [kjeibName], alwaysOn: true, lastSeenAt: 1, connected: true, trusted: true },
+	];
+
+	it('names an unnamed cadron by its host, says it is the person\'s and how it is, and offers what it could add', () => {
+		const text = describeInvitation({ expiration: '2026-12-01T00:00:00Z', bootstrap: [kjeibName] },
+			{ link: 'x', thisDevicePeerId: PHONE, machines, others: [kjeibName, kjeibWs, phoneRelay], maxAddrs: 2 });
+		expect(text.addresses.map(a => [a.label, a.included])).toEqual([['kjeib.com', true]]);
+		expect(text.cadrons.map(c => [c.label, c.yours, c.presence, c.alwaysOn, c.addresses.map(a => a.included)])).toEqual([
+			['kjeib.com', true, 'connected', true, [true, false]],
+			['…cKeqDFHS', true, 'connected', null, [false]],
+		]);
+		expect(text.maxAddrs).toBe(2);
+		expect(text.cadronAddrsLeftOut).toBe(1);
+	});
+
+	it('says a machine off the person\'s list is not theirs', () => {
+		const text = describeInvitation({ expiration: '2026-12-01T00:00:00Z', bootstrap: [`/dns4/other.example/tcp/443/wss/p2p/${HOME}`] },
+			{ link: 'x', thisDevicePeerId: PHONE, machines });
+		expect(text.cadrons.map(c => [c.label, c.yours, c.presence])).toEqual([['other.example', false, null]]);
 	});
 });
 

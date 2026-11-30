@@ -19,8 +19,8 @@
 import { multiaddr } from '@multiformats/multiaddr';
 import type { CadreNode } from '@serfab/cadre-core';
 import { CADRON_PREFERENCES_FORMAT, normalizePreferences, planBootstrap, type CadronCandidate, type CadronPreferences } from '../bootstrap.js';
-import { describeInvitation } from '../invitation-text.js';
-import type { InvitationReadiness, InvitationsModel } from '../model.js';
+import { describeInvitation, destinationPeerId } from '../invitation-text.js';
+import type { CadreMachine, InvitationReadiness, InvitationsModel } from '../model.js';
 import { cadreAttempt, CadreFailure, describeThrown, withTimeout } from '../result.js';
 import type { CadreHost } from './host.js';
 
@@ -36,11 +36,13 @@ function withPeer(addr: string, peerId: string): string {
 
 export interface InvitationsDeps {
 	host: CadreHost;
+	/** The person's cadron list, as the cadre screen has it; empty when it cannot be read. */
+	machines(): Promise<CadreMachine[]>;
 	controlReadMs: number;
 	log: { info(...args: unknown[]): void; warn(...args: unknown[]): void };
 }
 
-export function createInvitations({ host, controlReadMs, log }: InvitationsDeps): {
+export function createInvitations({ host, machines, controlReadMs, log }: InvitationsDeps): {
 	invitations: InvitationsModel;
 	onChange(listener: () => void): () => void;
 } {
@@ -176,8 +178,23 @@ export function createInvitations({ host, controlReadMs, log }: InvitationsDeps)
 		describe: (token, link) => cadreAttempt(async () => {
 			const node = requireNode();
 			const decoded = node.decodeInvitation(token);
-			const { names } = await loadPrefs();
-			return describeInvitation(decoded, { link: link ?? token, names, thisDevicePeerId: node.peerId?.toString() ?? null });
+			const [{ names, maxAddrs }, list, now] = await Promise.all([
+				loadPrefs(),
+				machines(),
+				plan().catch(() => ({ entries: [], others: [] })),
+			]);
+			return describeInvitation(decoded, {
+				link: link ?? token, names, thisDevicePeerId: node.peerId?.toString() ?? null,
+				machines: list, others: [...now.entries, ...now.others].map(e => e.addr), maxAddrs,
+			});
+		}),
+
+		// WORKAROUND(sereus: an option on `createOpenInvitation`), as `withBootstrap`.
+		rebootstrap: (token, addrs) => cadreAttempt(async () => {
+			const node = requireNode();
+			if (addrs.length === 0) throw new CadreFailure('invalid-address', 'An invitation must name at least one address.');
+			if (addrs.some(a => !destinationPeerId(a))) throw new CadreFailure('invalid-address', 'An address does not end in the peer it reaches.');
+			return node.encodeInvitation({ ...node.decodeInvitation(token), bootstrap: [...new Set(addrs)] });
 		}),
 	};
 

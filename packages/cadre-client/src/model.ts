@@ -233,9 +233,18 @@ export interface InvitationsModel {
 	readiness(strandId: string, opts?: { newStrand?: boolean }): InvitationReadiness;
 	/**
 	 * An invitation in words, from its encoded form. `link`: the text actually shared (the URL the
-	 * QR code carries), for its length; the token's length otherwise.
+	 * QR code carries), for its length; the token's length otherwise. Its addresses grouped by
+	 * machine, how each machine is (as the cadre screen shows it), and the other addresses it
+	 * could name now, for a screen that lets the person change the list (`rebootstrap`).
 	 */
 	describe(token: string, link?: string): Promise<CadreResult<InvitationText>>;
+	/**
+	 * The encoded invitation with its addresses replaced by `addrs`, in that order: the person's
+	 * own choice for this one invitation. The token and its terms are the same, so a link already
+	 * handed out still works, with the addresses it had. Fails `invalid-address` for an address
+	 * that names no peer, or an empty list.
+	 */
+	rebootstrap(token: string, addrs: readonly string[]): Promise<CadreResult<string>>;
 }
 
 /** What an invitation screen needs. */
