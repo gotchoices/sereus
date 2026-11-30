@@ -378,6 +378,18 @@ describe('A stranger holding only a strand id and one address', () => {
 				stranger, founderKeyPair.publicKeyB64, ['host-before', 'host-after-dial'], NO_CONVERGENCE_BUDGET_MS,
 			);
 
+			// It was a LIVE node for that whole window, not one whose own strand fell over. A
+			// launch that cannot build a database retries as `'awaiting-peer'` indefinitely, but a
+			// build that THROWS instead releases the runtime and marks the strand `'error'`
+			// (`strand-instance-manager.ts` → `retryUnreachableJoin`) — and that is reachable from
+			// exactly the state a refused stranger sits in. An errored stranger has no libp2p node
+			// and no live store, so every claim from here on would hold for that reason rather than
+			// the host's refusal. Deliberately not a claim that it stayed `'syncing'`: a stranger
+			// that gets as far as a fork of its own is a different, still-refused shape (file
+			// header → WHERE THE REFUSAL ACTUALLY LANDS).
+			expect(stranger.instance.status, `the stranger's own strand is still live; its error: ${stranger.instance.error ?? 'none'}`)
+				.not.toBe('error');
+
 			// ── …and was never chosen to HOLD any of it either ───────────────────────
 			// A separate mechanism from the per-stream gate, with separate wiring: the strand's
 			// cohort-membership predicate (`strandNetworkMember` in `strand-instance-manager.ts`)
@@ -420,6 +432,11 @@ describe('A stranger holding only a strand id and one address', () => {
 			const pushKey = 'written-by-the-stranger';
 			const outcome = await strangerInsert(stranger, pushKey, 'from a node nobody admitted');
 			console.log(`[stranger-refused] the stranger's insert: ${outcome}`);
+			// NOTE: accepted tradeoff — on the `no-database` outcome nothing was written anywhere,
+			// so this budget cannot fail and costs 10 s of every run. Kept unconditional anyway:
+			// which outcome the stranger reaches is the first-sync gate's to decide, and making
+			// the claim run only on the other branches is how it would be silently lost the day
+			// that changes. Revisit if the closed arm's wall clock ever matters.
 			await expectNeverConverges(host, pushKey, 'from a node nobody admitted', NO_CONVERGENCE_BUDGET_MS);
 
 			// The host's own rows are intact after all of that — nothing the stranger did
