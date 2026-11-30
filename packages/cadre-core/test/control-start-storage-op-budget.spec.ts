@@ -120,13 +120,13 @@ const MEASURED_ON = '2026-11-25';
  */
 const BASELINE_UPSTREAM = 'optimystic a7b1595e';
 /**
- * The substrate the GENESIS figures were measured against. The two substrates have converged — as
- * of 2026-11-30 this is the same linked `../optimystic` checkout {@link BASELINE_UPSTREAM} names —
- * so the constant now carries per-phase provenance only: GENESIS and the start phases are still
- * measured on different days, and one constant could not say which phase moved against what. It
- * was an npm release (`npm optimystic 1.29.1`, from a `yarn check:published` worktree) while the
- * figures stood at 2026-11-23, because the linked checkout was mid-change that day and this suite
- * would not start against it.
+ * The substrate the GENESIS figures were measured against. Both constants now name a commit of the
+ * linked `../optimystic` checkout rather than, as before 2026-11-30, one a commit and one an npm
+ * release — but they name DIFFERENT commits, because GENESIS and the start phases last moved on
+ * different days against different Optimystic versions, and one constant could not say which phase
+ * moved against what. Until 2026-11-30 this was an npm release (`npm optimystic 1.29.1`, from a
+ * `yarn check:published` worktree), because the linked checkout was mid-change on 2026-11-23 and
+ * this suite would not start against it.
  */
 const GENESIS_UPSTREAM = 'optimystic 54724474 (1.31.0)';
 /**
@@ -209,11 +209,11 @@ const WARM: Budget = {
  * `saveCommitProof` count in the breakdown below is that figure). 1,010 operations over 105
  * distinct blocks, plus 181 barriers, every one of them a `flush`.
  *
- * The barriers were 183 until Optimystic 1.31.0, which makes a record spanning several collections
- * cost 2 flushes rather than 2 per collection. 35 of genesis's 36 commits cover one collection
- * each, so only the few multi-collection records could collapse, and they saved 2. The operation
- * and block counts did not move at all, which is what a change with no API and no extra writes
- * should do.
+ * The barriers were 183 at {@link BASELINE_UPSTREAM} (Optimystic 1.30.0) and fell by 2 at 1.31.0,
+ * which makes a record spanning several collections cost 2 flushes rather than 2 per collection.
+ * 35 of the 36 commits cover one collection each, so the founding insert is the only record that
+ * could collapse at all, and a saving of 2 puts it over two collections. The operation and block
+ * counts did not move, which is what a change with no API and no extra writes should do.
  *
  * Budgeted here because nothing else notices this cost as a NUMBER. It surfaced instead as two
  * flaky hang detectors in `control-database-solo-warm-start.spec.ts` once the step had grown from
@@ -224,9 +224,9 @@ const WARM: Budget = {
  *
  * **The barrier arm is not optional padding here.** On disk the barriers ARE the cost: the flushes
  * took 1.4–1.5 s of a 2.1 s run (timed on disk at 183 of them, 2026-11-23) — two per commit, plus
- * roughly one per block written — while
- * every non-barrier method together took under 40 ms. A change that doubled the fsyncs per commit without writing one extra block
- * would double the genesis on a phone and pass an operations-only budget untouched.
+ * roughly one per block written — while every non-barrier method together took under 40 ms. A
+ * change that doubled the fsyncs per commit without writing one extra block would double the
+ * genesis on a phone and pass an operations-only budget untouched.
  *
  * This is also the phase a batched-commit API would collapse — the request is
  * `blocked/report-control-genesis-commits-one-collection-at-a-time`, and the lever it asks for is
@@ -255,7 +255,7 @@ interface Budget {
 	/**
 	 * Durability barriers the phase issued (`flush` and `whenDurable` together), and the ceiling
 	 * above them. Omitted for a phase whose barriers are not where its cost is — a start issues a
-	 * handful (5 on the cold phase, 2026-11-23) against {@link GENESIS}'s 183, two per commit,
+	 * handful (5 on the cold phase, 2026-11-23) against {@link GENESIS}'s 181, two per commit,
 	 * which is where genesis's wall clock goes. `OpSnapshot.barriers` is deliberately outside
 	 * {@link ops}, so a phase that pays barriers needs this arm or a change in them is invisible
 	 * to the budget.
