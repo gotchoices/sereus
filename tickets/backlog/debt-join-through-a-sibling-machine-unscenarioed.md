@@ -31,3 +31,9 @@ One real-network scenario:
 An open (unbound) invite keeps this off the closed-strand path, where the sibling would also need to run the host strand.
 
 **Note (2026-10-07):** once `implement/stranger-connections-admitted-provisionally` lands, the sibling admits the stranger's connection whether or not the `FormationInvite` row has replicated. The replicated row then only decides whether the connection is kept past the provisional deadline and whether the responder accepts the token.
+
+## Second arm: the scenario as written would not have caught sereus#71
+
+Added while working `fix/strand-nodes-advertise-no-public-address` (gotchoices/sereus#71), where exactly this case — the inviter offline, an always-on machine answering — failed in the field because the answering machine's strand addresses were all unreachable from the joiner. The scenario above would have passed anyway: every party in the integration harness runs on loopback, so every address the responder hands over works. The gap is not the join path but the **addresses the join path carries**, and a scenario where all machines share loopback cannot see it.
+
+So assert the content of the result, not only its success: the `strandAddrs` the always-on machine discloses must contain at least one address that is not loopback and not a private interface of the test machine. That holds on a loopback harness as soon as `strand-nodes-advertise-the-machine-public-address` lands, because a declared public host expands against the strand node's own bound port regardless of what it bound on, and it fails today.
