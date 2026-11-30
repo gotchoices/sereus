@@ -23,7 +23,7 @@
  * node and the relay alike.
  *
  * The workload: once both parties are seated (in `beforeAll`, so a setup failure fails the file
- * instead of passing the phone arm's `it.fails`; the joiner's seat is retried, `seatJoiner`),
+ * rather than counting as a round; the joiner's seat is retried, `seatJoiner`),
  * `ROUNDS` rounds, alternating sides. One side writes a row; the other reads every table, one of
  * which (`CloseRequest`) nobody writes, as an app's often are. Each round is timed and every failed
  * operation recorded. Over the rounds, over each attempt at the joiner's seat transaction and over
@@ -201,6 +201,44 @@
  * B's 16 read-repair consults to A, started before B was writable (when the only reads on B are the
  * first-sync gate's) and all found silent, and the membership reconciler's join commit, which the
  * database's publication starts at the same moment.
+ *
+ * ── Measured 2026-11-30: sereus `8a30bdbd`, Optimystic 1.30.0, p2p-fret 1.3.0, Node 24.2.0, one
+ *    Windows machine, otherwise idle. The runs the arm was flipped to a plain `it` on ──
+ *
+ * Three runs of the whole file, `DEBUG` unset (so the deadline counters read zero by construction,
+ * and this block claims nothing about them). All three came out in the same shape, the shape the
+ * reporter first saw on a quiet machine at 1.19.0:
+ *
+ * | | run 1 | run 2 | run 3 |
+ * |---|---|---|---|
+ * | B writable after joining | 324.0 s | 325.9 s | 333.3 s |
+ * | B's seat | attempt 1, 19.2 s | attempt 1, 21.5 s | attempt 1, 0.0 s over 0 frames |
+ * | seated after joining | 343.2 s | 347.5 s | 342.0 s |
+ * | 8 rounds | 133.1 s | 134.3 s | 158.6 s |
+ * | slowest / fastest round | 37.3 / 9.8 s | 27.4 / 10.0 s | 32.3 / 11.0 s |
+ * | failed operations | 0 | 0 | 0 |
+ * | frames over the rounds | 5 182 (0.40 MB) | 5 510 (0.43 MB) | 6 390 (0.43 MB) |
+ * | busiest socket over the rounds | 2 266 (283 a round) | 2 402 (300) | 2 832 (354) |
+ * | worst observed send wait | 8.6 s | 7.5 s | 7.4 s |
+ * | A's strand connections to B after the rounds | 1 | 1 | 1 |
+ * | converged | 0.0 s | 0.0 s | 0.0 s |
+ *
+ * **No round committed alone.** Every round took 9.8-37.3 s, where a round whose write went to a
+ * cohort of only its writer returns in about 10 ms: that is what the 2026-10-17 run's last five
+ * rounds did (0.01-0.02 s each), and it is what left the two sides holding different rows. So the
+ * divergence that arm recorded is absent here without needing the `solo commit` counter, which
+ * `DEBUG` would have been required to read.
+ *
+ * Against 2026-10-17 (Optimystic 1.15.0): the rounds went from 3 of 8 crossing the link, 3 failed
+ * writes and no convergence, to 8 of 8, none failed and convergence at once; the busiest socket
+ * carried 283-354 frames a round against 862 (2 586 over 3 rounds); the worst send wait fell from
+ * 17.3 s to 7.4-8.6 s. Seating went the other way, 163.9 s to 342-347.5 s, which is the direction
+ * `joiner-seat-write-on-a-phone-link-doubled-since-1-16` recorded at 1.20.1 and is not re-measured
+ * here. What changed between the stacks is not attributed: no run in this block had `DEBUG` set, so
+ * which deadline stopped firing was not read.
+ *
+ * A fourth run, after the arm became a plain `it`, passed the whole file: 8 rounds in 128.9 s,
+ * 5 251 frames, busiest socket 2 306 (288 a round), worst send wait 6.9 s, converged 0.0 s.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -516,8 +554,8 @@ async function seatJoiner(strands: MeasuredStrands, db: Database): Promise<void>
 
 /**
  * Seat both parties in `beforeAll`, under the hook's own timeout, and stop everything in
- * `afterAll`. A seating step that throws is then a hook error that fails the file, where inside
- * an `it.fails` it would pass the arm while measuring nothing.
+ * `afterAll`. A seating step that throws is then a hook error that fails the file, so no arm
+ * reports a result for a workload that never ran.
  */
 function seatedWorkload(label: string, opts: ArmOptions = {}): () => WorkloadFixture {
 	const teardown: Teardown = [];
@@ -685,8 +723,7 @@ describe("an app's steady work on a two-party strand, on loopback", () => {
 	}, ROUNDS_TIMEOUT_MS);
 });
 
-// Opt-in (see "Running it" above). Being opt-in, this `it.fails` does not flip by itself when a fix lands;
-// the tickets that change a deadline name this run as their check.
+// Opt-in (see "Running it" above). The tickets that change a deadline name this run as their check.
 describe.skipIf(!process.env.STRAND_WORKLOAD_PHONE)("an app's steady work on a two-party strand, on a phone-shaped link (20 ms serial frame cap, event loop 70% busy)", () => {
 	const seated = seatedWorkload('phone', { latency: PHONE_LINK, eventLoopBusy: PHONE_EVENT_LOOP_BUSY });
 
@@ -695,9 +732,24 @@ describe.skipIf(!process.env.STRAND_WORKLOAD_PHONE)("an app's steady work on a t
 		expect(seated).not.toThrow();
 	});
 
-	// Expected to fail today: with both members up and connected, requests are abandoned to fixed
-	// deadlines and operations fail. When this passes, make it a plain `it`.
-	it.fails('no operation fails while both members are up, and both sides end holding the same rows', async () => {
+	/*
+	 * A plain `it` since 2026-11-30. It was `it.fails` while the rounds on this link failed and
+	 * diverged, and that inverted expectation then turned the arm red on every run in which the link
+	 * carried the work, which is the opposite of what the arm is for. The header's 2026-11-30 block
+	 * holds the runs it was flipped on.
+	 *
+	 * A red here is the measurement reporting that the phone link degraded: read the counts the run
+	 * printed, do not invert the arm again. The known condition for that is a machine already under
+	 * load -- in the reporter's 2026-10-27 series every round failed on a loaded machine and FRET
+	 * marked the other member dead, while a quiet one ran clean.
+	 *
+	 * With `DEBUG` set the arm also requires no deadline fault, which is
+	 * `blocked/decide-link-deadlines-from-measured-response-time`'s finish line and is not reached: a
+	 * quiet 1.19.0 run still counted 106 consults that gave up on a member answering everything else.
+	 * So the `DEBUG` command under "Running it" is expected red until that lands, and this arm stays
+	 * that ticket's check. The flip relaxed no assertion; it removed one that demanded a defect.
+	 */
+	it('no operation fails while both members are up, and both sides end holding the same rows', async () => {
 		const workload = await runWorkload(seated());
 		expect(workload.rounds.flatMap(r => r.failures)).toEqual([]);
 		expect(workload.converged).toBe(true);
