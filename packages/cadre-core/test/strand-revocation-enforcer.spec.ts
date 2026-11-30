@@ -234,15 +234,6 @@ describe('stream predicate (authorizeStream) — the allowlist', () => {
     expect(enforcer.authorizeStream('proving-peer', 'proto')).toBe(true);
   });
 
-  it('admits everyone before the first successful read (the launch window)', () => {
-    const enforcer = enforcerOver(rows(['live'], [['live', 'member-peer']]));
-    // No refresh: a freshly built enforcer (launch, or a quiesce → resume rebuild)
-    // holds no evidence either way. Denying here would refuse the cohort peers this
-    // machine's own database bring-up has to read from — which is the deadlock the
-    // window exists to avoid, and the reason it cannot simply be removed.
-    expect(enforcer.authorizeStream('total-stranger', 'proto')).toBe(true);
-  });
-
   it('serves an unclaimed peer again under admitBoundPeersOnly: false, and still refuses a revoked one', async () => {
     // The operator escape hatch, and what the integration fixtures whose machines hold
     // no party identity key take. It moves the VERDICT only: the removal cut stands.

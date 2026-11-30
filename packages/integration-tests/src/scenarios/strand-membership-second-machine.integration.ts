@@ -76,8 +76,8 @@ import {
  * are bound (a[0] by its own reconciler, a[1] by a[0]'s sibling binding), so only the
  * cross-party half is a fixture shortcut; it is set uniformly so no half of the fixture
  * judges on a different rule than the other. The real cross-party seating is
- * `strand-party-removal-via-formation-e2e`; the refusal itself is
- * `strand-stranger-is-refused`.
+ * `strand-party-removal-via-formation-e2e`; the refusal itself is ticket
+ * `strand-stranger-is-refused-scenario`.
  */
 const DENY_LIST_ONLY = { admitBoundPeersOnly: false } as const;
 

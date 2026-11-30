@@ -497,7 +497,8 @@ async function bringUpClosedStrand(label: string): Promise<ClosedStrandFixture> 
 		// for any peer and would refuse the joiner's first sync — before any of the membership
 		// writers under test here could run. The allowlist is proved on the fixtures whose
 		// machines are seated through the real formation handshake
-		// (`strand-party-removal-via-formation-e2e`) and on `strand-stranger-is-refused`.
+		// (`strand-party-removal-via-formation-e2e`) and, for the refusal itself, on ticket
+		// `strand-stranger-is-refused-scenario`.
 		founderNode = new CadreNode(controlNodeConfig({
 			partyId: `founder-${partyId}`,
 			storageProvider: founderCapture.open,

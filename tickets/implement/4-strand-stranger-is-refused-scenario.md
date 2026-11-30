@@ -35,10 +35,19 @@ Prefer one file with the two arms over two files: they share the stranger fixtur
 | A second stranger reading back the first stranger's row | Nothing to read, because nothing committed | The closed arm's assertion on the serving machine's rows covers it; do not add a second stranger for its own sake |
 | The scenario's own runtime | Keep it inside the suite's usual budget; one serving machine and one or two bare nodes is already enough | The run |
 
+## Arm added in review of `strand-closed-admission-is-an-allowlist`: the stranger is not chosen to HOLD the data either
+
+Refusing the stranger's requests is half the claim. The other half is that this node never PLACES the strand's blocks on it, which is a separate mechanism with separate wiring: the strand's cohort-membership predicate (`isNetworkMember`, composed in `strandNetworkMember` in `strand-instance-manager.ts`) and the block catch-up's push gate (`PeerJoinBackfill`'s `authorizePeer`). Both now answer the same admission verdict, and neither has a test of its own — the review pass of the allowlist ticket confirmed the verdict they read, not the wiring.
+
+The closed arm already has everything needed to assert it, so this costs one expectation rather than a fixture: after the stranger has connected and been refused, the stranger's own raw block store holds no strand blocks. `strand-membership-closed-strand-e2e.integration.ts` → "replicates the founder's blocks PHYSICALLY into the joiner's own block store" is the positive form of the same check, and its helper is what to reuse. A wrong answer in either gate shows up as blocks arriving there unasked.
+
+Leave the open arm alone: an open strand passes no predicate and no push gate, so blocks reaching a peer there is correct.
+
 ## TODO
 
 - Write `packages/integration-tests/src/scenarios/strand-stranger-is-refused.integration.ts` with the two arms, and a module header in the house style: what is asserted, how timing is controlled, and what is a fixture shortcut versus a real mechanism (`strand-removal-cuts-network.integration.ts` is the model — its "FIXTURE HONESTY" section especially).
 - Add any bare-stranger helper to `packages/integration-tests/src/harness/strand-machine.ts` rather than the scenario.
 - Add the scenario's row to the coverage table in `docs/contributing/topology-coverage.md` — that document is the one place scenario files are listed.
 - Run it in the foreground with no redirection; add `| tee tickets/.logs/strand-stranger-is-refused.test.log` only if you need to grep the output.
+- Assert in the closed arm that the stranger's raw block store stayed empty (the arm above).
 - `yarn lint`.

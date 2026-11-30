@@ -124,8 +124,9 @@ describe('StrandAdmissionService.decide — the decision matrix', () => {
 
   it('answers unavailable before any membership read has succeeded', async () => {
     // Not `refused`: the key sets are empty, so every proof would refuse, and the
-    // prover must come back rather than give up. The flip to an allowlist
-    // (`strand-closed-admission-is-an-allowlist`) relies on this distinction.
+    // prover must come back rather than give up. The allowlist rests on that
+    // distinction: a machine that has read nothing admits every peer, so telling a
+    // prover `refused` there would make it give up on a machine that is serving it.
     const member = freshKeyPair();
     const judge = await judgeOver([member.publicKeyB64], false);
     const peerId = await freshPeerId();

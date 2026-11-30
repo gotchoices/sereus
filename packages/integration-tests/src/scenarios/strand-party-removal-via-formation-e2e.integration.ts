@@ -165,6 +165,14 @@ const RECONCILE_POLL_MS = 2_000;
  * fails only after its peers are found unreachable — the same several-second wobble
  * {@link REMAINING_COHORT_WRITE_BUDGET_MS} documents on the remaining side. Two minutes is
  * headroom over ten such attempts, not an expectation.
+ *
+ * NOTE: that headroom is load-sensitive. The report arrives about 25 s in on an idle box, and
+ * this budget was seen to expire once on a loaded one (started immediately after a full unit
+ * suite and a build; two later runs of this file took 33 s). If it expires again, measure the
+ * per-attempt cost before raising it: the host machines run the PRODUCTION refresh schedule
+ * ({@link SUSPENDED_SPEC} says why), so each host re-sweeps and hangs up on every strand
+ * change, and a re-dial between two of the joiner's attempts is what would make one attempt
+ * cost seconds rather than milliseconds.
  */
 const REJOIN_REPORT_BUDGET_MS = 120_000;
 

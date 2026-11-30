@@ -220,6 +220,12 @@ function admissionProvingKeys(config: StartStrandConfig): readonly Ed25519KeyPai
  * Synchronous, reading both sources live on every classification, per the predicate's contract
  * (it runs inside each cohort assembly's per-peer loop). Self needs no special case: the gate
  * Optimystic wraps this in always admits this node's own peer id.
+ *
+ * NOTE: live reading means a peer admitted only by an admission GRANT leaves this node's cohorts
+ * when that grant lapses, so block placement can move under a joiner whose durable binding has
+ * not arrived here yet. Harmless while the binding beats the grant's 30 minutes, which it does on
+ * a strand no wider than its cluster size; the same lapse at the per-stream gate is argued at the
+ * presenter's `onDone` wiring below, and the revisit condition is the one stated there.
  */
 function strandNetworkMember(
   revocationEnforcer: Pick<StrandRevocationEnforcer, 'isAdmitted'> | undefined,

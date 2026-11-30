@@ -258,7 +258,6 @@ for (const { inviteKey } of await listOutstandingInvites(db)) {
 }
 ```
 
-
 **When each machine acts.** A machine rebuilds its view when a change to the membership or invitation rows reaches its storage — immediate on the machine that wrote the removal — and at least every 5 minutes; on a strand with more bound machines than its cluster size, where it may store none of those rows and hear no change, every 30 seconds. `CadreNodeConfig.strandRevocationEnforcement` sets `backstopMs`; `enabled: false` turns the whole mechanism off for the node's strands, and `admitBoundPeersOnly: false` keeps the removal cut while serving unclaimed peers again.
 
 **What the removed party is told.** A node that finds its own strand peer id in its deny set emits `strand:revoked`, for a party that left as well as for one that was removed. The node stops nothing: the strand keeps running against its local data and its writes reach nobody. Whether to stop it, warn the user or keep a read-only copy is the app's decision.
