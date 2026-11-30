@@ -6,9 +6,9 @@ Related: [testing.md](testing.md) (the commands a release depends on), [gates.md
 
 ## Packages and versions
 
-Seven workspaces are published. The scripts in the root `package.json` are the list of record. The release guard and `yarn smoke:published` cover every package that has a `pub:<name>` script, and the registry wait covers the packages the `pub` chain names. A new publishable package needs both: its own `pub:<name>` script and a place in `pub`.
+Eight workspaces are published. The scripts in the root `package.json` are the list of record. The release guard and `yarn smoke:published` cover every package that has a `pub:<name>` script, and the registry wait covers the packages the `pub` chain names. A new publishable package needs both: its own `pub:<name>` script and a place in `pub`.
 
-`yarn pub` publishes in dependency order: `config-check`, `quereus-plugin-sereus`, `cadre-core`, `cadre-cli`, `cadre-provider`, `cadre-host`, `cadre-rn`.
+`yarn pub` publishes in dependency order: `config-check`, `quereus-plugin-sereus`, `cadre-core`, `cadre-cli`, `cadre-provider`, `cadre-host`, `cadre-client`, `cadre-rn`.
 
 Every package in the repository carries the same version number. [bumpp](https://github.com/antfu/bumpp) sets it in all of them (`yarn bump` is `bumpp --recursive`), commits, and creates the tag `v{version}`. Do not edit a version by hand; the release guard refuses a release in which a publishable package's version differs from the root's.
 
