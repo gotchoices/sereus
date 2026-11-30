@@ -125,7 +125,8 @@ export interface PartyStrandPeerSource {
    * replicated pairs with a {@link read} taken after it. Both halves of the answer are therefore
    * re-read here, against the state the `removed` list was judged from.
    *
-   * Rejects when either row cannot be read or does not decode. A caller treats that as `false`.
+   * Rejects when either row cannot be read or does not decode. A caller deletes nothing on a
+   * rejection and leaves its pass unsettled, so a later one decides rather than a done latch.
    */
   isCurrentBindingKey(memberPublicKey: string): Promise<boolean>;
 }

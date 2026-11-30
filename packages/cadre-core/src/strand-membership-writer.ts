@@ -1615,8 +1615,12 @@ export type RemoveMemberPeerParams = RemoveOwnPeerParams | RemoveMemberPeerByMan
  * discovers what to clear. The MANAGER branch is the only way an orphan is ever cleared:
  * the self branch requires a `committed.Member` row for the key it verifies against, so a
  * party's departed key cannot erase the denial its own orphan carries
- * ({@link refuseOrphanSelfClear}). A member being removed against its will has no reason
- * to cooperate, which is why the manager branch exists at all.
+ * ({@link refuseOrphanSelfClear}). That is judged against the WRITER's own view, as every
+ * `committed.` lookup in this schema is, so a replica that has not yet applied the member's
+ * departure still accepts the delete and replicates it — which is why the membership
+ * reconciler re-reads the party's control record before clearing rather than leaning on this
+ * (`strand-membership-reconciler.ts` → step 5). A member being removed against its will has
+ * no reason to cooperate, which is why the manager branch exists at all.
  *
  * The manager branch is deliberately NOT gated on the member already being gone: a
  * manager may clear a still-present member's binding too, matching "any manager can

@@ -758,6 +758,30 @@ describe('binding the party\'s other machines', () => {
     expect(await tableCount(strand.db, 'Revocation')).toBe(1);
   }, 30_000);
 
+  it('does not latch done when whether this pass\'s key still binds the strand could not be read', async () => {
+    const strand = await openClosedStrand();
+    const partyKey = strand.founder.publicKeyB64;
+    await registerMemberPeer(strand.db, { memberKeyPair: strand.founder, peerId: 'removed-machine' });
+    const party = partyPeerSource({ live: [], removed: ['removed-machine'] }, { pendingKey: { pending: false } });
+    const reconciler = reconcilerOver(strand.db, strand.founderPrivateKey, {
+      getOwnPeerId: () => 'founder-machine',
+      partyPeers: {
+        ...party.source,
+        isCurrentBindingKey: () => Promise.reject(new Error('the control database could not be read')),
+      },
+    });
+
+    await reconciler.reconcile();
+
+    // Clears nothing, as a refusal does — the answer might have been "another key", and what the
+    // delete would take is unrecoverable by the machine it denies.
+    expect((await listMemberPeers(strand.db, partyKey)).sort()).toEqual(['founder-machine', 'removed-machine']);
+    // But it might equally have been "this key", leaving a removed machine bound under a key that
+    // still ADMITS it — a cut this loop owes and no later signal re-arms, so the pass must not
+    // settle on an answer it never got.
+    expect(reconciler.done).toBe(false);
+  }, 30_000);
+
   it('a loop stopped self-revoked is re-armed by the enforcer\'s restore signal and then completes the own binding', async () => {
     const strand = await openClosedStrand();
     let revoked = true;

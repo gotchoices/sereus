@@ -107,6 +107,9 @@
  *   (`StrandInstanceManager.rekeyParty`) while this pass is still in flight.
  * - **Under the key the record names**, what is left to clear is a binding a lagging sibling
  *   wrote under that key, and the step clears it.
+ * - **When the record cannot be read at all**, nothing is cleared and the pass does NOT settle:
+ *   the removed machine may be bound under a key that still admits it, which is a cut this loop
+ *   owes and no later signal re-arms, so a later pass must decide it rather than a done latch.
  *
  * Both halves are re-read at the clear, never taken from the pass's hoisted pending-key read.
  * The removal writes the machine's tombstone and the pending row in ONE transaction
@@ -326,6 +329,13 @@ export const INITIAL_JOIN_RETRY_INTERVAL_MS = 1_000;
 
 /** Every write this loop makes runs in a transaction of its own — see "Sharing the database with the app". */
 const OWN_TRANSACTION: StrandWriteOptions = { joinOpenTransaction: false };
+
+/**
+ * What a pass could establish about the key it signs with, as the one the party's control record
+ * names for this strand's bindings (step 5's gate). `unreadable` is kept apart from
+ * `another-key` because the two clear the same nothing but settle differently.
+ */
+type PassKeyBindingVerdict = 'this-key' | 'another-key' | 'unreadable';
 
 /**
  * The `consumeInvite` rejection that means the strand is SEALED — `ConsumedInvite.NotSealed`
@@ -1200,6 +1210,10 @@ export class StrandMembershipReconciler {
    * tombstone without the pending row. Nothing has been seen to do that; if it ever is, answer
    * the machine lists and the key state from a single read instead of two.
    *
+   * A gate that could not be READ is the one answer that is not settled: it clears nothing,
+   * like a refusal, but the binding may be one under a key that still admits the removed
+   * machine, and nothing re-arms this loop once it has latched done.
+   *
    * NOTE: the sibling bindings step 4 writes in the same window go under the retired key too.
    * Those are harmless — a sibling bound under both keys stays admitted, and
    * `registerMemberPeer`'s `MemberExists` refuses them once the departure is locally visible —
@@ -1211,7 +1225,14 @@ export class StrandMembershipReconciler {
     stale: readonly string[],
   ): Promise<boolean> {
     if (stale.length === 0) return true;
-    if (!(await this.passKeyBindsStrand(keyPair))) {
+    const verdict = await this.passKeyBindsStrand(keyPair);
+    if (verdict === 'unreadable') {
+      log('[%s] %d removed machine(s) stay bound this pass: whether the party still binds this strand under '
+        + 'this pass\'s key could not be read, so the next pass decides', this.deps.label, stale.length);
+      this.waitForPoll();
+      return false;
+    }
+    if (verdict === 'another-key') {
       log('[%s] %d removed machine(s) stay bound: the party\'s control record no longer names this pass\'s key as '
         + 'the one its bindings go under, so those bindings are the deny record of a replacement', this.deps.label, stale.length);
       return true;
@@ -1230,21 +1251,21 @@ export class StrandMembershipReconciler {
 
   /**
    * Whether the control record still names the key this pass signs with as the one this strand's
-   * bindings go under. A failed read answers `false`: nothing step 5 does is urgent, and what it
-   * deletes cannot be written back by the machine it denies.
+   * bindings go under. A failed read is its own answer rather than `another-key`: both clear
+   * nothing, but only a read answer settles the pass ({@link clearRemovedMachines}).
    *
    * No seam (tests, an embedder with no control database) means nothing can re-key this loop, so
    * its key is the party's by construction.
    */
-  private async passKeyBindsStrand(keyPair: Ed25519KeyPair): Promise<boolean> {
+  private async passKeyBindsStrand(keyPair: Ed25519KeyPair): Promise<PassKeyBindingVerdict> {
     const source = this.deps.partyPeers;
-    if (!source) return true;
+    if (!source) return 'this-key';
     try {
-      return await source.isCurrentBindingKey(keyPair.publicKeyB64);
+      return await source.isCurrentBindingKey(keyPair.publicKeyB64) ? 'this-key' : 'another-key';
     } catch (error) {
-      log('[%s] whether the party still binds this strand under this pass\'s key could not be read — '
-        + 'treated as not: %s', this.deps.label, describeThrown(error));
-      return false;
+      log('[%s] whether the party still binds this strand under this pass\'s key could not be read: %s',
+        this.deps.label, describeThrown(error));
+      return 'unreadable';
     }
   }
 
