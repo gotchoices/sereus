@@ -42,12 +42,12 @@
  * refusal `expectFounderSilentShortfall` holds it to. The deadline that fires on the founder's
  * queued answer is `blocked/decide-link-deadlines-from-measured-response-time`; the arm records
  * which way the race fell rather than requiring either. On this link the joiner's wait to writable
- * measured 331 s to 469 s over seven runs on 2026-11-30, and it covers three things, not one: the
- * first sync (250 s to 280 s, most of it the probe's one tree-refreshing read per table), then the
- * party's seat and this machine's binding as two further commits (65 s to 195 s together), which
- * the publish hold added (`joiner-is-seated-before-its-database-is-published`).
- * Every step's duration and every node's peer id are logged,
- * so a run's `DEBUG=optimystic:db-p2p:*` log can be read against them.
+ * measured 331 s to 469 s over eight runs on 2026-11-30, and it covers three things, not one: the
+ * first sync (252 s to 282 s -- a refused first build, `strandDatabase.initialize`, then the
+ * probe's one tree-refreshing read per table, which is most of it), then the party's seat and this
+ * machine's binding as two further commits (65 s to 195 s together), which the publish hold added
+ * (`joiner-is-seated-before-its-database-is-published`). Every step's duration and every node's
+ * peer id are logged, so a run's `DEBUG=optimystic:db-p2p:*` log can be read against them.
  *
  * Why the strand nodes keep losing each other on that link: an outbound frame waits 10 to 22 s in
  * its socket's queue, so a liveness ping can outlast the pinging node's 30 s deadline, and its
@@ -152,28 +152,31 @@ const SAPP_ID = 'sapp-joiner-first-commit';
 const YEAR_MS = 365 * 24 * 3600_000;
 
 /**
+ * How long an arm waits for the joiner to become writable before failing by name.
+ *
  * Generous on purpose: the arm reports how long each step took; a gate only bounds a hang.
  *
- * NOTE: against the frame-capped arms' measured wait to writable (the header carries the
- * decomposition) the margin here is about 2.5x, not the order of magnitude it looks like. Seven
- * runs of the frame-capped arms on 2026-11-30 reached writable between 331 s and 469 s, and the
- * previous 600_000 left only a 1.3x margin over the worst of them, which a loaded box spends
- * — that, not a stall, is why this was raised. The time is network work in a strictly serialized
- * chain: the refused first build, `strandDatabase.initialize`, the first-sync probe's one
- * tree-refreshing read per table, then the party's seat and this machine's binding as two
- * commits. Three ways to shorten it were checked and all are closed — releasing the publish hold
- * before the binding commit, running the membership loop against the gated database to overlap
- * the seat with the remaining probes, and merging the two membership commits — the first two
- * because Quereus serializes statements on one `Database` (see
- * `StrandInstanceManager.loopDatabase`), the third by an accepted tradeoff at
- * `strand-membership-reconciler.ts`. So if one times out here, look at the drop cycle (the
- * connection monitor's aborts, see the header) and the saturated link, not at the seat.
+ * NOTE: nothing asserts a ceiling on the time itself, so a change that merely doubled the wait
+ * would read as a longer `joiner writable after ...` line, not as a failure. Reading those lines
+ * across runs is the only signal of a creeping regression; if one is suspected, measure a series
+ * rather than tightening this, which is load-sensitive by construction.
  *
- * This bounds every arm, but it is never the binding gate on the fast ones: on loopback, at
- * 100 ms, and on the made-alone arm writable lands in seconds, so each arm's own per-test timeout
- * (900_000 or 1_800_000) fires first and none of them needs raising.
+ * NOTE: the margin over the frame-capped arms' measured wait (the header carries the range and
+ * what it is made of) is about 2.5x, not the order of magnitude it looks like. The previous
+ * 600_000 left 1.3x over the worst of those runs, which a loaded box spends -- that, not a stall,
+ * is why this was raised. Three ways to shorten the wait were checked and all are closed:
+ * releasing the publish hold before the binding commit, and running the membership loop against
+ * the gated database to overlap the seat with the remaining probes, both gain nothing, because
+ * Quereus serializes statements on one `Database` (see `StrandInstanceManager.loopDatabase`);
+ * merging the two membership commits is an accepted tradeoff at
+ * `strand-membership-reconciler.ts`. So a timeout here is the drop cycle (the connection
+ * monitor's aborts, see the header) and the saturated link, not the seat.
+ *
+ * The fast arms need no change either way: on loopback, at 100 ms and on the made-alone arm
+ * writable lands in seconds, so which of this and the arm's own per-test timeout would fire first
+ * (900_000 on two of them, so theirs; 1_800_000 on the 100 ms arm, so this) never decides a run.
  */
-const FIRST_SYNC_MS = 1_200_000;
+const WRITABLE_MS = 1_200_000;
 const CONVERGE = { timeoutMs: 180_000, intervalMs: 500 } as const;
 
 /** The joiner's "take your seat" act: three tables, one transaction. */
@@ -274,7 +277,7 @@ async function runJoinerFirstCommit(opts: RunOptions = {}): Promise<void> {
 		};
 		const tJoin = Date.now();
 		await B.addStrand({ strandRow: bStrandRow, sAppConfig: sApp, awaitFirstSync: false });
-		const bStrand = await B.whenStrandWritable(strandId, { timeoutMs: FIRST_SYNC_MS });
+		const bStrand = await B.whenStrandWritable(strandId, { timeoutMs: WRITABLE_MS });
 		console.log(`[first-commit ${label}] joiner writable after ${since(tJoin)}`);
 		console.log(`[first-commit ${label}] peers: founder control ${A.peerId}, founder strand ${founded.instance.libp2pNode!.peerId}, `
 			+ `joiner control ${B.peerId}, joiner strand ${bStrand.libp2pNode!.peerId}, relay ${relay.peerId}`);
@@ -560,7 +563,7 @@ async function runJoinerRestartDelivers(opts: RestartOptions = {}): Promise<void
 			sAppConfig: sApp,
 			awaitFirstSync: false,
 		});
-		const bStrand = await B.whenStrandWritable(strandId, { timeoutMs: FIRST_SYNC_MS });
+		const bStrand = await B.whenStrandWritable(strandId, { timeoutMs: WRITABLE_MS });
 		console.log(`[first-commit ${label}] joiner writable after ${since(tJoin)}`);
 
 		await hibernateFounderStrand(A, bStrand, founderStrandPeer, label);
@@ -644,7 +647,7 @@ async function runWriteMadeAloneReportedThenHeld(): Promise<void> {
 			sAppConfig: sApp,
 			awaitFirstSync: false,
 		});
-		const bStrandPeer = (await B.whenStrandWritable(strandId, { timeoutMs: FIRST_SYNC_MS })).libp2pNode!.peerId;
+		const bStrandPeer = (await B.whenStrandWritable(strandId, { timeoutMs: WRITABLE_MS })).libp2pNode!.peerId;
 		const stopping = B;
 		B = undefined;
 		await stopping.stop();

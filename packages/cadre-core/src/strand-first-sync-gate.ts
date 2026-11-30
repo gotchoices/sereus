@@ -208,6 +208,15 @@ export const DEFAULT_STRAND_FIRST_SYNC_BACKSTOP_MS = 2_000;
  * This budget covers WRITABLE, not caught up: in the gated kept-store runs the row A wrote
  * while B was away became readable only at 140-162 s (121-175 s at the supported link).
  *
+ * NOTE: every sample here is an OPEN strand, so none of them includes a closed strand's seat,
+ * which this same budget also covers (`joiner-is-seated-before-its-database-is-published`) and
+ * which cost 65-195 s on top of the sync on the congested link
+ * `joiner-first-commit-over-slow-relay` measures. The rule below is therefore sized off part of
+ * what this bounds, and a closed-strand join on such a link is expected to spend the whole budget
+ * and be told "not yet", retryably (`docs/strands/formation.md` → "What the app sees"). Measure a
+ * closed-strand join before applying the rule to one; do not read a margin over these samples as
+ * spare for the seat.
+ *
  * Two samples from outside this harness, neither reproduced here and neither discarded: a
  * reporter's re-attach of the same shape (optimystic #22; their harness, storage and delay
  * injector are unknown to us) opened the gate at about 150 s, after the previous 120 s budget
@@ -228,11 +237,12 @@ export const DEFAULT_STRAND_FIRST_SYNC_BACKSTOP_MS = 2_000;
  * before it is told "not yet", so a strand none of whose members is reachable at all takes six
  * minutes to report instead of two. The slow report was weighed against refusing attaches that
  * were working, and the refusal is the worse failure. The cost is bounded — the rejection is
- * retryable, the strand stays launched and keeps probing, and `strand:writable` fires the
- * moment the sync lands, so an app that listens for the event rather than awaiting the call is
- * unaffected either way. Revisit if the gate ever learns whether ANY other member is connected:
- * "no peer at all" could then be reported at once and this budget would only ever be spent on a
- * sync that is actually in progress — worth more the longer this budget gets.
+ * retryable, the strand stays launched and keeps probing, and `strand:writable` fires the moment
+ * the sync lands (on a closed strand, the moment the seat is decided), so an app that listens for
+ * the event rather than awaiting the call is unaffected either way. Revisit if the gate ever
+ * learns whether ANY other member is connected: "no peer at all" could then be reported at once
+ * and this budget would only ever be spent on a sync that is actually in progress — worth more
+ * the longer this budget gets.
  */
 // eslint-disable-next-line no-restricted-syntax -- measured, not derived: the bands above, from integration-tests' strand-reattach-first-sync-measure.integration.ts; a whole first sync has no round-trip count
 export const DEFAULT_STRAND_FIRST_SYNC_TIMEOUT_MS = 360_000;
