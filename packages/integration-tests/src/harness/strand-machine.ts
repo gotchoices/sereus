@@ -6,7 +6,8 @@
  * `machine-removal-rotates-party-key`, `party-key-rotation-across-parties` and
  * `client-survives-party-key-replacement`, which each carried a copy until the fourth arrived.
  * {@link strandPeerRoles} is also read by `strand-client-node-holds-no-blocks`, which has no
- * strand-side claims of its own.
+ * strand-side claims of its own, and {@link attachStranger} by
+ * `strand-stranger-is-refused`, whose subject is a node with no standing at all.
  *
  * Every strand read here scans and filters in JavaScript. A where-equality on a primary key is
  * served as a point lookup that can miss on a networked strand
@@ -27,7 +28,7 @@
  */
 
 import { DEFAULT_STRAND_CLUSTER_SIZE, strandMemberKeyPair } from '@serfab/cadre-core';
-import type { CadreNode, OpenInvitation, StrandInstance, StrandPeerRole, StrandRow } from '@serfab/cadre-core';
+import type { CadreNode, OpenInvitation, SAppConfig, StrandInstance, StrandPeerRole, StrandRow } from '@serfab/cadre-core';
 import type { Database } from '@quereus/quereus';
 import { waitForCohortOn } from './control-cohort.js';
 import { connectStrandNodes } from './strand-join.js';
@@ -97,6 +98,60 @@ export function strandMachine(label: string, node: CadreNode, instance: StrandIn
 		throw new Error(`${label}: the strand came up '${instance?.status}'${error} with no database/libp2p node, so nothing can be asserted against it`);
 	}
 	return { label, node, db: instance.database.getDatabase(), libp2p: instance.libp2pNode, peerId: instance.libp2pNode.peerId.toString() };
+}
+
+// ─── A node with no standing on the strand ───────────────────────────────────
+
+/**
+ * A node attached to a strand it holds nothing but the id of — no party membership key, no
+ * `Strand.MemberPeer` binding anywhere, no invitation. The handle {@link StrandMachine} cannot
+ * be: a stranger's database may never be published, which on a closed strand is the refusal
+ * itself, so {@link strangerDatabase} is an accessor rather than a field.
+ */
+export interface StrandStranger {
+	label: string;
+	node: CadreNode;
+	/** The launched instance, read live: `database` and `status` both move under the scenario. */
+	instance: StrandInstance;
+	peerId: string;
+	libp2p: NonNullable<StrandInstance['libp2pNode']>;
+}
+
+/**
+ * Attach `node` to `strandId` holding only its id and the app's schema — the shape
+ * [gotchoices/sereus#69](https://github.com/gotchoices/sereus/issues/69) reported, where the app
+ * schema is public because it ships in the app.
+ *
+ * The row declares `Type: 'o'`. That is the only row such a node could build honestly — a closed
+ * row carries the strand-wide read secret and this node holds none — and it leaves the machine
+ * being dialed as the only judge in the scenario, since an open row arms no admission gate on
+ * this side.
+ *
+ * `awaitFirstSync: false`, because the caller has not dialed anybody yet: waiting here would
+ * spend `strandFirstSync.timeoutMs` (6 minutes) on a strand with no peer in sight. The caller
+ * dials with {@link connectStrandNodes} and then awaits — or asserts the absence of — whatever
+ * the arm is about.
+ */
+export async function attachStranger(
+	node: CadreNode, label: string, strandId: string, sAppConfig: SAppConfig,
+): Promise<StrandStranger> {
+	const instance = await node.addStrand({
+		strandRow: { Id: strandId, MemberPrivateKey: null, Type: 'o', FounderOwnerKey: null, FounderPeerId: null },
+		sAppConfig,
+		awaitFirstSync: false,
+	});
+	if (!instance.libp2pNode) {
+		throw new Error(`${label}: the stranger's strand came up '${instance.status}'${instance.error ? ` (${instance.error})` : ''} with no libp2p node, so it cannot even be dialed anywhere`);
+	}
+	return { label, node, instance, libp2p: instance.libp2pNode, peerId: instance.libp2pNode.peerId.toString() };
+}
+
+/**
+ * The stranger's own Quereus database, or undefined while its first sync has never settled.
+ * Read per call, never cached: the instance publishes its database later or not at all.
+ */
+export function strangerDatabase(stranger: StrandStranger): Database | undefined {
+	return stranger.instance.database?.getDatabase();
 }
 
 // ─── Connections ─────────────────────────────────────────────────────────────
@@ -374,10 +429,13 @@ export async function meshStrandNodes(machines: readonly StrandMachine[], timeou
  * `launchConfigs` in `strand-instance-manager.ts` compiles and makes these reads answer
  * `false`/`undefined`; the gates built on them then time out (60 s) instead of failing fast.
  * If that ever bites, have the manager expose a test-only probe and type it.
+ * {@link admissionJudgeReady} is the exception: a renamed `revocationEnforcers` makes it throw,
+ * because a claim about what a machine REFUSES must never be read off an absent judge.
  */
 interface StrandManagerInternals {
 	membershipReconcilers: Map<string, { done: boolean }>;
 	launchConfigs: Map<string, { partyMemberPrivateKey?: string }>;
+	revocationEnforcers: Map<string, { ready: boolean }>;
 }
 
 function strandManagerOf(node: CadreNode): StrandManagerInternals {
@@ -392,4 +450,25 @@ export function membershipLoopDone(node: CadreNode, strandId: string): boolean {
 /** The key `node` runs the strand under; the control row only says which one it should. */
 export function runningPartyKey(node: CadreNode, strandId: string): string | undefined {
 	return strandManagerOf(node).launchConfigs.get(strandId)?.partyMemberPrivateKey;
+}
+
+/**
+ * Has `node`'s closed-strand admission judge read the strand's membership rows at least once?
+ *
+ * Until it has, it holds no evidence about anyone and admits EVERY peer, the launch window
+ * (`docs/strands/membership.md` → "Who the strand's machines will talk to"). So a scenario that
+ * asserts a refusal has to establish this first, or it is asserting against a machine that was
+ * never judging. `CadreNode.refreshRevocationEnforcement` drives the read and resolves once it
+ * has settled, but it never rejects — a failed read leaves the judge unready and silent, which
+ * is exactly the state this distinguishes.
+ *
+ * Throws when no judge is armed: on an open strand (correct — none is built), on a strand this
+ * node does not run, and if `revocationEnforcers` is ever renamed.
+ */
+export function admissionJudgeReady(node: CadreNode, strandId: string, label: string): boolean {
+	const enforcer = strandManagerOf(node).revocationEnforcers?.get(strandId);
+	if (!enforcer) {
+		throw new Error(`${label}: no closed-strand admission judge is armed for strand '${strandId}' — it serves every peer, so no refusal can be asserted against it`);
+	}
+	return enforcer.ready;
 }
