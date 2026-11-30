@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SRC = fileURLToPath(new URL('../src', import.meta.url));
@@ -33,7 +33,7 @@ describe('standalone', () => {
 
 	it('keeps cadre-core out of the stack-free entry point', () => {
 		const offenders = files(SRC)
-			.filter(file => !relative(SRC, file).includes('/'))
+			.filter(file => dirname(file) === SRC)
 			.flatMap(file => imports(file).filter(spec => spec.startsWith('@serfab/')).map(spec => `${relative(SRC, file)}: ${spec}`));
 		expect(offenders).toEqual([]);
 	});
