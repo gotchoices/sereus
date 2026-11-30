@@ -3125,6 +3125,13 @@ export class StrandInstanceManager {
    * writing before the first sync is the fork that gate exists to prevent, and a hold only ever
    * holds a database whose first sync has completed. One definition for every reader of that
    * pair, so they cannot drift from it one at a time.
+   *
+   * NOTE: including the gate's database to let the membership loop take the party's seat while the
+   * gate's remaining probe reads are still running — overlapping a joiner's minutes-long wait to
+   * writable on a slow link — would gain nothing beyond that fork risk, because Quereus runs one
+   * statement at a time per `Database`: a probe read and a membership commit cannot proceed
+   * together, so the total is unchanged. Revisit if Quereus runs statements on one database
+   * concurrently.
    */
   private loopDatabase(instance: StrandInstance): StrandDatabase | undefined {
     return instance.database ?? this.membershipPublishHolds.get(instance.strandId);

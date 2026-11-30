@@ -41,8 +41,12 @@
  * end of that race and pins each one: a commit whose rows must outlive the joiner, or exactly the
  * refusal `expectFounderSilentShortfall` holds it to. The deadline that fires on the founder's
  * queued answer is `blocked/decide-link-deadlines-from-measured-response-time`; the arm records
- * which way the race fell rather than requiring either. First sync on this arm measured 147 s to
- * 239 s over seven runs on 2026-11-21. Every step's duration and every node's peer id are logged,
+ * which way the race fell rather than requiring either. On this link the joiner's wait to writable
+ * measured 331 s to 469 s over seven runs on 2026-11-30, and it covers three things, not one: the
+ * first sync (250 s to 280 s, most of it the probe's one tree-refreshing read per table), then the
+ * party's seat and this machine's binding as two further commits (65 s to 195 s together), which
+ * the publish hold added (`joiner-is-seated-before-its-database-is-published`).
+ * Every step's duration and every node's peer id are logged,
  * so a run's `DEBUG=optimystic:db-p2p:*` log can be read against them.
  *
  * Why the strand nodes keep losing each other on that link: an outbound frame waits 10 to 22 s in
@@ -150,13 +154,26 @@ const YEAR_MS = 365 * 24 * 3600_000;
 /**
  * Generous on purpose: the arm reports how long each step took; a gate only bounds a hang.
  *
- * NOTE: against the frame-capped arm's measured first sync (the header carries the range) the
- * margin here is about 2.5x, not the order of magnitude it looks like. If one times out here,
- * measure a series and look at the drop cycle (the connection monitor's aborts, see the header)
- * and the saturated link before raising this: the constant is not where that cost lives, and a
- * higher gate only hides how long the link took.
+ * NOTE: against the frame-capped arms' measured wait to writable (the header carries the
+ * decomposition) the margin here is about 2.5x, not the order of magnitude it looks like. Seven
+ * runs of the frame-capped arms on 2026-11-30 reached writable between 331 s and 469 s, and the
+ * previous 600_000 left only a 1.3x margin over the worst of them, which a loaded box spends
+ * — that, not a stall, is why this was raised. The time is network work in a strictly serialized
+ * chain: the refused first build, `strandDatabase.initialize`, the first-sync probe's one
+ * tree-refreshing read per table, then the party's seat and this machine's binding as two
+ * commits. Three ways to shorten it were checked and all are closed — releasing the publish hold
+ * before the binding commit, running the membership loop against the gated database to overlap
+ * the seat with the remaining probes, and merging the two membership commits — the first two
+ * because Quereus serializes statements on one `Database` (see
+ * `StrandInstanceManager.loopDatabase`), the third by an accepted tradeoff at
+ * `strand-membership-reconciler.ts`. So if one times out here, look at the drop cycle (the
+ * connection monitor's aborts, see the header) and the saturated link, not at the seat.
+ *
+ * This bounds every arm, but it is never the binding gate on the fast ones: on loopback, at
+ * 100 ms, and on the made-alone arm writable lands in seconds, so each arm's own per-test timeout
+ * (900_000 or 1_800_000) fires first and none of them needs raising.
  */
-const FIRST_SYNC_MS = 600_000;
+const FIRST_SYNC_MS = 1_200_000;
 const CONVERGE = { timeoutMs: 180_000, intervalMs: 500 } as const;
 
 /** The joiner's "take your seat" act: three tables, one transaction. */
