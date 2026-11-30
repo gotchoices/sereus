@@ -69,8 +69,9 @@
  *    party's key gets one, written here with the party key. See "Binding the party's other
  *    machines".
  * 5. **Clear removed machines.** A binding under the party's key for a machine removed from
- *    the cadre is cleared through the self branch of {@link removeMemberPeer} — unless the
- *    pending-key read at step 2 found a party key rotation pending for the strand, or failed.
+ *    the cadre is cleared through the self branch of {@link removeMemberPeer} — but only while
+ *    the party's control record still names this pass's key as the one the strand's bindings go
+ *    under, re-read at the clear ({@link PartyStrandPeerSource.isCurrentBindingKey}).
  * 6. **Re-attempt this machine's own `StrandPeer` row** ({@link PartyStrandPeerSource.publishOwn}),
  *    the control-side statement step 4 on the siblings reads: a background write at bring-up
  *    that is deferred while alone or refused until this machine's own `CadrePeer` row arrives.
@@ -87,15 +88,31 @@
  * machines that were there, and a machine bound by a sibling that had not yet heard of its
  * removal is cleared once the tombstone arrives.
  *
- * Step 5 is gated on no rotation pending (the pending-key state step 2 read). While one is, the
- * removed machine's binding under the current key is exactly the orphan the rotation is about to
- * leave behind, and clearing it would hand the removed machine a clean slate the deny-list gate
- * admits. A failed pending read clears nothing for the same reason. After the swap the pending row is gone, and the step
- * clears a binding a lagging sibling wrote under the new key. The gate holds only because a
- * removal writes the machine's tombstone and the pending row in ONE transaction
- * (`ControlDatabase.removeMachine`): a tombstone that reaches this node without
- * its pending row reads as "no rotation", and this step clears the binding the rotation
- * meant to orphan, which leaves the removed machine admitted as a stranger rather than denied.
+ * Step 5 clears a binding only while the party's control record names the key this pass signs
+ * with as the one this strand's bindings go under: the `StrandPartyKey` row is that key and no
+ * `PendingStrandPartyKey` row stands ({@link PartyStrandPeerSource.isCurrentBindingKey}). What
+ * it would otherwise delete is the strand's deny record — a removed machine's binding under a
+ * key with no member row is the ONLY replicated statement that its peer id is denied
+ * (`strand-revocation-enforcer.ts`), and deleting it leaves the machine merely unclaimed:
+ * nothing hangs up on it, nothing refuses its dial, and no later read re-derives the denial
+ * until the enforcer's backstop. Three states, one rule:
+ *
+ * - **Before the swap**, a pending row stands, so nothing is cleared: that binding is exactly
+ *   the orphan the rotation is about to leave behind.
+ * - **After the swap**, a loop still built under the retired key fails the key half. It cannot
+ *   learn this from the strand: such a pass reaches step 5 precisely BECAUSE its local strand
+ *   replica still shows the retired key seated (step 2 returns false otherwise), so no strand
+ *   read, hoisted or fresh, can tell it the key has gone. The machine has already read the swap,
+ *   which is what will stop this loop and rebuild it under the new key
+ *   (`StrandInstanceManager.rekeyParty`) while this pass is still in flight.
+ * - **Under the key the record names**, what is left to clear is a binding a lagging sibling
+ *   wrote under that key, and the step clears it.
+ *
+ * Both halves are re-read at the clear, never taken from the pass's hoisted pending-key read.
+ * The removal writes the machine's tombstone and the pending row in ONE transaction
+ * (`ControlDatabase.removeMachine`), but a pass reads the two at different moments: a pending
+ * read taken before the removal replicated pairs with a machine list taken after it, and that
+ * pass holds the retired key with nothing telling it so.
  *
  * The step reads the party's bindings once per pass (`listMemberPeers`) and compares in
  * JavaScript, the scan-not-seek idiom. Two machines binding one sibling at once collide on the
@@ -140,10 +157,11 @@
  * latch done while a rotation is pending, whatever else is in place, so a by-hand admission or a
  * sibling's redemption is noticed on the next pass and the driver kicked; a pass that wrote
  * nothing is idle, so the cadence is the flat poll interval. The pending state ends with the
- * swap: `StrandInstanceManager.rekeyParty` rebuilds this loop under K', whose next pass finds no
- * pending row, clears the removed machine's stale binding (step 5) and latches done as before.
- * Whoever redeems the host's invitation seats a key of its choosing, so the invitation must reach
- * the party's owner and not the removed machine, as with every invitation today.
+ * swap: `StrandInstanceManager.rekeyParty` rebuilds this loop under K', whose passes read K'
+ * bindings alone — the removed machine's binding under K is the deny record and no pass clears
+ * it — and latches done as before. Whoever redeems the host's invitation seats a key of its
+ * choosing, so the invitation must reach the party's owner and not the removed machine, as with
+ * every invitation today.
  *
  * ## Stops, and re-arming
  *
@@ -793,7 +811,8 @@ export class StrandMembershipReconciler {
    * `MemberPeer` scan per pass, per closed strand, and `CadreNode` re-arms every strand's loop
    * on each change to the party's machines, their records included. Fine at party scale; if a
    * party ever runs many strands on many machines, read `StrandPeer` once per control change
-   * rather than per pass.
+   * rather than per pass. Step 5's two key-state reads are not in that per-pass cost: they are
+   * taken only on a pass that found a removed machine still bound.
    */
   private async attempt(db: Database, keyPair: Ed25519KeyPair): Promise<void> {
     this.inviteLeftStagedDeliberately = false;
@@ -817,7 +836,7 @@ export class StrandMembershipReconciler {
       // invitation gets wrong. Revisit when Optimystic offers an all-or-nothing multi-collection
       // commit, or when the enforcer can tell a not-yet-seated binding from a removed member's.
       if (!(await this.ensureBinding(db, keyPair))) return;
-      const siblingsSettled = await this.reconcileSiblings(db, keyPair, pending.pending);
+      const siblingsSettled = await this.reconcileSiblings(db, keyPair);
       await this.publishOwnStrandPeer();
       this.latchDone(siblingsSettled, pending.pending);
     } finally {
@@ -826,9 +845,10 @@ export class StrandMembershipReconciler {
   }
 
   /**
-   * The party's pending key in this strand, read once per pass. No seam means no rotation is
-   * ever pending; a rejected read is "pending, key unreadable", the posture under which nothing
-   * is seated under the current key and no removed machine's binding is cleared (module doc).
+   * The party's pending key in this strand, read once per pass — what step 2 seats under, and
+   * what keeps the loop live until the swap re-keys it. No seam means no rotation is ever
+   * pending; a rejected read is "pending, key unreadable", under which nothing is seated at all
+   * (module doc). Step 5 does NOT read its answer from here: see {@link clearRemovedMachines}.
    */
   private async readPendingKeyState(): Promise<PendingPartyKeyState> {
     const source = this.deps.partyPeers;
@@ -1121,7 +1141,7 @@ export class StrandMembershipReconciler {
    * nothing and move the next pass to the flat poll interval; nothing this machine can do
    * sooner. No seam means no siblings to bind: settled.
    */
-  private async reconcileSiblings(db: Database, keyPair: Ed25519KeyPair, rotationPending: boolean): Promise<boolean> {
+  private async reconcileSiblings(db: Database, keyPair: Ed25519KeyPair): Promise<boolean> {
     const source = this.deps.partyPeers;
     if (!source) return true;
     let peers: PartyStrandPeers;
@@ -1137,7 +1157,7 @@ export class StrandMembershipReconciler {
     const unbound = peers.live.map((peer) => peer.strandPeerId).filter((peerId) => !bound.has(peerId));
     const stale = peers.removed.filter((peerId) => bound.has(peerId));
     const siblingsBound = await this.bindSiblings(db, keyPair, unbound);
-    const removedCleared = await this.clearRemovedMachines(db, keyPair, rotationPending, stale);
+    const removedCleared = await this.clearRemovedMachines(db, keyPair, stale);
     return siblingsBound && removedCleared;
   }
 
@@ -1161,21 +1181,39 @@ export class StrandMembershipReconciler {
   /**
    * Step 5: clear the binding of each of `stale` (removed machines bound under the party's
    * key), through the self branch of {@link removeMemberPeer} — signed by the party key, which
-   * is the row's own member key, so any peer id of the party's is reachable this way. Clears
-   * nothing while a key rotation is pending for the strand, or while whether one is could not be
-   * read, both of which `rotationPending` carries (see the module doc); that is settled, since
-   * the loop stays live until the swap re-keys it. `true` iff nothing was left to clear.
+   * is the row's own member key, so any peer id of the party's is reachable this way. `true` iff
+   * nothing was left to clear.
+   *
+   * Gated on the control record still naming this pass's key as the one the strand's bindings go
+   * under ({@link PartyStrandPeerSource.isCurrentBindingKey}), because what it would otherwise
+   * delete is the strand's DENY RECORD rather than a stale write (see "Binding the party's other
+   * machines"). The gate is read HERE, after `stale` was judged, and not from the pass's hoisted
+   * pending-key read: the removal's tombstone and its pending-key row are written in one
+   * transaction, but a pass reads them at two moments, so a pending read taken before the
+   * removal replicated pairs with a machine list taken after it — which is a pass holding the
+   * retired key with nothing telling it so. Counts as settled either way: before the swap the
+   * loop stays live until it is re-keyed, and after the swap clearing is never this loop's
+   * business again.
+   *
+   * NOTE: `stale` and this gate are still two separate control reads of rows written in ONE
+   * transaction, so a replica that applied that transaction's rows out of order could show the
+   * tombstone without the pending row. Nothing has been seen to do that; if it ever is, answer
+   * the machine lists and the key state from a single read instead of two.
+   *
+   * NOTE: the sibling bindings step 4 writes in the same window go under the retired key too.
+   * Those are harmless — a sibling bound under both keys stays admitted, and
+   * `registerMemberPeer`'s `MemberExists` refuses them once the departure is locally visible —
+   * so only this step is gated.
    */
   private async clearRemovedMachines(
     db: Database,
     keyPair: Ed25519KeyPair,
-    rotationPending: boolean,
     stale: readonly string[],
   ): Promise<boolean> {
     if (stale.length === 0) return true;
-    if (rotationPending) {
-      log('[%s] %d removed machine(s) stay bound: a party key rotation is pending, or whether one is could not be read',
-        this.deps.label, stale.length);
+    if (!(await this.passKeyBindsStrand(keyPair))) {
+      log('[%s] %d removed machine(s) stay bound: the party\'s control record no longer names this pass\'s key as '
+        + 'the one its bindings go under, so those bindings are the deny record of a replacement', this.deps.label, stale.length);
       return true;
     }
     for (const peerId of stale) {
@@ -1188,6 +1226,26 @@ export class StrandMembershipReconciler {
       }
     }
     return false;
+  }
+
+  /**
+   * Whether the control record still names the key this pass signs with as the one this strand's
+   * bindings go under. A failed read answers `false`: nothing step 5 does is urgent, and what it
+   * deletes cannot be written back by the machine it denies.
+   *
+   * No seam (tests, an embedder with no control database) means nothing can re-key this loop, so
+   * its key is the party's by construction.
+   */
+  private async passKeyBindsStrand(keyPair: Ed25519KeyPair): Promise<boolean> {
+    const source = this.deps.partyPeers;
+    if (!source) return true;
+    try {
+      return await source.isCurrentBindingKey(keyPair.publicKeyB64);
+    } catch (error) {
+      log('[%s] whether the party still binds this strand under this pass\'s key could not be read — '
+        + 'treated as not: %s', this.deps.label, describeThrown(error));
+      return false;
+    }
   }
 
   /**

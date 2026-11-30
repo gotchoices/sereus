@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   addMemberByManager,
   revokeMember,
+  leaveStrand,
   registerMemberPeer,
   listMemberPeers,
   removeMemberPeer,
@@ -254,6 +255,70 @@ describe('removeMemberPeer', () => {
     // The departed member would never sign this, so the manager branch is the only
     // way the row can ever be cleared.
     await removeMemberPeer(db, { managerKeyPair: founder, memberKey: member.publicKeyB64, peerId: 'peer-orphan' });
+    expect(await tableCount(db, 'MemberPeer')).toBe(0);
+  }, 30_000);
+
+  it('the SELF branch cannot clear a binding whose member row is gone — only a manager can', async () => {
+    const { db, founder } = await openStrand('c');
+    const member = freshKeyPair();
+    await addMemberByManager(db, { managerKeyPair: founder, memberKey: member.publicKeyB64 });
+    await registerMemberPeer(db, { memberKeyPair: member, peerId: 'peer-departed' });
+
+    // The member departs on its own signature, leaving its binding an orphan. That orphan is
+    // the strand's record that the peer id is denied, and a party that replaces its membership
+    // key still HOLDS the departed key on every one of its machines — so the self branch must
+    // refuse here even though the signature it carries is genuine.
+    await leaveStrand(db, { memberKeyPair: member });
+    expect(await tableCount(db, 'Member')).toBe(1);
+    expect(await tableCount(db, 'MemberPeer')).toBe(1);
+
+    await expect(
+      removeMemberPeer(db, { memberKeyPair: member, peerId: 'peer-departed' }),
+    ).rejects.toThrow(/orphaned/);
+    expect(await tableCount(db, 'MemberPeer')).toBe(1);
+
+    // Raw, aiming straight at the schema: the writer's guard above is only the message, so the
+    // branch itself must refuse a correctly remove-tagged signature over the row's live stamp.
+    // The FOUNDER files the tombstone here, which is also the shape that would otherwise get
+    // past `Revocation.Authorized` — it accepts any committed member as the retiree, so the
+    // departed key's delete only needs one live member willing to file for it.
+    const orphanStamp = await memberPeerStamp(db, member.publicKeyB64, 'peer-departed');
+    const genuineSignature = signStrandApproval(
+      ['Strand.MemberPeer', 'remove', member.publicKeyB64, 'peer-departed', orphanStamp],
+      member.privateKeyB64,
+    );
+    await expect(inTransaction(db, async () => {
+      await db.exec(
+        `delete from Strand.MemberPeer
+           with context Signature = ?, ManagerKey = null, ManagerSignature = null
+           where MemberKey = ? and PeerId = ?`,
+        [genuineSignature, member.publicKeyB64, 'peer-departed'],
+      );
+      await fileTombstone(db, 'MemberPeer', orphanStamp, founder);
+    })).rejects.toThrow(/Authorized/);
+    expect(await tableCount(db, 'MemberPeer')).toBe(1);
+
+    // The manager branch still clears it: an orphan is not immortal, just not self-clearable.
+    await removeMemberPeer(db, { managerKeyPair: founder, memberKey: member.publicKeyB64, peerId: 'peer-departed' });
+    expect(await tableCount(db, 'MemberPeer')).toBe(0);
+  }, 30_000);
+
+  it('a member still clears its own binding in the SAME transaction as its departure, after the delete', async () => {
+    const { db, founder } = await openStrand('c');
+    const member = freshKeyPair();
+    await addMemberByManager(db, { managerKeyPair: founder, memberKey: member.publicKeyB64 });
+    await registerMemberPeer(db, { memberKeyPair: member, peerId: 'peer-going' });
+
+    // The branch above reads `committed.Member`, so the member row is still visible to it
+    // throughout the transaction that deletes it — which is what lets a party clear its bindings
+    // and leave at once, in either statement order. This is the order the live table disagrees
+    // with, so it is the one worth pinning (docs/strands/membership.md → "Removing members").
+    await inTransaction(db, async () => {
+      await leaveStrand(db, { memberKeyPair: member });
+      await removeMemberPeer(db, { memberKeyPair: member, peerId: 'peer-going' });
+    });
+
+    expect(await tableCount(db, 'Member')).toBe(1);
     expect(await tableCount(db, 'MemberPeer')).toBe(0);
   }, 30_000);
 

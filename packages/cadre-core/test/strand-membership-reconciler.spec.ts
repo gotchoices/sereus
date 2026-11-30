@@ -214,17 +214,30 @@ function reconcilerOver(db: Database | undefined, partyKey: string, overrides: R
   }, overrides.pollIntervalMs === undefined ? undefined : { pollIntervalMs: overrides.pollIntervalMs });
 }
 
-/** A stand-in for CadreNode's party-machine seam: the lists and the pending-key state are the test's to set. */
-function partyPeerSource(peers: PartyStrandPeers, state: { pendingKey: PendingPartyKeyState }): {
+/**
+ * A stand-in for CadreNode's party-machine seam: the lists and the key state are the test's to
+ * set. `bindingKey` left unset derives the real implementation's answer from `pendingKey` —
+ * while a rotation is pending the party binds under no key the asker could hold. Setting it
+ * answers independently of `pendingKey`, which is how the two reads really relate: the pass
+ * takes `pendingKey` at its head and `isCurrentBindingKey` at the clear, so a removal that
+ * replicates between them shows up in the second alone. `null` means "not this key".
+ */
+function partyPeerSource(
+  peers: PartyStrandPeers,
+  state: { pendingKey: PendingPartyKeyState; bindingKey?: string | null },
+): {
   source: PartyStrandPeerSource;
   published: () => string[];
 } {
   const published: string[] = [];
+  const bindingKey = (asked: string): string | null =>
+    state.bindingKey !== undefined ? state.bindingKey : (state.pendingKey.pending ? null : asked);
   return {
     source: {
       publishOwn: async (strandPeerId) => { published.push(strandPeerId); },
       read: async () => peers,
       pendingKey: async () => state.pendingKey,
+      isCurrentBindingKey: async (memberPublicKey) => bindingKey(memberPublicKey) === memberPublicKey,
     },
     published: () => [...published],
   };
@@ -706,6 +719,43 @@ describe('binding the party\'s other machines', () => {
     await reconciler.reconcile();
     expect(reconciler.done).toBe(true);
     expect(await tableCount(strand.db, 'MemberPeer')).toBe(3);
+  }, 30_000);
+
+  it('clears a removed machine only while the control record still names this pass\'s key', async () => {
+    const strand = await openClosedStrand();
+    const partyKey = strand.founder.publicKeyB64;
+    // The removed machine's binding under THIS key — the deny record a replacement leaves
+    // behind. A pass only gets this far on a replica where the key still looks seated (step 2
+    // reads its member row first), which is why no strand read can tell the loop otherwise.
+    await registerMemberPeer(strand.db, { memberKeyPair: strand.founder, peerId: 'removed-machine' });
+    // The pass's own pending-key read says no rotation: it was taken before the removal
+    // replicated here, while the machine list below was taken after it.
+    const state: { pendingKey: PendingPartyKeyState; bindingKey?: string | null } =
+      { pendingKey: { pending: false }, bindingKey: null };
+    const party = partyPeerSource({ live: [], removed: ['removed-machine'] }, state);
+    const reconciler = reconcilerOver(strand.db, strand.founderPrivateKey, {
+      getOwnPeerId: () => 'founder-machine',
+      partyPeers: party.source,
+    });
+
+    await reconciler.reconcile();
+
+    expect((await listMemberPeers(strand.db, partyKey)).sort()).toEqual(['founder-machine', 'removed-machine']);
+    expect(await tableCount(strand.db, 'Revocation')).toBe(0);
+    // Settled, not retried: before the swap the loop stays live to be re-keyed, and after it
+    // clearing is never this loop's business again.
+    expect(reconciler.done).toBe(true);
+
+    // The swap has landed and the party binds under another key now: same answer.
+    state.bindingKey = 'the-key-the-party-moved-to';
+    await reconciler.rearm('the party\'s machines changed');
+    expect((await listMemberPeers(strand.db, partyKey)).sort()).toEqual(['founder-machine', 'removed-machine']);
+
+    // And with the record naming this key, the stale binding is what it looks like, and goes.
+    state.bindingKey = undefined;
+    await reconciler.rearm('the party\'s machines changed');
+    expect(await listMemberPeers(strand.db, partyKey)).toEqual(['founder-machine']);
+    expect(await tableCount(strand.db, 'Revocation')).toBe(1);
   }, 30_000);
 
   it('a loop stopped self-revoked is re-armed by the enforcer\'s restore signal and then completes the own binding', async () => {

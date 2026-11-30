@@ -15,7 +15,10 @@
  * `docs/strands/membership.md` → Binding the party's machines. The same loop reads the party's
  * pending key through this seam ({@link PartyStrandPeerSource.pendingKey}): while the party is
  * moving to another key in the strand, a staged invitation is redeemed under that key rather
- * than the current one (`docs/strands/keys.md` → Replacing the party's key).
+ * than the current one (`docs/strands/keys.md` → Replacing the party's key). Before it DELETES a
+ * removed machine's binding it asks a narrower question through
+ * {@link PartyStrandPeerSource.isCurrentBindingKey}, because that binding may be the strand's
+ * record that the machine is denied rather than a stale write.
  *
  * The party key rotation driver (`strand-party-key-rotation.ts`, step 3) binds the same live
  * machines under the key the party is moving to, through `CadreNode`'s `readSiblingPeerIds`.
@@ -106,12 +109,25 @@ export interface PartyStrandPeerSource {
    * Whether the party is moving to another member key in this strand (a
    * `PendingStrandPartyKey` row), and that key opened for this machine when it can be
    * ({@link PendingPartyKeyState}). Rejects when the row cannot be read or does not decode,
-   * which a caller treats as `{ pending: true, key: null }`: while a rotation may be pending, a
-   * removed machine's binding under the current key is the orphan the rotation is about to
-   * leave, and clearing it would hand the removed machine a clean slate; and nothing may be
-   * seated under the current key, which the removed machine holds.
+   * which a caller treats as `{ pending: true, key: null }`: nothing may then be seated under
+   * the current key, which the removed machine holds.
    */
   pendingKey(): Promise<PendingPartyKeyState>;
+  /**
+   * Whether `memberPublicKey` is the key this strand's bindings are written under RIGHT NOW: the
+   * `StrandPartyKey` row names it and no `PendingStrandPartyKey` row stands for the strand.
+   *
+   * Asked at the moment a caller is about to DELETE another machine's binding, which is the one
+   * write here that cannot be taken back. {@link pendingKey} is read once at the head of a
+   * membership pass and is too early for that: the tombstone that makes a machine "removed" and
+   * the pending row that says the party's key is moving are written in ONE transaction, but a
+   * pass reads them at two different moments, so a pending read taken before the removal
+   * replicated pairs with a {@link read} taken after it. Both halves of the answer are therefore
+   * re-read here, against the state the `removed` list was judged from.
+   *
+   * Rejects when either row cannot be read or does not decode. A caller treats that as `false`.
+   */
+  isCurrentBindingKey(memberPublicKey: string): Promise<boolean>;
 }
 
 /**

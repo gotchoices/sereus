@@ -1612,9 +1612,11 @@ export type RemoveMemberPeerParams = RemoveOwnPeerParams | RemoveMemberPeerByMan
  * `MemberPeer` rows do NOT cascade when the member is revoked (`MemberExists` runs on
  * insert only, and nothing deletes them), so a removed member's peer bindings survive
  * as orphans — enumerate them with {@link listMemberPeers}, which is how a manager
- * discovers what to clear. Only that member can sign the self branch, and a member being
- * removed against its will has no reason to cooperate — hence the manager branch, which
- * is the cleanup path after a revocation.
+ * discovers what to clear. The MANAGER branch is the only way an orphan is ever cleared:
+ * the self branch requires a `committed.Member` row for the key it verifies against, so a
+ * party's departed key cannot erase the denial its own orphan carries
+ * ({@link refuseOrphanSelfClear}). A member being removed against its will has no reason
+ * to cooperate, which is why the manager branch exists at all.
  *
  * The manager branch is deliberately NOT gated on the member already being gone: a
  * manager may clear a still-present member's binding too, matching "any manager can
@@ -1634,6 +1636,8 @@ export type RemoveMemberPeerParams = RemoveOwnPeerParams | RemoveMemberPeerByMan
  * @param options - Whether to join an already-open transaction (see {@link StrandWriteOptions}).
  * @throws If `MemberPeer.Authorized` rejects (neither branch satisfied), or if the row
  *   is still present after the delete (see the point-lookup note below).
+ * @throws If the SELF branch is asked to clear an ORPHANED binding
+ *   ({@link refuseOrphanSelfClear}); nothing was written.
  * @throws {StrandTransactionBusyError} Under `joinOpenTransaction: false`, when another
  *   transaction is open; nothing was written.
  */
@@ -1649,6 +1653,9 @@ export async function removeMemberPeer(
   if (stampId == null) {
     log('MemberPeer (%s, %s) already absent; skipping', memberKey, peerId);
     return;
+  }
+  if ('memberKeyPair' in params) {
+    await refuseOrphanSelfClear(db, memberKey, peerId);
   }
 
   const removal = 'memberKeyPair' in params
@@ -1668,6 +1675,32 @@ export async function removeMemberPeer(
     throw new Error(`MemberPeer (${memberKey}, ${peerId}) still present after delete`);
   }
   log('Removed MemberPeer (%s, %s)', memberKey, peerId);
+}
+
+/**
+ * Refuse a SELF clear of an ORPHANED binding with a message that names the rule, ahead of the
+ * bare `CHECK constraint failed: Authorized` the schema would answer with. The rule is the
+ * schema's, not this guard's: an orphan is the strand's only replicated record that the peer id
+ * is denied (`strand-revocation-enforcer.ts`), so only the manager branch clears one — and after
+ * a party replaces its membership key, the departed key is still held by every machine of that
+ * party.
+ *
+ * Skipped while a transaction is open, where the live `Member` table may already show the
+ * caller's own `leaveStrand`: the schema's branch reads `committed.Member`, so clearing a
+ * binding and leaving in ONE transaction is allowed in either statement order, and a guard that
+ * only improves a message must not narrow that. `getAutocommit()` can read false while another
+ * caller's autocommit statement is merely in flight ({@link execStrandTransaction}), which costs
+ * nothing here — the fallback is the schema's own rejection.
+ */
+async function refuseOrphanSelfClear(db: Database, memberKey: string, peerId: string): Promise<void> {
+  if (!db.getAutocommit() || await isStrandMember(db, memberKey)) {
+    return;
+  }
+  throw new Error(
+    `MemberPeer (${memberKey}, ${peerId}) is orphaned: its Member row is gone, and an orphaned `
+    + 'binding is the strand\'s record that the peer id is denied, so only a manager can clear it '
+    + '(removeMemberPeer\'s manager branch)'
+  );
 }
 
 /** The self branch: the owning member signs the remove-tagged digest + tombstone. */

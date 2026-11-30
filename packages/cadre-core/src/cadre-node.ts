@@ -10798,7 +10798,22 @@ export class CadreNode implements SAppIdLookup {
       publishOwn: (strandPeerId) => this.publishStrandPeer(strandId, strandPeerId),
       read: () => this.readPartyStrandPeers(strandId),
       pendingKey: () => this.readPendingPartyKeyState(strandId),
+      isCurrentBindingKey: (memberPublicKey) => this.partyKeyBindsStrand(strandId, memberPublicKey),
     };
+  }
+
+  /**
+   * {@link PartyStrandPeerSource.isCurrentBindingKey}: the `StrandPartyKey` row for `strandId`
+   * names `memberPublicKey` and no `PendingStrandPartyKey` row stands for the strand. No key row
+   * at all is `false` — the honest answer for a machine that cannot say.
+   */
+  private async partyKeyBindsStrand(strandId: string, memberPublicKey: string): Promise<boolean> {
+    const control = this.requireControlDatabase('read the party\'s strand key');
+    const current = await control.queryStrandPartyKey(strandId);
+    if (current === null || strandMemberKeyPair(current).publicKeyB64 !== memberPublicKey) {
+      return false;
+    }
+    return await control.queryPendingStrandPartyKey(strandId) === null;
   }
 
   /** The control database, or a throw naming what `purpose` needed it for, for a seam whose caller contains the throw. */

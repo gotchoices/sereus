@@ -2371,6 +2371,10 @@ export class StrandInstanceManager {
    * without a party key; a quiesced (hibernating) strand, a strand whose offline queue
    * still holds transactions (the writer refuses with `StrandOfflineQueueBusyError`), or a
    * strand whose write quorum is already unreachable, leaves the stale binding behind with a log.
+   * A party that called `leaveStrand` first — the documented order for a strand it manages — is
+   * refused here too, and deliberately: with the member row gone, this binding is the strand's
+   * record that this machine's peer id is denied, which only a manager may clear
+   * (docs/strands/membership.md → "What removal does to the network").
    * That is a smaller cost than it looks even under the allowlist: the binding stays joined to
    * the party's `Member` row, which `unpublishStrand` does not delete, so it keeps admitting
    * exactly the machine the other members were already serving — no peer gains access it did not

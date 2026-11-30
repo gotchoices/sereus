@@ -314,6 +314,9 @@ export const STRAND_SCHEMA = `    table Header (
     -- NOTE: a MemberPeer row can OUTLIVE the Member row it names. MemberExists runs on
     -- insert only, and nothing cascades a Member delete, so revoking a member leaves its
     -- peer bindings behind as orphans until a manager clears them (removeMemberPeer).
+    -- The self branch of Authorized cannot clear one: an orphan is the only replicated
+    -- record that the peer id is denied, and the departed key is still held by its own
+    -- party's remaining machines after a key replacement.
     -- Any consumer that treats a MemberPeer row as evidence of membership MUST join to
     -- Member rather than trusting the row alone.
     table MemberPeer (
@@ -352,8 +355,18 @@ export const STRAND_SCHEMA = `    table Header (
             (old.MemberKey is null
                 and verify(digest('Strand.MemberPeer', 'add', new.MemberKey, new.PeerId, new.StampId), context.Signature, new.MemberKey, 'ed25519'))
 
-                -- or the member clears its OWN binding.
+                -- or the member clears its OWN binding — but only while it still HOLDS a
+                -- Member row. An ORPHANED binding (its member row already deleted) is the
+                -- strand's only replicated record that the peer id is denied, so clearing
+                -- one is the manager branch's business alone: after a party replaces its
+                -- membership key, the departed key is still held by every machine of that
+                -- party, the removed one included, and this branch would otherwise let any
+                -- of them erase the denial (docs/strands/membership.md → "What removal
+                -- does to the network"). committed.Member, like the authorizer lookups
+                -- above, so a member that clears its bindings and leaves in ONE transaction
+                -- passes whichever order the statements are in.
                 or (new.MemberKey is null
+                    and exists (select 1 from committed.Member M where M.Key = old.MemberKey)
                     and verify(digest('Strand.MemberPeer', 'remove', old.MemberKey, old.PeerId, old.StampId), context.Signature, old.MemberKey, 'ed25519'))
 
                 -- or a manager clears ANOTHER member's binding — the cleanup path after a

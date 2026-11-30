@@ -195,14 +195,12 @@ async function expectStrandPeerRoles({ owner, a1, a2, a3, a4, strandId }: PartyO
  * manager, every remaining machine is bound under it — the client as much as the servers — and A3
  * is left bound under a key that is no longer a member.
  *
- * NOTE: one read, taken the moment `removeMachine` resolves, with no gate behind it. A broken-fix
- * run in this ticket's review saw A3's binding under the old key missing from it once, which this
- * assertion would report as the removal having cleared a deny record. Two candidates if it ever
- * flakes on an unmodified build: a networked scan of `Strand.MemberPeer` answering from a view
- * older than the rotation's own writes, or the reconciler's step 5 clearing a removed machine's
- * binding in a pass that still runs under the old key after the swap cleared the pending row
- * (`strand-membership-reconciler.ts` → `clearRemovedMachines`). Seven runs on the unmodified build
- * have not reproduced it; gate the read before chasing anything else.
+ * NOTE: one read, taken the moment `removeMachine` resolves, with no gate behind it. A1 wrote
+ * every row this reads, so a view older than its own writes is the only way it can flake here.
+ * A3's binding going missing LATER was `deny-record-deleted-by-the-partys-departed-key`: the
+ * membership loop's step 5 cleared it from a pass still signing with the old key once the swap
+ * had cleared the pending row. {@link expectDenyRecordIntact} is what pins that end to end, so
+ * a failure of this read and a failure of that one mean different things.
  */
 async function expectRowsOnNewKey({ a1, a2, a3, a4, oldMemberKey }: PartyOnStrand, newMemberKey: string): Promise<void> {
 	expect(new Set(await memberKeys(a1.db))).toEqual(new Set([newMemberKey]));
@@ -212,6 +210,23 @@ async function expectRowsOnNewKey({ a1, a2, a3, a4, oldMemberKey }: PartyOnStran
 		binding(newMemberKey, a1), binding(newMemberKey, a2), binding(newMemberKey, a4), binding(oldMemberKey, a3),
 	]));
 	expect(bindings).not.toContain(binding(newMemberKey, a3));
+}
+
+/**
+ * A3's binding under the OLD key is still there on each serving machine — read at the end of the
+ * run, once every cut has been observed, so the whole window after the replacement is covered.
+ *
+ * That orphaned binding IS the deny record: the revoked-peer gate derives its deny set from a
+ * binding under a key with no member row, and the `Revocation` tombstone keeps only a stamp
+ * (docs/strands/membership.md → "What removal does to the network"). Lose it and A3 is merely
+ * unclaimed — refused per stream, but nothing hangs up on it and nothing refuses its dial — so
+ * the cuts this run gates on come undone and the awaited cut of a later run never arrives.
+ */
+async function expectDenyRecordIntact({ a1, a2, a3, oldMemberKey }: PartyOnStrand): Promise<void> {
+	for (const server of [a1, a2]) {
+		expect(await memberPeerBindings(server.db), `${server.label} still holds the removed machine's binding under the old key, which is what denies it`)
+			.toContain(binding(oldMemberKey, a3));
+	}
 }
 
 /**
@@ -343,6 +358,7 @@ describe('A client of a closed strand survives its party replacing the key', () 
 			// ── 5. A3 is cut, in both directions of evidence ──
 			await expectNeverConverges(a3, 'after-removal', 'written by the client after the replacement', NO_CONVERGENCE_BUDGET_MS);
 			expect(await dataValue(a2.db, 'after-removal'), 'A2 still reads what the cut machine never did, so a stalled strand cannot pass the claim above').toBe('written by the client after the replacement');
+			await expectDenyRecordIntact(party);
 		} finally {
 			await topology.stop();
 		}

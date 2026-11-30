@@ -221,6 +221,17 @@ const log = debug('sereus:cadre:strand-revocation');
  * change too), and any change that reaches storage without an event. The case
  * of a node outside a membership block's cohort is covered by
  * {@link REVOCATION_WIDE_STRAND_REFRESH_MS}, not by this.
+ *
+ * NOTE: this interval is also how long a LOST deny record goes unnoticed, which
+ * makes the record load-bearing. The deny set is derived from the membership rows
+ * and rebuilt only when they change, so a removed machine's orphaned binding being
+ * deleted is itself a change — and the view it produces, with the machine merely
+ * unclaimed, then stands until this backstop fires, since no further change comes.
+ * Nothing deletes such a binding today (the self branch of `MemberPeer.Authorized`
+ * refuses, and the membership reconciler's step 5 only clears under the party's
+ * current key), so this is a consequence to know rather than a defect: if a new
+ * path to clearing an orphan is ever added, the cost of getting it wrong is up to
+ * this long with the removed machine admitted.
  */
 export const DEFAULT_REVOCATION_BACKSTOP_MS = 5 * 60_000;
 
