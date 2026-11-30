@@ -994,15 +994,26 @@ export interface CadreNodeConfig {
   controlBackfill?: PeerJoinBackfillConfig;
 
   /**
-   * Tuning for the CLOSED-strand revoked-peer gate
-   * (`strand-revocation-enforcer.ts`), applied to every closed strand this node
-   * starts: each strand node materializes the peer ids bound to REMOVED members
-   * (orphaned `Strand.MemberPeer` rows) and refuses them at the stream and
-   * connection layers, so removing a party cuts the network to its machines
-   * rather than only deleting its row. Open strands never arm it. Each strand
-   * re-reads its membership when `Strand.Member` or `Strand.MemberPeer` changes,
-   * and at the latest every `DEFAULT_REVOCATION_BACKSTOP_MS`. Omit for the
-   * defaults; `{ enabled: false }` restores the pre-existing behaviour.
+   * Tuning for CLOSED-strand admission (`strand-revocation-enforcer.ts`),
+   * applied to every closed strand this node starts. Each strand node
+   * materializes two peer-id sets from its own membership rows and governs both
+   * halves of admission with them:
+   *
+   * - the peer ids bound to LIVE members are the only ones served on the
+   *   strand's database and blob protocols, chosen to hold its blocks, or pushed
+   *   its blocks — so a peer that is in the strand's records (or has just proved
+   *   a claim over `/sereus/strand-admit/1.0.0`) is the only peer that can read
+   *   a row or commit a transaction;
+   * - the peer ids bound to REMOVED members (orphaned `Strand.MemberPeer` rows)
+   *   are additionally refused at the connection, dial and relay-reservation
+   *   layers, and the sessions they already hold are closed, so removing a party
+   *   cuts the network to its machines rather than only deleting its row.
+   *
+   * Open strands never arm any of it. Each strand re-reads its membership and
+   * invitation rows when they change, and at the latest every
+   * `DEFAULT_REVOCATION_BACKSTOP_MS`. Omit for the defaults; `{ enabled: false }`
+   * disarms both halves, and `{ admitBoundPeersOnly: false }` keeps the removal
+   * cut while serving an unclaimed peer again.
    */
   strandRevocationEnforcement?: StrandRevocationEnforcementConfig;
 

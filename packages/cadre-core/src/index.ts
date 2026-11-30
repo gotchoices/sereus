@@ -312,11 +312,12 @@ export {
 // (`CadreNodeConfig.strandReactivity`).
 export { strandCohortTopicOption, type StrandReactivityConfig } from './strand-reactivity.js';
 
-// Closed-strand membership snapshot and revoked-peer enforcement (deny the
-// network nodes of removed members at the stream and connection layers, hang up
-// the sessions they already hold, and derive the admission verdict that
-// `strand-closed-admission-is-an-allowlist` will wire — see the module doc for
-// the two halves of the snapshot, the teardown seam, and the fail directions).
+// Closed-strand admission: the membership snapshot, the allowlist the per-stream
+// gate answers with (serve only peers this machine holds a claim for, or has just
+// taken a proof from), and revoked-peer enforcement on top of it (deny the network
+// nodes of removed members at the connection, dial and relay layers too, and hang
+// up the sessions they already hold) — see the module doc for the two halves of the
+// snapshot, the teardown seam, and the fail directions).
 export {
   StrandRevocationEnforcer,
   createRevocationConnectionGater,

@@ -1,7 +1,7 @@
 ----
 description: One of the reference documents about a machine has grown to the size limit the documentation check enforces, so the next person who adds a sentence to it has their build fail on a rule that has nothing to do with what they were writing.
 architecture: docs/cadre/node.md
-files: docs/cadre/node.md, scripts/check-docs.mjs
+files: docs/cadre/node.md, docs/strands/membership.md, scripts/check-docs.mjs
 difficulty: medium
 tradeoffs: Splitting a document people already know the shape of costs every inbound link and heading anchor a rewrite, and a maintainer may prefer to keep one place to read about a machine and trim prose instead — which buys headroom once and leaves the same wall a few edits later.
 ----
@@ -23,3 +23,11 @@ It is the reference for one party's machine: node classes and what each turns on
 - **Every inbound link and heading anchor.** The gate resolves links and anchors across the whole documentation set, and source comments cite headings by title (`docs/<path>.md → "Heading"`). Grep for each heading's title and update citations in the same change; the gate catches the links but not the source comments.
 - **One home per fact.** A split that leaves the same mechanism described in two documents is worse than the long document. Each topic moves whole, with a one-sentence item linking to it from wherever it was.
 - **The glossary's terms.** The split must not coin new names for things `docs/concepts.md` already names.
+
+## Second arm: `docs/strands/membership.md` is at the same wall
+
+Added while landing `strand-closed-admission-is-an-allowlist`, which had to document a new mechanism (which peers a closed strand's machines will serve) in that document. It was at 5,764 words before the change and 5,987 after, with 13 words left. Fitting the new material cost two unplanned edits that were not the ticket's subject: five unrelated paragraphs were rewritten shorter, and one sentence was folded into a code fence (fences are not counted) to buy words. No fact was dropped, but the next editor has the same choice under the same pressure.
+
+The document covers the membership tables, the writer API, the founder bootstrap, the invite-to-join handshake, machine bindings, who a strand's machines will serve, administration and removal. The separable topic with a separable reader is the last pair: **who a closed strand's machines talk to, and what removal does on the network** is read by someone debugging a refused peer, while everything above it is read by someone writing membership code. Those two sections are adjacent already (`## Who the strand's machines will talk to` and its `### What removal does to the network`), so moving them whole into their own document is a clean cut of roughly 900 words.
+
+Preserve what the first arm lists, and in particular: `#what-removal-does-to-the-network` and `#who-the-strands-machines-will-talk-to` are both cited from `docs/strands/keys.md`, `docs/strands/lifecycle.md` and from source comments in `packages/cadre-core/src/`.

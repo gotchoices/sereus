@@ -207,7 +207,7 @@ describe('admission verdict (isAdmitted)', () => {
   });
 });
 
-describe('stream predicate (authorizeStream)', () => {
+describe('stream predicate (authorizeStream) — the allowlist', () => {
   it('is synchronous — a live DB read inside the gate would deadlock', async () => {
     const enforcer = enforcerOver(rows([], [['gone', 'p1']]));
     await enforcer.refresh();
@@ -216,20 +216,46 @@ describe('stream predicate (authorizeStream)', () => {
     expect(typeof verdict).toBe('boolean');
   });
 
-  it('denies exactly the snapshot and admits everyone else', async () => {
-    const enforcer = enforcerOver(rows(['live'], [['gone', 'revoked-peer'], ['live', 'member-peer']]));
+  it('serves a claimed peer and a peer that proved a claim, and refuses everyone else', async () => {
+    // The gate the report's stranger reached: it holds the strand id and one machine's
+    // address, so it can connect and negotiate, and this is the verdict that decides
+    // whether it reads a row or commits a transaction.
+    const member = freshKeyPair();
+    const enforcer = enforcerOver(rows([member.publicKeyB64, 'live'], [['gone', 'revoked-peer'], ['live', 'member-peer']]));
     await enforcer.refresh();
 
-    expect(enforcer.authorizeStream('revoked-peer', 'proto')).toBe(false);
     expect(enforcer.authorizeStream('member-peer', 'proto')).toBe(true);
+    expect(enforcer.authorizeStream('total-stranger', 'proto')).toBe(false);
+    expect(enforcer.authorizeStream('revoked-peer', 'proto')).toBe(false);
+
+    // The carve-out a joiner's first sync depends on: no binding exists for it
+    // anywhere yet, so the only thing that can get it served is its own proof.
+    enforcer.placeAdmissionProof(signAdmissionProof(STRAND_UNDER_TEST, 'proving-peer', member), STRAND_UNDER_TEST);
+    expect(enforcer.authorizeStream('proving-peer', 'proto')).toBe(true);
+  });
+
+  it('admits everyone before the first successful read (the launch window)', () => {
+    const enforcer = enforcerOver(rows(['live'], [['live', 'member-peer']]));
+    // No refresh: a freshly built enforcer (launch, or a quiesce → resume rebuild)
+    // holds no evidence either way. Denying here would refuse the cohort peers this
+    // machine's own database bring-up has to read from — which is the deadlock the
+    // window exists to avoid, and the reason it cannot simply be removed.
     expect(enforcer.authorizeStream('total-stranger', 'proto')).toBe(true);
   });
 
-  it('admits everyone before the first successful read (empty snapshot = fail-open bring-up)', () => {
-    const enforcer = enforcerOver(rows([], [['gone', 'p1']]));
-    // No refresh: a freshly built enforcer (bring-up, or a quiesce → resume
-    // rebuild) starts empty and must not deny.
-    expect(enforcer.authorizeStream('p1', 'proto')).toBe(true);
+  it('serves an unclaimed peer again under admitBoundPeersOnly: false, and still refuses a revoked one', async () => {
+    // The operator escape hatch, and what the integration fixtures whose machines hold
+    // no party identity key take. It moves the VERDICT only: the removal cut stands.
+    const enforcer = new StrandRevocationEnforcer(
+      { label: 'deny-list-only', readRows: async () => rows(['live'], [['gone', 'revoked-peer'], ['live', 'member-peer']]) },
+      { admitBoundPeersOnly: false }
+    );
+    await enforcer.refresh();
+
+    expect(enforcer.ready).toBe(true);
+    expect(enforcer.authorizeStream('total-stranger', 'proto')).toBe(true);
+    expect(enforcer.authorizeStream('member-peer', 'proto')).toBe(true);
+    expect(enforcer.authorizeStream('revoked-peer', 'proto')).toBe(false);
   });
 });
 

@@ -75,10 +75,14 @@ import type { Libp2pNodeWithRepo } from './types.js';
 // Membership — the one place the two networks differ, expressed as the optional
 // `authorizePeer` dep:
 //
-// - STRAND networks pass none. Anything that speaks the strand's own block-transfer protocol
-//   already receives cohort replicas of new commits, so pushing older blocks to it exposes
-//   nothing new; adding a gate would diverge from what ordinary replication already does
-//   there.
+// - A CLOSED strand passes the strand's admission judge (`StrandRevocationEnforcer.isAdmitted`).
+//   This used to pass none, on the argument that anything speaking the strand's block-transfer
+//   protocol already receives cohort replicas of new commits, so pushing older blocks exposes
+//   nothing new. That argument held under a deny list and fails under an allowlist: once an
+//   unclaimed peer's database streams are refused and it is kept out of every cohort, this push
+//   is the one remaining path that would hand it the strand's data.
+// - An OPEN strand passes none. Its peers are legitimately cross-party, nothing is ever revoked
+//   there, and no membership record exists to gate on.
 // - The CONTROL network MUST pass one, because that argument does not carry over: its
 //   inbound connection gate deliberately admits non-members in several states (an
 //   un-enrolled node taking its seed, an open enrollment window, an outstanding
@@ -313,8 +317,8 @@ export interface PeerJoinBackfillDeps {
   protocolPrefix: string;
   /**
    * Membership gate, consulted at PUSH time (fails closed on a throw). Absent = push to
-   * every connected peer — correct for strand networks, NEVER for the control network;
-   * see the module comment for why the strand no-gate argument does not carry over.
+   * every connected peer, which is correct only for an OPEN strand; the control network
+   * and a closed strand each pass one. See the module comment for what each passes and why.
    */
   authorizePeer?: (peerId: string) => Promise<boolean>;
   /**
@@ -577,8 +581,8 @@ export class PeerJoinBackfill {
       // mid-run still gets carried once that run ends.
       //
       // NOTE: a CONNECTED peer that is not caught up is scheduled from here too, and fires a whole
-      // run rather than a delta — which on the control network means a `authorizePeer` check per
-      // commit burst for a connected peer the gate keeps denying. Deliberate (it picks up an
+      // run rather than a delta — which on the control network and a closed strand alike means a
+      // `authorizePeer` check per commit burst for a connected peer the gate keeps denying. Deliberate (it picks up an
       // authorization sooner than the next identify would) and cheap, because that gate is an
       // in-memory set lookup and the run ends at the denial without dialing. If a node ever holds
       // many denied-but-connected peers under a steady write stream, restrict this to

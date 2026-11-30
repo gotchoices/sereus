@@ -67,6 +67,20 @@ import {
 /** The one-table key/value sApp several strand scenarios use. Membership lives in the
  *  `Strand.*` tables every strand carries; no App write happens in this file, so the
  *  signed-RBAC fixture the closed-strand e2e loads would buy nothing here. */
+/**
+ * Deny-list-only closed-strand admission for every machine here (see
+ * `ControlNodeOpts.admitBoundPeersOnly`). `joinStrandOn` seats a party identity key on the
+ * FOUNDING machine only, so party B's two machines hold none: they write no binding and
+ * have no `Strand.Member` row until phase 1 seats one — and phase 1 is b[1] reading the
+ * founder-issued `Invite` row, which the allowlist would refuse first. Party A's machines
+ * are bound (a[0] by its own reconciler, a[1] by a[0]'s sibling binding), so only the
+ * cross-party half is a fixture shortcut; it is set uniformly so no half of the fixture
+ * judges on a different rule than the other. The real cross-party seating is
+ * `strand-party-removal-via-formation-e2e`; the refusal itself is
+ * `strand-stranger-is-refused`.
+ */
+const DENY_LIST_ONLY = { admitBoundPeersOnly: false } as const;
+
 const SIMPLE_SCHEMA = `
 table Data (
     Key text primary key,
@@ -166,8 +180,8 @@ describe('Closed-strand membership driven from a party\'s second machine (2×2)'
 				genesis: 'genesis-first', // the default — the production seed-enrollment ordering
 				controlMesh: 'full',
 				parties: [
-					{ name: 'a', machines: [{}, {}] },
-					{ name: 'b', machines: [{}, {}] },
+					{ name: 'a', machines: [DENY_LIST_ONLY, DENY_LIST_ONLY] },
+					{ name: 'b', machines: [DENY_LIST_ONLY, DENY_LIST_ONLY] },
 				],
 			});
 			const a0 = topology.machine('a', 0);

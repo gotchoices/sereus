@@ -64,6 +64,11 @@ export interface TopologyMachineSpec {
 	/** Suspend this machine's own closed-strand revoked-peer refreshes, so every cut it makes is
 	 *  one the scenario drove — see `ControlNodeOpts.revocationSuspended` in `node-fixtures.ts`. */
 	revocationSuspended?: boolean;
+	/** `false` turns this machine's closed strands back to deny-list-only admission, for a
+	 *  fixture whose machines hold no party identity key — see
+	 *  `ControlNodeOpts.admitBoundPeersOnly` in `node-fixtures.ts` for when that is the
+	 *  right answer and when binding the machine is. */
+	admitBoundPeersOnly?: boolean;
 	/** Per-machine closed-strand membership reconciler: `false` to disarm it, or an
 	 *  explicit cadence — see `ControlNodeOpts.membershipReconciliation` in `node-fixtures.ts`. */
 	membershipReconciliation?: false | { pollIntervalMs: number };
@@ -191,6 +196,7 @@ function machineConfig(
 		...((machine.strandWatchMs ?? spec.strandWatchMs) !== undefined
 			? { strandWatchMs: machine.strandWatchMs ?? spec.strandWatchMs } : {}),
 		...(machine.revocationSuspended !== undefined ? { revocationSuspended: machine.revocationSuspended } : {}),
+		...(machine.admitBoundPeersOnly !== undefined ? { admitBoundPeersOnly: machine.admitBoundPeersOnly } : {}),
 		...(machine.membershipReconciliation !== undefined
 			? { membershipReconciliation: machine.membershipReconciliation } : {}),
 		...(machine.enableRelay !== undefined ? { enableRelay: machine.enableRelay } : {}),

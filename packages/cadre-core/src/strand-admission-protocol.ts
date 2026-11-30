@@ -40,8 +40,11 @@
  * naming peer id P is useless to anyone but P — which is why the proof carries
  * no challenge and no nonce.
  *
- * **Nothing consults the grants this records yet.** `isAdmitted` honours them,
- * and no gate reads `isAdmitted` until `strand-closed-admission-is-an-allowlist`.
+ * **What a placed grant buys.** `isAdmitted` honours it, and that is the verdict
+ * a closed strand's per-stream gate answers with, so a grant is what gets a
+ * machine with no binding yet served on the strand's database protocols — for the
+ * grant's life (`STRAND_ADMISSION_GRANT_TTL_MS`), after which a durable binding
+ * has to have replaced it.
  */
 
 import debug from 'debug';
@@ -571,6 +574,17 @@ export class StrandAdmissionPresenter {
    * (`strand-revocation-enforcer.ts` → `isAdmitted`). If a joiner is ever seen
    * waiting on a peer that answered `unavailable`, retry that peer on a short
    * ladder instead of waiting out the sweep.
+   *
+   * NOTE: a peer that answered `refused` is not retried either, and that one is
+   * not harmless on its face — the peer IS refusing this machine's streams. It is
+   * accepted because the heal does not go through this presenter: a `refused` here
+   * almost always means the invitation (or the party's `Member` row) has not
+   * replicated to that peer yet, and what fixes it is the durable binding arriving
+   * there once the join lands via a machine that DID admit this one. A joiner needs
+   * one admitting machine, and the machine that issued its invitation is the one it
+   * was handed addresses for. If a joiner is ever seen stuck with every peer
+   * answering `refused`, the fix is to retry on the same short ladder rather than
+   * to widen what a proof can place against.
    */
   private sweep(cause: string): void {
     this.enqueue(async () => {

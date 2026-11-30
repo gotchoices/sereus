@@ -1,17 +1,16 @@
 /**
  * Closed-strand admission: the in-memory membership snapshot a strand node
- * keeps, the deny gate it drives today — so removal means "we stop talking to
- * you" rather than only deleting a row — and the admission verdict that is
- * derived here but wired to nothing yet.
+ * keeps, the allowlist it drives — so a peer is served only if this machine has
+ * evidence it belongs — and the deny gate on top of it, so removal means "we
+ * stop talking to you" rather than only deleting a row.
  *
  * ## The snapshot has two halves
  *
  * One refresh reads the strand's membership rows and derives two DISJOINT
  * peer-id sets ({@link deriveAdmissionSets}):
  *
- * - **revoked** — peer ids this machine has positive evidence against. Every
- *   gate in this file reads this half and nothing else, which is why landing
- *   the other half changes nobody's access.
+ * - **revoked** — peer ids this machine has positive evidence against. The three
+ *   connection-level hooks read this half and nothing else.
  * - **admitted** — peer ids this machine has positive evidence for: a
  *   `MemberPeer` binding under a live `Member` key, which is that key's own
  *   signed statement that the peer id is one of its machines.
@@ -19,11 +18,12 @@
  * A peer id in neither half is UNCLAIMED. {@link
  * StrandRevocationEnforcer.isAdmitted} is the allowlist verdict over all three
  * cases, plus the launch window ({@link StrandRevocationEnforcer.ready}) and the
- * in-band proof grants below. **Nothing reads it yet** — not the connection
- * gater here, not the per-stream gate, not the cohort predicate, not
- * `PeerJoinBackfill`. Flipping those is
- * `strand-closed-admission-is-an-allowlist`; until then an unclaimed peer is
- * served exactly as before.
+ * in-band proof grants below. It is what the per-stream gate ({@link
+ * StrandRevocationEnforcer.authorizeStream}) answers with, and what
+ * `StrandInstanceManager` composes into the strand's cohort-membership predicate
+ * and its `PeerJoinBackfill` push gate. The connection-level hooks are
+ * deliberately NOT on it — {@link createRevocationConnectionGater} says why for
+ * each of the three.
  *
  * The refresh also reads the strand's redeemable invitation keys, which no
  * peer-id set is derived from — an invitation names no machine. They are read so
@@ -31,9 +31,9 @@
  * (`strand-admission-proof.ts`): a signature by a live member key or a
  * redeemable invitation key, placed by
  * {@link StrandRevocationEnforcer.placeAdmissionProof}, records a short-lived
- * grant that `isAdmitted` honours. That is what keeps the eventual allowlist
- * from closing the door on a joiner whose first sync must travel through the
- * machines judging it.
+ * grant that `isAdmitted` honours. That is what keeps the allowlist from closing
+ * the door on a joiner whose first sync must travel through the machines judging
+ * it.
  *
  * ## Why the deny half is revocation-keyed, never membership-keyed
  *
@@ -56,16 +56,15 @@
  *   checks, so an open strand has no rows and the set is empty — and
  *   `StrandInstanceManager` additionally skips arming this enforcer entirely for
  *   `Type !== 'c'`, so an open strand neither subscribes nor reads.
- * - **A joining party mid-admission is admitted** (it has no orphaned binding).
- *   A bare allowlist ("only peers bound to live members") was considered and
- *   rejected: a joiner's first membership writes must travel through the very
- *   cohort an allowlist would close to it — the same mutual-denial trap the
- *   control network's gater doc describes (`membership-connection-gater.ts`).
- *   A deny-list on positive evidence has no such trap. What resolves the trap
- *   WITHOUT staying a deny list is the carve-out this file now derives the facts
- *   for: the in-band admission proof, which gives a joiner something to present
- *   at every machine it dials. `strand-closed-admission-is-an-allowlist` is
- *   where the verdict actually changes.
+ * - **A joining party mid-admission is not denied by this half** (it has no
+ *   orphaned binding), which is what keeps the deny gate out of the way of the
+ *   allowlist's own carve-outs. A BARE allowlist — "only peers bound to live
+ *   members", with nothing else — was considered and rejected: a joiner's first
+ *   membership writes must travel through the very cohort it would close to
+ *   them, the same mutual-denial trap the control network's gater doc describes
+ *   (`membership-connection-gater.ts`). What resolves the trap is the in-band
+ *   admission proof this file derives the key sets for, which gives a joiner
+ *   something to present at every machine it dials, plus the launch window.
  * - **Stale-view failure direction: fail-open.** A remaining member that has not
  *   yet replicated the revocation keeps serving the removed party until the
  *   tombstoned state arrives — bounded by replication, consistent with
@@ -104,12 +103,14 @@
  * revoked peer holds there (a reservation dies with its connection — see the
  * relay-seam doc in `membership-connection-gater.ts`).
  *
- * Teardown is also what stops OUTBOUND traffic. The gate is one-directional —
- * `authorizeStream` judges streams the revoked peer opens to US — so nothing
- * else prevents this node from pushing over an already-open connection, which
- * `PeerJoinBackfill` does for that connection's whole life. Closing the
- * connection stops both directions at once, which is why no separate outbound
- * gate exists.
+ * Teardown is also what stops OUTBOUND traffic. The per-stream gate is
+ * one-directional — `authorizeStream` judges streams the peer opens to US — so
+ * it alone would not prevent this node from pushing over an already-open
+ * connection. Closing the connection stops both directions at once, which is why
+ * no separate outbound gate on this hook exists. The allowlist gives the two
+ * outbound paths a predicate of their own anyway (`isAdmitted` refuses a revoked
+ * peer as firmly as an unclaimed one), so the push stops on a stale view too;
+ * teardown remains the thing that stops a push already in flight.
  *
  * If this node's OWN peer id is in the set, it was itself removed (or it left —
  * a voluntary departure files the same tombstone). Nothing is torn down for
@@ -161,26 +162,35 @@
  * machinery exists because the control gate judges on ABSENCE of placement,
  * where a member whose row is in flight, or a device whose invitation row has
  * not arrived, is indistinguishable from an outsider, and a wrong reservation
- * deny is unrecoverable. This gate denies on POSITIVE revocation evidence, so a
- * deny is never that kind of wrong answer; the one stale-wrong case (a missed
- * re-add) heals via replication as above. Every hook here is therefore a plain
- * "deny iff revoked" — no budget, no provisional verdict, no deadline.
+ * deny is unrecoverable. The three connection-level hooks here are kept on
+ * POSITIVE revocation evidence precisely so they never need that machinery: a
+ * deny is never that kind of wrong answer, and the one stale-wrong case (a
+ * missed re-add) heals via replication as above. Each is therefore a plain "deny
+ * iff revoked" — no budget, no provisional verdict beyond the deadline
+ * `decideWithinDeadline` already imposes. The ALLOWLIST lives one layer in, at
+ * the per-stream gate, where a wrong deny costs a failed request the peer
+ * retries rather than a reservation it cannot recover.
  *
  * Does NOT transfer — the bring-up quiet period. A strand node's DB bring-up
  * NEEDS its cross-party cohort connections; this enforcer simply starts with an
  * empty snapshot (admit everything) until its first successful read — the same
  * fail-open posture as everywhere else here.
  *
- * Does NOT transfer — every stranger carve-out (enrollment window, formation
- * window, delegate grants). None of those protocols exist on a strand node.
+ * Does NOT transfer — the enrollment and formation windows. Neither protocol
+ * exists on a strand node. The admission proof plays the equivalent role here,
+ * and it is a presented claim rather than a window, so it needs no clock.
+ * Delegate grants DO exist on the strand plane, and they admit a connection and
+ * a relay slot on the granting party's own machine only
+ * (`docs/network/strand-addressing.md` → "Delegate grants"); they are not read
+ * by this file and do not reach the per-stream gate.
  *
  * Unlike the control stream gate, no empty-snapshot carve-out is needed for the
  * DENY half: an empty deny set means "nothing revoked", which correctly admits
  * everyone — the deny-list shape makes the cold-start case and the steady case
  * the same code path. The admitted half does need one, because an empty claim
  * set means "no evidence", not "nobody belongs"; that carve-out is the
- * {@link StrandRevocationEnforcer.ready} flag, which {@link
- * StrandRevocationEnforcer.isAdmitted} reads and nothing else does yet.
+ * {@link StrandRevocationEnforcer.ready} flag, read by {@link
+ * StrandRevocationEnforcer.isAdmitted} and so by the per-stream gate.
  */
 
 import debug from 'debug';
@@ -243,14 +253,52 @@ export interface StrandRevocationEnforcementConfig {
   /** Longest wait between two refreshes with no change heard, ms. Default {@link DEFAULT_REVOCATION_BACKSTOP_MS}. */
   backstopMs?: number;
   /**
-   * Default true: the enforcer schedules its own refreshes — on a change to
-   * `Strand.Member` or `Strand.MemberPeer`, after a failed read or hang-up, and
-   * on a wide strand's follow-up. False schedules none of those, so refreshes
-   * run only at start, on the backstop, and on `refreshRevocationEnforcement`.
-   * For test scenarios that need a machine's cuts to be the ones the test drove;
-   * a production node leaves it on.
+   * Default true: the enforcer schedules its own refreshes — on a change to any of
+   * the five tables it reads, after a failed read or hang-up, and on a wide
+   * strand's follow-up. False schedules none of those, so refreshes run only at
+   * start, on the backstop, and on `refreshRevocationEnforcement`. For test
+   * scenarios that need a machine's cuts to be the ones the test drove; a
+   * production node leaves it on.
+   *
+   * NOTE: one refresh builds the deny set AND the key sets an admission proof
+   * places against, so this does not freeze cut timing alone — it freezes the
+   * ADMISSION EVIDENCE too. A machine with this off cannot admit a joiner whose
+   * invitation was issued after its last refresh, because it has never read that
+   * invitation's key: the joiner's only other provable key is its party's, which by
+   * definition has no `Member` row until the join it is trying to perform. A test
+   * that stands a joiner up on such a machine has to drive one
+   * `refreshRevocationEnforcement` after the invitation is issued
+   * (`strand-party-removal-via-formation-e2e.integration.ts` does, and says so at
+   * the call).
    */
   autoRefresh?: boolean;
+  /**
+   * Default true: a closed strand serves only peers this machine has positive
+   * evidence FOR — a `MemberPeer` binding under a live `Member` key, or a
+   * presented admission proof. False keeps the deny-list-only posture (an
+   * unclaimed peer is served), which is what every closed strand did before the
+   * allowlist landed.
+   *
+   * It governs the VERDICT only: {@link StrandRevocationEnforcer.isAdmitted}
+   * answers "not revoked" under it, and nothing else changes. The snapshot is
+   * still derived, the admission exchange still runs, and proofs still place —
+   * a machine that is turned back to the deny list must still be able to tell a
+   * joiner it was admitted, because the joiner may be talking to an allowlisted
+   * machine in the same breath.
+   *
+   * An operator escape hatch in the same spirit as {@link enabled}, and the
+   * switch the integration fixtures whose machines deliberately hold no party
+   * identity key take.
+   *
+   * NOT quite a return to the pre-allowlist code path, in one place: the strand's
+   * cohort-membership predicate is now passed for every closed strand, so a
+   * REVOKED peer is kept out of this node's cohorts even under this switch, where
+   * before a strand with no offline queue configured passed no predicate at all.
+   * Deliberate — this switch turns off the allowlist, not the removal cut, and
+   * keeping a removed party's machine out of a cohort is what the cut means
+   * (`StrandInstanceManager`'s `strandNetworkMember`).
+   */
+  admitBoundPeersOnly?: boolean;
 }
 
 /** One `Strand.MemberPeer` row, as the snapshot derivation consumes it. */
@@ -431,10 +479,12 @@ export async function readStrandRevocationRows(db: Database): Promise<StrandRevo
  * which is not always when the app gets it, since a joiner's may be withheld for
  * its party's seat — stopped and dropped in `releaseRuntime` — so quiesce → resume
  * rebuilds it with a fresh snapshot. The snapshot starts EMPTY and not
- * {@link StrandRevocationEnforcer.ready} (admit everything, either predicate)
- * and repopulates on the first successful read; a revoked peer therefore gets a
- * short admit window per resume at the connection level. Accepted: fail-open
- * posture, and resume is never blocked on a refresh. Closing that window across
+ * {@link StrandRevocationEnforcer.ready} (admit everything, every predicate)
+ * and repopulates on the first successful read. That is the LAUNCH WINDOW, and
+ * it cuts both ways: a revoked peer gets a short admit window per launch or
+ * resume, and an unclaimed one does too — including at the per-stream gate,
+ * which is the window's only consequence for app data. Accepted: fail-open
+ * posture, and resume is never blocked on a refresh. Closing the window across
  * a restart is `debt-strand-admission-snapshot-survives-a-restart`.
  */
 export class StrandRevocationEnforcer {
@@ -450,6 +500,8 @@ export class StrandRevocationEnforcer {
   private snapshotReady = false;
   private readonly backstopMs: number;
   private readonly autoRefresh: boolean;
+  /** See {@link StrandRevocationEnforcementConfig.admitBoundPeersOnly}. */
+  private readonly admitBoundPeersOnly: boolean;
   /** Tail of the refresh chain — what serializes refreshes (no two reads in flight). */
   private refreshTail: Promise<void> = Promise.resolve();
   /** Every scheduled refresh runs on it; present between {@link start} and {@link stop}. */
@@ -465,6 +517,7 @@ export class StrandRevocationEnforcer {
   ) {
     this.backstopMs = config?.backstopMs ?? DEFAULT_REVOCATION_BACKSTOP_MS;
     this.autoRefresh = config?.autoRefresh ?? true;
+    this.admitBoundPeersOnly = config?.admitBoundPeersOnly ?? true;
   }
 
   /** Number of peers currently denied — test/diagnostic surface. */
@@ -559,11 +612,14 @@ export class StrandRevocationEnforcer {
    *    (`strand-admission-proof.ts`) and this machine has not forgotten it yet.
    *  - **Not {@link ready}** → true. The launch window: no evidence held, so
    *    nothing to deny on.
+   *  - **{@link StrandRevocationEnforcementConfig.admitBoundPeersOnly} off** →
+   *    true. The deny-list-only posture, kept as an operator escape hatch.
    *  - Otherwise false — UNCLAIMED on a snapshot this machine has actually read.
    *
-   * **Nothing in this repo reads this yet.** It is wired to no gate, no cohort
-   * predicate and no backfill; `strand-closed-admission-is-an-allowlist` is the
-   * ticket that flips those, which is why landing this changes nobody's access.
+   * This is what the per-stream gate, the cohort predicate and the block
+   * catch-up judge on for a closed strand. The connection gater, the dial hook
+   * and the relay-reservation hook deliberately do NOT — see
+   * {@link createRevocationConnectionGater}.
    */
   isAdmitted(remotePeerId: string): boolean {
     if (this.revokedPeerIds.has(remotePeerId)) {
@@ -572,7 +628,7 @@ export class StrandRevocationEnforcer {
     if (this.admittedPeerIds.has(remotePeerId) || this.grants.has(remotePeerId)) {
       return true;
     }
-    return !this.snapshotReady;
+    return !this.snapshotReady || !this.admitBoundPeersOnly;
   }
 
   /**
@@ -606,14 +662,23 @@ export class StrandRevocationEnforcer {
   }
 
   /**
-   * The fail-closed PRIMARY layer: the per-stream predicate wired as
-   * `createLibp2pNode({ authorizeInboundStream })`, gating all four
-   * `/optimystic/strand-<id>/{repo,cluster,sync,block-transfer}` protocols.
-   * Also what catches a revoked peer arriving over a RELAYED connection, or
-   * over a connection admitted before the revocation replicated here.
+   * The fail-closed PRIMARY layer, and the ALLOWLIST: the per-stream predicate
+   * wired as `createLibp2pNode({ authorizeInboundStream })`, gating all four
+   * `/optimystic/strand-<id>/{repo,cluster,sync,block-transfer}` protocols plus
+   * the blob protocol. Also what catches a peer arriving over a RELAYED
+   * connection, or over a connection admitted before the snapshot said anything
+   * about it.
+   *
+   * This is the boundary that matters, because every row a peer reads and every
+   * transaction it commits travels one of those protocols: refusing an unclaimed
+   * peer's streams refuses its reads AND its writes, with no commit-time check
+   * anywhere (`docs/strands/membership.md` → "Limits and accepted tradeoffs").
+   * Fail-closed by contract — only a literal `true` admits, and a throw, a
+   * rejection or a timeout denies — so a judge that cannot answer closes the
+   * door rather than opening it.
    */
   authorizeStream(remotePeerId: string, _protocol: string): boolean {
-    return !this.isRevoked(remotePeerId);
+    return this.isAdmitted(remotePeerId);
   }
 
   /**
@@ -724,7 +789,8 @@ export class StrandRevocationEnforcer {
    * the removed party's now unreachable machines and had to downsize to the
    * live holders first. It
    * recovers on its own, so this is a latency cost, not a defect, and it is
-   * stated for app authors in `docs/strands/membership.md` → Removing members. If it ever
+   * stated for app authors in `docs/strands/membership.md` → "What removal does to the
+   * network". If it ever
    * stops recovering — a write that never commits, or `cluster-fetch:no-quorum` —
    * that is an upstream (Optimystic) conversation, not a workaround here.
    */
@@ -870,26 +936,42 @@ export function deriveAdmissionSets(rows: StrandRevocationRows): StrandAdmission
 
 /**
  * The capabilities a composition needs from the enforcer: the deny verdict for
- * the connection gater below, and the admission verdict for the per-stream gate
- * and cohort predicate that `strand-closed-admission-is-an-allowlist` wires.
+ * the connection gater below, and the admission verdict for the per-stream gate,
+ * the cohort-membership predicate and the block catch-up's push gate
+ * (`strand-instance-manager.ts`).
  */
 export type StrandRevocationJudge = Pick<StrandRevocationEnforcer, 'isRevoked' | 'isAdmitted'>;
 
 /**
  * Build a closed strand's connection gater: the caller-supplied gater (if any)
  * with revoked-peer denial composed onto three hooks. The opportunistic
- * SECONDARY layer — the per-stream gate above is the fail-closed primary.
+ * SECONDARY layer — the per-stream gate above is the fail-closed primary, and it
+ * is the only one of the four that carries the allowlist.
  *
- *  - `denyInboundEncryptedConnection`: deny iff revoked, so a removed party's
- *    node is refused before any protocol negotiation.
- *  - `denyDialPeer`: deny iff revoked — the owner ruling covers "communicated
- *    with", not just "answered to", and refusing the dial locally is instant,
- *    which keeps Optimystic from wasting a dial timeout on a peer this node
- *    will not talk to anyway.
+ * **All three hooks stay revoked-only, deliberately.** Each is a decision, not
+ * an omission:
+ *
+ *  - `denyInboundEncryptedConnection`: deny iff revoked. It must ADMIT an
+ *    unplaced peer, because the admission proof has to ride a connection —
+ *    refusing the connection refuses the proof and restores the mutual-denial
+ *    trap the proof exists to break. The control network's gate admits every
+ *    stranger's connection for the same reason and leaves the judgement to its
+ *    per-stream guard.
+ *  - `denyDialPeer`: deny iff revoked. An allowlist here would refuse the seed
+ *    machine a joiner was given — the one machine it must reach, and the one it
+ *    holds no claim for yet. Refusing a REVOKED peer's dial locally is still
+ *    worth it: it is instant, so Optimystic wastes no dial timeout on a peer
+ *    this node will not talk to.
  *  - `denyInboundRelayReservation`: deny iff revoked — matters when the strand
- *    node runs the relay server (the default on a `'server'` node), where admitting
- *    the reservation would let a removed party keep using this node's
- *    forwarding capacity.
+ *    node runs the relay server (the default on a `'server'` node), where
+ *    admitting the reservation would let a removed party keep using this node's
+ *    forwarding capacity. Left OUT of the allowlist on two grounds: a
+ *    wrongly-denied reservation is not self-healing (the control gater's
+ *    "relay-reservation seam" argues it), and what a stranger gets from one is
+ *    forwarding capacity, not rows — its streams are still refused. If strand
+ *    relays are ever abused for bandwidth, the fix is a budget of their own (the
+ *    `NOTE:` on `relayServerInit` in `strand-instance-manager.ts`), not an
+ *    allowlist here.
  *
  * Composition semantics: every hook of `base` is preserved as-is; on the three
  * composed hooks a deny from EITHER the base gater or the revocation check

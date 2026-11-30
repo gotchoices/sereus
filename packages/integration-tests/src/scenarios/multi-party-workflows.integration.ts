@@ -68,7 +68,7 @@ const SIMPLE_SAPP_CONFIG = createSignedSAppConfig(SIMPLE_SCHEMA, '0.1.0');
  */
 function createNodeConfig(
 	partyId: string,
-	opts: { bootstrapNodes?: string[] } = {},
+	opts: { bootstrapNodes?: string[]; admitBoundPeersOnly?: boolean } = {},
 ): CadreNodeConfig {
 	// Pins spread LAST: an option added to `opts` later must not silently unpin them.
 	return controlNodeConfig({ partyId, ...opts, nodeClass: 'server', enableRelay: true });
@@ -157,12 +157,21 @@ describe('Multi-Party Strand Workflows', () => {
 				const ts = Date.now();
 
 				// Party A = responder (storage, WS listener)
-				partyA = new CadreNode(createNodeConfig(`party-a-closed-${ts}`));
+				// `admitBoundPeersOnly: false` keeps closed-strand admission a deny list on both
+				// nodes (`ControlNodeOpts.admitBoundPeersOnly`). Party B holds no party identity
+				// key here: `setupStrandBetweenParties` mints one for the FOUNDER only, and this
+				// test's formation runs through `createMockProvisioner`, whose token names no
+				// strand and so seats no membership invitation B could prove a claim with. B
+				// therefore has no `Strand.Member` row and no way to get one in this fixture,
+				// and the allowlist would refuse its first sync. The closed-strand half of this
+				// file is about bidirectional message exchange, not admission.
+				partyA = new CadreNode(createNodeConfig(`party-a-closed-${ts}`, { admitBoundPeersOnly: false }));
 				await partyA.start();
 
 				// Party B = initiator (storage, bootstraps from A)
 				partyB = new CadreNode(createNodeConfig(`party-b-closed-${ts}`, {
 					bootstrapNodes: partyA.getMultiaddrs(),
+					admitBoundPeersOnly: false,
 				}));
 				await partyB.start();
 

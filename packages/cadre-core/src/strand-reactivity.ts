@@ -10,6 +10,14 @@
  * splits it into two settings: `strandReactivity` turns it on, per strand, and the node's
  * {@link ReactivityRole} says whether this machine then carries other subscribers'
  * notifications or only receives its own (`node-roles.ts`).
+ *
+ * NOTE: turning this on registers protocols OUTSIDE a closed strand's per-stream admission gate
+ * (`strand-revocation-enforcer.ts` → `authorizeStream`, which covers the four
+ * `/optimystic/strand-<id>/...` database protocols and the blob protocol, and nothing else). A
+ * peer with no claim can therefore register for whole-table invalidations on a closed strand. It
+ * carries metadata — which table changed — not rows, and reactivity is off unless an operator
+ * turns it on, which is why nothing gates it today. If reactivity is ever shipped ON a closed
+ * strand, gate the registration by the strand's admission judge.
  */
 
 import { coreProfile, edgeProfile, type NodeProfile } from '@optimystic/db-core';

@@ -47,13 +47,15 @@
  * ── HOW TIMING IS CONTROLLED (read before changing a machine's options) ─────────
  * Two independent per-strand loops, and this file wants them at opposite ends:
  *
- *   • The revoked-peer deny set refreshes when `Strand.Member` or `Strand.MemberPeer`
- *     changes, on a 5-minute backstop, and on demand via
- *     `CadreNode.refreshRevocationEnforcement`. Every machine here runs with
- *     `revocationSuspended: true` — no change subscription and a backstop longer than
- *     any test — so a machine refreshes exactly once at strand start (empty deny set:
- *     nothing has been removed yet) and never again on its own. Every cut asserted below
- *     is therefore one this test drove with an awaited refresh.
+ *   • The admission snapshot — the deny set AND the keys an admission proof places
+ *     against — refreshes when any of the five tables it reads changes, on a 5-minute
+ *     backstop, and on demand via `CadreNode.refreshRevocationEnforcement`. The HOST's
+ *     machines run the production schedule, because they have to admit the joiner and a
+ *     frozen snapshot would never learn of the invitation the formation issues (see
+ *     {@link SUSPENDED_SPEC}). The JOINING party's machines are suspended, which is what
+ *     test 2's probable-report argument rests on. Every cut asserted below is still taken
+ *     after an awaited refresh; on the hosts it may be one their own subscription already
+ *     made.
  *   • The membership reconciler must actually run — it is what writes the rows under
  *     test — and its production default (30 s) would put its passes outside the gates
  *     below. So every machine sets {@link RECONCILE_POLL_MS} explicitly through the
@@ -176,12 +178,27 @@ const REJOIN_TEST_TIMEOUT_MS = 420_000;
 // Bring-up
 // ═════════════════════════════════════════════════════════════════════════════
 
-/** The per-machine knobs every machine in this file runs with — see the header's timing
+/** The reconciler cadence every machine in this file runs with — see the header's timing
  *  note for why the two loops are configured at opposite ends. */
 const MACHINE_SPEC = {
-	revocationSuspended: true,
 	membershipReconciliation: { pollIntervalMs: RECONCILE_POLL_MS },
 } as const;
+
+/**
+ * A machine whose admission snapshot refreshes ONLY at strand start and when this test calls
+ * `refreshRevocationEnforcement`. Used for the JOINING party's machines, where test 2 needs
+ * join[0]'s own snapshot never to learn that its party was removed — that is what makes its
+ * re-join report PROBABLE rather than CONFIRMED, which is the field shape.
+ *
+ * Deliberately NOT used for the host's machines, which have to ADMIT the joiner. One refresh
+ * builds the deny set and the keys an admission proof places against, so a suspended host
+ * would never learn of the membership invitation the formation handshake issues after strand
+ * start, and would refuse the joiner's first sync for the whole test. The hosts therefore run
+ * the production schedule; the cost is that a cut they make may be one their own change
+ * subscription drove rather than one this test drove, so the deliberate stale-view arm lives
+ * in `strand-removal-cuts-network.integration.ts` instead of here.
+ */
+const SUSPENDED_SPEC = { ...MACHINE_SPEC, revocationSuspended: true } as const;
 
 /**
  * Redeem `invitation`, retrying the whole handshake while the responder rejects it with
@@ -240,7 +257,7 @@ describe('Removal cuts a party that joined through the real formation handshake'
 				controlMesh: 'full',
 				parties: [
 					{ name: 'host', machines: [{ ...MACHINE_SPEC }, { ...MACHINE_SPEC }] },
-					{ name: 'join', machines: [{ ...MACHINE_SPEC }, { ...MACHINE_SPEC }] },
+					{ name: 'join', machines: [{ ...SUSPENDED_SPEC }, { ...SUSPENDED_SPEC }] },
 				],
 			});
 			const hostOwner = topology.machine('host', 0);
@@ -291,6 +308,7 @@ describe('Removal cuts a party that joined through the real formation handshake'
 				partyId: joinOwner.node.peerId!.toString(),
 				purpose: 'party removal via formation, end to end',
 			});
+
 			expect(formResult.strandId).toBe(strandId);
 			// The three things a closed bound redemption hands back, none of which the
 			// test supplied: the strand's read key, this party's own single-use
@@ -491,7 +509,7 @@ describe('Removal cuts a party that joined through the real formation handshake'
 				controlMesh: 'full',
 				parties: [
 					{ name: 'host', machines: [{ ...MACHINE_SPEC }, { ...MACHINE_SPEC }] },
-					{ name: 'join', machines: [{ ...MACHINE_SPEC }] },
+					{ name: 'join', machines: [{ ...SUSPENDED_SPEC }] },
 				],
 			});
 			const hostOwner = topology.machine('host', 0);

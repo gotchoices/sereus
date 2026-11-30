@@ -489,6 +489,15 @@ async function bringUpClosedStrand(label: string): Promise<ClosedStrandFixture> 
 		// schedule the revocation commit would cut the joiner at once, and with it the second
 		// cohort member those writes need. Removal cutting the network is covered by
 		// strand-removal-cuts-network and strand-party-removal-via-formation-e2e.
+		// `admitBoundPeersOnly: false` keeps both nodes on deny-list-only admission. Required
+		// here, not a convenience: this file constructs the closed `StrandRow` by hand (see
+		// SCOPE above), so the joiner holds no party identity key and no redeemable
+		// invitation, and `membershipReconciliation: false` means even the FOUNDER writes no
+		// binding for itself. With the allowlist on, the founder would have no claim recorded
+		// for any peer and would refuse the joiner's first sync — before any of the membership
+		// writers under test here could run. The allowlist is proved on the fixtures whose
+		// machines are seated through the real formation handshake
+		// (`strand-party-removal-via-formation-e2e`) and on `strand-stranger-is-refused`.
 		founderNode = new CadreNode(controlNodeConfig({
 			partyId: `founder-${partyId}`,
 			storageProvider: founderCapture.open,
@@ -496,6 +505,7 @@ async function bringUpClosedStrand(label: string): Promise<ClosedStrandFixture> 
 			enableRelay: true,
 			membershipReconciliation: false,
 			revocationSuspended: true,
+			admitBoundPeersOnly: false,
 		}));
 		await founderNode.start();
 
@@ -505,6 +515,7 @@ async function bringUpClosedStrand(label: string): Promise<ClosedStrandFixture> 
 			bootstrapNodes: founderNode.getMultiaddrs(),
 			membershipReconciliation: false,
 			revocationSuspended: true,
+			admitBoundPeersOnly: false,
 		}));
 		await joinerNode.start();
 

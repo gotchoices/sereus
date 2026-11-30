@@ -38,14 +38,15 @@
  * would cut the moment the revocation commits, and there would be no stale view to
  * assert. Each machine's schedule is therefore chosen through the harness:
  *
- *   • {@link SUSPENDED} (`revocationSuspended: true`) takes no change subscription and
- *     pushes the backstop past any test, so the machine never refreshes on its own after
+ *   • {@link DENY_LIST_ONLY}'s `revocationSuspended: true` half takes no change subscription
+ *     and pushes the backstop past any test, so the machine never refreshes on its own after
  *     its one refresh at strand start (which sees an empty deny set, because no member
  *     has been removed yet). Every later cut that machine makes is therefore one the
  *     test drove with an awaited `refreshRevocationEnforcement`, and "this machine has
  *     not cut anything yet" is a fact rather than a hope. Tests 1 and 3, and test 2's
  *     remaining machine, run this way.
- *   • No override (test 2's removed node) is the production schedule, which is what an
+ *   • No refresh override (test 2's removed node, which takes only the admission half of
+ *     {@link DENY_LIST_ONLY}) is the production schedule, which is what an
  *     app that never calls `refreshRevocationEnforcement` gets. {@link STRAND_GATE} (60 s) is
  *     far below the 5-minute backstop, so a pass means the change path worked.
  *
@@ -58,7 +59,10 @@
  * `strand-membership-reconciler.ts` — it also fires here for the founding machine,
  * whose auto-binding coincides with the explicit one below and is idempotent), but the
  * OTHER machines in this fixture attach without party identity keys, so the explicit
- * registrations remain what puts every binding in place at a moment the test controls.
+ * registrations remain what puts every binding in place at a moment the test controls. For
+ * the same reason every machine here runs {@link DENY_LIST_ONLY}, which keeps closed-strand
+ * admission a deny list rather than the allowlist production uses — the writes that create
+ * these bindings would otherwise be refused before they could run.
  * That is a fixture shortcut, NOT a missing mechanism: the same cut is proved on rows
  * production wrote end to end — two real parties meeting over the formation handshake,
  * with no membership writer called by the test at all — in
@@ -149,11 +153,20 @@ table Data (
 `;
 
 /**
- * A machine held to exactly the refreshes the test asks for. See the timing note in the
- * header: the enforcer still refreshes once when the strand starts (empty deny set —
- * nothing has been removed yet), and never again on its own.
+ * A machine held to exactly the refreshes the test asks for, AND to deny-list-only admission.
+ * The refresh half: the enforcer still refreshes once when the strand starts (empty deny set —
+ * nothing has been removed yet), and never again on its own — see the timing note in the header.
+ *
+ * The admission half (`ControlNodeOpts.admitBoundPeersOnly`) is the other half of FIXTURE
+ * HONESTY above: `joinStrandOn` seats a party identity key on the founding machine only, so
+ * party B's machines hold none and have no `Strand.Member` row until `admitSecondParty`
+ * writes one — and that write is b[0] reading the founder's `Invite` row, which the allowlist
+ * refuses before any binding this file registers can exist.
+ * Set on every machine of the closed strand, so no half of a fixture judges by a different
+ * rule than the other. What this file tests is the DENY half, which the switch leaves intact:
+ * every cut asserted below is still made on the orphaned bindings the removal produces.
  */
-const SUSPENDED = { revocationSuspended: true } as const;
+const DENY_LIST_ONLY = { revocationSuspended: true, admitBoundPeersOnly: false } as const;
 
 /** Explicit test timeouts, per `harness/topology.ts`'s TIME BUDGET rule of thumb (~10-15 s
  *  per libp2p node): test 1 runs 8 nodes, tests 2 and 3 run 4 and 6. Never touch
@@ -212,8 +225,8 @@ describe('Removing a party cuts its machines off the strand', () => {
 				genesis: 'genesis-first',
 				controlMesh: 'full',
 				parties: [
-					{ name: 'a', machines: [SUSPENDED, SUSPENDED] },
-					{ name: 'b', machines: [SUSPENDED, SUSPENDED] },
+					{ name: 'a', machines: [DENY_LIST_ONLY, DENY_LIST_ONLY] },
+					{ name: 'b', machines: [DENY_LIST_ONLY, DENY_LIST_ONLY] },
 				],
 			});
 			const strandId = `strand-removal-cut-${Date.now()}`;
@@ -396,8 +409,10 @@ describe('Removing a party cuts its machines off the strand', () => {
 				tag: 'removal-signal',
 				genesis: 'genesis-first',
 				parties: [
-					{ name: 'a', machines: [SUSPENDED] },
-					{ name: 'b', machines: [{}] },
+					{ name: 'a', machines: [DENY_LIST_ONLY] },
+					// The removed node keeps the PRODUCTION refresh schedule (that is what this test
+					// asserts), and only takes the deny-list-only verdict its partner takes.
+					{ name: 'b', machines: [{ admitBoundPeersOnly: false }] },
 				],
 			});
 			const strandId = `strand-removal-signal-${Date.now()}`;
@@ -487,8 +502,8 @@ describe('Removing a party cuts its machines off the strand', () => {
 				tag: 'removal-open-strand',
 				genesis: 'genesis-first',
 				parties: [
-					{ name: 'a', machines: [SUSPENDED] },
-					{ name: 'b', machines: [SUSPENDED] },
+					{ name: 'a', machines: [DENY_LIST_ONLY] },
+					{ name: 'b', machines: [DENY_LIST_ONLY] },
 				],
 			});
 			const machineA = topology.machine('a', 0);

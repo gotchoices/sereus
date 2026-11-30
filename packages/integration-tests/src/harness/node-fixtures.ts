@@ -28,6 +28,7 @@ import type {
   StrandNetworkStateStore,
   StrandOfflineConfig,
   StrandReactivityConfig,
+  StrandRevocationEnforcementConfig,
 } from '@serfab/cadre-core';
 import { slowMemoryStorageProvider } from './slow-raw-storage.js';
 import { waitUntil } from './wait-utils.js';
@@ -180,14 +181,35 @@ export interface ControlNodeOpts {
   /** Becomes `strandReactivity` verbatim — Optimystic change notifications on this node's strand nodes. */
   strandReactivity?: StrandReactivityConfig;
   /**
-   * Suspend the CLOSED-strand revoked-peer gate's own refreshes (`autoRefresh:
+   * Suspend the CLOSED-strand admission snapshot's own refreshes (`autoRefresh:
    * false` — no membership change subscription, no retry after a failure, no
    * wide-strand follow-up) and push its backstop past any test. The node then
    * refreshes only at start and on `CadreNode.refreshRevocationEnforcement`, so
    * every cut it makes is one the test drove on purpose. Unset, the node runs
-   * the production schedule (a refresh on each membership change).
+   * the production schedule (a refresh on each membership or invitation change).
+   *
+   * It freezes WHAT THE MACHINE KNOWS, not just when it cuts: one refresh reads the
+   * redeemable invitation keys as well as the membership rows, so a suspended
+   * machine cannot admit a joiner whose invitation was issued after its one refresh
+   * at strand start. Stand a joiner up against a suspended machine and the test must
+   * drive a refresh on that machine once the invitation exists. It is also NOT an
+   * admission opt-out — the one refresh at start still makes the machine `ready`,
+   * so it judges normally. That is {@link admitBoundPeersOnly}.
    */
   revocationSuspended?: boolean;
+  /**
+   * `false` turns this node's closed strands back to DENY-LIST-ONLY admission: an
+   * unclaimed peer is served again, and only a removed party's recorded machines are
+   * refused (`StrandRevocationEnforcementConfig.admitBoundPeersOnly`).
+   *
+   * For a fixture whose strand machines deliberately hold no party identity key, and so
+   * write no `Strand.MemberPeer` binding and have no claim the other machines could see.
+   * NOT a convenience: a machine that COULD be bound should be bound instead, because the
+   * refusal an allowlist produces for an unbound machine is the behaviour under test
+   * everywhere else. Every use of this needs a comment naming which machine has no party
+   * identity and why.
+   */
+  admitBoundPeersOnly?: boolean;
   /**
    * The CLOSED-strand membership reconciler (the bring-up loop that redeems a
    * staged invitation and writes each machine's own `MemberPeer` binding).
@@ -271,6 +293,21 @@ export async function enrolledMachineStoreWith(partyId: string, count: number): 
   return store;
 }
 
+/**
+ * The `strandRevocationEnforcement` slice two independent opts write, or `{}` when neither
+ * is set — one object, because both land on the same config key and a second spread would
+ * silently drop the first.
+ */
+function strandRevocationEnforcement(
+  opts: ControlNodeOpts
+): { strandRevocationEnforcement?: StrandRevocationEnforcementConfig } {
+  const config: StrandRevocationEnforcementConfig = {
+    ...(opts.revocationSuspended ? { backstopMs: SUSPENDED_REVOCATION_BACKSTOP_MS, autoRefresh: false } : {}),
+    ...(opts.admitBoundPeersOnly !== undefined ? { admitBoundPeersOnly: opts.admitBoundPeersOnly } : {})
+  };
+  return Object.keys(config).length > 0 ? { strandRevocationEnforcement: config } : {};
+}
+
 /** Build a `CadreNodeConfig` for one control-network test node. */
 export function controlNodeConfig(opts: ControlNodeOpts): CadreNodeConfig {
   if (opts.storageProvider !== undefined && opts.storageOpDelayMs !== undefined) {
@@ -299,8 +336,7 @@ export function controlNodeConfig(opts: ControlNodeOpts): CadreNodeConfig {
     ...(opts.strandWatchMs !== undefined ? { strandWatchInterval: opts.strandWatchMs } : {}),
     ...(opts.strandClusterSize !== undefined ? { strandClusterSize: opts.strandClusterSize } : {}),
     ...(opts.strandReactivity !== undefined ? { strandReactivity: opts.strandReactivity } : {}),
-    ...(opts.revocationSuspended
-      ? { strandRevocationEnforcement: { backstopMs: SUSPENDED_REVOCATION_BACKSTOP_MS, autoRefresh: false } } : {}),
+    ...(strandRevocationEnforcement(opts)),
     ...(opts.membershipReconciliation !== undefined
       ? {
         strandMembershipReconciliation: opts.membershipReconciliation === false

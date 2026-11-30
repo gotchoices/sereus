@@ -202,6 +202,38 @@ function admissionProvingKeys(config: StartStrandConfig): readonly Ed25519KeyPai
 }
 
 /**
+ * The `isNetworkMember` predicate one strand's libp2p node is built with, or `undefined` when
+ * neither exclusion applies — which is what leaves an open strand with no predicate, and so
+ * with Optimystic's own "any peer that advertises the protocols" classification.
+ *
+ * Two exclusions, ANDed, each absent independently:
+ *
+ *  - **No claim on a closed strand** ({@link StrandRevocationEnforcer.isAdmitted}). This is the
+ *    same verdict the per-stream gate answers with, and it belongs here for a reason the gate
+ *    cannot cover: a cohort replica is data this node PUSHES to a peer it chose, so a gate that
+ *    only refuses what a peer ASKS for would still place the strand's blocks on a stranger.
+ *  - **A machine removed from this party** ({@link StrandPartyMachines.removed}), for the
+ *    offline queue. Independent of the first: a removed sibling may still hold a live binding
+ *    this machine has not caught up on, and the party's own record of the removal is the
+ *    earlier evidence.
+ *
+ * Synchronous, reading both sources live on every classification, per the predicate's contract
+ * (it runs inside each cohort assembly's per-peer loop). Self needs no special case: the gate
+ * Optimystic wraps this in always admits this node's own peer id.
+ */
+function strandNetworkMember(
+  revocationEnforcer: Pick<StrandRevocationEnforcer, 'isAdmitted'> | undefined,
+  partyMachines: StrandPartyMachines | undefined
+): ((peerId: string) => boolean) | undefined {
+  if (!revocationEnforcer && !partyMachines) {
+    return undefined;
+  }
+  return (peerId: string): boolean =>
+    (!revocationEnforcer || revocationEnforcer.isAdmitted(peerId))
+    && (!partyMachines || !partyMachines.removed().has(peerId));
+}
+
+/**
  * Configuration for starting a strand instance
  */
 export interface StartStrandConfig {
@@ -1136,6 +1168,14 @@ export class StrandInstanceManager {
     // Closed strands compose revoked-peer denial onto the caller's gater and arm
     // the fail-closed per-stream gate; open strands keep the raw configured gater
     // (their peers are legitimately cross-party and nothing is ever revoked).
+    //
+    // The per-stream gate is the ALLOWLIST, and the only one of the four hooks that
+    // is: it answers `isAdmitted`, so a closed strand's database and blob protocols
+    // serve a peer only when this machine holds a claim for it, has just taken its
+    // admission proof, or has not yet read its own membership rows. The connection
+    // gater's three hooks stay revoked-only — `createRevocationConnectionGater`'s
+    // doc argues each one, and the short version is that refusing an unplaced peer's
+    // CONNECTION would refuse the proof that places it.
     const revocationGateOptions = revocationEnforcer
       ? {
           connectionGater: createRevocationConnectionGater(revocationEnforcer, config.network?.connectionGater),
@@ -1166,22 +1206,33 @@ export class StrandInstanceManager {
       partyMachines.refresh();
     }
 
+    const networkMember = strandNetworkMember(revocationEnforcer, partyMachines);
+
     try {
       let t0 = performance.now();
       const node = await createLibp2pNode({
         port: 0, // Random port
         bootstrapNodes: config.bootstrapNodes ?? [],
         networkName,
-        // A machine removed from the party stops counting as a member, ahead of whatever this node
-        // remembers of it, so a queue stops waiting for it. Read live, and everyone else takes the
-        // path they would with no predicate.
+        // Who may be chosen to HOLD or COORDINATE this strand's blocks
+        // (`../optimystic/packages/db-p2p/src/network-membership-gate.ts`). Two independent
+        // exclusions, composed below in `strandNetworkMember`, and absent entirely when neither
+        // applies (which is what leaves an open strand with no predicate at all):
+        //
+        //  - On a CLOSED strand, a peer this machine holds no claim for. Without this the
+        //    per-stream gate would refuse a stranger's requests while this node still placed the
+        //    strand's data on it — cohort replicas go to peers the node CHOSE, not to peers that
+        //    asked. Read live, including through the launch window, where `isAdmitted` admits
+        //    everyone because this machine holds no evidence yet.
+        //  - A machine removed from this party, ahead of whatever this node remembers of it, so a
+        //    queue stops waiting for it.
         //
         // NOTE: a machine can state any id in its own `StrandPeer` row before its removal, and that
         // id is then refused here, leaving that peer out of this node's cohorts. One id per
         // (strand, machine), in a row a machine the party trusted then signed, and an id a live
         // sibling recorded is never read as removed. If a peer is ever seen left out of cohorts
         // this way, the row needs a proof that the id it states is the machine's own.
-        ...(partyMachines && { isNetworkMember: (peerId: string) => !partyMachines.removed().has(peerId) }),
+        ...(networkMember && { isNetworkMember: networkMember }),
         // A client registers none of the four storage protocol services, so every other machine
         // classifies it from its identify list as not serving and leaves it out of every cohort,
         // its own view of itself included; its reads and writes go to a coordinator among the
@@ -1204,8 +1255,12 @@ export class StrandInstanceManager {
         relay: relayServer.enabled,
         // NOTE: unlike the control node, a strand node has no unauthorized-reservation budget,
         // so with the per-connection cap off any peer that reaches this node can hold one of
-        // `maxReservations` slots and forward uncapped through it. If strand relays are ever
-        // abused for bandwidth, give strand nodes a budget or a capped init of their own.
+        // `maxReservations` slots and forward uncapped through it. Closed-strand admission is now
+        // an allowlist and reservations were deliberately LEFT OUT of it: a wrongly-denied
+        // reservation is not self-healing, and what a stranger gets from one is forwarding
+        // capacity rather than rows (its database streams are still refused). So a reservation is
+        // still decided on revocation alone. If strand relays are ever abused for bandwidth, give
+        // strand nodes a budget or a capped init of their own — not an allowlist on this hook.
         ...(relayServer.enabled && { relayServerInit: relayServer.init }),
         clusterSize: strandClusterSize,
         // Deliberately NOT CONTROL_CLUSTER_POLICY: a strand is application data with its own
@@ -1304,9 +1359,8 @@ export class StrandInstanceManager {
       // The in-band admission exchange, both halves, before anything reads or writes the
       // strand (`strand-admission-protocol.ts`). Closed strands only. The handler needs no
       // database: until the enforcer's first successful read it answers `'unavailable'`,
-      // which is harmless — nothing is refused yet, and from
-      // `strand-closed-admission-is-an-allowlist` on, a machine that holds no evidence
-      // admits anyway. The presenter starts here, before `buildStrandDatabase`, and that
+      // which is harmless — a machine that holds no evidence admits every peer anyway
+      // (the launch window). The presenter starts here, before `buildStrandDatabase`, and that
       // ordering is the point: a joiner's proof has to reach the machines it is about to
       // read from before it reads from them.
       if (revocationEnforcer) {
@@ -1405,9 +1459,10 @@ export class StrandInstanceManager {
       // so on a device that is genuinely alone it is inert, and arming it at
       // launch is what closes the "founded alone, never replicates" hole — a
       // peer that joins later gets the founder's blocks without any relaunch.
-      // No `authorizePeer` gate, deliberately — see the module comment in
-      // peer-join-backfill.ts for the strand-side argument (and why the control
-      // network, which DOES gate, is different).
+      // On a CLOSED strand it is gated by the same admission judge the per-stream gate
+      // answers with: once an unclaimed peer's streams are refused, this push is the one
+      // remaining path that would hand a stranger the strand's blocks. An open strand
+      // passes no gate — see the module comment in peer-join-backfill.ts.
       //
       // Never on a client: it serves no blocks, so it has none to push — which is what
       // `backfillArms` reads.
@@ -1430,6 +1485,12 @@ export class StrandInstanceManager {
             // The same prefix the receiver registered its block-transfer handler
             // under — derived from networkName above, never re-spelled here.
             protocolPrefix,
+            // Consulted at PUSH time, so a peer that proves its claim after connecting is
+            // pushed to on the next trigger rather than having to reconnect. Async only
+            // because the dep is; the verdict is an in-memory lookup.
+            ...(revocationEnforcer && {
+              authorizePeer: async (peerId: string) => revocationEnforcer.isAdmitted(peerId)
+            }),
             reportBlockHeld: node.reportBlockHeld,
             // The second trigger: a revision this node commits while a peer stays connected and
             // caught up is re-offered to it. Only commits are acted on, so a push landing in this
@@ -2206,11 +2267,17 @@ export class StrandInstanceManager {
       // binding reaches the machines this one reads from before the last grant lapses (30
       // minutes, `STRAND_ADMISSION_GRANT_TTL_MS`). On a strand with more machines than its
       // cluster size that arrival is not bounded (`docs/strands/membership.md` → "Limits and
-      // accepted tradeoffs", ticket `debt-replication-proof-above-cohort-size`), so once
-      // `strand-closed-admission-is-an-allowlist` makes the verdict real, a far machine could
-      // refuse a bound peer whose binding has not reached it. If that is ever observed, keep
-      // the presenter sweeping until every peer answers `granted` or the binding is confirmed
-      // read back from a peer, rather than lengthening the grant TTL.
+      // accepted tradeoffs", ticket `debt-replication-proof-above-cohort-size`), so a far
+      // machine can refuse a bound peer whose binding has not reached it. Weighed when the
+      // allowlist landed and KEPT: that refusal is the same documented limit as any
+      // not-yet-replicated binding (membership.md → "Who the strand's machines will talk to"),
+      // it is visible as a connection failure rather than silent, and the next launch or wake
+      // re-arms the presenter. The alternative — sweep until every peer answers `granted` — has
+      // no terminating condition on a strand whose peer set keeps changing, and would cost a
+      // timer and a dial per peer per strand indefinitely on every machine. If a strand wider
+      // than its cluster size is ever seen refusing a bound peer in practice, that is the
+      // condition to revisit on, and the fix is confirming the binding read back from a peer —
+      // not lengthening the grant TTL.
       onDone: () => this.admissionPresenters.get(strandId)?.stop(),
       // Wired HERE rather than captured when the hold was taken, so the reconciler `rekeyParty`
       // rebuilds over a running instance keeps the hold releasable.
@@ -2297,9 +2364,12 @@ export class StrandInstanceManager {
    * Never throws. Quiet no-op for a strand that is untracked, open, or launched
    * without a party key; a quiesced (hibernating) strand, a strand whose offline queue
    * still holds transactions (the writer refuses with `StrandOfflineQueueBusyError`), or a
-   * strand whose write quorum is already unreachable, leaves the stale binding behind with a log —
-   * it grants nothing today (admission is not allowlist-gated) and only
-   * mis-credits diversity. The strand's own membership reconciler is stopped —
+   * strand whose write quorum is already unreachable, leaves the stale binding behind with a log.
+   * That is a smaller cost than it looks even under the allowlist: the binding stays joined to
+   * the party's `Member` row, which `unpublishStrand` does not delete, so it keeps admitting
+   * exactly the machine the other members were already serving — no peer gains access it did not
+   * have. The remedy for a party that wants its seat gone is `leaveStrand` before
+   * `unpublishStrand`. The strand's own membership reconciler is stopped —
    * and its in-flight pass awaited — FIRST, so a pass that was already past its
    * own stopped check cannot re-register the binding this is about to clear.
    *
@@ -2309,10 +2379,13 @@ export class StrandInstanceManager {
    * reconciler clears what a lagging sibling wrote under the new key.
    *
    * NOTE: deliberately NOT handled here (or anywhere yet): clearing the bindings of a party's
-   * OTHER machines when the party unpublishes — the party still holds the key on every
-   * surviving machine and can clear from any of them, and the stale rows grant nothing while
-   * admission is deny-list only. Revisit when `feat-strand-member-allowlist-admission` lands
-   * and a stale binding starts granting admission rather than merely mis-crediting diversity.
+   * OTHER machines when the party unpublishes — the party still holds the key on every surviving
+   * machine and can clear from any of them. Settled under the allowlist, which was the open
+   * question: `unpublishStrand` leaves the party's `Member` row in place, so every leftover
+   * binding stays joined to a LIVE member and admits precisely the machines the strand's other
+   * members were already serving. It grants no new authority to anyone; it mis-credits diversity,
+   * as before. A party that means to give up its seat calls `leaveStrand` first, which deletes
+   * the member row and turns every one of those bindings into a denial.
    */
   async clearOwnMemberPeerBinding(strandId: string): Promise<void> {
     const instance = this.instances.get(strandId);
