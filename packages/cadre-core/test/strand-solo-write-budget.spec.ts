@@ -62,7 +62,7 @@ const within = scopedWithin('strand-write-budget');
  * a budget with no provenance cannot tell the next reader whether the count
  * grew or the budget was always wrong.
  */
-const MEASURED_ON = '2026-11-25';
+const MEASURED_ON = '2026-11-30';
 /**
  * The `../optimystic` commit these figures were measured against. At `03ffadc4` (2026-09-17)
  * the SELECT phase fell to zero backend operations, when that repo made a refresh of an
@@ -100,8 +100,15 @@ const MEASURED_ON = '2026-11-25';
  * select 0. The one new operation is the storage account's single `getApproximateBytesUsed` scan
  * at start-up. The counter fronts the strand's BLOCKS only, so the node's key-value records and
  * blob pieces are outside every figure here.
+ *
+ * Re-measured whole at `54724474` (Optimystic 1.31.0) on 2026-11-30, three runs identical: launch
+ * 424 over 42, insert 88 over 2, select 0 — every figure equal to the `a7b1595e` ones. 1.31.0
+ * makes a record spanning several collections cost 2 durability flushes rather than 2 per
+ * collection, and it has no effect here: each phase's commits cover one collection each, so there
+ * is no multi-collection record to collapse. 1.31.0's other change — putting and reading blobs by
+ * file path — is off by default and Sereus does not enable it.
  */
-const BASELINE_UPSTREAM = 'optimystic a7b1595e';
+const BASELINE_UPSTREAM = 'optimystic 54724474 (1.31.0)';
 /**
  * Launch: `addStrand` on an empty store — strand libp2p node up, Strand
  * schema (9 tables + 1 index) applied, the App schema version recorded (its row creates
@@ -160,6 +167,12 @@ const LAUNCH: Budget = { ops: 424, blocks: 42, opBudget: 437, blockBudget: 45 };
  * that excess has not been attributed to a named change, and the figure repeats exactly across
  * runs. This is the phase carrying the spec's anti-vacuity duty — see the NOTE on
  * {@link SELECT} — so the next rise should be explained before anyone raises the budget.
+ *
+ * NOTE: this phase writes a single sApp table with NO index, so the one shape Optimystic 1.31.0's
+ * one-flush-per-record change speeds up — a write whose record spans a table and its index — is
+ * unmeasured anywhere in this repository, and an upstream regression there would move no figure
+ * here. If a write over an INDEXED app table ever needs a cost guarantee, this is where that arm
+ * belongs.
  */
 const INSERT: Budget = { ops: 88, blocks: 2, opBudget: 98, blockBudget: 4 };
 /**

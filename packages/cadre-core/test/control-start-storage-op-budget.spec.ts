@@ -113,18 +113,22 @@ const MEASURED_ON = '2026-11-25';
  * allotment. COLD's other two are 1.28.0's commit-proofs store (`f53e7990`, 2026-11-17: one
  * `getCommitProof` and one `saveCommitProof` per commit message, and cold issues one commit),
  * which these figures had never been re-measured for; `strand-solo-write-budget.spec.ts` picked
- * the same change up at `e81f33e3`. WARM commits nothing, so it sees only the scan.
+ * the same change up at `e81f33e3`. WARM commits nothing, so it sees only the scan. COLD and WARM
+ * were re-run at optimystic 54724474 (Optimystic 1.31.0) on 2026-11-30 and measured exactly these
+ * figures, so this constant and {@link MEASURED_ON} deliberately stay at the run that last moved
+ * them; only GENESIS's barrier count moved at 1.31.0 (see {@link GENESIS}).
  */
 const BASELINE_UPSTREAM = 'optimystic a7b1595e';
 /**
- * The substrate the GENESIS figures were measured against — an npm release rather than an
- * `../optimystic` commit like {@link BASELINE_UPSTREAM}, because on the day they were taken the
- * linked sibling checkout was mid-change and this suite would not start against it, so they come
- * from a `yarn check:published` worktree. Kept as its own constant rather than folded into
- * {@link BASELINE_UPSTREAM}: one constant naming two different substrates could not tell the next
- * reader which phase moved against what.
+ * The substrate the GENESIS figures were measured against. The two substrates have converged — as
+ * of 2026-11-30 this is the same linked `../optimystic` checkout {@link BASELINE_UPSTREAM} names —
+ * so the constant now carries per-phase provenance only: GENESIS and the start phases are still
+ * measured on different days, and one constant could not say which phase moved against what. It
+ * was an npm release (`npm optimystic 1.29.1`, from a `yarn check:published` worktree) while the
+ * figures stood at 2026-11-23, because the linked checkout was mid-change that day and this suite
+ * would not start against it.
  */
-const GENESIS_UPSTREAM = 'npm optimystic 1.29.1';
+const GENESIS_UPSTREAM = 'optimystic 54724474 (1.31.0)';
 /**
  * Cold: first-ever start against empty storage — 19 control tables and 3 indexes
  * created. 63 operations over 38 blocks: 21 genuine writes over 3 blocks, one
@@ -153,7 +157,7 @@ const GENESIS_UPSTREAM = 'npm optimystic 1.29.1';
  * three are). The same batched start measured 88 uncached on 2026-09-14 (57 of them `getMetadata`), so a
  * run near 90 that is mostly `getMetadata` means the cache has left the path.
  *
- * Observed at 65 over the same 38 blocks against {@link GENESIS_UPSTREAM} on 2026-11-23 — the run
+ * Observed at 65 over the same 38 blocks against npm optimystic 1.29.1 on 2026-11-23 — the run
  * that took the genesis figures, in a `yarn check:published` worktree. Two operations above the 63
  * at {@link BASELINE_UPSTREAM}, comfortably inside the budget; WHICH two was not determined,
  * because the linked checkout could not be started that day. The figure above is deliberately left
@@ -203,7 +207,13 @@ const WARM: Budget = {
  * tables, 3 indexes, 13 `unique` columns) their empty history and then inserts the founding
  * `OwnerKey` row — one collection at a time, 35 durable commits plus the insert's, 36 in all (the
  * `saveCommitProof` count in the breakdown below is that figure). 1,010 operations over 105
- * distinct blocks, plus 183 barriers, every one of them a `flush`.
+ * distinct blocks, plus 181 barriers, every one of them a `flush`.
+ *
+ * The barriers were 183 until Optimystic 1.31.0, which makes a record spanning several collections
+ * cost 2 flushes rather than 2 per collection. 35 of genesis's 36 commits cover one collection
+ * each, so only the few multi-collection records could collapse, and they saved 2. The operation
+ * and block counts did not move at all, which is what a change with no API and no extra writes
+ * should do.
  *
  * Budgeted here because nothing else notices this cost as a NUMBER. It surfaced instead as two
  * flaky hang detectors in `control-database-solo-warm-start.spec.ts` once the step had grown from
@@ -212,8 +222,9 @@ const WARM: Budget = {
  * gets worse. The counts are deterministic — byte-identical across six runs, and the same over
  * memory and file storage — which is what makes a budget this close safe.
  *
- * **The barrier arm is not optional padding here.** On disk the barriers ARE the cost: `flush`
- * 183× took 1.4–1.5 s of a 2.1 s run — two per commit, plus roughly one per block written — while
+ * **The barrier arm is not optional padding here.** On disk the barriers ARE the cost: the flushes
+ * took 1.4–1.5 s of a 2.1 s run (timed on disk at 183 of them, 2026-11-23) — two per commit, plus
+ * roughly one per block written — while
  * every non-barrier method together took under 40 ms. A change that doubled the fsyncs per commit without writing one extra block
  * would double the genesis on a phone and pass an operations-only budget untouched.
  *
@@ -227,8 +238,8 @@ const WARM: Budget = {
  */
 const GENESIS: Budget = {
 	ops: 1010, blocks: 105, opBudget: 1100, blockBudget: 115,
-	barriers: { measured: 183, budget: 200 },
-	measuredOn: '2026-11-23', upstream: GENESIS_UPSTREAM
+	barriers: { measured: 181, budget: 200 },
+	measuredOn: '2026-11-30', upstream: GENESIS_UPSTREAM
 };
 
 /** What was measured for one phase, and the ceiling allowed above it. */
