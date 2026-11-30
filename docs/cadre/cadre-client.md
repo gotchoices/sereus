@@ -36,7 +36,7 @@ screen state comes as a store that any UI framework binds to.
 
 A person matches a cadron to the machine it runs on by what both sides show. The client gives an
 app three things to show: the cadron's host name (`suggestedName`: the first DNS host it is reached
-at directly, `kjeib.com`; a relayed address names the relay, so it is skipped), its short peer id
+at directly, `server.example.com`; a relayed address names the relay, so it is skipped), its short peer id
 (`shortPeerId`: an ellipsis and the last 8 characters), and the network id and owner fingerprint,
 which match across the person's devices. Each cadron's addresses come from its member row, or its
 address record when the row has none. A cadron carries `trusted`: whether it passes this device's

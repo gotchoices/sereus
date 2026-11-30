@@ -110,8 +110,8 @@ function isPrivateIp6(ip: string): boolean {
 
 /**
  * A name for a machine from its addresses: the first DNS host it is reached at directly
- * (`kjeib.com`), or null. A relayed address names the relay, not the machine, so it is skipped;
- * so is `localhost`. For the claim prompt ("Add kjeib.com?"), a row's subtitle, and the name
+ * (`server.example.com`), or null. A relayed address names the relay, not the machine, so it is skipped;
+ * so is `localhost`. For the claim prompt ("Add server.example.com?"), a row's subtitle, and the name
  * dialog's starting text.
  */
 export function suggestedName(machine: { addresses: readonly string[] }): string | null {

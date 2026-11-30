@@ -131,7 +131,7 @@ const host: CadreHost = {
 Rules for the screen:
 
 - **Say which machine a cadron is.** Title a row with the person's name for it, else its host name
-  (`suggestedName(machine)`, e.g. `kjeib.com`), and under it the host and the short id
+  (`suggestedName(machine)`, e.g. `server.example.com`), and under it the host and the short id
   (`shortPeerId`) they can match against the machine's own host. Name a new cadron after its host
   right after the claim. Mark a cadron whose `trusted` is false as not verified.
 - **Never claim on a code alone.** A link or QR code can come from anyone: show what

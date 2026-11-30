@@ -241,7 +241,7 @@ describe('cadron preferences', () => {
 });
 
 describe('changing one invitation\'s addresses', () => {
-	const A = '/dns4/kjeib.com/tcp/1003/wss/p2p/12D3KooWHA9QDCHrzvezCn4oHuqUfDgdwwQaRdn7bMAyenKmofdM';
+	const A = '/dns4/server.example.com/tcp/1003/wss/p2p/12D3KooWHA9QDCHrzvezCn4oHuqUfDgdwwQaRdn7bMAyenKmofdM';
 	const B = '/dns4/relay.sereus.org/tcp/4011/ws/p2p/12D3KooWMD7E7UH4rkCqiFE69n7FNqrKo1Xx3yDUU8JvwtaH39bD/p2p-circuit/p2p/12D3KooWBvpz6JpSf4vTeT7v1weVcGJVjhBVHHE4j2VrcKeqDFHS';
 	const codec = {
 		decodeInvitation: (t: string) => JSON.parse(t),
@@ -258,7 +258,7 @@ describe('changing one invitation\'s addresses', () => {
 	it('refuses an empty list, or an address naming no peer', async () => {
 		const client = createCadreClient(fakeHost({ extra: codec }));
 		const token = JSON.stringify({ token: 't', expiration: '2026-12-01T00:00:00.000Z', bootstrap: [A] });
-		for (const addrs of [[], ['/dns4/kjeib.com/tcp/1003/wss']]) {
+		for (const addrs of [[], ['/dns4/server.example.com/tcp/1003/wss']]) {
 			const r = await client.invitations.rebootstrap(token, addrs);
 			expect(!r.ok && r.error.kind).toBe('invalid-address');
 		}
@@ -270,11 +270,11 @@ describe('the cadron list, and what a client change announces', () => {
 		const stranger: Machine = { ...server, peerId: 'stranger', trusted: false };
 		const client = createCadreClient(fakeHost({
 			machines: [server, stranger],
-			extra: { resolvePeerAddrs: async (id: string) => (id === 'server' ? [{ toString: () => '/dns4/kjeib.com/tcp/443/wss/p2p/server' }] : []) },
+			extra: { resolvePeerAddrs: async (id: string) => (id === 'server' ? [{ toString: () => '/dns4/server.example.com/tcp/443/wss/p2p/server' }] : []) },
 		}));
 		const r = await client.cadre.status();
 		const rows = r.ok ? r.value.machines.filter(m => !m.thisDevice).map(m => [m.peerId, m.trusted, m.addresses]) : [];
-		expect(rows).toEqual([['server', true, ['/dns4/kjeib.com/tcp/443/wss/p2p/server']], ['stranger', false, []]]);
+		expect(rows).toEqual([['server', true, ['/dns4/server.example.com/tcp/443/wss/p2p/server']], ['stranger', false, []]]);
 	});
 
 	it('says up front when a code is for this device or a cadron already in the network', async () => {
