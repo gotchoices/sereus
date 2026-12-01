@@ -5,6 +5,8 @@ files: packages/cadre-core/src/edge-node/strands.ts (`DEFAULT_STRAND_PATIENCE_MS
 
 **Blocked: the architecture is silent.** `DEFAULT_STRAND_FIRST_SYNC_TIMEOUT_MS` has a written sizing rule on its constant and a row in `docs/network/deadlines.md`. The patience that an app spends *after* that budget rejects has neither. Unblocks on one decision: what rule sizes it, and whether it stays a standalone number. Recommended default below; a maintainer accepting or editing it is all that is needed.
 
+**Maintainer direction 2026-12-01:** "6–8 min seems excessive. Maybe 3 min?" This is taken as a target for the join itself, filed as `plan/closed-strand-join-writable-in-three-minutes-on-a-slow-link`. Lowering the patience before the join is faster would report every slow-link closed join as failed. Re-size this decision from what that ticket achieves.
+
 # How long should a joining app keep waiting before it calls the join failed?
 
 ## What an app waits, today
