@@ -51,6 +51,7 @@ import type {
 } from './types.js';
 import { DEFAULT_CONNECTION_MONITOR, resolveStrandClusterSize, strandClusterPolicy } from './types.js';
 import { strandNodeAddrs } from './strand-network-config.js';
+import { vouchPublicAddrs } from './public-address.js';
 import { listenTransportNodeOptions } from './relay-addrs.js';
 import { nodeTransportsOption } from './node-transports.js';
 import { resolveRelayServer } from './relay-server.js';
@@ -1108,7 +1109,15 @@ export class StrandInstanceManager {
     // spreading it would hand db-p2p a key it does not know. `listenTransports` is split out
     // for the same reason — `wsPort` is db-p2p's switch but the WebRTC ICE servers beside it
     // are read only by `network.defaultTransports` (`listenTransportNodeOptions` drops them).
-    const { relayAddrs: relayDialAddrs = [], listenAddrs, ...listenTransports } = strandNodeAddrs(config.network);
+    // `publicHosts` too, and for a reason of its own: an advertised address can only be
+    // derived once this node has bound its ports, so it is applied AFTER the node starts
+    // (`vouchPublicAddrs` below).
+    const {
+      relayAddrs: relayDialAddrs = [],
+      publicHosts = [],
+      listenAddrs,
+      ...listenTransports
+    } = strandNodeAddrs(config.network);
 
     // Bound once, before anything is built — so, like the round-trip check above, a
     // rejected clusterSize fails the build with nothing to release. The breadth is also
@@ -1361,6 +1370,15 @@ export class StrandInstanceManager {
       timing('[buildStrandRuntime:%s] createLibp2pNode: %dms', strandId, Math.round(performance.now() - t0));
 
       instance.libp2pNode = node;
+
+      // The node has bound its ports now, so the addresses this machine is reachable at
+      // can be published: the public address an interface of it holds, plus every declared
+      // host carried onto the port the operating system just gave this node. Without this
+      // a strand node on a VPS advertises its private addresses only, and another party
+      // has nothing it can dial (`public-address.ts`). Before the admission exchange and
+      // the relay supervisors below, so the first peer this node speaks to is told a usable
+      // address.
+      vouchPublicAddrs(node, publicHosts, `strand ${strandId}`);
 
       // The in-band admission exchange, both halves, before anything reads or writes the
       // strand (`strand-admission-protocol.ts`). Closed strands only. The handler needs no

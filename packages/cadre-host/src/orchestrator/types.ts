@@ -58,6 +58,18 @@ export interface HostProcessConfig {
    * Absent, no node announces anything beyond what libp2p reports.
    */
   announceAddrs?: (containerId: string, ports: NodePorts) => string[];
+  /**
+   * The port-less hosts this MACHINE is reachable at (`CADRE_PUBLIC_HOSTS`), which every
+   * node the child runs — its strand nodes included — expands against the ports it bound
+   * itself. Takes no container id or ports precisely because it names none: that is what
+   * makes it inheritable by a node whose port the operating system chose.
+   *
+   * Synchronous and fail-soft for the same reasons as {@link announceAddrs}. Absent, or
+   * empty, no node advertises a declared host and a child on the open internet still
+   * publishes the public address its own interface holds (`@serfab/cadre-core`'s
+   * `public-address.ts`).
+   */
+  publicHosts?: () => string[];
 }
 
 /**

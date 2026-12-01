@@ -235,6 +235,7 @@ import { nodeTransportsOption } from './node-transports.js';
 import { resolveRelayServer, type ResolvedRelayServer } from './relay-server.js';
 import { resolveHostUnclaimedStrands, resolveNodeRoles, type NodeRoles } from './node-roles.js';
 import { replacesAdvertisedAddrs, resolveAnnounceAddrs } from './announce-addrs.js';
+import { resolvePublicHosts, vouchPublicAddrs } from './public-address.js';
 import {
   superviseRelayReservation,
   resolveRelayReservationState,
@@ -566,6 +567,14 @@ export class CadreNode implements SAppIdLookup {
    */
   private trustedOwnerStore: TrustedOwnerStore | null = null;
   private controlNode: Libp2p | null = null;
+  /**
+   * The validated `network.publicHosts` entries — the hosts this MACHINE is reachable at
+   * from outside, which every node it runs expands against its own bound ports
+   * (`public-address.ts`). Empty when the operator configured none, in which case only the
+   * self-vouching arm runs. Filled in {@link buildControlNodeOptions}, where the rest of
+   * the address config is validated, and read again on every reconcile pass.
+   */
+  private publicHosts: string[] = [];
   private controlDatabase: ControlDatabase | null = null;
   /**
    * The CONTROL network's peer-join block catch-up — same module as the
@@ -1569,6 +1578,10 @@ export class CadreNode implements SAppIdLookup {
       // Before anything else can happen on the node: the quiet period above holds every
       // connection off, so no stream can arrive ahead of the guard.
       this.installControlProtocolGuard(this.controlNode);
+      // Now the node has bound its ports, so the addresses this machine is reachable at can
+      // be derived and published. Done here rather than later in start() so the very first
+      // peer this node identifies with is told a usable address.
+      vouchPublicAddrs(this.controlNode, this.publicHosts, 'control');
 
       // Extract coordinatedRepo from the node (attached by createLibp2pNode)
       const coordinatedRepo = (this.controlNode as Libp2pNodeWithRepo).coordinatedRepo;
@@ -2658,6 +2671,12 @@ export class CadreNode implements SAppIdLookup {
     // nothing); anything outside {tcp, ws/wss, p2p-circuit} throws here rather than
     // being silently dropped at bring-up. See `relay-addrs.ts`.
     const transportOptions = resolveTransportOptions(network, listenAddrs);
+    // Validated here, beside the other address fields, so a malformed entry refuses node
+    // start rather than going unreported until the first address is advertised. Not a
+    // `createLibp2pNode` option: a declared host only becomes an address once a node has
+    // bound its ports, so it is applied to the STARTED node instead
+    // ({@link vouchPublicAddrsEverywhere}).
+    this.publicHosts = resolvePublicHosts(network) ?? [];
 
     // The control node's own storage, opened once per runtime (see
     // {@link resolveControlStorage}) rather than per call, with the read cache already in
@@ -4493,6 +4512,10 @@ export class CadreNode implements SAppIdLookup {
     if (!this._running || !this.controlNode || !this.controlDatabase) {
       return { dialed: [], unconnected: false };
     }
+    // Re-publish the addresses this machine is reachable at, before the address work
+    // below: what this node tells its peers about ITSELF is the half of reachability the
+    // address book cannot supply.
+    this.vouchPublicAddrsEverywhere();
     // Then re-warm each running strand's own address book from its FRET address
     // records and from whichever siblings are due an ask. Same reasoning as
     // warmSiblingAddrBook below, one layer down: replication runs on the STRAND
@@ -8292,6 +8315,33 @@ export class CadreNode implements SAppIdLookup {
     }
     const { outcomes } = await this.collectSiblingStrandAddrs(controlNode, due.map(relayStrandAddrPeer), strandId, delegatePeerId);
     this.recordDelegateAnnounces(due.map((relay) => relay.relayPeerId), strandId, outcomes, now);
+  }
+
+  /**
+   * Re-publish the addresses this MACHINE is reachable at from outside — on the control
+   * node and on every running strand node — by re-confirming them with libp2p
+   * (`public-address.ts`). The counterpart of {@link refreshStrandPeerAddrs}, which keeps
+   * the addresses of OTHER nodes usable: this one keeps this node's own usable.
+   *
+   * Repeated on every reconcile pass as insurance against AutoNAT, which re-tests an
+   * address once its confirmation lapses and withdraws it after eight failed
+   * verifications — and because a strand node that launched since the last pass has bound
+   * ports no earlier pass could expand a declared host against. Re-confirming is
+   * idempotent and costs no I/O, so there is nothing to throttle; the one observable
+   * effect is libp2p re-signing this node's self record when a confirmation actually
+   * changes something.
+   *
+   * Synchronous, and never throws: `vouchPublicAddrs` logs its own failures, which is the
+   * right posture for a node that is otherwise healthy.
+   */
+  private vouchPublicAddrsEverywhere(): void {
+    vouchPublicAddrs(this.controlNode, this.publicHosts, 'control');
+    for (const [strandId, instance] of this.strandManager.getInstances()) {
+      // A hibernating or quiescing strand has no node to publish for.
+      if (instance.libp2pNode) {
+        vouchPublicAddrs(instance.libp2pNode, this.publicHosts, `strand ${strandId}`);
+      }
+    }
   }
 
   /**

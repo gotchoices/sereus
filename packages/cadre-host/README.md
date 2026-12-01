@@ -158,6 +158,8 @@ Three cases need a setting made by hand:
 - **A machine behind a router that also has a public address** on a second network card or a tunnel: `cadre-host nat settings --network lan`.
 - **Carrier-grade NAT.** If your ISP shares one public address among customers, neither UPnP nor a port forward works, and the status says so. cadre-host cannot make such a node reachable from outside your network.
 
+The verdicts above cover the two ports a phone dials. **Joining a strand shared by another party needs more:** each strand a node serves runs on a port of its own, chosen by the operating system, which no forward and no mapping names. In `public` mode cadre-host tells every node the host this machine answers at, so those ports are published too and the strand connects. Behind a router they are not, and such a strand stays stuck syncing — see [What each network mode makes joinable](https://github.com/gotchoices/sereus/blob/master/docs/hosting/cadre-host.md#what-each-network-mode-makes-joinable).
+
 ### Forward ports by hand
 
 1. Run `cadre-host nat status`. Under the unreachable node, **To fix** lists the ports to forward and the address of this machine to forward them to.

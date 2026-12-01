@@ -329,6 +329,36 @@ export interface NetworkConfig {
    */
   appendAnnounceAddrs?: string[];
   /**
+   * The hosts this machine is reachable at from outside, as host-only multiaddr prefixes
+   * naming NO port — `/dns4/server.example.com`, `/ip4/198.18.7.4`. Read as "this machine
+   * is reachable from outside at these hosts, on the same port numbers it binds locally".
+   *
+   * **Every node on the machine**, unlike {@link announceAddrs} and
+   * {@link appendAnnounceAddrs}: each node expands each entry against the ports its own
+   * transports bound, so the control node publishes the configured port and each strand
+   * node publishes the one the operating system gave it. Naming no port is what makes that
+   * possible, and it is the only announce-shaped setting a strand node inherits
+   * (`strand-network-config.ts`).
+   *
+   * What it buys: libp2p withholds a node's public address until AutoNAT confirms it, which
+   * takes four independent peers dialing it back and so never happens in a small strand. A
+   * declared host is published at once instead. The machine's own public interface address
+   * needs no setting — a node vouches for that itself (`public-address.ts`). Set this for a
+   * DNS name, or for a machine reached at an address no interface of it holds (one-to-one
+   * NAT, as on EC2).
+   *
+   * Entries ADD to what the node advertises; nothing is dropped. An entry is ignored while
+   * a non-empty {@link announceAddrs} replaces the advertised set, which is libp2p's own
+   * precedence. A machine behind ordinary NAT is not made reachable by this: a router
+   * forward covers the fixed ports a control node binds, not the port a strand node is
+   * given (`docs/hosting/cadre-host.md` → "What each network mode makes joinable").
+   *
+   * An empty array means "unset". An entry that does not parse, names nothing, or carries
+   * anything but a host — a port above all — throws at node start, naming the field, on the
+   * same terms as a malformed {@link announceAddrs} entry.
+   */
+  publicHosts?: string[];
+  /**
    * Circuit-relay servers this node reserves a slot on, so peers can reach it
    * from behind NAT. Each entry is the relay's DIRECT dial multiaddr ending in
    * its peerId — `/dns4/relay.example.com/tcp/4001/p2p/12D3KooW…` — with no

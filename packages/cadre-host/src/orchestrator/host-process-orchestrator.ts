@@ -170,6 +170,8 @@ export class HostProcessOrchestrator implements Orchestrator {
   private readonly pushResolver?: PushCredentialsResolver;
   /** The public addresses a node announces, asked at every spawn (see HostProcessConfig). */
   private readonly announceAddrs?: HostProcessConfig['announceAddrs'];
+  /** The port-less hosts the machine is reachable at, asked at every spawn (see HostProcessConfig). */
+  private readonly publicHosts?: HostProcessConfig['publicHosts'];
   /** State-change listeners — invoked when a handle's alive state changes. */
   private readonly stateListeners = new Set<NodeStateListener>();
 
@@ -188,6 +190,7 @@ export class HostProcessOrchestrator implements Orchestrator {
     this.cliEntrypoint = cfg.spawn?.entrypoint ?? resolveCadreCliBin();
     this.pushResolver = cfg.pushResolver;
     this.announceAddrs = cfg.announceAddrs;
+    this.publicHosts = cfg.publicHosts;
     log('HostProcessOrchestrator rootDir=%s cli=%s', this.rootDir, this.cliEntrypoint);
   }
 
@@ -441,6 +444,21 @@ export class HostProcessOrchestrator implements Orchestrator {
   }
 
   /**
+   * The `CADRE_PUBLIC_HOSTS` a child starts with, or none — same fail-soft contract as
+   * {@link announceAddrsFor}: a child that advertises no declared host is still reachable
+   * at whatever its own interfaces hold.
+   */
+  private publicHostsFor(containerId: string): string[] {
+    if (!this.publicHosts) return [];
+    try {
+      return this.publicHosts();
+    } catch (err) {
+      log('public-hosts hook failed for %s; it starts with no declared host: %s', containerId, (err as Error).message);
+      return [];
+    }
+  }
+
+  /**
    * Core spawn mechanics behind `createContainer`.
    *
    * The caller has already allocated `ports` and **owns their lifetime**: this
@@ -485,6 +503,7 @@ export class HostProcessOrchestrator implements Orchestrator {
     const heapBytes = parseMemoryLimit(memoryLimit);
     const heapMB = heapBytes !== undefined ? Math.max(64, Math.floor(heapBytes / (1024 * 1024))) : undefined;
     const announcedAddrs = this.announceAddrsFor(containerId, ports);
+    const declaredHosts = this.publicHostsFor(containerId);
 
     const env: NodeJS.ProcessEnv = {
       // Scrubbed, not raw process.env: every CADRE_* config-override key is
@@ -504,10 +523,15 @@ export class HostProcessOrchestrator implements Orchestrator {
       // The TCP and WebSocket ports are the CHILD'S CONTROL NODE's alone: each strand
       // node the child runs binds the same two entries with OS-assigned ports instead,
       // since one port cannot be held twice, and inherits neither announce field
-      // (`cadre-core/src/strand-network-config.ts`). Those ports are not mapped, and
-      // strand nodes are reached through observed addresses only, since no
-      // `CADRE_RELAY_ADDRS` is set here and a child therefore holds no relay reservation.
+      // (`cadre-core/src/strand-network-config.ts`). Those ports are not mapped.
       ...(announcedAddrs.length > 0 ? { CADRE_APPEND_ANNOUNCE_ADDRS: announcedAddrs.join(',') } : {}),
+      // What a STRAND node can use, unlike the two entries above: a host with no port in
+      // it, which each node the child runs expands against the port it bound itself. Set
+      // only in `public` network mode, where a node's port is reachable at its own number
+      // — see `NatService.publicHosts`, which decides that, and
+      // `docs/hosting/cadre-host.md` → "What each network mode makes joinable" for the
+      // deployments this still leaves needing a relay.
+      ...(declaredHosts.length > 0 ? { CADRE_PUBLIC_HOSTS: declaredHosts.join(',') } : {}),
       // Pin each child's node-local state (trusted-owner anchor, retained
       // cold-start dial targets) to its OWN workdir. This is the same value the
       // cli would derive by default (the config file lives here too), but stated

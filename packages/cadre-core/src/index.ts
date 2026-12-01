@@ -989,6 +989,17 @@ export {
   resolveListenAddrs
 } from './relay-addrs.js';
 export { strandNodeAddrs, type StrandNodeAddrs } from './strand-network-config.js';
+// What a node advertises as its OWN public address, which libp2p otherwise withholds until
+// AutoNAT confirms it. Exported beside the listen derivations for the same reason: an
+// embedder can assert on what its `network.publicHosts` resolves to, and a host that builds
+// libp2p nodes outside cadre-core can apply the same vouch to them.
+export {
+  resolvePublicHosts,
+  publicTransportAddrs,
+  expandPublicHostAddrs,
+  vouchPublicAddrs,
+  type PublicVouch
+} from './public-address.js';
 // STUN for an embedder's WebRTC transport, derived from the relays it already uses: each
 // Sereus relay also answers STUN (`ops/docs/ice-servers.md`).
 export { RELAY_STUN_PORT, relayStunUrl, resolveStunServers, type StunServer } from './relay-stun.js';

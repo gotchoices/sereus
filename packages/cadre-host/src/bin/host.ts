@@ -294,6 +294,7 @@ program
         rootDir: join(cfg.dataDir, 'orchestrator'),
         pushResolver: () => resolvePushCredentials(pushSecrets, readHostConfig(cfgPath).push),
         announceAddrs: (id, ports) => addresses.source?.publicAddressesFor(id, ports) ?? [],
+        publicHosts: () => addresses.source?.publicHosts() ?? [],
       });
       await orchestrator.init();
 

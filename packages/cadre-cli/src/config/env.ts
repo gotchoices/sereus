@@ -47,6 +47,9 @@ export const ENV_MAPPINGS = {
   CADRE_LISTEN_ADDRS: { path: 'network.listenAddrs', kind: 'list' },
   CADRE_ANNOUNCE_ADDRS: { path: 'network.announceAddrs', kind: 'list' },
   CADRE_APPEND_ANNOUNCE_ADDRS: { path: 'network.appendAnnounceAddrs', kind: 'list' },
+  // Host-only prefixes, no port — the one announce-shaped setting every node on the machine
+  // takes, strand nodes included, which is why cadre-host passes it per child.
+  CADRE_PUBLIC_HOSTS: { path: 'network.publicHosts', kind: 'list' },
   CADRE_RELAY_ADDRS: { path: 'network.relayAddrs', kind: 'list' },
   CADRE_WEBRTC: { path: 'network.webrtc', kind: 'boolean' },
   // A comma-separated list of `stun:` URLs, kept as ONE string: `resolveStunServers` in

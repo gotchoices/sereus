@@ -392,10 +392,13 @@ roles:                      # optional, and so is every role in it
 | `network.listenAddrs` | `CADRE_LISTEN_ADDRS` | Multiaddrs to bind. Default: one TCP port chosen by the OS |
 | `network.appendAnnounceAddrs` | `CADRE_APPEND_ANNOUNCE_ADDRS` | Addresses to advertise as well: how to publish a forwarded or public address |
 | `network.announceAddrs` | `CADRE_ANNOUNCE_ADDRS` | Addresses to advertise instead of all others, a relay address included |
+| `network.publicHosts` | `CADRE_PUBLIC_HOSTS` | Hosts this machine is reachable at, with no port (`/dns4/server.example.com`). Unlike the two above, every node on the machine advertises them, each carrying the port it bound itself |
 | `network.relayAddrs` | `CADRE_RELAY_ADDRS` | Circuit relays to reserve a slot on, each a dial address ending in the relay's peer ID |
 | `network.webrtc` | `CADRE_WEBRTC` | Offer a WebRTC address as well, so peers reaching this node through a relay can go direct. Needs a relay. Default: off |
 | `network.stunUrls` | `CADRE_STUN_URLS` | Comma-separated `stun:` URLs for `network.webrtc`, replacing the ones derived from the relays |
 | `network.enableRelay` | `CADRE_ENABLE_RELAY` | Run a circuit-relay server. Default: the `alwaysOn` role, so on for a `server` and off for a `device` unless [`roles`](#node-roles) says otherwise |
+
+`network.publicHosts` is what makes this machine's per-strand nodes reachable from another party: a strand node binds a port the operating system chooses, which no announce entry can name. A machine whose own interface holds a public address needs no setting at all — each node publishes that itself. See [A node's own public address](https://github.com/gotchoices/sereus/blob/master/docs/network/strand-addressing.md#a-nodes-own-public-address).
 
 Three more keys have no variable: `network.unauthorizedRelayReservationCap` (default `8`), `network.linkRoundTripMs` (default `3500`; set the same value on every machine of a party) and `network.cohortQueryTimeoutMs` (default: two link round trips). [Configuration](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node.md#configuration) and [Deadlines and the link budget](https://github.com/gotchoices/sereus/blob/master/docs/network/deadlines.md) say what they govern.
 
@@ -537,6 +540,8 @@ network:
     - /ip4/0.0.0.0/tcp/4002/ws
   # appendAnnounceAddrs:                     # the name at which phones reach this machine
   #   - /dns4/node.example.com/tcp/4002/ws
+  # publicHosts:                             # same name, no port: every node here uses it
+  #   - /dns4/node.example.com
 EOF
 sudo chown root:cadre /etc/cadre/cadre.yaml && sudo chmod 640 /etc/cadre/cadre.yaml
 

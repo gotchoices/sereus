@@ -106,6 +106,21 @@ export interface CliConfig {
      * `NetworkConfig.appendAnnounceAddrs` in `@serfab/cadre-core`.
      */
     appendAnnounceAddrs?: string[];
+    /**
+     * The hosts this machine is reachable at from outside, as host-only multiaddr prefixes
+     * naming NO port — `/dns4/server.example.com`, `/ip4/198.18.7.4`. Each of this
+     * machine's nodes adds them to what it advertises, carrying the port it bound itself,
+     * so this is the setting that makes a per-strand node dialable from another party
+     * (`announceAddrs` and `appendAnnounceAddrs` name a port, which is the control node's,
+     * so only the control node takes them).
+     *
+     * A machine whose own interface holds a public address needs no setting — a node
+     * publishes that itself. Set this for a DNS name, or for a machine reached at an
+     * address none of its interfaces holds (one-to-one NAT, as on EC2). An entry naming a
+     * port, or one that does not parse, fails startup. See `NetworkConfig.publicHosts` in
+     * `@serfab/cadre-core`.
+     */
+    publicHosts?: string[];
     relayAddrs?: string[];
     /**
      * Offer a WebRTC address as well, so that a peer reaching this machine through a relay

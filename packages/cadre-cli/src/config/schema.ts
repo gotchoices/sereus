@@ -176,6 +176,7 @@ const network = refine(
     listenAddrs: arrayOf(stringValue),
     announceAddrs: arrayOf(stringValue),
     appendAnnounceAddrs: arrayOf(stringValue),
+    publicHosts: arrayOf(stringValue),
     relayAddrs: arrayOf(stringValue),
     webrtc: booleanValue,
     stunUrls: stringValue,

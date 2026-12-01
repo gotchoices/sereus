@@ -27,7 +27,7 @@ import {
 import { evaluateHostReachability, evaluateNodeReachability } from './reachability.js';
 import { DdnsUpdater } from './ddns/updater.js';
 import { getProvider, listProviders } from './ddns/index.js';
-import { buildPublicAddresses, isPublicIpv4 } from './address-resolver.js';
+import { buildPublicAddresses, isPublicIpv4, publicHost } from './address-resolver.js';
 import { effectiveNetworkMode, publicInterfaceAddress } from './network-mode.js';
 import { createSecretsStore, ddnsAccount, type SecretsStore } from './secrets/index.js';
 import { AddressWatch, type NodeAddressesStaleListener } from './address-watch.js';
@@ -142,6 +142,9 @@ function samePorts(a: NodePortPair, b: NodePortPair): boolean {
  *   - `publicAddressesFor(nodeId, ports)`: a node's public multiaddrs, also
  *     from cached state, predicting the identity mapping for a port that has
  *     no route yet.
+ *   - `publicHosts()`: the port-less hosts the machine is reachable at, which
+ *     every node a child runs expands against its own bound ports. `public`
+ *     mode only.
  *   - `onNodeAddressesStale(listener)`: asked to restart a running node whose
  *     announced addresses no longer match `publicAddressesFor`, checked after
  *     every pass and every settings write (see `AddressWatch`).
@@ -317,6 +320,27 @@ export class NatService {
     const tcp = this.routeOrPrediction(nodeId, 'tcp', pair.tcp, entry);
     const ws = pair.ws === null ? null : this.routeOrPrediction(nodeId, 'ws', pair.ws, entry);
     return this.addressesFor(tcp, ws);
+  }
+
+  /**
+   * The hosts this MACHINE is reachable at, as port-less multiaddr prefixes — the
+   * `network.publicHosts` a child is started with, which every node it runs (its strand
+   * nodes included) expands against the ports it bound itself.
+   *
+   * Only in `public` network mode, where an interface holds the public IPv4 and so a node's
+   * port is reachable at its own number. In `lan` mode this is empty on purpose: a router
+   * forward or a UPnP mapping covers the two fixed ports {@link publicAddressesFor} names
+   * and says nothing about the port the operating system gives a strand node, so an entry
+   * derived from it would advertise an address that cannot be dialed
+   * (`docs/hosting/cadre-host.md` → "What each network mode makes joinable").
+   */
+  publicHosts(): string[] {
+    if (this.networkMode() !== 'public') return [];
+    const host = publicHost({
+      ddnsHostname: this.currentSettings.ddns.hostname,
+      externalIp: this.publicIpv4(),
+    });
+    return host === null ? [] : [host];
   }
 
   /**

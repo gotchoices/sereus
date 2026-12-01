@@ -264,6 +264,27 @@ A node learns its public addresses once, at start, and is restarted when they ch
 
 A restart is used because updating a running child would need a management channel into every hosted node, which does not exist. With a DDNS hostname a change of external IP restarts nothing; without one it restarts every node that has a public address.
 
+### The declared host every node inherits
+
+The addresses above name the two ports the host maps, which are the child's **control** node's. Each strand node the child runs binds a port the operating system chose, so no mapping and no announce entry can name it ([How a strand's nodes find each other](../network/strand-addressing.md#a-nodes-own-public-address)).
+
+In `public` mode the orchestrator therefore also passes `CADRE_PUBLIC_HOSTS`: the same host part with **no port**. Every node the child runs expands it against the port that node bound itself, so the control node advertises the mapped port and each strand node advertises its own. This is what makes a hosted node's strands joinable from another party.
+
+In `lan` mode nothing is passed, on purpose. A router forward or a UPnP mapping covers two fixed port numbers and says nothing about a port the operating system picks, so a declared host derived from it would advertise an address that cannot be dialed.
+
+### What each network mode makes joinable
+
+"Joinable" below means another party's machine can reach this machine's strand nodes, which is what a strand formed by invitation needs.
+
+| Deployment | Strands joinable from another party |
+|---|---|
+| An interface holds a public IPv4 (a VPS), firewall permitting | Yes — each node vouches for its own public address, no setting needed |
+| Reached at a DNS name, or at an address no interface holds (one-to-one NAT, as on EC2) | Yes, with `network` set to `public` so the host declares it |
+| Behind a router, control ports forwarded or mapped by UPnP | No — the strand node's port is not forwarded |
+| Behind carrier-grade NAT | No |
+
+The two unresolved rows need a circuit relay reservation per strand node, which cadre-host does not take out (`feat-cadre-host-children-reserve-on-a-relay`). A forwarded port *range* that strand nodes bind inside would cover the third row but not the fourth.
+
 ## Updates
 
 cadre-host fetches a signed manifest, an envelope `{ manifest, sig }`, from `https://releases.serfab.io/cadre-host/latest.json` at start and every 24 hours. The inner object is `UpdateManifest` in `src/update/types.ts`; an install older than its optional `minPreviousVersion` must first update to an intermediate release.

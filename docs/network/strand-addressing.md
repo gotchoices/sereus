@@ -19,6 +19,21 @@ A strand node has four sources of addresses. Each covers a case the others canno
 | FRET address records | any strand peer, including one this node never connected to | continuously while the node runs | yes, inside the saved network state |
 | Saved network state | the peers the node knew when it last ran | when the strand node is built | yes |
 
+## A node's own public address
+
+Every source above carries addresses a node published about *itself*, so a node that publishes nothing dialable makes all four of them useless. That is the default state of a machine on the open internet: libp2p trusts a bound address whose host is private on sight, and holds every other one back until something confirms it. The confirmation it waits for is AutoNAT's, which needs four independent peers to dial the address back — a number a strand of two or three parties never reaches. So such a machine published its private and loopback addresses, which no other party can dial, and withheld the one that worked.
+
+Two things settle reachability instead of AutoNAT. Both apply to the control node and to every strand node, since the withholding was never specific to either, and both are applied when a node starts and again on each [reconcile pass](../cadre/control-convergence.md#cohort-auto-connect) — a declared host can only be expanded against ports a node has already bound, and re-applying is also what keeps AutoNAT from withdrawing an address it cannot verify.
+
+- **The machine's own public address.** A bound address whose host is a public IP is published at once, with no configuration. This alone makes a VPS reachable.
+- **A declared host.** `network.publicHosts` holds host-only multiaddr prefixes naming no port — `/dns4/server.example.com`, `/ip4/198.18.7.4`. Each node expands every entry against the ports its own transports bound, so the control node publishes its configured port and each strand node publishes the one the operating system gave it. Covers what the first cannot see: a DNS name, and a machine reached at an address no interface of it holds (one-to-one NAT, as on EC2).
+
+Naming no port is what makes `publicHosts` inheritable by every node on the machine. `announceAddrs` and `appendAnnounceAddrs` name one, and that port is the control node's, so a strand node takes neither.
+
+An address becomes advertisable by being confirmed with libp2p's address manager — the same entry point AutoNAT uses, since libp2p has no way to add an advertised address after a node starts. Confirming re-signs the node's own address record, which FRET forwards through the strand, so a vouched address reaches members this node never met rather than only the party it formed with. A non-empty `announceAddrs` replaces the advertised set, and then nothing here applies: that is libp2p's own precedence.
+
+What this does not fix is a machine behind ordinary NAT. A router forward covers the control node's two fixed ports and not the port a strand node is given, so the strand node stays unreachable; the route for it is a relay reservation per strand node (`feat-cadre-host-children-reserve-on-a-relay`), which under carrier-grade NAT is the only possible one. [What each network mode makes joinable](../hosting/cadre-host.md#what-each-network-mode-makes-joinable) lists which self-hosted deployments this leaves short.
+
 ## Strand-address resolution
 
 ### The sibling address RPC
@@ -177,6 +192,8 @@ A node whose own party was removed from the strand dials nobody. The strand keep
 
 ## Limits and accepted tradeoffs
 
+- **A node vouches for its own public address without testing it.** A machine whose interface holds a public address behind a firewall that blocks the port now publishes one address that fails to dial. It already published several unreachable private ones, relay addresses are ordered ahead of direct ones and the disclosed list is capped at sixteen, so the cost is one wasted dial attempt. A setting to turn the vouch off was declined rather than adding operator surface for a case nobody has reported; revisit if a deployment reports dial budget lost to it.
+- **A declared host is not tested either.** A wrong `network.publicHosts` entry is published to every peer and costs the same failed dial, on every node the machine runs. The entry is validated as a port-less multiaddr at start, and nothing checks that it reaches this machine.
 - **Addresses are not stored in the strand database.** A member whose address changed while it was connected to nobody stays unreachable until it dials someone. In a two-party strand there is no common neighbour to forward a record, so the party that moved has to dial. A registry in the strand (`Strand.MemberPeer` rows carrying addresses) would let offline members be found; it was declined because nothing needs it, and is worth revisiting only if a case needs addresses to reach members that are offline.
 - **Formation-carried addresses are held in memory only.** A process that restarts between `formStrand` and the strand's first launch comes back with no address for the other party and must repeat the formation. Persisting them on the joined-strand record was declined: it mixes address state into that record and needs a rule to stop dead addresses being dialed on every launch. Revisit if an embedder forms and launches in separate sessions.
 - **A record that arrives after the last save is not saved.** A peer whose address changes during a long connection is saved with its old record until the next save, which matters only to a restart in between. The fix belongs in Optimystic: saving when FRET's table changes.

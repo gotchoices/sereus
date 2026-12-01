@@ -11,10 +11,14 @@
 
 import type { PortRoute } from './types.js';
 
-export interface PublicAddressInput {
+/** What {@link publicHost} needs: where the machine is reachable, with no port in it. */
+export interface PublicHostInput {
   ddnsHostname: string | null;
   /** Last known public IPv4; null when unknown. */
   externalIp: string | null;
+}
+
+export interface PublicAddressInput extends PublicHostInput {
   cgnatDetected: boolean;
   tcp: PortRoute;
   ws: PortRoute | null;
@@ -39,8 +43,13 @@ export function buildPublicAddresses(input: PublicAddressInput): string[] {
  * reach each node as `CADRE_APPEND_ANNOUNCE_ADDRS`, a comma-separated list that
  * cadre-core validates at start, so one bad entry (a pasted URL, a comma) would
  * stop every hosted node from starting.
+ *
+ * Exported beside {@link buildPublicAddresses} because it is useful on its own: with no
+ * port appended it is a `CADRE_PUBLIC_HOSTS` entry, which every node a child runs — its
+ * strand nodes included — expands against the ports it bound itself. Only
+ * {@link buildPublicAddresses} is about the two FIXED ports the host maps.
  */
-function publicHost(input: PublicAddressInput): string | null {
+export function publicHost(input: PublicHostInput): string | null {
   if (input.ddnsHostname && isDnsHostname(input.ddnsHostname)) return `/dns4/${input.ddnsHostname}`;
   if (input.externalIp && isPublicIpv4(input.externalIp)) return `/ip4/${input.externalIp}`;
   return null;
@@ -78,7 +87,15 @@ const NON_PUBLIC_IPV4: ReadonlyArray<[number, number]> = [
   [0xf0000000, 4],  // 240.0.0.0/4 (reserved, broadcast)
 ];
 
-/** True for a dotted-quad IPv4 outside every non-public range above. */
+/**
+ * True for a dotted-quad IPv4 outside every non-public range above.
+ *
+ * NOTE: libp2p's own `isPrivateIp` disagrees on the documentation ranges (`192.0.2.0/24`,
+ * `198.51.100.0/24`, `203.0.113.0/24`), which it calls private and this calls public. It
+ * costs nothing in production — no machine holds one — but it is a trap for a test that
+ * reaches for a documentation address as a stand-in for a public one and then watches
+ * libp2p treat it as a LAN address. Use a genuinely routable address in such a test.
+ */
 export function isPublicIpv4(s: string): boolean {
   const octets = parseIpv4(s);
   if (!octets) return false;

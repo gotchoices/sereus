@@ -14,11 +14,14 @@
  *   a port, and that port is the CONTROL node's. A strand node advertising it
  *   sends peers to the control node — and `announceAddrs` REPLACES the advertised
  *   set (see `announce-addrs.ts`), so that wrong address would be the ONLY thing
- *   the strand node publishes.
+ *   the strand node publishes. `publicHosts` is the announce-shaped field that IS
+ *   inherited, because it names no port — see {@link StrandNodeAddrs}.
  *
  * The reachability model this rests on: **a strand node is not separately dialable
- * at a published fixed address.** It is reached through (a) its ephemeral direct
- * listener plus the addresses peers observe for it, and (b) circuit relay —
+ * at a published FIXED address.** It is reached through (a) its ephemeral direct
+ * listener — at the hosts `network.publicHosts` declares for the machine
+ * ({@link StrandNodeAddrs.publicHosts}) and at the addresses peers observe for it — and
+ * (b) circuit relay —
  * `network.relayAddrs` resolves to ONE bare `/p2p-circuit` SEARCH listen entry PER
  * relay, and the strand runtime (`strand-instance-manager.ts`) runs one
  * reservation supervisor per relay over the dial addrs this module returns beside
@@ -41,7 +44,8 @@
  *
  * Everything else in `NetworkConfig` — `transports`, `noiseCrypto`, `connectionMonitor`,
  * `cohortQueryTimeoutMs`, `connectionGater`, `enableRelay` — is inherited by the caller; this
- * module only owns the two host-endpoint fields above and the relay listen shape. One caveat on
+ * module only owns the two host-endpoint fields above, `publicHosts` (passed through
+ * validated, since it names no port) and the relay listen shape. One caveat on
  * `connectionGater`: an OPEN strand's node gets it unchanged, while a CLOSED strand's
  * node composes revoked-peer denial onto it in `strand-instance-manager.ts` (every
  * supplied hook still honored — see `strand-revocation-enforcer.ts`).
@@ -63,6 +67,7 @@ import {
   resolveTransportOptions
 } from './relay-addrs.js';
 import { extractCircuitRelayTargets } from './delegate-admission.js';
+import { resolvePublicHosts } from './public-address.js';
 import type { StunServer } from './relay-stun.js';
 import type { NetworkConfig } from './types.js';
 
@@ -71,14 +76,16 @@ import type { NetworkConfig } from './types.js';
  * into the rest of its options.
  *
  * There is deliberately no announce field here: a strand node announces NOTHING the
- * operator configured, only what libp2p derives for it (its own listeners, observed
- * addresses, and any `/p2p-circuit` address a relay reservation earns).
+ * operator configured under `announceAddrs` / `appendAnnounceAddrs`, only what libp2p
+ * derives for it (its own listeners, observed addresses, and any `/p2p-circuit` address
+ * a relay reservation earns) plus what {@link StrandNodeAddrs.publicHosts} vouches for
+ * after it has bound its ports.
  *
- * NOTE: accepted tradeoff — a hosted deployment that wants a strand node reachable
- * at its own published public port has no way to say so; the announce config is
- * dropped for strand nodes wholesale rather than per-strand. Nothing needs that
- * today, and the alternative is a per-strand network-config surface. Revisit if a
- * hosted or reverse-proxy deployment ever needs direct-dialable strand nodes.
+ * `publicHosts` is the one announce-shaped setting a strand node DOES inherit, and the
+ * rule that makes it inheritable is that it names no port: it says which hosts reach this
+ * machine, leaving each node to supply the port it bound itself
+ * (`public-address.ts`). The two fields that name a port stay dropped, since that port is
+ * the control node's.
  */
 export interface StrandNodeAddrs {
   /**
@@ -117,6 +124,16 @@ export interface StrandNodeAddrs {
    * `superviseRelayReservation` per entry over the node it built.
    */
   relayAddrs?: string[];
+  /**
+   * The validated `network.publicHosts` entries (`public-address.ts` →
+   * `resolvePublicHosts`), present only when the operator configured a non-empty list.
+   *
+   * NOT a `createLibp2pNode` option either, and for the reason the whole mechanism
+   * exists: an advertised address can only be derived once the node has bound its ports,
+   * which is after it is constructed. The caller destructures it off and hands it to
+   * `vouchPublicAddrs` over the started node.
+   */
+  publicHosts?: string[];
 }
 
 /**
@@ -137,9 +154,15 @@ export interface StrandNodeAddrs {
  */
 export function strandNodeAddrs(network: NetworkConfig | undefined): StrandNodeAddrs {
   const relayAddrs = strandRelayAddrs(network);
+  // Resolved — and so validated — before the early return below, because a machine that
+  // configures `publicHosts` and no listener at all is the central case: it inherits
+  // db-p2p's `/ip4/0.0.0.0/tcp/0`, binds an OS-assigned port, and the declared host is the
+  // only thing that makes that port dialable from another party.
+  const publicHosts = resolvePublicHosts(network);
+  const declared = publicHosts && { publicHosts };
   const configured = network?.listenAddrs;
   if (!configured && relayAddrs.length === 0) {
-    return {};
+    return { ...declared };
   }
   // An explicitly empty `listenAddrs` (a device that names no listener of its own) stays
   // empty — rewriting must never resurrect a direct listener that was opted out of.
@@ -172,7 +195,8 @@ export function strandNodeAddrs(network: NetworkConfig | undefined): StrandNodeA
   return {
     listenAddrs,
     ...resolveTransportOptions(network, listenAddrs),
-    ...(relayAddrs.length > 0 && { relayAddrs })
+    ...(relayAddrs.length > 0 && { relayAddrs }),
+    ...declared
   };
 }
 
