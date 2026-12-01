@@ -219,6 +219,7 @@ import {
 import { controlNetworkName, installControlProtocolGuard, servesControlDatabase } from './control-protocol-guard.js';
 import { StrandWakeService, dialWake } from './strand-wake-protocol.js';
 import { StrandAddrService, collectStrandAddrs, nextStrandAddrAsk, type StrandAddrPeer, type StrandAddrOutcome, type StrandAddrCollection } from './strand-addr-protocol.js';
+import { strandAddrsForAudience, type StrandAddrAudience } from './strand-addr-audience.js';
 import {
   DelegateAdmissionStore,
   extractCircuitRelayTargets,
@@ -1730,7 +1731,7 @@ export class CadreNode implements SAppIdLookup {
       // we record an admission grant so our connection gate (and thus our relay
       // server, when enabled) admits it — see delegate-admission.ts.
       this.strandAddrService = new StrandAddrService({
-        getStrandMultiaddrs: (strandId) => this.getStrandMultiaddrs(strandId),
+        getStrandMultiaddrs: (strandId, audience) => this.getStrandMultiaddrs(strandId, audience),
         onDelegateAnnounce: (announcer, strandId, delegate) =>
           this.grantDelegateAdmission(announcer, strandId, delegate),
       });
@@ -8650,15 +8651,21 @@ export class CadreNode implements SAppIdLookup {
   }
 
   /**
-   * The local strand instance's dialable strand-network multiaddrs for the
-   * strand-addr RPC, ordered relayed-first and WebRTC last (reusing the control
-   * node's {@link orderRelayedFirst}). Returns `[]` when the strand is not running
-   * locally or has no live libp2p node (hibernating / quiescing / never
-   * participated) — a node only answers for a strand it is actively meshing,
+   * The local strand instance's dialable strand-network multiaddrs, ordered relayed-first
+   * and WebRTC last (reusing the control node's {@link orderRelayedFirst}) and narrowed to
+   * what `audience` may be told ({@link strandAddrsForAudience}). Returns `[]` when the
+   * strand is not running locally or has no live libp2p node (hibernating / quiescing /
+   * never participated) — a node only answers for a strand it is actively meshing,
    * regardless of the strand's mode. A `bootstrap`-mode first node still has a
    * live node, so it answers and a later sibling can dial in.
+   *
+   * `audience` is required because the two consumers differ: the strand-addr RPC answers
+   * this party's own machines, and a formation result goes to another party, which must not
+   * be handed this machine's loopback and private interfaces. An empty answer is not a
+   * failure for either — see `docs/network/strand-addressing.md` → "Another party's nodes:
+   * addresses carried by formation".
    */
-  private getStrandMultiaddrs(strandId: string): string[] {
+  private getStrandMultiaddrs(strandId: string, audience: StrandAddrAudience): string[] {
     const node = this.strandManager.getInstance(strandId)?.libp2pNode;
     if (!node) {
       return [];
@@ -8685,7 +8692,13 @@ export class CadreNode implements SAppIdLookup {
         addrs.push(bound.toString());
       }
     }
-    return orderRelayedFirst(addrs);
+    const selection = strandAddrsForAudience(orderRelayedFirst(addrs), audience);
+    if (selection.withheld.length > 0) {
+      log('strand %s addrs: withheld %d of %d from audience %o: %s', strandId,
+        selection.withheld.length, selection.withheld.length + selection.addrs.length,
+        audience, selection.withheld.join(', '));
+    }
+    return selection.addrs;
   }
 
   /**
@@ -11919,7 +11932,7 @@ export class CadreNode implements SAppIdLookup {
       // Overrides any caller-supplied hook, exactly like partyId/cadrePeerAddrs: only
       // this node can say which strand-network addresses it is actually listening on,
       // and a wrong answer here seeds a joiner's mesh with addresses that reach nobody.
-      resolveStrandAddrs: (strandId: string) => this.getStrandMultiaddrs(strandId),
+      resolveStrandAddrs: (strandId: string, audience: StrandAddrAudience) => this.getStrandMultiaddrs(strandId, audience),
       // Overridden on the same grounds: only this node holds the running strand
       // instance's database and this party's `StrandPartyKey` identity, and a wrong
       // issuer here would admit joiners under someone else's authority.

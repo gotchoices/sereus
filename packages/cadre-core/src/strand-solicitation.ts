@@ -25,6 +25,7 @@ import {
   type FormationResultMessage
 } from './strand-formation-protocol.js';
 import { classifyTokenRead, type FormationTokenRead } from './formation-token.js';
+import type { StrandAddrAudience } from './strand-addr-audience.js';
 
 const log = debug('sereus:cadre:solicitation');
 
@@ -240,10 +241,11 @@ export interface StrandSolicitationServiceOptions {
   cadrePeerAddrs?: CadrePeerAddrsSource;
   /**
    * This node's live STRAND-network multiaddrs for a strand it is running (responder
-   * side), carried back to a validated joiner as its cross-party discovery seed. Wired
-   * by `CadreNode`; unwired, the responder discloses no strand addresses.
+   * side), narrowed to what the asking `audience` may be told and carried back to a
+   * validated joiner as its cross-party discovery seed. Wired by `CadreNode`; unwired, the
+   * responder discloses no strand addresses.
    */
-  resolveStrandAddrs?: (strandId: string) => string[];
+  resolveStrandAddrs?: (strandId: string, audience: StrandAddrAudience) => string[];
   /**
    * Issue a single-use strand membership invitation against the live host strand a
    * bound closed-strand redemption resolved to (responder side). Wired by `CadreNode`;
@@ -276,7 +278,7 @@ export class StrandSolicitationService {
   private readonly formationResponseValidator?: FormationResponseValidator;
   private readonly partyId: string;
   private readonly cadrePeerAddrs: CadrePeerAddrsSource;
-  private readonly resolveStrandAddrs?: (strandId: string) => string[];
+  private readonly resolveStrandAddrs?: (strandId: string, audience: StrandAddrAudience) => string[];
   private readonly issueMembershipInvite?: MembershipInviteIssuer;
   private formationManager?: StrandFormationManager;
   private readonly formationConfig?: StrandFormationManagerConfig;

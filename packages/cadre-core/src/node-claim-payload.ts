@@ -144,7 +144,7 @@ export function withClaimDestination(addr: string, peerId: string): string {
 }
 
 /**
- * Where a phone could dial an address from: a relayed address (`/p2p-circuit`), a relayed
+ * Where an address could be dialed from: a relayed address (`/p2p-circuit`), a relayed
  * address carrying WebRTC signalling, a public name, a public IP, a private (LAN, VPN,
  * link-local) IP, or this machine's own loopback.
  *
@@ -157,9 +157,12 @@ export function withClaimDestination(addr: string, peerId: string): string {
 export type DialAddressKind = 'relay' | 'webrtc' | 'name' | 'public' | 'private' | 'loopback';
 
 /**
- * Classify `addr` for a phone dialing it, or undefined when no phone can dial it at all: it
- * does not parse, names the unspecified address, or is plain TCP without `includeTcp` (phones
- * dial WebSocket and relay only).
+ * Classify `addr` for a caller dialing it, or undefined when nothing could: it does not parse,
+ * names the unspecified address, or is plain TCP without `includeTcp` (a phone dials WebSocket
+ * and relay only; a machine dials TCP too).
+ *
+ * Also taken by `strand-addr-audience.ts`, which asks the same question of a strand node's own
+ * addresses before telling them to another party, so the rule lives here once.
  */
 export function classifyDialAddress(addr: string, options: { includeTcp?: boolean } = {}): DialAddressKind | undefined {
 	const components = componentsOf(addr);

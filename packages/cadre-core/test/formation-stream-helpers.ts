@@ -10,7 +10,7 @@
  * other's frames.
  */
 import type { Libp2p } from '@libp2p/interface';
-import type { Multiaddr } from '@multiformats/multiaddr';
+import { multiaddr, type Multiaddr } from '@multiformats/multiaddr';
 import type { ControlStream } from '../src/control-stream.js';
 
 /** A `ControlStream` that yields a fixed inbound frame list and records what was written. */
@@ -98,8 +98,18 @@ export function makeStreamPair(): [QueueStream, QueueStream] {
   return [a, b];
 }
 
-/** A mock node that captures the registered protocol handler so it can be driven directly. */
-export function captureHandler(): { node: Libp2p; invoke: (stream: ControlStream) => Promise<void> } {
+/**
+ * A mock node that captures the registered protocol handler so it can be driven directly.
+ *
+ * `invoke`'s optional `remoteAddr` is where the caller reached the handler from — the one field
+ * of a libp2p `Connection` the formation responder reads, to decide which of its own strand
+ * addresses this joiner could plausibly dial. Omitted, the connection carries none at all, which
+ * the responder reads as no evidence that the two machines share a network.
+ */
+export function captureHandler(): {
+  node: Libp2p;
+  invoke: (stream: ControlStream, remoteAddr?: string) => Promise<void>;
+} {
   let handler: ((stream: unknown, conn: unknown) => Promise<void>) | undefined;
   const node = {
     handle: (_id: string, fn: (stream: unknown, conn: unknown) => Promise<void>) => { handler = fn; },
@@ -107,9 +117,9 @@ export function captureHandler(): { node: Libp2p; invoke: (stream: ControlStream
   } as unknown as Libp2p;
   return {
     node,
-    invoke: async (stream: ControlStream) => {
+    invoke: async (stream: ControlStream, remoteAddr?: string) => {
       if (!handler) throw new Error('handler not registered');
-      await handler(stream, {});
+      await handler(stream, remoteAddr === undefined ? {} : { remoteAddr: multiaddr(remoteAddr) });
     }
   };
 }

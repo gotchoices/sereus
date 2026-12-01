@@ -35,6 +35,7 @@ import { peerIdFromString } from '@libp2p/peer-id';
 import type { StrandAddrRequest, StrandAddrResponse, StrandAddrStatus } from './types.js';
 import { decodeLengthPrefixedFrame } from './seed-bootstrap.js';
 import { orderRelayedFirst } from './peer-record.js';
+import { OWN_PARTY_AUDIENCE, type StrandAddrAudience } from './strand-addr-audience.js';
 import { type ControlStream, withDeadline, exchangeFrame, readStreamToEnd, replyAndClose } from './control-stream.js';
 import { relayedRequestBudgetMs } from './link-budget.js';
 import { toError } from './describe-thrown.js';
@@ -82,12 +83,19 @@ function addrlessResponse(status: StrandAddrStatus, strandId: string): StrandAdd
 export interface StrandAddrServiceOptions {
   /**
    * The local strand instance's dialable strand-network multiaddrs, relayed first
-   * and WebRTC last ({@link orderRelayedFirst}). Returns `[]` when the strand is
+   * and WebRTC last ({@link orderRelayedFirst}), narrowed to what `audience` may be
+   * told. Returns `[]` when the strand is
    * not running / has no live node (hibernating, quiescing, or never
    * participated). Kept injectable so the
    * decision logic is unit-testable without a full node.
+   *
+   * This protocol always passes {@link OWN_PARTY_AUDIENCE}: it is membership-gated and
+   * answers this party's own machines only, which is exactly the audience a private
+   * address is right for. The parameter exists so the producer of the list cannot be
+   * handed the wrong audience by omission — the other consumer of the same list is a
+   * formation result crossing a party boundary (`strand-addr-audience.ts`).
    */
-  getStrandMultiaddrs(strandId: string): string[];
+  getStrandMultiaddrs(strandId: string, audience: StrandAddrAudience): string[];
   /**
    * Called when a member's request carries a `delegatePeerId` — the derived
    * transport peerId its strand-`strandId` node runs as, with a validated
@@ -226,7 +234,7 @@ export class StrandAddrService {
   async processAddrRequest(request: StrandAddrRequest, remotePeerId: string): Promise<StrandAddrResponse> {
     this.recordDelegateAnnounce(request, remotePeerId);
 
-    const multiaddrs = this.options.getStrandMultiaddrs(request.strandId);
+    const multiaddrs = this.options.getStrandMultiaddrs(request.strandId, OWN_PARTY_AUDIENCE);
     log('Strand-addr for %s → %d addr(s)', request.strandId, multiaddrs.length);
     return { status: 'ok', strandId: request.strandId, multiaddrs };
   }

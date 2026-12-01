@@ -42,6 +42,7 @@ import {
   type FormationRejectionCode
 } from './strand-formation-rejection.js';
 import type { FormationTokenCheck, FormationTokenRead } from './formation-token.js';
+import { otherPartyAudience, type StrandAddrAudience } from './strand-addr-audience.js';
 import { describeThrown, toError } from './describe-thrown.js';
 
 const log = debug('sereus:cadre:formation-proto');
@@ -197,9 +198,14 @@ export interface FormationResultMessage {
    * Disclosed on the same terms as `partyId`/`cadrePeerAddrs`: only after token +
    * disclosure validation AND an approving provisioning outcome; a rejection carries
    * none. Signaling-first, each entry ending in `/p2p/<responder strand transport
-   * peerId>` so the initiator can attribute it. OMITTED when the responder holds no live
-   * strand node for the provisioned strand (the responder-provisions path mints a strand
-   * that has not launched yet) — an absent or empty list is legal and means "no
+   * peerId>` so the initiator can attribute it.
+   *
+   * Narrowed to the addresses this joiner could plausibly dial — the responder's loopback and
+   * private-interface addresses are withheld unless the joiner's own connection shows the two
+   * machines share a network (`strand-addr-audience.ts`). OMITTED when nothing is left to
+   * send, which happens both when the responder holds no live strand node for the provisioned
+   * strand (the responder-provisions path mints a strand that has not launched yet) and when
+   * the audience rule withheld everything — an absent or empty list is legal and means "no
    * cross-party seed", never a protocol error.
    */
   strandAddrs?: string[];
@@ -244,6 +250,21 @@ export function sanitizeStrandAddrs(addrs: unknown): string[] {
     out.push(entry);
   }
   return out;
+}
+
+/** The slice of a libp2p `Connection` the responder reads: where the joiner dialed in from. */
+interface FormationConnection {
+  readonly remoteAddr?: { toString(): string };
+}
+
+/**
+ * `connection`'s remote address, or undefined when the caller passed none — which a test
+ * double does, and which {@link otherPartyAudience} reads as no evidence of a shared network.
+ * Typed to the one field read rather than to libp2p's `Connection`, so a double need only
+ * supply that field (same posture as `ReachabilityEvidence` in `invitation-bootstrap.ts`).
+ */
+function remoteAddrOf(connection: unknown): string | undefined {
+  return (connection as FormationConnection | null | undefined)?.remoteAddr?.toString();
 }
 
 // ── Stream framing helpers ───────────────────────────────────────────────────
@@ -401,12 +422,16 @@ export interface FormationListenerOptions {
    * approval path only (same disclosure timing as {@link getResponderIdentity}) and
    * carried back as {@link FormationResultMessage.strandAddrs}.
    *
+   * `audience` is always a cross-party one ({@link otherPartyAudience}), carrying what the
+   * joiner's own connection says about where it is, so the hook can withhold the addresses
+   * it could never dial. The listener derives it; the hook applies it.
+   *
    * Optional, and an empty answer is legal: the strand may not be running here yet (the
-   * responder-provisions path mints it during this very session). The listener cannot
-   * reach the strand runtime itself, so this is the seam `CadreNode` wires to its own
-   * per-strand address lookup.
+   * responder-provisions path mints it during this very session), and the audience filter
+   * can empty an otherwise non-empty list. The listener cannot reach the strand runtime
+   * itself, so this is the seam `CadreNode` wires to its own per-strand address lookup.
    */
-  resolveStrandAddrs?(strandId: string): string[];
+  resolveStrandAddrs?(strandId: string, audience: StrandAddrAudience): string[];
   /**
    * This machine's declared link round trip (`NetworkConfig.linkRoundTripMs`), from which
    * every deadline below takes its default ({@link formationDeadlines}). The default
@@ -471,8 +496,10 @@ export class FormationListener {
       log('node already registered');
       return;
     }
-    await node.handle(protocolId, async (rawStream: unknown, _connection: unknown) => {
-      await this.handleStream(rawStream as ControlStream);
+    await node.handle(protocolId, async (rawStream: unknown, connection: unknown) => {
+      // The connection's remote address is the ONLY evidence the responder has about where
+      // the joiner is, and the audience rule for its strand addresses turns on it.
+      await this.handleStream(rawStream as ControlStream, remoteAddrOf(connection));
     });
     this.registered.add(node);
     log('formation listener registered (%s)', protocolId);
@@ -485,7 +512,7 @@ export class FormationListener {
     log('formation listener unregistered (%s)', protocolId);
   }
 
-  private async handleStream(stream: ControlStream): Promise<void> {
+  private async handleStream(stream: ControlStream, remoteAddr: string | undefined): Promise<void> {
     if (this.activeSessions >= this.maxConcurrentSessions) {
       const rejection: FormationRejection = { approved: false, code: 'busy', reason: 'Too many concurrent formation sessions' };
       try { writeFrame(stream, rejection); } catch { /* best effort */ }
@@ -495,7 +522,7 @@ export class FormationListener {
     const id = ++this.sessionCounter;
     this.activeSessions++;
     try {
-      await withTimeout(this.sessionTimeoutMs, `Formation session#${id}`, () => this.runSession(id, stream));
+      await withTimeout(this.sessionTimeoutMs, `Formation session#${id}`, () => this.runSession(id, stream, remoteAddr));
     } catch (err) {
       log('formation session #%d failed: %o', id, err);
     } finally {
@@ -636,22 +663,24 @@ export class FormationListener {
 
   /**
    * The strand addresses to disclose for an APPROVED provisioning, sanitized and capped.
+   * `remoteAddr` is the joiner's own address on this connection, which decides how much of
+   * a cross-party audience it is ({@link otherPartyAudience}).
    *
    * Never throws: a hook that fails (a strand runtime torn down mid-session) costs the
    * joiner its cross-party seed, not the formation it has already earned — the seed is
    * an optimization, the consent row is the commitment.
    */
-  private strandAddrsFor(id: number, strandId: string): string[] {
+  private strandAddrsFor(id: number, strandId: string, remoteAddr: string | undefined): string[] {
     if (!this.options.resolveStrandAddrs) return [];
     try {
-      return sanitizeStrandAddrs(this.options.resolveStrandAddrs(strandId));
+      return sanitizeStrandAddrs(this.options.resolveStrandAddrs(strandId, otherPartyAudience(remoteAddr)));
     } catch (err) {
       log('formation session #%d: strand-addr lookup for %s failed (continuing): %o', id, strandId, err);
       return [];
     }
   }
 
-  private async runSession(id: number, stream: ControlStream): Promise<void> {
+  private async runSession(id: number, stream: ControlStream, remoteAddr: string | undefined): Promise<void> {
     // Track whether ANY frame has been written so the catch below can convert an
     // unexpected internal error into a non-disclosing rejection ONLY when nothing has
     // gone out yet. This closes the "stream closed with no result frame" class of bug.
@@ -699,7 +728,7 @@ export class FormationListener {
       }
       // Validation + provisioning passed → safe to disclose responder identity/cadre.
       const identity = this.options.getResponderIdentity();
-      const strandAddrs = this.strandAddrsFor(id, outcome.result.strand.strandId);
+      const strandAddrs = this.strandAddrsFor(id, outcome.result.strand.strandId, remoteAddr);
       send({
         approved: true,
         partyId: identity.partyId,

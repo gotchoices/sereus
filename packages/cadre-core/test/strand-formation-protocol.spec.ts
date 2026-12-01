@@ -20,6 +20,7 @@ import {
 import type { StrandFormationDisclosure } from '../src/types.js';
 import { mintContactJoiner, mintContactConsent, invalidConsentContacts } from './formation-consent-helper.js';
 import { MockConnection, MockStream, captureHandler, streamDialer } from './formation-stream-helpers.js';
+import { strandAddrsForAudience } from '../src/strand-addr-audience.js';
 
 // ── Frame helpers (mirror the on-wire 4-byte big-endian length prefix) ─────────
 
@@ -66,6 +67,29 @@ function strandAddr(port: number): string {
 
 /** The responder's live strand-network addrs — the cross-party seed under test. */
 const RESPONDER_STRAND_ADDRS = [strandAddr(9)];
+
+/** A second real Ed25519 peer id, for the relay hop in a circuit address. */
+const RELAY_PEER = '12D3KooWK99VoVxNE7XzyBwXEzW7xhK7Gpv85r9F3V3fyKSUKPH5';
+
+/**
+ * One strand node's advertised addresses, one of every kind libp2p hands back on a machine with
+ * a relay reservation — relayed first, as `CadreNode.getStrandMultiaddrs` orders them.
+ */
+const ADVERTISED = {
+  relayed: `/ip4/198.18.7.9/tcp/4001/ws/p2p/${RELAY_PEER}/p2p-circuit/p2p/${STRAND_PEER}`,
+  public: `/ip4/198.18.7.4/tcp/4001/ws/p2p/${STRAND_PEER}`,
+  private: strandAddr(9),
+  loopback: `/ip4/127.0.0.1/tcp/4001/ws/p2p/${STRAND_PEER}`
+};
+const ALL_ADVERTISED = [ADVERTISED.relayed, ADVERTISED.public, ADVERTISED.private, ADVERTISED.loopback];
+
+/** Where a joiner reached the responder from, as libp2p reports an inbound connection. */
+const JOINER_FROM = {
+  publicInternet: `/ip4/203.0.113.7/tcp/51234/p2p/${RELAY_PEER}`,
+  loopback: `/ip4/127.0.0.1/tcp/51234/p2p/${RELAY_PEER}`,
+  publicRelay: `/ip4/198.18.7.9/tcp/4001/ws/p2p/${RELAY_PEER}/p2p-circuit/p2p/${STRAND_PEER}`,
+  loopbackRelay: `/ip4/127.0.0.1/tcp/4001/ws/p2p/${RELAY_PEER}/p2p-circuit/p2p/${STRAND_PEER}`
+};
 
 function baseOptions(overrides: Partial<FormationListenerOptions>): {
   options: FormationListenerOptions;
@@ -598,6 +622,33 @@ describe('FormationListener strandAddrs disclosure', () => {
     });
     expect(result.approved).toBe(true);
     expect(result.strandAddrs).toEqual([good, alsoGood]);
+  });
+
+  it('discloses only what the joiner could dial, judged by where it dialed in from', async () => {
+    // The responder's own list is dominated by addresses only its own network can reach, and
+    // `/ip4/127.0.0.1/…` across a party boundary names the JOINER's loopback. The listener
+    // derives the audience from the connection; `strandAddrsForAudience` applies it, wired here
+    // exactly as `CadreNode.getStrandMultiaddrs` wires it.
+    const disclosedTo = async (remoteAddr: string): Promise<string[] | undefined> => {
+      const { options } = baseOptions({
+        resolveStrandAddrs: (_strandId, audience) => strandAddrsForAudience(ALL_ADVERTISED, audience).addrs
+      });
+      const listener = new FormationListener(options);
+      const { node, invoke } = captureHandler();
+      await listener.register(node);
+      const stream = new MockStream([encodeFrame(contact)]);
+      await invoke(stream, remoteAddr);
+      return decodeFirstFrame<FormationResultMessage>(stream.sent).strandAddrs;
+    };
+
+    // A joiner out on the internet: only the two addresses that name something it can reach.
+    expect(await disclosedTo(JOINER_FROM.publicInternet)).toEqual([ADVERTISED.relayed, ADVERTISED.public]);
+    // A joiner on this very machine — every local scenario in this repo — still gets the lot.
+    expect(await disclosedTo(JOINER_FROM.loopback)).toEqual(ALL_ADVERTISED);
+    // Relayed: the remote address names the RELAY's host, not the joiner's, so it is evidence
+    // only when the relay itself is unreachable from off this machine's network.
+    expect(await disclosedTo(JOINER_FROM.publicRelay)).toEqual([ADVERTISED.relayed, ADVERTISED.public]);
+    expect(await disclosedTo(JOINER_FROM.loopbackRelay)).toEqual(ALL_ADVERTISED);
   });
 });
 

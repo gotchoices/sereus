@@ -12,6 +12,7 @@ import {
   vouchPublicAddrs
 } from '../src/public-address.js';
 import { strandNodeAddrs } from '../src/strand-network-config.js';
+import { OWN_PARTY_AUDIENCE, type StrandAddrAudience } from '../src/strand-addr-audience.js';
 import type { CadreNodeConfig, NetworkConfig } from '../src/types.js';
 
 /**
@@ -138,17 +139,21 @@ describe('resolvePublicHosts', () => {
 });
 
 /**
- * What the strand-addr RPC and the formation result would hand another party for a strand
- * running on `node` — `CadreNode.getStrandMultiaddrs`, driven with its strand registry
- * stubbed down to the one node under test (the surrounding manager needs a control
- * database and a cohort, neither of which this question involves).
+ * What the strand-addr RPC would hand a sibling for a strand running on `node` —
+ * `CadreNode.getStrandMultiaddrs`, driven with its strand registry stubbed down to the one
+ * node under test (the surrounding manager needs a control database and a cohort, neither of
+ * which this question involves).
+ *
+ * The own-party audience, so the question stays "what did the node advertise": a cross-party
+ * audience narrows the same list by what the recipient could dial (`strand-addr-audience.ts`).
  */
 function answerFor(node: Libp2p): string[] {
   const cadre = new CadreNode(createConfig());
   (cadre as unknown as { strandManager: unknown }).strandManager = {
     getInstance: (id: string) => (id === 's1' ? { strandId: 's1', status: 'active', libp2pNode: node } : undefined)
   };
-  return (cadre as unknown as { getStrandMultiaddrs(id: string): string[] }).getStrandMultiaddrs('s1');
+  return (cadre as unknown as { getStrandMultiaddrs(id: string, audience: StrandAddrAudience): string[] })
+    .getStrandMultiaddrs('s1', OWN_PARTY_AUDIENCE);
 }
 
 /** The ports `node` actually bound, per transport, read off its own reported addresses. */

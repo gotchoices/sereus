@@ -27,6 +27,7 @@ import type {
   FormationResponseValidator
 } from './strand-solicitation.js';
 import { classifyTokenRead, type FormationTokenCheck, type FormationTokenRead } from './formation-token.js';
+import type { StrandAddrAudience } from './strand-addr-audience.js';
 import {
   FormationListener,
   INVALID_TOKEN_REASON,
@@ -168,15 +169,15 @@ export interface StrandFormationManagerOptions {
   cadrePeerAddrs?: CadrePeerAddrsSource;
   /**
    * This node's live STRAND-network multiaddrs for a strand it is running (responder
-   * side). Wired by `CadreNode` to its own per-strand address lookup; the manager has no
-   * route to the strand runtime itself.
+   * side), narrowed to what the asking `audience` may be told. Wired by `CadreNode` to its
+   * own per-strand address lookup; the manager has no route to the strand runtime itself.
    *
    * A hook, not a `config` knob, so it sits with the other responder-side seams
    * (`strandProvisioner`, `formationUsageRecorder`) rather than among the timeouts. Left
    * unwired — every mock/transport test — the responder simply discloses no strand
    * addresses and cross-party joiners fall back to an empty seed.
    */
-  resolveStrandAddrs?: (strandId: string) => string[];
+  resolveStrandAddrs?: (strandId: string, audience: StrandAddrAudience) => string[];
   /**
    * Issue a single-use `Strand.Invite` against the live host strand a BOUND redemption
    * resolved to (responder side) — the seam that gets the JOINER its own membership.
@@ -227,7 +228,7 @@ export class StrandFormationManager {
   private readonly formationResponseValidator?: FormationResponseValidator;
   private readonly partyId: string;
   private readonly cadrePeerAddrs: CadrePeerAddrsSource;
-  private readonly resolveStrandAddrs?: (strandId: string) => string[];
+  private readonly resolveStrandAddrs?: (strandId: string, audience: StrandAddrAudience) => string[];
   private readonly issueMembershipInvite?: MembershipInviteIssuer;
   private readonly config: StrandFormationManagerConfig;
   private readonly listener: FormationListener;

@@ -7,6 +7,7 @@ import type { CadreNodeConfig } from '../src/types.js';
 import { multiaddr } from '@multiformats/multiaddr';
 import { groupAddrsByPeerId } from '../src/peer-addr-book.js';
 import { StrandAddrService } from '../src/strand-addr-protocol.js';
+import { OWN_PARTY_AUDIENCE, type StrandAddrAudience } from '../src/strand-addr-audience.js';
 import { duplexPair } from './wake-stream-helpers.js';
 
 /**
@@ -322,8 +323,15 @@ describe('CadreNode formation-carried addresses in the cohort seed', () => {
 
 // ── What this node ANSWERS with: getStrandMultiaddrs ──────────────────────────
 
+/** The private answer path, as both consumers reach it. */
+type AddrAnswerer = { getStrandMultiaddrs(id: string, audience: StrandAddrAudience): string[] };
+
 describe('CadreNode.getStrandMultiaddrs', () => {
-  /** Drive the private answer path against a strand node announcing `announced`. */
+  /**
+   * Drive the private answer path against a strand node announcing `announced`, for the
+   * party's OWN machines — the audience that is told the whole list. What a cross-party
+   * audience is told instead is `strand-formation-cross-party-addrs.spec.ts`.
+   */
   function answers(announced: string[], strandPeerId: string): string[] {
     const node = new CadreNode(createConfig());
     const instance = {
@@ -337,13 +345,13 @@ describe('CadreNode.getStrandMultiaddrs', () => {
     (node as unknown as { strandManager: unknown }).strandManager = {
       getInstance: (id: string) => (id === 's1' ? instance : undefined)
     };
-    return (node as unknown as { getStrandMultiaddrs(id: string): string[] }).getStrandMultiaddrs('s1');
+    return (node as unknown as AddrAnswerer).getStrandMultiaddrs('s1', OWN_PARTY_AUDIENCE);
   }
 
   it('returns [] for a strand with no live node', () => {
     const node = new CadreNode(createConfig());
     (node as unknown as { strandManager: unknown }).strandManager = { getInstance: () => undefined };
-    expect((node as unknown as { getStrandMultiaddrs(id: string): string[] }).getStrandMultiaddrs('s1')).toEqual([]);
+    expect((node as unknown as AddrAnswerer).getStrandMultiaddrs('s1', OWN_PARTY_AUDIENCE)).toEqual([]);
   });
 
   it('binds every announced addr to this strand node, so the receiver can attribute it', async () => {

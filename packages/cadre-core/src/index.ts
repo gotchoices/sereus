@@ -609,6 +609,17 @@ export {
   type StrandAddrCollection
 } from './strand-addr-protocol.js';
 
+// Who a strand node's own addresses may be told to: the party's own machines get the whole
+// list, another party only what it could plausibly dial.
+export {
+  strandAddrsForAudience,
+  otherPartyAudience,
+  OWN_PARTY_AUDIENCE,
+  type StrandAddrAudience,
+  type StrandAddrReach,
+  type StrandAddrSelection
+} from './strand-addr-audience.js';
+
 // Peer-address record (self-published, signed, freshness-stamped CadrePeer row)
 export {
   peerRecordSignedPayload,
