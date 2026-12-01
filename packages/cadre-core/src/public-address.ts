@@ -186,12 +186,8 @@ export function vouchPublicAddrs(node: Libp2p | null | undefined, hosts: readonl
       transport: publicTransportAddrs(bound),
       observed: hosts.length === 0 ? [] : expandPublicHostAddrs(hosts, bound)
     };
-    for (const addr of vouch.transport) {
-      addressManager.confirmObservedAddr(multiaddr(addr), { type: 'transport' });
-    }
-    for (const addr of vouch.observed) {
-      addressManager.confirmObservedAddr(multiaddr(addr), { type: 'observed' });
-    }
+    confirmEach(addressManager, vouch.transport, 'transport', label);
+    confirmEach(addressManager, vouch.observed, 'observed', label);
     if (vouch.transport.length > 0 || vouch.observed.length > 0) {
       log('%s: vouched for public addresses (transport=%o, declared=%o)', label, vouch.transport, vouch.observed);
     }
@@ -199,6 +195,27 @@ export function vouchPublicAddrs(node: Libp2p | null | undefined, hosts: readonl
   } catch (error) {
     log('%s: vouching for public addresses failed (continuing): %o', label, error);
     return none;
+  }
+}
+
+/**
+ * Confirm each address in a try of its own, so one entry libp2p refuses costs only that
+ * entry. A single declared host that {@link hostPrefixComponents} accepts and libp2p cannot
+ * read would otherwise cost the self-vouching arm as well — the arm that needs no
+ * configuration and is what fixes the reported deployment.
+ */
+function confirmEach(
+  addressManager: AddressManagerAccess,
+  addrs: readonly string[],
+  type: 'transport' | 'observed',
+  label: string
+): void {
+  for (const addr of addrs) {
+    try {
+      addressManager.confirmObservedAddr(multiaddr(addr), { type });
+    } catch (error) {
+      log('%s: libp2p refused %s as a %s address (skipped): %o', label, addr, type, error);
+    }
   }
 }
 

@@ -266,7 +266,7 @@ A restart is used because updating a running child would need a management chann
 
 ### The declared host every node inherits
 
-The addresses above name the two ports the host maps, which are the child's **control** node's. Each strand node the child runs binds a port the operating system chose, so no mapping and no announce entry can name it ([How a strand's nodes find each other](../network/strand-addressing.md#a-nodes-own-public-address)).
+The addresses above name the two ports the host maps, which are the child's **control** node's. Each strand node the child runs binds a port the operating system chose, so no mapping and no announce entry can name it ([A node's own public address](../network/strand-addressing.md#a-nodes-own-public-address)).
 
 In `public` mode the orchestrator therefore also passes `CADRE_PUBLIC_HOSTS`: the same host part with **no port**. Every node the child runs expands it against the port that node bound itself, so the control node advertises the mapped port and each strand node advertises its own. This is what makes a hosted node's strands joinable from another party.
 
