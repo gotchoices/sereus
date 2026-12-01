@@ -16,7 +16,7 @@
  * carried by formation" is the rule it serves.
  */
 import { multiaddr } from '@multiformats/multiaddr';
-import { classifyDialAddress, type DialAddressKind } from './node-claim-payload.js';
+import { classifyDialAddress } from './node-claim-payload.js';
 
 /**
  * Where another party's machine reached this node from, as far as the remote address of its
@@ -45,7 +45,7 @@ export const OWN_PARTY_AUDIENCE: StrandAddrAudience = { party: 'own' };
 export interface StrandAddrSelection {
 	/** The addresses this audience may be told, in the order they were given. */
 	readonly addrs: string[];
-	/** One `<addr> (<kind>)` line per withheld address; empty when nothing was withheld. */
+	/** One `<addr> (<how widely it can be dialed>)` line per withheld address; empty when none was. */
 	readonly withheld: readonly string[];
 }
 
@@ -62,18 +62,16 @@ export function otherPartyAudience(remoteAddr: string | undefined): StrandAddrAu
  * Of `addrs` — one strand node's own advertised addresses — the ones `audience` may be told.
  * Order is preserved, so a relayed-first ordering survives.
  *
- * An `own` audience is told all of them. Across a party boundary:
+ * An `own` audience is told all of them. Across a party boundary an address crosses only when the
+ * recipient is somewhere that address can be dialed from ({@link dialReachOf}):
  *
- * - a `public` or `name` address always crosses: that is what a machine elsewhere can dial;
- * - a `relay` or `webrtc` address always crosses: its host is the relay's, reachable to whoever
- *   holds a reservation path to it, and the recipient dials the destination through it;
- * - a `private` address crosses only when the recipient reached this node from loopback or from
- *   a private host, which is the evidence that the two machines share a network;
- * - a `loopback` address crosses only when the recipient reached this node from loopback, which
- *   means it is running on this machine. From anywhere else it names the recipient's own
+ * - one dialable from anywhere always crosses: that is what a machine elsewhere can reach;
+ * - one dialable only on the network it names crosses when the recipient reached this node from
+ *   loopback or from a private host, which is the evidence that the two machines share a network;
+ * - one dialable only on this machine crosses only when the recipient reached this node from
+ *   loopback, which means it is running here. From anywhere else it names the recipient's own
  *   loopback and is never dialable;
- * - an address the classifier cannot place (unparsable, the unspecified address, a transport it
- *   does not know) is withheld rather than guessed about.
+ * - one this rule cannot place is withheld rather than guessed about.
  */
 export function strandAddrsForAudience(addrs: readonly string[], audience: StrandAddrAudience): StrandAddrSelection {
 	if (audience.party === 'own') {
@@ -82,57 +80,91 @@ export function strandAddrsForAudience(addrs: readonly string[], audience: Stran
 	const kept: string[] = [];
 	const withheld: string[] = [];
 	for (const addr of addrs) {
-		const kind = classifyDialAddress(addr, { includeTcp: true });
-		if (crossesPartyBoundary(kind, audience.reachedFrom)) {
+		const reach = dialReachOf(addr);
+		if (crossesPartyBoundary(reach, audience.reachedFrom)) {
 			kept.push(addr);
 		} else {
-			withheld.push(`${addr} (${kind ?? 'unclassifiable'})`);
+			withheld.push(`${addr} (${reach})`);
 		}
 	}
 	return { addrs: kept, withheld };
 }
 
 /** One address's verdict for {@link strandAddrsForAudience}. */
-function crossesPartyBoundary(kind: DialAddressKind | undefined, reachedFrom: StrandAddrReach): boolean {
-	switch (kind) {
-		case 'name':
-		case 'public':
-		case 'relay':
-		case 'webrtc':
+function crossesPartyBoundary(reach: DialReach, reachedFrom: StrandAddrReach): boolean {
+	switch (reach) {
+		case 'anywhere':
 			return true;
-		case 'private':
+		case 'shared-network':
 			return reachedFrom !== 'elsewhere';
-		case 'loopback':
+		case 'this-machine':
 			return reachedFrom === 'loopback';
-		default:
-			// NOTE: an address whose transport the classifier does not place never crosses. It
-			// places tcp, ws/wss, a relay hop and webrtc, which is every transport a strand node
-			// listens on today; add one to that listen set and `classifyComponents` in
-			// `node-claim-payload.ts` has to learn its host component, or its addresses silently
-			// stop reaching other parties.
+		case 'nowhere':
 			return false;
 	}
 }
 
 /**
- * What `remoteAddr` says about where the peer that dialed in is.
+ * How widely an address can be dialed: from anywhere on the internet, only from a machine on the
+ * network it names, only from the machine it names, or not at all.
+ */
+type DialReach = 'anywhere' | 'shared-network' | 'this-machine' | 'nowhere';
+
+/**
+ * How widely `addr` can be dialed. Asked of this node's own addresses to decide which of them may
+ * cross a party boundary, and of a peer's own address to decide how far away that peer is — one
+ * reachable only from this machine names a peer running on it.
  *
- * A relayed address (`/p2p-circuit`) carries the RELAY's host, not the peer's, so by itself it is
- * no evidence at all. It is read as evidence only when the relay hop's OWN host is loopback or
- * private: such a relay cannot be reached from off that network, so both ends are on it. This is
- * what keeps a local test relay local and a public relay public — a joiner behind a public relay
- * is told only public and relayed addresses even when it happens to share a network with this
- * machine, which is the safe direction to be wrong in.
+ * A relayed or WebRTC address (`/p2p-circuit`) names the RELAY's host, not the destination's, so
+ * it reaches exactly as widely as its relay hop does: a circuit through a public relay is dialable
+ * from anywhere, one through `127.0.0.1` only from the machine running that relay. Reading the hop
+ * is what keeps a local test relay local and a public relay public, and a multi-hop circuit
+ * resolves by recursion on a strictly shorter prefix.
+ *
+ * NOTE: an address whose transport the classifier cannot place counts as `nowhere`, so it never
+ * crosses a party boundary. It places tcp, ws/wss, a relay hop and webrtc, which is every
+ * transport a strand node listens on today; add one to that listen set and `classifyComponents`
+ * in `node-claim-payload.ts` has to learn its host component, or that transport's addresses
+ * silently stop reaching other parties.
+ */
+function dialReachOf(addr: string | undefined): DialReach {
+	if (addr === undefined) {
+		return 'nowhere';
+	}
+	switch (classifyDialAddress(addr, { includeTcp: true })) {
+		case 'name':
+		case 'public':
+			return 'anywhere';
+		case 'relay':
+		case 'webrtc':
+			return dialReachOf(relayHopOf(addr));
+		case 'private':
+			return 'shared-network';
+		case 'loopback':
+			return 'this-machine';
+		default:
+			return 'nowhere';
+	}
+}
+
+/**
+ * What `remoteAddr` says about where the peer that dialed in is, which is {@link dialReachOf} of
+ * that address: a peer at an address only this machine could dial is on this machine, one at an
+ * address only a shared network could dial is on that network, and anything wider — or anything
+ * the rule cannot place, a caller with no connection to read included — is no evidence at all.
+ *
+ * So a joiner behind a public relay is told only the addresses dialable from anywhere, even when
+ * it happens to share a network with this machine, which is the safe direction to be wrong in.
  */
 function reachOf(remoteAddr: string | undefined): StrandAddrReach {
-	if (remoteAddr === undefined) {
-		return 'elsewhere';
+	switch (dialReachOf(remoteAddr)) {
+		case 'this-machine':
+			return 'loopback';
+		case 'shared-network':
+			return 'private';
+		default:
+			return 'elsewhere';
 	}
-	const kind = classifyDialAddress(remoteAddr, { includeTcp: true });
-	if (kind === 'relay' || kind === 'webrtc') {
-		return reachOf(relayHopOf(remoteAddr));
-	}
-	return kind === 'loopback' || kind === 'private' ? kind : 'elsewhere';
 }
 
 /**

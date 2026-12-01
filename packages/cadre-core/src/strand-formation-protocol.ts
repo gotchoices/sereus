@@ -201,8 +201,9 @@ export interface FormationResultMessage {
    * peerId>` so the initiator can attribute it.
    *
    * Narrowed to the addresses this joiner could plausibly dial — the responder's loopback and
-   * private-interface addresses are withheld unless the joiner's own connection shows the two
-   * machines share a network (`strand-addr-audience.ts`). OMITTED when nothing is left to
+   * private interfaces, and any relay only the responder's own network can reach, are withheld
+   * unless the joiner's own connection shows the two machines share a network
+   * (`strand-addr-audience.ts`). OMITTED when nothing is left to
    * send, which happens both when the responder holds no live strand node for the provisioned
    * strand (the responder-provisions path mints a strand that has not launched yet) and when
    * the audience rule withheld everything — an absent or empty list is legal and means "no

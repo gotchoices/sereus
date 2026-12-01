@@ -94,7 +94,7 @@ In that order, a refused approval writes nothing into the host strand, a members
 
 A refusal carries a fixed code and a human-readable reason, and nothing else. Only an approving result reveals the responder's party id, its cadre addresses, a closed strand's read secret, the membership invitation and its live strand-network addresses.
 
-The joiner validates an approval before accepting it. The built-in validator refuses a result that omits the responder's identity or cadre addresses, or that names no strand. An empty list of strand-network addresses passes, because the responder's strand may not be running yet.
+The joiner validates an approval before accepting it. The built-in validator refuses a result that omits the responder's identity or cadre addresses, or that names no strand. An empty list of strand-network addresses passes: the responder's strand may not be running yet, and the list it does hold is narrowed to what this joiner could dial, which can leave nothing ([what crosses a party boundary](../network/strand-addressing.md#what-crosses-a-party-boundary)).
 
 ### What the joiner does with an approval
 

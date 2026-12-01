@@ -153,6 +153,13 @@ export function withClaimDestination(addr: string, peerId: string): string {
  * and otherwise answers nothing for about 23 s. So it is kept apart from `relay`, and everything
  * that ranks these kinds puts it below the plain relayed address published beside it: see
  * `docs/network/relay.md` → "Direct connections over WebRTC".
+ *
+ * NOTE: `relay` and `webrtc` say nothing about how widely the RELAY itself can be reached, so a
+ * caller that ranks or filters by reach cannot treat them as reachable from anywhere — a circuit
+ * through `127.0.0.1` reaches one machine. `strand-addr-audience.ts` reads the hop for that
+ * reason; the invitation rankings in `invitation-bootstrap.ts` do not, because every relay a
+ * cadre invitation names today is a public one. Read the hop there too if a deployment ever puts
+ * a relay on a private network.
  */
 export type DialAddressKind = 'relay' | 'webrtc' | 'name' | 'public' | 'private' | 'loopback';
 

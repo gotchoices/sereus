@@ -98,17 +98,18 @@ An approving formation result carries `strandAddrs`: the responder's live strand
 
 The same list is also what the sibling RPC answers with, and the two audiences are not alike. A sibling is often on the same network, so a private address is exactly right for it. A joiner in another party is anywhere on the internet, and libp2p advertises loopback and every private interface on sight, so an unfiltered list is dominated by addresses that joiner cannot reach and would spend its dial budget on. `/ip4/127.0.0.1/…` is worse than useless across the boundary: it names the joiner's own loopback.
 
-So a node states who it is answering, and the cross-party answer is narrowed to what that joiner could plausibly dial. The classifier is shared with the one that picks the addresses a node's claim code carries, so "where could this address be dialed from" has one answer in `@serfab/cadre-core`:
+So a node states who it is answering, and the cross-party answer is narrowed to what that joiner could plausibly dial. One rule answers "how widely can this address be dialed", on the classifier shared with the one that picks the addresses a node's claim code carries, so that question has one answer in `@serfab/cadre-core`:
 
-- a public address, a DNS name, and a relayed or WebRTC address always cross — those are what a machine elsewhere can dial;
-- a private address crosses only when there is evidence the two machines share a network;
-- a loopback address crosses only when the joiner is running on this very machine.
+- an address dialable from anywhere — a public address, a DNS name — always crosses, since that is what a machine elsewhere can reach;
+- one dialable only on the network it names crosses only when there is evidence the two machines share that network;
+- one dialable only on a single machine crosses only when the joiner is running on that machine;
+- one whose transport the rule cannot place is withheld rather than guessed about.
 
-The evidence is the joiner's own address on the connection its formation request arrived over. A loopback remote address means the joiner is on this machine; a private one means it is on a network this machine is also on; a public one means it is elsewhere, as does an address that names no host this rule can place.
+A relayed or WebRTC address (`/p2p-circuit`) names the **relay's** host, not the destination's, so it is dialable exactly as widely as its relay hop: a circuit through a public relay crosses, one through `127.0.0.1` reaches only the machine running that relay and crosses on the same terms as a plain loopback address.
 
-A relayed remote address carries the **relay's** host, not the joiner's, so it is read as evidence only when the relay's own host is loopback or private. A relay nobody off this network can reach places both ends on it, while a public relay says nothing about where the joiner is.
+The evidence is the joiner's own address on the connection its formation request arrived over, judged by that same rule: an address only this machine could dial names a joiner on this machine, one only a shared network could dial names a joiner on that network, and anything wider — or anything the rule cannot place — is no evidence at all. A relay nobody off this network can reach therefore places both ends on it, while a public relay says nothing about where the joiner is.
 
-Narrowing can empty the list, on a machine whose strand node has only loopback and private addresses and no relay reservation. That is not a formation failure: the field is simply absent, exactly as when no strand node is running, and the joiner reaches the strand once either side publishes something dialable ([A node's own public address](#a-nodes-own-public-address)).
+Narrowing can empty the list, on a machine whose strand node has only loopback and private addresses and no relay reservation anyone off its own network can reach. That is not a formation failure: the field is simply absent, exactly as when no strand node is running, and the joiner reaches the strand once either side publishes something dialable ([A node's own public address](#a-nodes-own-public-address)).
 
 The joining node keeps the list in memory by strand id (`formationStrandAddrs` in `cadre-node.ts`) and uses it as follows.
 
@@ -208,7 +209,7 @@ A node whose own party was removed from the strand dials nobody. The strand keep
 
 ## Limits and accepted tradeoffs
 
-- **A joiner behind a public relay is told only public and relayed addresses.** Its connection's remote address names the relay, not the joiner, so a joiner that does share a network with the responder is not recognised as doing so and loses the private addresses it could have dialed directly. It keeps the relayed address, so it still reaches the strand, just over a relay hop until FRET forwards a better record. Inferring more from a relayed connection would mean trusting what the joiner says about itself, which nothing verifies.
+- **A joiner behind a public relay is told only the addresses dialable from anywhere.** Its connection's remote address names the relay, not the joiner, so a joiner that does share a network with the responder is not recognised as doing so and loses the private addresses it could have dialed directly. It keeps the relayed address, so it still reaches the strand, just over a relay hop until FRET forwards a better record. Inferring more from a relayed connection would mean trusting what the joiner says about itself, which nothing verifies.
 - **A node vouches for its own public address without testing it.** A machine whose interface holds a public address behind a firewall that blocks the port now publishes one address that fails to dial. Relay addresses are ordered ahead of direct ones and the disclosed list is capped at sixteen, so the cost is one wasted dial attempt. A setting to turn the vouch off was declined rather than adding operator surface for a case nobody has reported; revisit if a deployment reports dial budget lost to it.
 - **A declared host is not tested either.** A wrong `network.publicHosts` entry is published to every peer and costs the same failed dial, on every node the machine runs. The entry is validated as a port-less multiaddr at start, and nothing checks that it reaches this machine.
 - **Addresses are not stored in the strand database.** A member whose address changed while it was connected to nobody stays unreachable until it dials someone. In a two-party strand there is no common neighbour to forward a record, so the party that moved has to dial. A registry in the strand (`Strand.MemberPeer` rows carrying addresses) would let offline members be found; it was declined because nothing needs it, and is worth revisiting only if a case needs addresses to reach members that are offline.

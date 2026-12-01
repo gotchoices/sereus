@@ -330,7 +330,7 @@ describe('CadreNode.getStrandMultiaddrs', () => {
   /**
    * Drive the private answer path against a strand node announcing `announced`, for the
    * party's OWN machines — the audience that is told the whole list. What a cross-party
-   * audience is told instead is `strand-formation-cross-party-addrs.spec.ts`.
+   * audience is told instead is `strand-formation-protocol.spec.ts`.
    */
   function answers(announced: string[], strandPeerId: string): string[] {
     const node = new CadreNode(createConfig());

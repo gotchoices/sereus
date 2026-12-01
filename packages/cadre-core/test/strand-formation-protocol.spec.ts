@@ -73,15 +73,20 @@ const RELAY_PEER = '12D3KooWK99VoVxNE7XzyBwXEzW7xhK7Gpv85r9F3V3fyKSUKPH5';
 
 /**
  * One strand node's advertised addresses, one of every kind libp2p hands back on a machine with
- * a relay reservation — relayed first, as `CadreNode.getStrandMultiaddrs` orders them.
+ * a relay reservation — relayed first, as `CadreNode.getStrandMultiaddrs` orders them. Two
+ * relayed ones, because a circuit is only as dialable as the relay it names: `relayedLocally`
+ * runs through this machine's own relay, which is every local scenario in this repo.
  */
 const ADVERTISED = {
   relayed: `/ip4/198.18.7.9/tcp/4001/ws/p2p/${RELAY_PEER}/p2p-circuit/p2p/${STRAND_PEER}`,
+  relayedLocally: `/ip4/127.0.0.1/tcp/4002/ws/p2p/${RELAY_PEER}/p2p-circuit/p2p/${STRAND_PEER}`,
   public: `/ip4/198.18.7.4/tcp/4001/ws/p2p/${STRAND_PEER}`,
   private: strandAddr(9),
   loopback: `/ip4/127.0.0.1/tcp/4001/ws/p2p/${STRAND_PEER}`
 };
-const ALL_ADVERTISED = [ADVERTISED.relayed, ADVERTISED.public, ADVERTISED.private, ADVERTISED.loopback];
+const ALL_ADVERTISED = [
+  ADVERTISED.relayed, ADVERTISED.relayedLocally, ADVERTISED.public, ADVERTISED.private, ADVERTISED.loopback
+];
 
 /** Where a joiner reached the responder from, as libp2p reports an inbound connection. */
 const JOINER_FROM = {
@@ -641,7 +646,9 @@ describe('FormationListener strandAddrs disclosure', () => {
       return decodeFirstFrame<FormationResultMessage>(stream.sent).strandAddrs;
     };
 
-    // A joiner out on the internet: only the two addresses that name something it can reach.
+    // A joiner out on the internet: only the two addresses that name something it can reach. The
+    // circuit through this machine's own relay is not one of them — `127.0.0.1` is no more
+    // dialable as a relay hop than it is as a destination.
     expect(await disclosedTo(JOINER_FROM.publicInternet)).toEqual([ADVERTISED.relayed, ADVERTISED.public]);
     // A joiner on this very machine — every local scenario in this repo — still gets the lot.
     expect(await disclosedTo(JOINER_FROM.loopback)).toEqual(ALL_ADVERTISED);
