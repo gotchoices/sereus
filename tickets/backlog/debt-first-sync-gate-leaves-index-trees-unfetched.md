@@ -33,3 +33,9 @@ When the gate opens, every collection of every table the machine may write, inde
 ## Optimystic 1.19.0 (2026-10-25, `adopt-optimystic-1-19-0`)
 
 Still open. 1.19.0's change hold (gotchoices/Optimystic#47) delays a table's change event on a machine that pended the same commit's index collections until those land too. That does not reach this gap: the gate probes on the storage-wide feed, which is never held, and the gap is an index tree the joiner never fetched, not a wake that came too early.
+
+## The catch-up push will start delivering during the join window (2026-12-01)
+
+This ticket's window is "the joiner loses the founder **and backfill has not yet delivered an index tree's blocks**". Measured while planning `implement/catch-up-push-never-runs-during-a-closed-strand-join`: on a closed strand the catch-up push is denied at `peer:identify` — which fires reliably before the joiner's admission proof places — and nothing re-drives it until the joiner's own seat, so during the entire first sync backfill delivers **nothing**. In two traced runs the push did not run until after the joiner was already writable. So today this window is not narrow at all; it is open for the whole join.
+
+That ticket adds the missing re-drive, and the push offers the whole local store, so a table's index and unique-enforcement trees travel with its main tree. Once it lands, the window narrows to what this ticket actually describes: a joiner cut off before a push completes. Re-measure before judging the severity or the `tradeoffs:` line — the "too narrow to pay for" argument is weaker now and stronger after.

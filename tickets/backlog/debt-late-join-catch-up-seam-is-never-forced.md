@@ -65,3 +65,7 @@ to leave the question open.
 The review of `scenario-strand-writes-straddle-a-late-join` (2026-09-08). The implementation
 handoff raised it as a known gap and the review confirmed it rather than dismissing it: the
 scenario's headline claim is broader than what the scenario can force to happen.
+
+## The default batch size is about to change (2026-12-01)
+
+`implement/catch-up-push-never-runs-during-a-closed-strand-join` lowers the default `maxChunkBlocks` so a closed-strand joiner's store crosses as several chunks rather than one. That weakens this ticket's central premise — "the store being enumerated holds around 9 blocks and the default batch size is 64, so the whole enumerate-and-push runs as one batch and is over in a few milliseconds". Once that lands, the window this test aims at is wider by default, and a run may start hitting it without the test being able to say so, which makes the recorded-observation half of "what done would look like" more valuable than the widening lever. Re-read the new default before picking a `maxChunkBlocks` for the test.
