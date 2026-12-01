@@ -83,8 +83,8 @@ describe('link budgets', () => {
 		// re-derive from three constants. The transfer half is bandwidth and receiver work, so it
 		// must grow with the CHUNK and not with the declared link; the latency half is the
 		// opposite. One flat deadline for every chunk is what discarded a whole store
-		// (`complete/2-catch-up-push-never-runs-during-a-closed-strand-join`): a 274 KB chunk got
-		// the same 13 000 ms a one-block chunk did.
+		// (`complete/catch-up-push-never-runs-during-a-closed-strand-join`): a chunk carrying a
+		// whole 69-block store got the same 13 000 ms a one-block chunk did.
 		const small = peerJoinPushBudget().responseTimeoutMs(1024);
 		const large = peerJoinPushBudget().responseTimeoutMs(256 * 1024);
 		const latency = CIRCUIT_REQUEST_ROUND_TRIPS * DECLARED_LINK_ROUND_TRIP_MS;

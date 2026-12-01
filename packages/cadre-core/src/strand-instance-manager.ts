@@ -2127,15 +2127,10 @@ export class StrandInstanceManager {
     const service = new StrandAdmissionService({
       strandId,
       judge: revocationEnforcer,
-      // The block catch-up's only connection-driven trigger is `peer:identify`, and on a closed
-      // strand that trigger is ALWAYS denied: a joiner's proof cannot arrive before the
-      // connection that carries it, so the backfill's `authorizePeer` gate says no at the one
-      // moment the push is tried. Nothing else re-judges a connected peer before its own first
-      // write, which is the end of the join. So re-offer the store the moment a grant places —
-      // the same
-      // "the verdict changed, re-offer to everyone connected" path the control network drives on
-      // a membership change, with the backfill's own debounce, caught-up and backoff rules
-      // applying unchanged.
+      // Re-offer the store the moment a grant places: the same "the verdict changed, re-offer to
+      // everyone connected" path the control network drives on a membership change, with the
+      // backfill's own debounce, caught-up and backoff rules applying unchanged. Why a grant has
+      // to be the trigger is on `StrandAdmissionServiceOptions.onGranted`.
       //
       // Looked up in `backfills` at CALL time rather than captured, so this and the backfill's
       // own construction stay order-independent; a strand whose backfill is inert (a client, or

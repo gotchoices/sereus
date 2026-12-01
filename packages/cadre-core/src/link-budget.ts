@@ -394,7 +394,7 @@ export const WEBRTC_SIGNALING_ROUND_TRIPS = RELAYED_DIAL_ROUND_TRIPS + 2 * CIRCU
  * was also hydrating its tables and running its first-sync probe over the same relayed circuit.
  * That contention is now the normal case, because the catch-up is driven by the admission grant
  * and therefore runs during the join rather than minutes after it
- * (`complete/2-catch-up-push-never-runs-during-a-closed-strand-join`).
+ * (`complete/catch-up-push-never-runs-during-a-closed-strand-join`).
  *
  * 30 000 ms is the 18 651 ms worst case with headroom for a machine busier than the one
  * measured, which makes a small chunk's whole deadline about twice that worst case. The
@@ -405,8 +405,9 @@ export const WEBRTC_SIGNALING_ROUND_TRIPS = RELAYED_DIAL_ROUND_TRIPS + 2 * CIRCU
  *
  * This is also what the flat 6 000 ms allowance this replaced had wrong. It was never a
  * measurement — it was the residue of an earlier undivided 10 000 ms deadline — and the 13 000 ms
- * it derived did not expire because 274 KB could not cross a relayed link. It expired because
- * one push costs more than 13 s of contended stream work whatever it carries.
+ * it derived did not expire because the whole store could not cross a relayed link — pushed as
+ * one chunk the 69 blocks encode to 124 939 bytes, inside yamux's initial 256 KiB stream window.
+ * It expired because one push costs more than 13 s of contended stream work whatever it carries.
  */
 export const PUSH_TRANSFER_FLOOR_MS = 30_000;
 

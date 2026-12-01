@@ -122,6 +122,31 @@ describe('StrandAdmissionService.decide — the decision matrix', () => {
     expect(judge.grantCount).toBe(0);
   });
 
+  it('tells onGranted which peer a placed proof admitted, and survives a listener that throws', async () => {
+    // The whole point of the listener: a joiner's proof can only arrive on the connection that
+    // already had its block catch-up denied, so this call is what re-offers the strand's store
+    // inside the join (`strand-instance-manager.ts`). And it must not cost the prover its
+    // answer — the grant is recorded before the listener runs, so a throw out of a host's
+    // listener may not turn `granted` into a reset stream.
+    const member = freshKeyPair();
+    const judge = await judgeOver([member.publicKeyB64]);
+    const granted: string[] = [];
+    const service = new StrandAdmissionService({
+      strandId: STRAND,
+      judge,
+      onGranted: (peerId) => {
+        granted.push(peerId);
+        throw new Error('host listener failed');
+      }
+    });
+    const [admitted, stranger] = await Promise.all([freshPeerId(), freshPeerId()]);
+
+    expect(service.decide(signAdmissionProof(STRAND, admitted, member), admitted)).toBe('granted');
+    expect(service.decide(signAdmissionProof(STRAND, stranger, freshKeyPair()), stranger)).toBe('refused');
+
+    expect(granted).toEqual([admitted]);
+  });
+
   it('answers unavailable before any membership read has succeeded', async () => {
     // Not `refused`: the key sets are empty, so every proof would refuse, and the
     // prover must come back rather than give up. The allowlist rests on that

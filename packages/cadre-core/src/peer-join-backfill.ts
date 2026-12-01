@@ -87,7 +87,7 @@ import type { Libp2pNodeWithRepo } from './types.js';
 //   re-drive is `StrandAdmissionService`'s `onGranted`, which `StrandInstanceManager` wires to
 //   `scheduleConnectedPeers()` — without it the denial stood for the whole join, the joiner
 //   pulled all 19 of its tables one read at a time instead, and the push ran minutes after it
-//   was already writable (`complete/2-catch-up-push-never-runs-during-a-closed-strand-join`).
+//   was already writable (`complete/catch-up-push-never-runs-during-a-closed-strand-join`).
 // - An OPEN strand passes none. Its peers are legitimately cross-party, nothing is ever revoked
 //   there, and no membership record exists to gate on.
 // - The CONTROL network MUST pass one, because that argument does not carry over: its
@@ -269,7 +269,7 @@ export interface PeerJoinBackfillConfig {
    * Not a throughput choice. `peerUnreachable()` abandons a whole run when the FIRST chunk fails
    * having delivered nothing, so one chunk per store makes a single timeout discard the entire
    * store — which is what the 64 this shipped as did on a relayed link
-   * (`complete/2-catch-up-push-never-runs-during-a-closed-strand-join`). Several chunks let the
+   * (`complete/catch-up-push-never-runs-during-a-closed-strand-join`). Several chunks let the
    * delivered prefix stand and the retry resume past it.
    *
    * Not lower than 16, either, and that is measured: a push costs 7-10 s of stream work on a
@@ -283,6 +283,14 @@ export interface PeerJoinBackfillConfig {
    * one peer up. Fine at the tens of blocks a strand holds today (69 in the measurement above).
    * If a store grows that large, push several chunks concurrently rather than raising this —
    * one chunk per store is the shape `peerUnreachable()` cannot survive.
+   *
+   * NOTE: the same count bounds the other direction. A peer that dies AFTER one chunk landed is
+   * not abandoned (`peerUnreachable()` is false once anything was delivered), so its run can
+   * spend up to one dial-plus-response deadline per REMAINING chunk before the retry backoff
+   * takes over — four of those on the store measured above, where the 64-block default had one
+   * left. Bounded to that one peer's run and invisible to a join, but if a thousand-block store
+   * ever makes it matter, end a run after a few consecutive chunk failures rather than raising
+   * this.
    */
   maxChunkBlocks?: number;
   /**
