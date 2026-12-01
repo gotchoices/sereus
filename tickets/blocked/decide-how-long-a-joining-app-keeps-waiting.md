@@ -7,6 +7,8 @@ files: packages/cadre-core/src/edge-node/strands.ts (`DEFAULT_STRAND_PATIENCE_MS
 
 **Maintainer direction 2026-12-01:** "6–8 min seems excessive. Maybe 3 min?" This is taken as a target for the join itself, filed as `plan/closed-strand-join-writable-in-three-minutes-on-a-slow-link`. Lowering the patience before the join is faster would report every slow-link closed join as failed. Re-size this decision from what that ticket achieves.
 
+**Update 2026-12-01:** it achieved 101–104 s to writable on the frame-capped, 70%-busy arm (`catch-up-push-never-runs-during-a-closed-strand-join`, `seat-decision-publishes-the-database-before-the-bindings`). Against that, the 600 s default total is about a 5.8x margin, so the urgency below is gone; the "no rule" point still stands.
+
 # How long should a joining app keep waiting before it calls the join failed?
 
 ## What an app waits, today
