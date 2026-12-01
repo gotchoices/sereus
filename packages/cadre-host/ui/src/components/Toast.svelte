@@ -3,16 +3,15 @@
 	const app = appState();
 </script>
 
-{#if app.toasts.length > 0}
-	<div class="toast-stack" aria-live="polite" aria-relevant="additions">
-		{#each app.toasts as toast (toast.id)}
-			<div class="toast toast-{toast.kind}" role="status">
-				<span class="text">{toast.text}</span>
-				<button class="ghost" aria-label="Dismiss" onclick={() => dismissToast(toast.id)}>×</button>
-			</div>
-		{/each}
-	</div>
-{/if}
+<!-- Always present, even empty: a live region added together with its first message is often not announced. -->
+<div class="toast-stack" aria-live="polite" aria-relevant="additions">
+	{#each app.toasts as toast (toast.id)}
+		<div class="toast toast-{toast.kind}" role={toast.kind === 'error' ? 'alert' : 'status'}>
+			<span class="text">{toast.text}</span>
+			<button class="ghost" aria-label="Dismiss" onclick={() => dismissToast(toast.id)}>×</button>
+		</div>
+	{/each}
+</div>
 
 <style>
 	.toast-stack {

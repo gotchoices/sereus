@@ -7,18 +7,20 @@
 	interface Props {
 		/** The secret to hand over, shown as a QR code and as copyable text. */
 		value: string;
-		/** Accessible name for the copy button, e.g. "Copy join details". */
+		/** What the code is, e.g. "Claim code for node …28c4yw9L": the QR's and the text's accessible name. */
+		label: string;
+		/** Accessible name for the copy button, e.g. "Copy claim code". */
 		copyLabel: string;
 	}
 
-	const { value, copyLabel }: Props = $props();
+	const { value, label, copyLabel }: Props = $props();
 </script>
 
 <div class="qr-wrap">
-	<QrCode {value} size={224} />
+	<QrCode {value} size={224} {label} />
 </div>
 <div class="token">
-	<textarea readonly rows="3">{value}</textarea>
+	<textarea readonly rows="3" aria-label="{label}, as text">{value}</textarea>
 	<button class="ghost" type="button" onclick={() => copyText(value)} aria-label={copyLabel}>
 		<CopyIcon /> Copy
 	</button>

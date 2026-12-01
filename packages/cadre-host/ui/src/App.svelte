@@ -42,7 +42,7 @@
 		{ name: 'home', label: 'Home' },
 		{ name: 'connectivity', label: 'Connectivity' },
 		{ name: 'nodes', label: 'Nodes' },
-		{ name: 'join', label: 'Join' },
+		{ name: 'join', label: 'Add node' },
 		{ name: 'settings', label: 'Settings' },
 	];
 
@@ -63,6 +63,7 @@
 		void refreshSettings();
 
 		let firstError = true;
+		let everOpened = false;
 		const handle = subscribeEvents(
 			(event) => applyEvent(event),
 			{
@@ -74,6 +75,15 @@
 				},
 				onOpen() {
 					firstError = true;
+					// Back after a drop: anything that changed in the gap sent no event here (a phone
+					// claiming a node while the laptop slept), so read it all again.
+					if (everOpened) {
+						void refreshStatus();
+						void refreshNodes();
+						void refreshHostedNodes();
+						void refreshConnectivity();
+					}
+					everOpened = true;
 				},
 			},
 		);

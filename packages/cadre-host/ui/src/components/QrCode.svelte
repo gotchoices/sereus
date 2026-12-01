@@ -4,9 +4,11 @@
 	interface Props {
 		value: string;
 		size?: number;
+		/** What the code holds, for screen readers. */
+		label?: string;
 	}
 
-	const { value, size = 192 }: Props = $props();
+	const { value, size = 192, label = 'QR code' }: Props = $props();
 
 	let svg = $state('');
 	let error: string | null = $state(null);
@@ -42,7 +44,7 @@
 {#if error}
 	<p class="muted">QR unavailable: {error}</p>
 {:else if svg}
-	<div class="qr" style="width: {size}px; height: {size}px;">
+	<div class="qr" style="width: {size}px; height: {size}px;" role="img" aria-label={label}>
 		<!-- eslint-disable-next-line svelte/no-at-html-tags -- `svg` is markup generated locally by the qrcode library (QRCode.toString), not user-supplied/network content, so there is no XSS surface here. -->
 		{@html svg}
 	</div>

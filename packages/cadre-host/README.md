@@ -90,7 +90,7 @@ ssh -L 8765:127.0.0.1:8765 user@my-host
 
 ### 3. Join with a QR code
 
-Open **Join** in the UI and click **Join a cadre**, or run:
+Open **Add node** in the UI and click **Create a node for a phone to claim**, or run:
 
 ```bash
 cadre-host join
@@ -347,7 +347,7 @@ The UI has five pages.
 - **Home.** Service version, update notice, and how many nodes are joined, waiting and reachable.
 - **Connectivity.** Network mode, UPnP, DDNS, a reachability test, and each node's ports and public addresses with a form for ports you forwarded.
 - **Nodes.** Each node's status, cadre and owner fingerprint; a node's page adds its log, its code while it waits, and Reset, Retry and Remove.
-- **Join.** The **Join a cadre** button, the invitation field, and the nodes still waiting.
+- **Add node.** **Create a node for a phone to claim**, **Create a node and join with it** (for a pasted invitation), and the nodes still waiting, each with its claim code.
 - **Settings.** Updates, claim code addresses and install details.
 
 ## Files it writes

@@ -8,6 +8,8 @@
 		type HostedNodeView,
 	} from '../lib/state.svelte.js';
 
+	import { nodeShortId } from '../lib/format.js';
+
 	import TokenShare from './TokenShare.svelte';
 
 	interface Props {
@@ -98,13 +100,20 @@
 	</div>
 {/if}
 {#if details}
-	<TokenShare value={details.payload} copyLabel="Copy join details" />
-	<p class="small">Scan this with the Sereus app on the phone that owns the cadre, or paste the text into it.</p>
+	<TokenShare value={details.payload} label="Claim code for node {nodeShortId(details.peerId)}" copyLabel="Copy claim code" />
+	<p class="small">
+		In the owner's app, add a machine and scan this claim code, or paste the text into it. The app
+		then shows this node by the id <code>{nodeShortId(details.peerId)}</code>.
+	</p>
 	{#if verdict === 'unreachable'}
-		<p class="small warn">Works from your home network now; forward the ports below for a phone elsewhere.</p>
+		<p class="small warn">
+			For now only a phone on this machine's own network can reach this node; forward the ports below
+			for a phone anywhere else.
+		</p>
 	{/if}
-{:else if !failure}
-	<p class="muted">Starting the node…</p>
+{:else if !failure && node.status === 'unclaimed'}
+	<!-- While the node is still starting, its state line already says so. -->
+	<p class="muted">Reading the claim code…</p>
 {/if}
 
 <style>

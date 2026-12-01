@@ -114,6 +114,25 @@ describe('/api/settings routes', () => {
     expect(body.data.upnpEnabled).toBe(false);
   });
 
+  it('PUT an empty updates.manifestUrl clears the override', async () => {
+    writeConfig(dataDir);
+    app = Fastify();
+    registerErrorHandler(app);
+    registerSettingsRoutes(app, { settingsStore: new HostSettingsStore({ dataDir }), nat: fakeNat().svc });
+    const put = (manifestUrl: string) => app.inject({
+      method: 'PUT',
+      url: '/api/settings',
+      headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify({ updates: { autoApply: false, manifestUrl } }),
+    });
+    expect((await put('https://example.org/latest.json')).json().data.updates.manifestUrl).toBe('https://example.org/latest.json');
+    const cleared = await put('  ');
+    expect(cleared.statusCode).toBe(200);
+    expect(cleared.json().data.updates).not.toHaveProperty('manifestUrl');
+    const read = await app.inject({ method: 'GET', url: '/api/settings' });
+    expect(read.json().data.updates).not.toHaveProperty('manifestUrl');
+  });
+
   it('PUT updates.autoApply propagates to update service', async () => {
     writeConfig(dataDir);
     const nat = fakeNat();

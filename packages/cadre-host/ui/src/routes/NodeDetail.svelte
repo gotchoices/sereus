@@ -10,11 +10,13 @@
 		resetHostedNode,
 		retryHostedNode,
 		pushToast,
+		copyText,
 	} from '../lib/state.svelte.js';
 	import {
 		canRetryInvitation,
 		claimedCadre,
 		connectedText,
+		inAppLine,
 		isPending,
 		isWaiting,
 		ownerFingerprint,
@@ -23,10 +25,11 @@
 		UNREACHABLE_HINT,
 	} from '../lib/hosted-nodes.js';
 	import { hrefFor, navigate } from '../lib/router.js';
-	import { formatBytes, formatRelativeTime } from '../lib/format.js';
+	import { formatBytes, formatRelativeTime, nodeShortId } from '../lib/format.js';
 
 	import ClaimCode from '../components/ClaimCode.svelte';
 	import ConfirmDialog from '../components/ConfirmDialog.svelte';
+	import CopyIcon from '../components/icons/CopyIcon.svelte';
 	import LogTail from '../components/LogTail.svelte';
 	import NodeReachabilityCard from '../components/NodeReachabilityCard.svelte';
 
@@ -39,7 +42,7 @@
 		remove: {
 			title: 'Remove hosted node',
 			label: 'Remove',
-			message: (nodeId) => `Remove ${nodeId}? This stops the node and deletes its data on this machine. The cadre keeps the node's row until its owner removes it there.`,
+			message: (nodeId) => `Remove ${nodeId}? This stops the node and deletes its data on this machine. The owner's app keeps listing it (as not heard from) until they remove it there.`,
 		},
 		reset: {
 			title: 'Reset hosted node',
@@ -71,6 +74,10 @@
 	const stats = $derived(app.nodeStats[id] ?? null);
 	const reachability = $derived(app.connectivity?.nodes.find((n) => n.nodeId === id) ?? null);
 	const missing = $derived(!node && !hosted && handleRead && app.hostedNodes.loaded);
+	/** The node's own id (its peer id), once it has one; what the owner's app shows. */
+	const peerId = $derived(hosted?.peerId ?? null);
+	/** How the dialogs name the node: as the owner's app does when it can. */
+	const nodeName = $derived(peerId ? `node ${nodeShortId(peerId)}` : id);
 
 	onMount(() => {
 		void refreshHostedNodes();
@@ -93,7 +100,7 @@
 			busyAction = null;
 			return;
 		}
-		pushToast('success', `Removed hosted node ${id}`);
+		pushToast('success', `Removed ${nodeName}`);
 		if (!destroyed) navigate(hrefFor('nodes'));
 	}
 
@@ -102,7 +109,7 @@
 		busyAction = action;
 		try {
 			const fresh = await resetHostedNode(id);
-			pushToast('success', `Started ${fresh.id} in place of ${id}; show its code only to the person it is for`);
+			pushToast('success', `Started a fresh node in place of ${nodeName}; show its claim code only to the person it is for`);
 			if (!destroyed) navigate(hrefFor('node-detail', { id: fresh.id }));
 		} catch (err) {
 			reportError(action === 'retry' ? 'Retry' : 'Reset', err);
@@ -153,8 +160,8 @@
 		<div class="card">
 			<div class="page-header">
 				<div>
-					<h2><code>{id}</code></h2>
-					<p class="muted">Hosted node · Node class: {node?.nodeClass ?? 'server'}</p>
+					<h2>{#if peerId}Node <code title={peerId}>{nodeShortId(peerId)}</code>{:else}<code>{id}</code>{/if}</h2>
+					<p class="muted">Host record <code>{id}</code> · Node class: {node?.nodeClass ?? 'server'}</p>
 				</div>
 				{#if node}
 					<span class={`badge ${node.status === 'running' ? 'ok' : 'err'}`}>{node.status}</span>
@@ -197,9 +204,27 @@
 				{/if}
 			{:else}
 				<p class="state" class:error={hosted.status === 'error'}>{stateLine(hosted)}</p>
+				{#if inAppLine(hosted)}
+					<p class="small">{inAppLine(hosted)}</p>
+				{/if}
 				<dl class="kv">
+					<div>
+						<dt>Node ID</dt>
+						<dd>
+							{#if peerId}
+								<code>{peerId}</code>
+								<button class="ghost copy" type="button" aria-label="Copy node ID" onclick={() => copyText(peerId)}><CopyIcon /></button>
+							{:else}—{/if}
+						</dd>
+					</div>
 					<div><dt>Cadre ID</dt><dd><code>{claimedCadre(hosted) ?? '—'}</code></dd></div>
-					<div><dt>Owner</dt><dd><code title={hosted.ownerKey}>{ownerFingerprint(hosted.ownerKey)}</code></dd></div>
+					<div>
+						<dt>Owner key</dt>
+						<dd>
+							<code title={hosted.ownerKey}>{ownerFingerprint(hosted.ownerKey)}</code>
+							{#if hosted.ownerKey}<span class="muted small"> · the key of the phone or owner that claimed it</span>{/if}
+						</dd>
+					</div>
 					<div><dt>Connected</dt><dd>{connectedText(hosted)}</dd></div>
 				</dl>
 
@@ -263,7 +288,7 @@
 	<ConfirmDialog
 		open
 		title={CONFIRM[action].title}
-		message={CONFIRM[action].message(id)}
+		message={CONFIRM[action].message(nodeName)}
 		confirmLabel={CONFIRM[action].label}
 		danger
 		onConfirm={() => confirmed(action)}
@@ -280,7 +305,7 @@
 		flex-wrap: wrap;
 		gap: var(--space-3);
 	}
-	.page-header h2 code { word-break: break-all; }
+	.page-header h2 code { word-break: break-all; font-size: 0.95em; }
 	.card-head { display: flex; align-items: center; gap: 0.5rem; }
 	.card-head h3 { margin: 0; }
 	.state { margin: 0; font-weight: 500; }
@@ -296,5 +321,6 @@
 	.kv > div { display: contents; }
 	.kv dt { color: var(--color-text-muted); }
 	.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+	.copy { padding: 0 0.25rem; vertical-align: middle; }
 	.actions { display: flex; justify-content: flex-end; gap: 0.5rem; flex-wrap: wrap; }
 </style>

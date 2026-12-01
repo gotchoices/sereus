@@ -11,10 +11,21 @@
 		type HostedNodeView,
 		type NodeReachability,
 	} from '../lib/state.svelte.js';
-	import { canRetryInvitation, isPending, isWaiting, stateLine, STATUS_BADGE, UNREACHABLE_HINT } from '../lib/hosted-nodes.js';
+	import {
+		canRetryInvitation,
+		inAppLine,
+		isPending,
+		isWaiting,
+		looksLikeClaimCode,
+		stateLine,
+		STATUS_BADGE,
+		UNREACHABLE_HINT,
+	} from '../lib/hosted-nodes.js';
+	import { nodeShortId } from '../lib/format.js';
 	import { hrefFor } from '../lib/router.js';
 
 	import ClaimCode from '../components/ClaimCode.svelte';
+	import ConfirmDialog from '../components/ConfirmDialog.svelte';
 	import NodeReachabilityCard from '../components/NodeReachabilityCard.svelte';
 
 	const app = appState();
@@ -24,6 +35,9 @@
 	let invitation = $state('');
 	let cancelling: string[] = $state([]);
 	let retrying: string[] = $state([]);
+	/** A failed node whose removal waits for the user to confirm: it deletes the node's identity. */
+	let confirmingRemove: HostedNodeView | null = $state(null);
+	const pastedClaimCode = $derived(looksLikeClaimCode(invitation));
 	/**
 	 * Every node this page has shown since it opened. A node waiting to be claimed or
 	 * redeeming an invitation is added as it appears, and stays after it joins (or fails)
@@ -65,6 +79,7 @@
 
 	/** Join with the pasted invitation; the text is cleared once the node has started, since it carries a credential. */
 	async function joinByInvitation(): Promise<void> {
+		if (pastedClaimCode) return;
 		joiningByInvitation = true;
 		try {
 			const node = await joinCadre(invitation.trim());
@@ -105,31 +120,53 @@
 </script>
 
 <section class="stack">
-	<header class="page-header">
-		<div>
-			<h2>Join a cadre</h2>
-			<p class="muted">
-				Start a node on this machine for someone's cadre. The phone that owns the cadre scans
-				the node's code, and the node joins that cadre. Anyone who scans the code claims the
-				node, so show it only to the person it is for.
-			</p>
-		</div>
-		<button class="primary" onclick={join} disabled={joining}>
-			{joining ? 'Starting a node…' : 'Join a cadre'}
-		</button>
+	<header>
+		<h2>Add a node to a cadre</h2>
+		<p class="muted">
+			Run a node on this machine for someone's cadre, in one of two ways.
+		</p>
 	</header>
 
-	<form class="card stack invitation" onsubmit={(e) => { e.preventDefault(); void joinByInvitation(); }}>
-		<label for="invitation"><strong>Or paste a cadre invitation</strong></label>
+	<div class="card stack option">
+		<div class="option-head">
+			<h3>A node for a phone to claim</h3>
+			<span class="badge info">recommended for a cadre's first always-on node</span>
+		</div>
 		<p class="muted small">
-			The invitation the owner's app copied. The node redeems it at a member of the cadre this
-			machine can reach, so it works once the cadre has an always-on node; for the cadre's first
-			one, use the button above and scan the code instead.
+			This machine starts a new, empty node and shows its claim code. In the owner's app, add a
+			machine and scan the code: the node joins their cadre. Anyone who scans the code claims the
+			node, so show it only to the person it is for.
 		</p>
-		<textarea id="invitation" rows="3" spellcheck="false" autocomplete="off" bind:value={invitation}></textarea>
 		<div class="actions">
-			<button type="submit" disabled={joiningByInvitation || invitation.trim() === ''}>
-				{joiningByInvitation ? 'Joining…' : 'Join'}
+			<button class="primary" onclick={join} disabled={joining}>
+				{joining ? 'Creating the node…' : 'Create a node for a phone to claim'}
+			</button>
+		</div>
+	</div>
+
+	<form class="card stack option invitation" onsubmit={(e) => { e.preventDefault(); void joinByInvitation(); }}>
+		<h3><label for="invitation">Have an invitation from the cadre's owner?</label></h3>
+		<p class="muted small">
+			Paste the invitation the owner's app copied. The node redeems it at a member of the cadre this
+			machine can reach, so it works once the cadre has an always-on node; for the cadre's first
+			one, create a node for a phone to claim instead.
+		</p>
+		<textarea
+			id="invitation"
+			rows="3"
+			spellcheck="false"
+			autocomplete="off"
+			aria-describedby={pastedClaimCode ? 'invitation-claim-code' : undefined}
+			bind:value={invitation}
+		></textarea>
+		{#if pastedClaimCode}
+			<p id="invitation-claim-code" class="warn small" role="alert">
+				This is a node's claim code, not an invitation. Scan it from the phone that owns the cadre instead.
+			</p>
+		{/if}
+		<div class="actions">
+			<button type="submit" disabled={joiningByInvitation || invitation.trim() === '' || pastedClaimCode}>
+				{joiningByInvitation ? 'Joining…' : 'Create a node and join with it'}
 			</button>
 		</div>
 	</form>
@@ -142,10 +179,15 @@
 		{@const reach = reachabilityOf(node.id)}
 		<article class="card stack">
 			<div class="node-head">
-				<a href={hrefFor('node-detail', { id: node.id })}><code>{node.id}</code></a>
+				<a href={hrefFor('node-detail', { id: node.id })} title={node.peerId ?? node.id}>
+					<code>{node.peerId ? `Node ${nodeShortId(node.peerId)}` : node.id}</code>
+				</a>
 				<span class="badge {STATUS_BADGE[node.status].tone}">{STATUS_BADGE[node.status].text}</span>
 			</div>
 			<p class="state" class:error={node.status === 'error'} aria-live="polite">{stateLine(node)}</p>
+			{#if inAppLine(node)}
+				<p class="small">{inAppLine(node)}</p>
+			{/if}
 
 			{#if isWaiting(node)}
 				<ClaimCode {node} />
@@ -166,7 +208,7 @@
 			{:else if canRetryInvitation(node)}
 				<p class="small">{UNREACHABLE_HINT}</p>
 				<div class="actions">
-					<button disabled={cancelling.includes(node.id)} onclick={() => cancel(node)}>
+					<button disabled={cancelling.includes(node.id)} onclick={() => (confirmingRemove = node)}>
 						{cancelling.includes(node.id) ? 'Removing…' : 'Remove'}
 					</button>
 					<button class="primary" disabled={retrying.includes(node.id)} onclick={() => retry(node)}>
@@ -179,23 +221,32 @@
 		</article>
 	{:else}
 		{#if app.hostedNodes.loaded}
-			<p class="muted">No node is waiting to join a cadre.</p>
+			<p class="muted">No node is waiting to be claimed or joining a cadre.</p>
 		{:else if !app.hostedNodes.error}
 			<p class="muted">Loading…</p>
 		{/if}
 	{/each}
 </section>
 
+{#if confirmingRemove}
+	{@const target = confirmingRemove}
+	<ConfirmDialog
+		open
+		title="Remove this node"
+		message={`Remove ${target.peerId ? `node ${nodeShortId(target.peerId)}` : target.id}? This stops the node and deletes its data and identity on this machine.`}
+		confirmLabel="Remove"
+		danger
+		onConfirm={async () => { confirmingRemove = null; await cancel(target); }}
+		onCancel={() => (confirmingRemove = null)}
+	/>
+{/if}
+
 <style>
-	.page-header {
-		display: flex;
-		align-items: flex-start;
-		justify-content: space-between;
-		flex-wrap: wrap;
-		gap: var(--space-3);
-	}
-	.page-header > div { flex: 1 1 20rem; }
-	.invitation p { margin: 0; }
+	.option h3 { margin: 0; font-size: 1rem; }
+	.option h3 label { font: inherit; color: inherit; }
+	.option-head { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+	.option p { margin: 0; }
+	.warn { color: var(--color-warn); font-weight: 500; }
 	.invitation textarea {
 		width: 100%;
 		box-sizing: border-box;

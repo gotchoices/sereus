@@ -4,7 +4,7 @@
 	import { appState, refreshHostedNodes, refreshNodes } from '../lib/state.svelte.js';
 	import { claimedCadre, connectedText, joinNodeRows, ownerFingerprint, STATUS_BADGE } from '../lib/hosted-nodes.js';
 	import { hrefFor } from '../lib/router.js';
-	import { formatRelativeTime, shortPeerId } from '../lib/format.js';
+	import { formatRelativeTime, nodeShortId, shortPeerId } from '../lib/format.js';
 
 	const app = appState();
 
@@ -17,9 +17,15 @@
 </script>
 
 <section class="stack">
-	<header>
-		<h2>Nodes</h2>
-		<p class="muted">Cadre nodes this machine runs, and the cadre each one joined.</p>
+	<header class="page-header">
+		<div>
+			<h2>Nodes</h2>
+			<p class="muted">
+				Cadre nodes this machine runs, and the cadre each one joined. The owner's app shows each
+				node by the short id in the first column.
+			</p>
+		</div>
+		<a class="button primary" href={hrefFor('join')}>+ Add node</a>
 	</header>
 
 	<div class="card">
@@ -28,7 +34,7 @@
 		{/if}
 		{#if rows.length === 0 && app.hostedNodes.loaded}
 			<p class="muted">
-				No nodes yet. <a href={hrefFor('join')}>Join a cadre</a> to start one, then scan its code with the phone that owns the cadre.
+				No nodes yet. <a href={hrefFor('join')}>Add a node</a>, then scan its claim code with the phone that owns the cadre.
 			</p>
 		{:else if rows.length === 0}
 			{#if !app.hostedNodes.error}<p class="muted">Loading…</p>{/if}
@@ -37,20 +43,24 @@
 				<table>
 					<thead>
 						<tr>
-							<th scope="col">ID</th>
+							<th scope="col">Node</th>
 							<th scope="col">Status</th>
 							<th scope="col">Cadre</th>
-							<th scope="col">Owner</th>
+							<th scope="col"><abbr title="The key of the phone or owner that claimed the node, not the node's own id">Owner key</abbr></th>
 							<th scope="col">Connected</th>
 							<th scope="col">Spawned</th>
-							<th scope="col"></th>
+							<th scope="col">Host record</th>
 						</tr>
 					</thead>
 					<tbody>
 						{#each rows as row (row.id)}
 							{@const cadre = row.hosted ? claimedCadre(row.hosted) : null}
 							<tr>
-								<td><code>{row.id}</code></td>
+								<td>
+									<a href={hrefFor('node-detail', { id: row.id })} title={row.hosted?.peerId ?? row.id}>
+										<code>{row.hosted?.peerId ? nodeShortId(row.hosted.peerId) : row.id}</code>
+									</a>
+								</td>
 								<td>
 									<span class="badges">
 										{#if row.hosted}
@@ -69,9 +79,7 @@
 								<td><code title={row.hosted?.ownerKey}>{ownerFingerprint(row.hosted?.ownerKey)}</code></td>
 								<td>{row.hosted ? connectedText(row.hosted) : '—'}</td>
 								<td class="muted">{formatRelativeTime(row.handle?.spawnedAt ?? row.hosted?.createdAt)}</td>
-								<td>
-									<a href={hrefFor('node-detail', { id: row.id })}>Details →</a>
-								</td>
+								<td class="muted"><code>{row.id}</code></td>
 							</tr>
 						{/each}
 					</tbody>
@@ -82,6 +90,15 @@
 </section>
 
 <style>
+	.page-header {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: var(--space-3);
+	}
+	.page-header > div { flex: 1 1 20rem; }
+	abbr { text-decoration: none; cursor: help; }
 	/* The table scrolls inside its card on a narrow screen rather than widening the page. */
 	.scroll { overflow-x: auto; }
 	table {

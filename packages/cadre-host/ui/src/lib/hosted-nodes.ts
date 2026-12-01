@@ -3,6 +3,7 @@
  * run in a plain Vitest environment.
  */
 
+import { nodeShortId } from './format.js';
 import type { HostedNodeStatus, HostedNodeView, NodeInfo } from './state.svelte.js';
 
 type JoinFacts = Pick<HostedNodeView, 'status' | 'join'>;
@@ -27,10 +28,13 @@ export function canRetryInvitation(node: Pick<HostedNodeView, 'status' | 'retrya
  * the usual case for a cadre's first always-on node, whose only members are phones.
  */
 export const UNREACHABLE_HINT = 'If this is the cadre\'s first always-on node, no member can be reached yet: '
-	+ 'remove this node, use Join a cadre and scan the code from the phone instead. '
+	+ 'remove this node, then create a node for a phone to claim and scan its claim code from the phone instead. '
 	+ 'Otherwise, retry once a member of the cadre is online.';
 
-/** The first 8 characters of an owner key, as `cadre-host join` and `node list` print it. */
+/**
+ * The first 8 characters of the owner key that claimed the node (or issued its invitation), as
+ * `cadre-host join` and `node list` print it. The key of the owner's phone, not the node's own id.
+ */
 export function ownerFingerprint(ownerKey: string | undefined): string {
 	return ownerKey ? ownerKey.slice(0, 8) : '—';
 }
@@ -38,6 +42,23 @@ export function ownerFingerprint(ownerKey: string | undefined): string {
 /** The cadre the node joined, or null before it joined. Joining (a claim, or an accepted invitation) sets the owner key. */
 export function claimedCadre(node: Pick<HostedNodeView, 'partyId' | 'ownerKey'>): string | null {
 	return node.ownerKey ? node.partyId : null;
+}
+
+/**
+ * How the node is named in the owner's app, so the two lists can be matched: its short id. Null
+ * before the node has an id or a cadre.
+ */
+export function inAppLine(node: Pick<HostedNodeView, 'peerId' | 'status'>): string | null {
+	if (!node.peerId || node.status !== 'joined') return null;
+	return `In the owner's app this node shows the id ${nodeShortId(node.peerId)}.`;
+}
+
+/**
+ * A claim code pasted where an invitation goes: the two are easy to confuse, and a claim code
+ * does not decode as an invitation. Claim codes start `sereus-join:`, bare or inside a link.
+ */
+export function looksLikeClaimCode(text: string): boolean {
+	return /(^|[/#?=])sereus-join:/.test(text.trim());
 }
 
 /** Whether a claimed node holds a control connection; meaningless before the claim. */

@@ -138,7 +138,11 @@ export class UpdateService {
    */
   async putSettings(patch: { autoApply?: boolean; manifestUrl?: string }): Promise<UpdateSettings> {
     if (patch.autoApply !== undefined) this.settings.autoApply = patch.autoApply;
-    if (patch.manifestUrl !== undefined) this.settings.manifestUrl = patch.manifestUrl;
+    // An empty URL clears the override.
+    if (patch.manifestUrl !== undefined) {
+      if (patch.manifestUrl.trim()) this.settings.manifestUrl = patch.manifestUrl;
+      else delete this.settings.manifestUrl;
+    }
     this.manifestUrl = resolveManifestUrl(undefined, this.settings.manifestUrl);
     if (this.onSettingsChange) await this.onSettingsChange({ ...this.settings });
     return { ...this.settings };

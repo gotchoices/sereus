@@ -66,12 +66,13 @@ export function registerSettingsRoutes(app: FastifyInstance, opts: SettingsRoute
       const updates = body.updates as { autoApply?: boolean; manifestUrl?: string };
       const nextUpdates = { ...current.updates };
       if ('autoApply' in updates) nextUpdates.autoApply = updates.autoApply as boolean;
-      if ('manifestUrl' in updates) nextUpdates.manifestUrl = updates.manifestUrl as string;
+      // An empty URL clears the override, so the default manifest is used again.
+      if ('manifestUrl' in updates) nextUpdates.manifestUrl = (updates.manifestUrl as string).trim() || undefined;
       patch.updates = nextUpdates;
       if (update) {
         const propagate: { autoApply?: boolean; manifestUrl?: string } = {};
         if ('autoApply' in updates) propagate.autoApply = updates.autoApply as boolean;
-        if ('manifestUrl' in updates) propagate.manifestUrl = updates.manifestUrl as string;
+        if ('manifestUrl' in updates) propagate.manifestUrl = (updates.manifestUrl as string).trim();
         await update.putSettings(propagate);
       }
     }

@@ -58,6 +58,17 @@ export function formatUptime(seconds: number | null | undefined): string {
 	return `${m}m`;
 }
 
+/**
+ * A node's id as the owner's app shows it: `…` and the last 8 characters (`@serfab/cadre-client`'s
+ * `shortPeerId`), so the two can be matched by eye. Every ed25519 peer id starts `12D3KooW`, so the
+ * end is the part that tells nodes apart. Keep the two forms the same.
+ */
+export function nodeShortId(peerId: string | null | undefined): string {
+	if (!peerId) return '—';
+	return `…${peerId.slice(-8)}`;
+}
+
+/** A long id (a cadre id, a member's peer id) shortened for a table cell; its full form goes in a title. */
 export function shortPeerId(peerId: string | null | undefined): string {
 	if (!peerId) return '—';
 	if (peerId.length <= 12) return peerId;

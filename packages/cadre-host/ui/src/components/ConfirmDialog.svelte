@@ -30,6 +30,18 @@
 	}: Props = $props();
 
 	let pending = $state(false);
+	let dialog: HTMLDivElement | undefined = $state();
+
+	/**
+	 * Focus moves into the dialog when it opens (its safe choice, Cancel) and back to where it was
+	 * when it closes, so Escape and the keyboard work without a click first.
+	 */
+	$effect(() => {
+		if (!open || !dialog) return;
+		const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		dialog.querySelector<HTMLButtonElement>('button')?.focus();
+		return () => before?.focus();
+	});
 
 	async function handleConfirm(): Promise<void> {
 		if (pending) return;
@@ -42,7 +54,24 @@
 	}
 
 	function onKey(event: KeyboardEvent): void {
-		if (event.key === 'Escape') onCancel();
+		if (event.key === 'Escape') {
+			onCancel();
+			return;
+		}
+		// Keep Tab inside the dialog while it is open.
+		if (event.key !== 'Tab' || !dialog) return;
+		const focusable = [...dialog.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href]')]
+			.filter((el) => !el.hasAttribute('disabled'));
+		if (focusable.length === 0) return;
+		const first = focusable[0]!;
+		const last = focusable[focusable.length - 1]!;
+		if (event.shiftKey && document.activeElement === first) {
+			event.preventDefault();
+			last.focus();
+		} else if (!event.shiftKey && document.activeElement === last) {
+			event.preventDefault();
+			first.focus();
+		}
 	}
 </script>
 
@@ -54,6 +83,7 @@
 		aria-modal="true"
 		aria-labelledby="confirm-title"
 		tabindex="-1"
+		bind:this={dialog}
 		onkeydown={onKey}
 	>
 		<h3 id="confirm-title">{title}</h3>

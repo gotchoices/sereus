@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 
 	import { apiPost, apiPut, ApiError } from '../lib/api.js';
 	import {
@@ -23,6 +23,12 @@
 	let exactAddrs = $state('');
 	let savingAddresses = $state(false);
 	let applying = $state(false);
+	/**
+	 * A form with edits not yet saved. Settings are read again after either form saves, and that
+	 * must not reset the other form's unsaved edits: a form takes the saved values only when clean.
+	 */
+	let updatesDirty = $state(false);
+	let addressesDirty = $state(false);
 
 	onMount(() => {
 		void refreshSettings();
@@ -32,12 +38,16 @@
 	$effect(() => {
 		const s = app.settings;
 		if (!s) return;
-		autoApply = s.updates.autoApply;
-		manifestUrl = s.updates.manifestUrl ?? '';
-		const lan = s.claimAddresses?.lan ?? 'auto';
-		lanMode = lan === 'auto' || lan === 'none' ? lan : 'ip';
-		lanIp = lanMode === 'ip' ? lan : '';
-		exactAddrs = (s.claimAddresses?.addrs ?? []).join('\n');
+		if (!untrack(() => updatesDirty)) {
+			autoApply = s.updates.autoApply;
+			manifestUrl = s.updates.manifestUrl ?? '';
+		}
+		if (!untrack(() => addressesDirty)) {
+			const lan = s.claimAddresses?.lan ?? 'auto';
+			lanMode = lan === 'auto' || lan === 'none' ? lan : 'ip';
+			lanIp = lanMode === 'ip' ? lan : '';
+			exactAddrs = (s.claimAddresses?.addrs ?? []).join('\n');
+		}
 	});
 
 	async function saveAddresses(event: Event): Promise<void> {
@@ -49,6 +59,7 @@
 				claimAddresses: { lan: lanMode === 'ip' ? lanIp.trim() : lanMode, addrs },
 			});
 			pushToast('success', 'Claim code addresses saved; the next code shown uses them');
+			addressesDirty = false;
 			await refreshSettings();
 		} catch (err) {
 			const code = err instanceof ApiError ? err.code : 'error';
@@ -62,12 +73,10 @@
 		event.preventDefault();
 		savingUpdates = true;
 		try {
-			const body: { updates: { autoApply: boolean; manifestUrl?: string } } = {
-				updates: { autoApply },
-			};
-			if (manifestUrl.trim()) body.updates.manifestUrl = manifestUrl.trim();
-			await apiPut('/api/settings', body);
+			// Always sent: an empty URL clears the override (the default manifest is used again).
+			await apiPut('/api/settings', { updates: { autoApply, manifestUrl: manifestUrl.trim() } });
 			pushToast('success', 'Update preferences saved');
+			updatesDirty = false;
 			await refreshSettings();
 		} catch (err) {
 			const code = err instanceof ApiError ? err.code : 'error';
@@ -104,7 +113,7 @@
 		<p class="muted">Update preferences, claim code addresses and install metadata.</p>
 	</header>
 
-	<form class="card stack" onsubmit={saveUpdates}>
+	<form class="card stack" onsubmit={saveUpdates} oninput={() => (updatesDirty = true)} onchange={() => (updatesDirty = true)}>
 		<h3>Updates</h3>
 		<label class="row inline">
 			<input type="checkbox" bind:checked={autoApply} />
@@ -149,7 +158,7 @@
 		</div>
 	</form>
 
-	<form class="card stack" onsubmit={saveAddresses}>
+	<form class="card stack" onsubmit={saveAddresses} oninput={() => (addressesDirty = true)} onchange={() => (addressesDirty = true)}>
 		<h3>Claim code addresses</h3>
 		<p class="muted small">
 			The addresses a node's QR code carries. A phone tries each in turn, so only ones it can reach belong

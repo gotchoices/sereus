@@ -54,7 +54,7 @@ cadre-host imports from `@serfab/cadre-provider` only the `Orchestrator` interfa
 
 ## Join a cadre
 
-Joining is the host's one action: the **Join a cadre** button, `cadre-host join`, or `POST /api/hosted-nodes`. There are two ways in, and they differ in which machine dials ([Which side dials](../cadre/membership.md#which-side-dials)).
+Joining is the host's one action: the local UI's **Add node** page, `cadre-host join`, or `POST /api/hosted-nodes`. There are two ways in, and they differ in which machine dials ([Which side dials](../cadre/membership.md#which-side-dials)).
 
 - **By QR code (claim).** The phone that owns the cadre dials the new node and claims it. This works for any cadre, including one whose only member is that phone.
 - **By invitation.** The new node dials a member of the cadre and redeems a cadre invitation. This needs a member reachable from the host, so it cannot add a cadre's first always-on node.

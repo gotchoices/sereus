@@ -245,7 +245,7 @@ node packages/cadre-host/dist/bin/host.js join
 - **`install --no-service`** writes the identity key and `host.config.json` into `<dir>` and registers no OS service. It is needed once per data directory.
 - **`--no-upnp`** leaves the router alone, so the code carries the node's LAN addresses only. That is the same-Wi-Fi case this procedure covers.
 - **`start`** runs the host until Ctrl+C and prints `cadre-host local UI: http://127.0.0.1:<port>`. Run `join` from a second terminal.
-- **`join`** starts a node, prints its code as a QR code and as text, and waits for the claim. The **Join a cadre** button in the local UI does the same and shows a larger code, which is easier to scan.
+- **`join`** starts a node, prints its code as a QR code and as text, and waits for the claim. The **Create a node for a phone to claim** button on the local UI's **Add node** page does the same and shows a larger code, which is easier to scan.
 
 The management port is `uiPort` in `<dir>/host.config.json`, 8765 unless `install` was given `--ui-port`. `start` binds it, or the next free port of the nine above it, and prints the one it bound. `join` talks to 8765, or `$CADRE_HOST_PORT`, unless given `--port`. Only the PC uses this port.
 
