@@ -517,6 +517,35 @@ describe('waiting and failure classification', () => {
     expect(await isStrandMember(db, joiner.pair.publicKeyB64)).toBe(true);
   }, 30_000);
 
+  it('reports the seat BEFORE it writes this machine\'s binding, exactly once', async () => {
+    // The other half that must not drift. A joiner's database is withheld until this report, and
+    // the binding steps after the seat are network writes its first transaction does not need —
+    // on a congested link over a minute of them. So the report has to come from the seat, not
+    // from the end of the pass. Order is read off the strand's own transaction batches: the one
+    // naming `Strand.MemberPeer` is the binding.
+    const { db, founder } = await openClosedStrand();
+    const joiner = await freshParty();
+    const invite = await issueInvite(db, { managerKeyPair: founder });
+    const slot = inviteSlot({ inviteKey: invite.inviteKey, invitePrivateKey: invite.invitePrivateKey });
+    const order: string[] = [];
+    const exec = db.exec.bind(db);
+    vi.spyOn(db, 'exec').mockImplementation((sql, params, options) => {
+      if (options?.transaction === true && sql.includes('Strand.MemberPeer')) order.push('binding');
+      return exec(sql, params, options);
+    });
+    const reconciler = reconcilerOver(db, joiner.privateKey, {
+      pendingInvite: slot.source,
+      getOwnPeerId: () => 'joiner-machine',
+      onMembershipDecided: (outcome) => { order.push(`decided:${outcome}`); },
+    });
+
+    await reconciler.reconcile();
+
+    expect(order).toEqual(['decided:seated', 'binding']);
+    expect(reconciler.done).toBe(true);
+    expect(await listMemberPeers(db, joiner.pair.publicKeyB64)).toEqual(['joiner-machine']);
+  }, 30_000);
+
   it('a redemption refused because the app has a transaction open is retried, keeping the invitation', async () => {
     const { db, founder } = await openClosedStrand();
     const joiner = await freshParty();

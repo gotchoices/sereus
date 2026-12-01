@@ -687,8 +687,12 @@ export class StrandInstanceManager {
    * first transaction compete for the strand's one serialized `Database`, and an app
    * transaction open at that moment refuses the redemption outright (the reconciler's writes
    * pass `joinOpenTransaction: false`). Withholding the database means the app holds no handle
-   * to compete with, so `addStrand` resolving means the join is finished rather than started
-   * (docs/strands/formation.md → "Joining: no writes before the first sync").
+   * to compete with, so `addStrand` resolving means the party's SEAT is in place rather than
+   * outstanding (docs/strands/formation.md → "Joining: no writes before the first sync"). The
+   * machine bindings that follow the seat are not covered: the loop reports its decision as
+   * soon as the seat is decided and writes them with the app already writing, because an
+   * admission proof signed by the seated key carries the machine until they replicate
+   * (docs/strands/membership.md → "Who the strand's machines will talk to").
    *
    * An entry, `instance.database` and a {@link firstSyncGates} entry are mutually exclusive:
    * stage 1 moves the handle from the gate to here, stage 2 from here to the instance. Every

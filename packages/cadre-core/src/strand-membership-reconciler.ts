@@ -20,11 +20,20 @@
  *   returns at once. Once the gate retires, a machine with a staged invitation does not get its
  *   database handed to the app until a pass has decided the party's seat
  *   ({@link StrandMembershipReconcilerDeps.onMembershipDecided}): `StrandInstanceManager`
- *   withholds it and kicks this loop, so the redemption lands before the app's first
- *   transaction can compete with it for the one serialized `Database`
+ *   withholds it and kicks this loop, so the redemption — and the burn of a leftover
+ *   invitation, which is the same step — lands before the app's first transaction can compete
+ *   with it for the one serialized `Database`
  *   (docs/strands/membership.md → "How the runtime completes a join"). Every other publish
  *   kicks the loop as it hands the database over, so a join with nothing staged still finishes
  *   about a second after the strand becomes writable rather than on the next timer.
+ * - **The seat alone is what the database waits on.** The decision is reported from step 2
+ *   ({@link attempt}), not at the end of the pass, so steps 3 to 6 — this machine's binding, the
+ *   siblings' and this machine's `StrandPeer` row — run with the app already writing. They are
+ *   network writes the app's first transaction does not need: until a binding replicates to the
+ *   peer a machine dials, that machine is served on an admission proof signed by the party key,
+ *   which the seated `Member` row is what makes valid (docs/strands/membership.md → "Who the
+ *   strand's machines will talk to"). On a congested link those steps cost over a minute, and
+ *   that minute was in front of the joiner's first write.
  * - **Retries fast while the join is unfinished, slowly while it is only waiting.** A pass
  *   that leaves the join unfinished re-arms on a ladder starting at
  *   {@link INITIAL_JOIN_RETRY_INTERVAL_MS} and doubling, capped at the configured poll
@@ -238,7 +247,9 @@
  * passes `joinOpenTransaction: false`, so it runs as a transaction of its own and never
  * joins one the app has open: the writer refuses with `StrandTransactionBusyError`, having
  * written nothing, and the pass retries on the ladder. A busy refusal is never read as a
- * dead invitation, and a busy burn leaves the invitation staged for the next pass.
+ * dead invitation, and a busy burn leaves the invitation staged for the next pass. A JOINER's
+ * first binding is subject to this too, since the seat is reported before it: the app may have
+ * a transaction open by the time step 3 writes, and the binding then lands a pass later.
  *
  * A write refused because the strand's offline queue holds transactions
  * (`StrandOfflineQueueBusyError`, docs/strands/writes.md → "Offline mode") is a busy refusal too: it
@@ -507,10 +518,12 @@ export interface StrandMembershipReconcilerDeps {
    * `StrandInstanceManager` wires it to the release of its membership publish hold: a joiner
    * with a staged invitation does not get its database until a pass has decided, so reporting
    * a redemption that is still being retried would hand the app the database the redemption
-   * is competing for. Called at most once per pass, from the pass's `finally` — and once per
-   * {@link StrandMembershipReconciler.reconcile} refused because the loop has already stopped,
-   * repeating that loop's standing answer so a hold taken after the stop is still released. The
-   * receiver therefore acts on the first call and ignores the rest.
+   * is competing for. Called at most once per pass, as soon as the pass has decided — which is
+   * before it writes any binding, so the app is not kept waiting for writes its first
+   * transaction does not need — and once per {@link StrandMembershipReconciler.reconcile}
+   * refused because the loop has already stopped, repeating that loop's standing answer so a
+   * hold taken after the stop is still released. The receiver therefore acts on the first call
+   * and ignores the rest, and must not assume the pass has finished.
    */
   onMembershipDecided?: (outcome: 'seated' | 'unobtainable') => void;
   /**
@@ -599,12 +612,20 @@ export class StrandMembershipReconciler {
   /**
    * What the pass in flight decided about the party's seat, for
    * {@link StrandMembershipReconcilerDeps.onMembershipDecided}. Reset at the head of every pass
-   * and reported from its `finally`. `undefined` means the pass decided nothing — a redemption
-   * still waiting to be retried, a read that threw, no database — which is the one outcome that
-   * must NOT be reported. Deliberately NOT cleared after the report: once the loop stops it is
-   * the standing answer a later kick reports again ({@link reportMembershipDecision}).
+   * and reported as soon as step 2 settles it ({@link attempt}), with the pass's `finally` as the
+   * backstop. `undefined` means the pass decided nothing — a redemption still waiting to be
+   * retried, a read that threw, no database — which is the one outcome that must NOT be reported.
+   * Deliberately NOT cleared after the report: once the loop stops it is the standing answer a
+   * later kick reports again ({@link reportMembershipDecision}).
    */
   private passDecision: 'seated' | 'unobtainable' | undefined;
+  /**
+   * Whether this pass has already reported its decision. Two sites call
+   * {@link reportMembershipDecision} — {@link attempt}, as soon as step 2 decides, and the pass's
+   * `finally` — and the contract is one call per pass, so the latch is what makes the pair
+   * at most one.
+   */
+  private decisionReported = false;
   /** Whether this cycle has logged that the loop stays live for a pending rotation (one line per re-arm cycle). */
   private pendingRotationLogged = false;
   /**
@@ -750,6 +771,10 @@ export class StrandMembershipReconciler {
 
   /** One serialized pass; contains every failure (contract: never rejects). */
   private async doPass(): Promise<void> {
+    // Cleared ahead of the refused-pass check, not beside `passDecision` below: a kick refused
+    // because the loop had already stopped is its own report of the standing answer, and must not
+    // be latched out by the pass that first made that answer.
+    this.decisionReported = false;
     if (this.stoppedFlag || this.doneFlag) {
       // A kick at a loop that has already reached its end still has to ANSWER the seat
       // question: `StrandInstanceManager` takes its publish hold after a stop whenever the stop
@@ -787,20 +812,30 @@ export class StrandMembershipReconciler {
   }
 
   /**
-   * Report this pass's seat decision ({@link StrandMembershipReconcilerDeps.onMembershipDecided}).
-   * Called from the pass's `finally`, so the stops that happen before {@link attempt} — the
-   * step-1 self-revocation stop, an undecodable party key — are covered by the same seam: a
-   * pass that decided nothing and ends with the loop stopped has reached a dead end, and reports
-   * `'unobtainable'`. A pass that decided nothing and left the loop running is the retryable
+   * Report this pass's seat decision ({@link StrandMembershipReconcilerDeps.onMembershipDecided}),
+   * at most once per pass ({@link decisionReported}). Called from {@link attempt} the moment step 2
+   * settles the seat, which is what a withheld database waits on, and again from the pass's
+   * `finally` as the backstop for every pass that never reaches that call: the step-1
+   * self-revocation stop, an undecodable party key, a throw inside step 2 that still stopped the
+   * loop. A pass that decided nothing and ends with the loop stopped has reached a dead end and
+   * reports `'unobtainable'`; one that decided nothing and left the loop running is the retryable
    * case the seam exists to withhold, and reports nothing.
    *
    * Also called for a pass refused because the loop had already stopped, where
    * {@link passDecision} is the LAST pass's — which is the standing answer, since a stopped loop
    * runs no further pass.
+   *
+   * NOTE: the receiver therefore runs INSIDE a pass, synchronously, with the pass's remaining
+   * steps still to come. `StrandInstanceManager.releaseMembershipPublishHold` is synchronous and
+   * re-enters nothing (a `rearm` it provoked would merely chain behind this pass), which is what
+   * makes that safe. If a receiver is ever added that awaits, or that drives this loop, hand the
+   * report to a microtask instead of calling it here.
    */
   private reportMembershipDecision(): void {
+    if (this.decisionReported) return;
     const outcome = this.passDecision ?? (this.stoppedFlag ? 'unobtainable' : undefined);
     if (!outcome) return;
+    this.decisionReported = true;
     try {
       this.deps.onMembershipDecided?.(outcome);
     } catch (error) {
@@ -830,7 +865,19 @@ export class StrandMembershipReconciler {
       // Started, not awaited: it is a CONTROL-database read, and `ensureMembership` awaits it
       // only after its own local strand read (see the NOTE there). It never rejects.
       const pendingRead = this.readPendingKeyState();
-      if (!(await this.ensureMembership(db, keyPair, pendingRead))) return;
+      const seated = await this.ensureMembership(db, keyPair, pendingRead);
+      // The seat is decided here, and the seat is all a withheld database waits on: report now
+      // rather than at the end of the pass, so a joiner's app gets the database without waiting
+      // for the binding steps below. Those are strand and control writes it does not need — its
+      // own writes are served by the admission proof its party key signs once the `Member` row
+      // exists (docs/strands/membership.md → "Who the strand's machines will talk to"), which
+      // stands long enough for the binding to replicate. The app's first transaction can then
+      // race `registerMemberPeer`; that race is the one every later pass already runs, and the
+      // loop's write is refused busy having written nothing (see "Sharing the database with the
+      // app"). The burn of a leftover invitation is NOT outside the hold: it happens inside
+      // `ensureMembership`, before this line.
+      this.reportMembershipDecision();
+      if (!seated) return;
       const pending = await pendingRead;
       // NOTE: accepted tradeoff — the redemption (`Member` + `ConsumedInvite`) and the binding
       // below stay two SEPARATE commits on purpose. Merging them would save one commit: its
