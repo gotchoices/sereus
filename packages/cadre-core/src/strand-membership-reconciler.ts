@@ -248,8 +248,12 @@
  * joins one the app has open: the writer refuses with `StrandTransactionBusyError`, having
  * written nothing, and the pass retries on the ladder. A busy refusal is never read as a
  * dead invitation, and a busy burn leaves the invitation staged for the next pass. A JOINER's
- * first binding is subject to this too, since the seat is reported before it: the app may have
- * a transaction open by the time step 3 writes, and the binding then lands a pass later.
+ * first binding is subject to this too, since the seat is reported before it: the app may have a
+ * transaction open by the time step 3 writes, and the binding then lands on the first pass that
+ * finds none open — however many rungs away that is on an app that writes without pause. The
+ * machine is served meanwhile on the admission proof its seated key signs, which the presenter
+ * re-offers at half the grant's life (`strand-admission-protocol.ts`), so a deferred binding
+ * costs replication latency rather than admission.
  *
  * A write refused because the strand's offline queue holds transactions
  * (`StrandOfflineQueueBusyError`, docs/strands/writes.md → "Offline mode") is a busy refusal too: it
@@ -866,16 +870,11 @@ export class StrandMembershipReconciler {
       // only after its own local strand read (see the NOTE there). It never rejects.
       const pendingRead = this.readPendingKeyState();
       const seated = await this.ensureMembership(db, keyPair, pendingRead);
-      // The seat is decided here, and the seat is all a withheld database waits on: report now
-      // rather than at the end of the pass, so a joiner's app gets the database without waiting
-      // for the binding steps below. Those are strand and control writes it does not need — its
-      // own writes are served by the admission proof its party key signs once the `Member` row
-      // exists (docs/strands/membership.md → "Who the strand's machines will talk to"), which
-      // stands long enough for the binding to replicate. The app's first transaction can then
-      // race `registerMemberPeer`; that race is the one every later pass already runs, and the
-      // loop's write is refused busy having written nothing (see "Sharing the database with the
-      // app"). The burn of a leftover invitation is NOT outside the hold: it happens inside
-      // `ensureMembership`, before this line.
+      // Reported at THIS line, and not from inside `decide()` or at the end of the pass: both
+      // boundaries are load-bearing. The burn of a leftover invitation runs inside
+      // `ensureMembership`, above, and has to stay under the hold; the binding steps below must
+      // not (module doc, "It runs against a database the app does not hold yet" and "The seat
+      // alone is what the database waits on").
       this.reportMembershipDecision();
       if (!seated) return;
       const pending = await pendingRead;
