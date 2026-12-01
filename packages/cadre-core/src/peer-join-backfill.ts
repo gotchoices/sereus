@@ -81,6 +81,13 @@ import type { Libp2pNodeWithRepo } from './types.js';
 //   nothing new. That argument held under a deny list and fails under an allowlist: once an
 //   unclaimed peer's database streams are refused and it is kept out of every cohort, this push
 //   is the one remaining path that would hand it the strand's data.
+//
+//   A JOINER is therefore denied at `peer:identify` every time, not occasionally: its admission
+//   proof travels in-band and so cannot arrive before the connection that carries it. The
+//   re-drive is `StrandAdmissionService`'s `onGranted`, which `StrandInstanceManager` wires to
+//   `scheduleConnectedPeers()` — without it the denial stood for the whole join, the joiner
+//   pulled all 19 of its tables one read at a time instead, and the push ran minutes after it
+//   was already writable (`complete/2-catch-up-push-never-runs-during-a-closed-strand-join`).
 // - An OPEN strand passes none. Its peers are legitimately cross-party, nothing is ever revoked
 //   there, and no membership record exists to gate on.
 // - The CONTROL network MUST pass one, because that argument does not carry over: its
@@ -138,8 +145,9 @@ import type { Libp2pNodeWithRepo } from './types.js';
 // those would retry every `maxRetryBackoffMs` for as long as the node runs, and report the
 // failure below as a link budget problem when nothing about the link is wrong. Neither marks
 // the peer caught up, so its next `peer:identify` retries. Denial in particular is re-driven on
-// purpose by `scheduleConnectedPeers()` the moment the membership commit lands, because the
-// control network's join order is connect-then-authorize.
+// purpose by `scheduleConnectedPeers()` the moment the verdict can have changed — a membership
+// commit on the control network, a placed admission grant on a closed strand — because on both
+// the join order is connect-then-authorize.
 //
 // A re-arm is also skipped when the peer is no longer CONNECTED. This module's trigger is
 // `peer:identify`, so a peer that went away already has one: re-arming instead would leave
@@ -254,7 +262,28 @@ export interface PeerJoinBackfillConfig {
    * never ships (see {@link PeerJoinBackfillResult.oversized}).
    */
   maxChunkBytes?: number;
-  /** Max blocks per push message. Default 64. */
+  /**
+   * Max blocks per push message. Default 16, so a store of any realistic size crosses as
+   * SEVERAL pushes.
+   *
+   * Not a throughput choice. `peerUnreachable()` abandons a whole run when the FIRST chunk fails
+   * having delivered nothing, so one chunk per store makes a single timeout discard the entire
+   * store — which is what the 64 this shipped as did on a relayed link
+   * (`complete/2-catch-up-push-never-runs-during-a-closed-strand-join`). Several chunks let the
+   * delivered prefix stand and the retry resume past it.
+   *
+   * Not lower than 16, either, and that is measured: a push costs 7-10 s of stream work on a
+   * slow link almost regardless of how many blocks it carries
+   * ({@link PUSH_TRANSFER_FLOOR_MS}), so halving the chunk nearly doubles the wall-clock the
+   * whole store takes to land — and on a joining machine that store is what its first-sync
+   * probe is waiting for.
+   *
+   * NOTE: the push count is therefore linear in store size, and the loop below pushes chunks
+   * strictly one after another, so a store of a few thousand blocks would take minutes to catch
+   * one peer up. Fine at the tens of blocks a strand holds today (69 in the measurement above).
+   * If a store grows that large, push several chunks concurrently rather than raising this —
+   * one chunk per store is the shape `peerUnreachable()` cannot survive.
+   */
   maxChunkBlocks?: number;
   /**
    * Per-push dial deadline, ms. Default {@link peerJoinPushBudget}'s `dialTimeoutMs` — five link
@@ -266,12 +295,18 @@ export interface PeerJoinBackfillConfig {
    */
   dialTimeoutMs?: number;
   /**
-   * Per-push response deadline, ms. Default {@link peerJoinPushBudget}'s `responseTimeoutMs` —
-   * two link round trips at the declared link plus a transfer allowance for the chunk's own
-   * bytes, 13 000 ms as shipped. Derived differently from {@link dialTimeoutMs} because it
-   * bounds a data transfer over a connection that is already open, not a dial.
+   * Per-push response deadline as a function of THAT push's encoded bytes, ms. Default
+   * {@link peerJoinPushBudget}'s `responseTimeoutMs` — two link round trips at the declared
+   * link plus {@link pushTransferAllowanceMs} for the chunk's own bytes. Derived differently
+   * from {@link dialTimeoutMs} because it bounds a data transfer over a connection that is
+   * already open, not a dial.
+   *
+   * A function and not a number because the transfer half is bandwidth: one fixed deadline for
+   * every chunk is either too tight for a full one or far too slack for a small one, and the
+   * tight end discards the whole store (see {@link maxChunkBlocks}). A host that wants one
+   * fixed deadline whatever the chunk writes `() => ms`.
    */
-  responseTimeoutMs?: number;
+  responseTimeoutMs?: (chunkBytes: number) => number;
   /**
    * First wait before re-running a catch-up whose last run did not complete cleanly, ms.
    * Default 5000. Doubles per consecutive failure up to {@link maxRetryBackoffMs}.
@@ -287,7 +322,7 @@ export const DEFAULT_PEER_JOIN_BACKFILL: Required<PeerJoinBackfillConfig> = {
   debounceMs: 1000,
   maxBlocks: 10_000,
   maxChunkBytes: 1024 * 1024,
-  maxChunkBlocks: 64,
+  maxChunkBlocks: 16,
   // Derived at the DEFAULT declared link, for a `PeerJoinBackfill` built without a host's
   // declaration (this module's own tests, an embedder driving it directly). The two production
   // construction sites pass `peerJoinPushBudget(network?.linkRoundTripMs)` so a host that
@@ -692,10 +727,12 @@ export class PeerJoinBackfill {
    * and lack ours is skipped outright. Idempotent and cheap otherwise (caught-up peers are
    * skipped before any timer is set, and a peer whose run is in flight is deferred to the end
    * of that run rather than dropped). Driven by {@link start}, and — on a gated network — by
-   * the embedder whenever membership changes, so a peer whose first pass was denied (connected
-   * before it was authorized: the production join order) is retried without waiting for a
-   * reconnect. Returns how many distinct peers were considered (for the start() log) — a peer
-   * holding several connections is one peer, and is scheduled once.
+   * the embedder whenever the membership verdict can have changed — a control-network
+   * membership commit, or a closed strand placing an admission grant — so a peer whose first
+   * pass was denied (connected before it was authorized: the production join order on both
+   * networks) is retried without waiting for a reconnect. Returns how many distinct peers were
+   * considered (for the start() log) — a peer holding several connections is one peer, and is
+   * scheduled once.
    */
   async scheduleConnectedPeers(): Promise<number> {
     if (this.stopped) return 0;
@@ -915,7 +952,8 @@ export class PeerJoinBackfill {
     this.warned.add(key);
     console.warn(
       `[cadre:${this.deps.label}] peer-join block catch-up to peer ${key} has failed ${failures} times in a row `
-      + `(dial budget ${this.config.dialTimeoutMs}ms, response budget ${this.config.responseTimeoutMs}ms). `
+      + `(dial budget ${this.config.dialTimeoutMs}ms, response budget from `
+      + `${this.config.responseTimeoutMs(0)}ms plus the pushed chunk's own bytes). `
       + 'That peer may not be holding blocks committed before it joined. If it is reachable only through a relay, '
       + 'these budgets and libp2p\'s own connection limits are derived from network.linkRoundTripMs (see link-budget.ts); '
       + 'a link slower than that declaration, or a peer that declared a faster one, cannot open a relayed connection at all.'
@@ -990,19 +1028,28 @@ export class PeerJoinBackfill {
     const peerUnreachable = (): boolean => chunkFailed && !anyChunkDelivered;
 
     const flush = async (): Promise<void> => {
-      const { blocks, meta, proofs } = chunk;
+      const { blocks, meta, proofs, bytes } = chunk;
       const ids = Object.keys(blocks);
       if (ids.length === 0) return;
       chunk = emptyChunk();
+      // The deadline is this chunk's own, derived from its bytes — a push's transfer time is
+      // bandwidth, and one deadline for every chunk size is either too tight for a full chunk
+      // or too slack for a small one. See `link-budget.ts` for the measurement behind it.
+      const responseTimeoutMs = this.config.responseTimeoutMs(bytes);
+      const startedAt = Date.now();
       try {
         // ONE certification value rather than two arguments, so a caller cannot pair a proof
         // for one revision with meta for another — both were written from the same `latest`.
         const response = await client.pushBlocks(blocks, 'replication',
           { blockMeta: meta, blockProofs: proofs }, {
           dialTimeoutMs: this.config.dialTimeoutMs,
-          responseTimeoutMs: this.config.responseTimeoutMs
+          responseTimeoutMs
         });
         anyChunkDelivered = true;
+        // Per-chunk cost, which is what `PUSH_TRANSFER_MS_PER_KIB` is measured from: a future
+        // re-measurement needs the bytes, the block count and the elapsed time together.
+        log('[%s] push to peer=%s delivered %d block(s), %d byte(s) in %dms (budget %dms)',
+          this.deps.label, key, ids.length, bytes, Date.now() - startedAt, responseTimeoutMs);
         const missing = new Set(response.missing);
         recordReply(memo, meta, ids, missing);
         await this.reportAccepted(key, meta, ids, missing);
@@ -1019,7 +1066,8 @@ export class PeerJoinBackfill {
         }
       } catch (error) {
         chunkFailed = true;
-        log('[%s] push to peer=%s failed for %d block(s): %s', this.deps.label, key, ids.length, (error as Error).message);
+        log('[%s] push to peer=%s failed for %d block(s), %d byte(s) after %dms (budget %dms): %s',
+          this.deps.label, key, ids.length, bytes, Date.now() - startedAt, responseTimeoutMs, (error as Error).message);
       }
     };
 

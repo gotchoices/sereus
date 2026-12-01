@@ -301,8 +301,8 @@ export interface SeedBootstrapConfig {
    * address. It holds only link work because the receiver acks before it dials the seed's peers.
    *
    * NOTE: no transfer allowance — a seed is a peer list of a few KB, and `MAX_SEED_SIZE` (1 MiB)
-   * is a defensive cap. If seeds ever grow toward that cap, add an allowance the way
-   * `PUSH_TRANSFER_ALLOWANCE_MS` does.
+   * is a defensive cap. If seeds ever grow toward that cap, add an allowance derived from the
+   * payload's own size the way `pushTransferAllowanceMs` does.
    */
   seedDeliverTimeoutMs?: number;
   /**

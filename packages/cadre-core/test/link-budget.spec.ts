@@ -10,7 +10,8 @@ import {
 	DIAL_ADMISSION_DECISIONS,
 	ICE_NEGOTIATION_ALLOWANCE_MS,
 	PROTOCOL_NEGOTIATION_ROUND_TRIPS,
-	PUSH_TRANSFER_ALLOWANCE_MS,
+	PUSH_TRANSFER_FLOOR_MS,
+	PUSH_TRANSFER_MS_PER_KIB,
 	RELAYED_DIAL_ROUND_TRIPS,
 	RELAYED_REQUEST_ROUND_TRIPS,
 	RELAY_RESERVATION_ROUND_TRIPS,
@@ -19,6 +20,8 @@ import {
 	cohortReadDeadlineMs,
 	commitBudgetMs,
 	declaredCohortReadDeadlineMs,
+	peerJoinPushBudget,
+	pushTransferAllowanceMs,
 	relayReservationBudgetMs,
 	relayedDialBudgetMs,
 	relayedRequestBudgetMs,
@@ -75,15 +78,27 @@ describe('link budgets', () => {
 		expect(ICE_NEGOTIATION_ALLOWANCE_MS).toBeGreaterThan(23_000);
 	});
 
-	it('scales only the latency part of a circuit request, leaving the transfer allowance flat', () => {
-		// The payload's own bytes cost bandwidth, not round trips, so doubling the declared link
-		// must not double the allowance — otherwise a slow-link declaration quietly inflates a
-		// transfer budget that has nothing to do with latency.
-		const atDefault = circuitRequestBudgetMs();
-		const atDouble = circuitRequestBudgetMs(2 * DECLARED_LINK_ROUND_TRIP_MS);
+	it("budgets a catch-up push from the chunk's own bytes, and scales only its latency half with the link", () => {
+		// Two independent halves, and the formula a future reader would otherwise have to
+		// re-derive from three constants. The transfer half is bandwidth and receiver work, so it
+		// must grow with the CHUNK and not with the declared link; the latency half is the
+		// opposite. One flat deadline for every chunk is what discarded a whole store
+		// (`complete/2-catch-up-push-never-runs-during-a-closed-strand-join`): a 274 KB chunk got
+		// the same 13 000 ms a one-block chunk did.
+		const small = peerJoinPushBudget().responseTimeoutMs(1024);
+		const large = peerJoinPushBudget().responseTimeoutMs(256 * 1024);
+		const latency = CIRCUIT_REQUEST_ROUND_TRIPS * DECLARED_LINK_ROUND_TRIP_MS;
 
-		expect(atDefault).toBe(CIRCUIT_REQUEST_ROUND_TRIPS * DECLARED_LINK_ROUND_TRIP_MS + PUSH_TRANSFER_ALLOWANCE_MS);
-		expect(atDouble - atDefault).toBe(CIRCUIT_REQUEST_ROUND_TRIPS * DECLARED_LINK_ROUND_TRIP_MS);
+		expect(small).toBe(latency + PUSH_TRANSFER_FLOOR_MS + PUSH_TRANSFER_MS_PER_KIB);
+		expect(large - small).toBe(255 * PUSH_TRANSFER_MS_PER_KIB);
+
+		// Doubling the declared link moves the latency half and nothing else.
+		const slowLink = peerJoinPushBudget(2 * DECLARED_LINK_ROUND_TRIP_MS).responseTimeoutMs(256 * 1024);
+		expect(slowLink - large).toBe(latency);
+
+		// A part-KiB chunk rounds UP, so no chunk is ever budgeted the floor alone.
+		expect(pushTransferAllowanceMs(1)).toBe(PUSH_TRANSFER_FLOOR_MS + PUSH_TRANSFER_MS_PER_KIB);
+		expect(circuitRequestBudgetMs(DECLARED_LINK_ROUND_TRIP_MS, 0)).toBe(latency);
 	});
 
 	it('gets a listener limit from Optimystic that outlasts the part of a relayed dial its clock covers, at every declared link', () => {

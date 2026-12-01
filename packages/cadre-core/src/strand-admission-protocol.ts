@@ -171,6 +171,23 @@ export interface StrandAdmissionServiceOptions {
    * is returned with no frame read and no proof verified.
    */
   maxConcurrent?: number;
+  /**
+   * Called with the proving peer's id each time a proof PLACES a grant — the one moment a
+   * closed strand's admission verdict for a peer changes from no to yes.
+   *
+   * It exists because a proof can only arrive AFTER the prover connects (the connection is what
+   * carries it), so everything this machine gates on `isAdmitted` has already judged that peer
+   * once, and refused it. Without a signal here, nothing re-judges until the next connection —
+   * which for a joiner is the end of its join, not a moment inside it. `StrandInstanceManager`
+   * uses it to re-offer the strand's blocks to the newly admitted peer
+   * (`peer-join-backfill.ts`); see `docs/strands/formation.md` -> "Joining: no writes before the
+   * first sync".
+   *
+   * Synchronous and best-effort, and a throw out of it is contained: the grant is already
+   * recorded by the time this runs, so a failing listener must not turn a `granted` reply into a
+   * reset stream.
+   */
+  onGranted?: (peerId: string) => void;
 }
 
 /**
@@ -285,7 +302,8 @@ export class StrandAdmissionService {
    *  - **The snapshot has been read at least once.** Before that the key sets are
    *    empty and every proof would refuse, so the honest answer is `unavailable`:
    *    the prover should come back, not give up.
-   *  - **The proof places.** A grant is recorded and the reply is `granted`.
+   *  - **The proof places.** A grant is recorded, {@link StrandAdmissionServiceOptions.onGranted}
+   *    is told, and the reply is `granted`.
    */
   decide(proof: StrandAdmitRequest, remotePeerId: string): StrandAdmitStatus {
     if (proof.peerId !== remotePeerId) {
@@ -304,7 +322,20 @@ export class StrandAdmissionService {
       return 'unavailable';
     }
     const kind = this.options.judge.placeAdmissionProof(proof, this.options.strandId);
-    return kind ? 'granted' : 'refused';
+    if (!kind) {
+      return 'refused';
+    }
+    this.notifyGranted(remotePeerId);
+    return 'granted';
+  }
+
+  /** Report a placed grant to the host, containing a listener's throw (see {@link StrandAdmissionServiceOptions.onGranted}). */
+  private notifyGranted(peerId: string): void {
+    try {
+      this.options.onGranted?.(peerId);
+    } catch (error) {
+      log('[%s] onGranted listener for %s threw: %s', this.options.strandId, peerId, describeThrown(error));
+    }
   }
 }
 

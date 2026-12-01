@@ -1514,8 +1514,10 @@ export class StrandInstanceManager {
             // under — derived from networkName above, never re-spelled here.
             protocolPrefix,
             // Consulted at PUSH time, so a peer that proves its claim after connecting is
-            // pushed to on the next trigger rather than having to reconnect. Async only
-            // because the dep is; the verdict is an in-memory lookup.
+            // pushed to on the next trigger rather than having to reconnect. That trigger is
+            // `startAdmissionExchange`'s `onGranted` — on a closed strand the identify-time
+            // push is denied EVERY time, because the proof travels on the connection that
+            // caused it. Async only because the dep is; the verdict is an in-memory lookup.
             ...(revocationEnforcer && {
               authorizePeer: async (peerId: string) => revocationEnforcer.isAdmitted(peerId)
             }),
@@ -2122,7 +2124,24 @@ export class StrandInstanceManager {
     revocationEnforcer: StrandRevocationEnforcer,
     relayDialAddrs: readonly string[]
   ): Promise<void> {
-    const service = new StrandAdmissionService({ strandId, judge: revocationEnforcer });
+    const service = new StrandAdmissionService({
+      strandId,
+      judge: revocationEnforcer,
+      // The block catch-up's only connection-driven trigger is `peer:identify`, and on a closed
+      // strand that trigger is ALWAYS denied: a joiner's proof cannot arrive before the
+      // connection that carries it, so the backfill's `authorizePeer` gate says no at the one
+      // moment the push is tried. Nothing else re-judges a connected peer before its own first
+      // write, which is the end of the join. So re-offer the store the moment a grant places —
+      // the same
+      // "the verdict changed, re-offer to everyone connected" path the control network drives on
+      // a membership change, with the backfill's own debounce, caught-up and backoff rules
+      // applying unchanged.
+      //
+      // Looked up in `backfills` at CALL time rather than captured, so this and the backfill's
+      // own construction stay order-independent; a strand whose backfill is inert (a client, or
+      // no per-strand storage) simply has no entry and this is a no-op.
+      onGranted: () => void this.backfills.get(strandId)?.scheduleConnectedPeers()
+    });
     this.admissionServices.set(strandId, service);
     await service.initialize(node);
 

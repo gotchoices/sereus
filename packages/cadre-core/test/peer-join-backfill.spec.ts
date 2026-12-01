@@ -307,8 +307,13 @@ describe('PeerJoinBackfill', () => {
     for (const push of pushes) {
       expect(push.reason).toBe('replication');
       // Both deadlines are DERIVED from the declared link round trip (`link-budget.ts`), not
-      // typed here — a fixed 3000 ms dial could never open a relayed connection at all.
-      expect(push.options).toEqual(peerJoinPushBudget());
+      // typed here — a fixed 3000 ms dial could never open a relayed connection at all — and
+      // the response half from THIS chunk's bytes as well.
+      const pushedBytes = push.ids.reduce((sum, id) => sum + jsonEncodedBytes(push.blocks[id]!), 0);
+      expect(push.options).toEqual({
+        dialTimeoutMs: peerJoinPushBudget().dialTimeoutMs,
+        responseTimeoutMs: peerJoinPushBudget().responseTimeoutMs(pushedBytes)
+      });
       for (const id of push.ids) {
         expect(push.meta?.blockMeta?.[id]).toEqual({ rev: blocks[id]!.latest!.rev, actionId: blocks[id]!.latest!.actionId });
         expect(push.blocks[id]).toEqual(blocks[id]!.block);

@@ -366,21 +366,78 @@ export const RELAYED_REQUEST_ROUND_TRIPS = RELAYED_DIAL_ROUND_TRIPS + CIRCUIT_RE
 export const WEBRTC_SIGNALING_ROUND_TRIPS = RELAYED_DIAL_ROUND_TRIPS + 2 * CIRCUIT_REQUEST_ROUND_TRIPS;
 
 /**
- * What a block-transfer push message's BYTES get to cross, on top of the latency
- * {@link CIRCUIT_REQUEST_ROUND_TRIPS} covers, in milliseconds.
+ * What one push of a block-transfer chunk gets BEYOND the latency
+ * {@link CIRCUIT_REQUEST_ROUND_TRIPS} covers, regardless of how many bytes it carries, in
+ * milliseconds — opening the stream, the receiver persisting the chunk's blocks, the reply, and
+ * above all the wait for a share of a link that other work is using at the same time.
  *
- * This part is bandwidth, not latency, so it does not scale with the declared round trip: a
- * chunk is capped at `PeerJoinBackfillConfig.maxChunkBytes` (1 MiB by default) and crossing it
- * costs whatever the link's throughput costs.
+ * This is the dominant half of a push's cost, and that is measured, not assumed
+ * (`joiner-first-commit-over-slow-relay`'s frame-capped arm: a 20 ms per-socket outbound frame
+ * cap in `serial` mode, so 50 frames per second per socket, with the event loop 70% busy
+ * process-wide; one Windows machine, 2026-12-01). `peer-join-backfill.ts` logs every push with
+ * its bytes and its elapsed time; one 69-block strand store, pushed twice, at two chunk sizes:
  *
- * NOTE: 6 000 ms is not a measurement of any throughput — it is the residue of the 10 000 ms
- * this deadline shipped as before it was split into a latency part and a transfer part, chosen
- * so that at the declaration then in force (2 000 ms) the derived value stayed 10 000 and no
- * fast link got slower. Nobody has measured how long 1 MiB takes to cross a relayed mobile
- * link. If pushes ever time out with the transfer only part done, measure that and raise THIS,
- * not the declared round trip.
+ * | chunk cap | bytes in the chunk | elapsed   |
+ * | --------- | ------------------ | --------- |
+ * | 8 blocks  | 95 201             | 9 842 ms  |
+ * | 8 blocks  | 2 367              | 7 140 ms  |
+ * | 8 blocks  | 3 879 (5 blocks)   | 10 047 ms |
+ * | 16 blocks | 98 304             | 10 027 ms |
+ * | 16 blocks | 4 892              | 8 251 ms  |
+ * | 16 blocks | 3 879 (5 blocks)   | 18 651 ms |
+ *
+ * Two things follow. A chunk's BYTES are not what it spends its time on at this scale — 95 KB
+ * cost 9 842 ms and 2 367 bytes cost 7 140 ms in the same run — and neither is its block count,
+ * since the 5-block chunks are the two slowest rows in the table. What a push spends is stream
+ * work on a socket capped at 50 frames per second, and how long that takes depends on what
+ * ELSE is on the link: the two 5-block rows are the pushes that ran while the joining machine
+ * was also hydrating its tables and running its first-sync probe over the same relayed circuit.
+ * That contention is now the normal case, because the catch-up is driven by the admission grant
+ * and therefore runs during the join rather than minutes after it
+ * (`complete/2-catch-up-push-never-runs-during-a-closed-strand-join`).
+ *
+ * 30 000 ms is the 18 651 ms worst case with headroom for a machine busier than the one
+ * measured, which makes a small chunk's whole deadline about twice that worst case. The
+ * headroom matters more than tightness here: a deadline that is too short loses the WHOLE store
+ * (`peerUnreachable()` abandons a run whose first chunk failed with nothing delivered), while
+ * one that is too long costs a genuinely dead peer exactly one chunk's wait before its run is
+ * abandoned and its retry backoff takes over.
+ *
+ * This is also what the flat 6 000 ms allowance this replaced had wrong. It was never a
+ * measurement — it was the residue of an earlier undivided 10 000 ms deadline — and the 13 000 ms
+ * it derived did not expire because 274 KB could not cross a relayed link. It expired because
+ * one push costs more than 13 s of contended stream work whatever it carries.
  */
-export const PUSH_TRANSFER_ALLOWANCE_MS = 6000;
+export const PUSH_TRANSFER_FLOOR_MS = 30_000;
+
+/**
+ * What each KiB of a block-transfer push message gets ON TOP of
+ * {@link PUSH_TRANSFER_FLOOR_MS}, in milliseconds. Bandwidth, not latency, so it does not scale
+ * with the declared round trip; it scales with the chunk, which is why the allowance is a
+ * function of the chunk rather than one number for every push.
+ *
+ * From the same two runs: the 95-98 KB chunks cost about 1 800 ms more than the small chunks
+ * that ran uncontended beside them, which is 18-20 ms per KiB. That is at the edge of those
+ * chunks' own run-to-run spread, so treat it as an order of magnitude and not a figure. 40 ms is
+ * it with the same headroom as the floor, and it is what keeps the budget honest at chunk sizes
+ * the measurement never reached: a full 1 MiB chunk gets 7 000 + 30 000 + 41 000 ms rather than
+ * the 13 000 ms every chunk used to get.
+ *
+ * NOTE: nobody has measured a chunk anywhere near `maxChunkBytes` (1 MiB). The store measured
+ * above is 69 blocks of about 1.8 KB, and `maxChunkBlocks` binds long before the byte budget
+ * does. A push that times out carrying far more bytes than the rows above is this constant's
+ * business; one that times out carrying few is the floor's.
+ */
+export const PUSH_TRANSFER_MS_PER_KIB = 40;
+
+/**
+ * Transfer allowance for one block-transfer push of `chunkBytes` encoded bytes, in
+ * milliseconds: {@link PUSH_TRANSFER_FLOOR_MS} plus {@link PUSH_TRANSFER_MS_PER_KIB} per KiB,
+ * rounded up to the KiB. Pass to {@link circuitRequestBudgetMs} for the whole deadline.
+ */
+export function pushTransferAllowanceMs(chunkBytes: number): number {
+	return PUSH_TRANSFER_FLOOR_MS + Math.ceil(chunkBytes / 1024) * PUSH_TRANSFER_MS_PER_KIB;
+}
 
 /**
  * What ICE — WebRTC's connectivity check — gets on top of the signalling exchanges
@@ -554,12 +611,17 @@ export function relayReservationBudgetMs(linkRoundTripMs?: number): number {
 
 /**
  * Deadline for one request and its answer over a circuit that is already open —
- * {@link CIRCUIT_REQUEST_ROUND_TRIPS} at the declared link round trip, plus `transferAllowanceMs`
- * for the payload's own bytes.
+ * {@link CIRCUIT_REQUEST_ROUND_TRIPS} at the declared link round trip, plus
+ * `transferAllowanceMs` for the payload's own bytes.
+ *
+ * The allowance is stated by the caller rather than defaulted, because it is the one half that
+ * is NOT a property of the link: a caller that knows its payload states what the payload costs
+ * ({@link pushTransferAllowanceMs} for a block push), and a caller whose payload is a few KB
+ * states 0 and gets {@link cohortReadDeadlineMs}'s shape.
  */
 export function circuitRequestBudgetMs(
-	linkRoundTripMs?: number,
-	transferAllowanceMs = PUSH_TRANSFER_ALLOWANCE_MS
+	linkRoundTripMs: number | undefined,
+	transferAllowanceMs: number
 ): number {
 	return CIRCUIT_REQUEST_ROUND_TRIPS * resolveLinkRoundTripMs(linkRoundTripMs) + transferAllowanceMs;
 }
@@ -668,12 +730,16 @@ export function declaredCohortReadDeadlineMs(network?: DeclaredReadDeadline): nu
 		?? (network?.linkRoundTripMs === undefined ? undefined : cohortReadDeadlineMs(network.linkRoundTripMs));
 }
 
-/** The two deadlines one peer-join catch-up push needs, both derived from the declared link. */
+/** The two deadlines one peer-join catch-up push needs, each derived from the declared link. */
 export interface PeerJoinPushBudget {
 	/** Opening the connection to the peer being caught up — a relayed dial, in the worst case. */
 	dialTimeoutMs: number;
-	/** The push request and its answer over that connection, including the chunk's own bytes. */
-	responseTimeoutMs: number;
+	/**
+	 * The push request and its answer over that connection, for a chunk of `chunkBytes` encoded
+	 * bytes. A function of the chunk, not one number, because the transfer half is the chunk's
+	 * own cost: see {@link pushTransferAllowanceMs}.
+	 */
+	responseTimeoutMs: (chunkBytes: number) => number;
 }
 
 /**
@@ -681,11 +747,16 @@ export interface PeerJoinPushBudget {
  * helper rather than two call-site expressions, because the two construction sites
  * (`CadreNode`'s control catch-up and `StrandInstanceManager`'s per-strand one) and
  * `DEFAULT_PEER_JOIN_BACKFILL` must not drift apart.
+ *
+ * The response deadline closes over the declaration and is applied per chunk, so one call here
+ * serves every push a backfill makes at whatever size: see {@link pushTransferAllowanceMs} for
+ * why the chunk is part of the deadline and not just the link.
  */
 export function peerJoinPushBudget(linkRoundTripMs?: number): PeerJoinPushBudget {
 	return {
 		dialTimeoutMs: relayedDialBudgetMs(linkRoundTripMs),
-		responseTimeoutMs: circuitRequestBudgetMs(linkRoundTripMs)
+		responseTimeoutMs: (chunkBytes: number) =>
+			circuitRequestBudgetMs(linkRoundTripMs, pushTransferAllowanceMs(chunkBytes))
 	};
 }
 
