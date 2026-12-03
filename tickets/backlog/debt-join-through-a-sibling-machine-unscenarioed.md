@@ -37,3 +37,19 @@ An open (unbound) invite keeps this off the closed-strand path, where the siblin
 Added while working `fix/strand-nodes-advertise-no-public-address` (gotchoices/sereus#71), where exactly this case — the inviter offline, an always-on machine answering — failed in the field because the answering machine's strand addresses were all unreachable from the joiner. The scenario above would have passed anyway: every party in the integration harness runs on loopback, so every address the responder hands over works. The gap is not the join path but the **addresses the join path carries**, and a scenario where all machines share loopback cannot see it.
 
 So assert the content of the result, not only its success: the `strandAddrs` the always-on machine discloses must contain at least one address that is not loopback and not a private interface of the test machine. That holds on a loopback harness as soon as `strand-nodes-advertise-the-machine-public-address` lands, because a declared public host expands against the strand node's own bound port regardless of what it bound on, and it fails today.
+
+## Third arm: the same topology on a CLOSED strand, where the joiner must be admitted by proof
+
+Added while working `fix/closed-strand-admission-proof-not-retried-before-the-join-gives-up` ([gotchoices/sereus#72](https://github.com/gotchoices/sereus/issues/72)), where this topology failed in the field on a closed strand: the inviting phone offline, the party's always-on machine answering, and the joiner never admitted because its admission proof was presented once and not again for 15 minutes.
+
+The two arms above deliberately use an open (unbound) invitation to keep the scenario off the closed-strand path. That leaves the closed-strand half of the same topology untested, and it is the half with the extra mechanism in it: the joiner has no membership row anywhere, so the always-on machine serves it only on a presented admission proof, and that machine must also be running the host strand to judge one.
+
+So a second scenario, or a closed arm of the first:
+
+- Inviting party: an owner machine and an always-on machine, both running the host strand, converged on the control network.
+- The owner founds a **closed** strand, mints a bound invitation, publishes it, and waits until the invitation and strand rows have replicated to the always-on machine.
+- Stop the owner machine.
+- A second party's node joins. Assert it becomes writable well inside `DEFAULT_STRAND_FIRST_SYNC_TIMEOUT_MS` — the field failure took about 919 s, so a scenario that only asserts eventual success would pass on the broken code. Asserting the time to writable is the point of this arm.
+- An arm where the always-on machine's own database build is still deferred when the joiner first presents would cover the second shape in #72; it needs a way to hold that build, so treat it as optional.
+
+`implement/closed-strand-admission-proof-retried-on-a-short-ladder` carries a presenter unit test for the retry ladder itself, so this arm is about the path, not the ladder.
