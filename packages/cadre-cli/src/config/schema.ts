@@ -18,7 +18,7 @@
  * of `CliConfig`, and which `CADRE_*` variables can supply a missing key.
  */
 
-import type { ApnsCredentials, FcmCredentials, LatencyHint, NodeClass, OverlayTier, PushCredentials, ReactivityRole } from '@serfab/cadre-core';
+import type { ApnsCredentials, BlobHoldPolicy, FcmCredentials, LatencyHint, NodeClass, OverlayTier, PushCredentials, ReactivityRole } from '@serfab/cadre-core';
 import {
   type Checker,
   arrayOf,
@@ -112,6 +112,7 @@ const roles = objectOf<Block<'roles'>>({
   overlayTier: oneOf<OverlayTier>({ edge: true, core: true }),
   reactivity: oneOf<ReactivityRole>({ forwarder: true, subscriber: true }),
   strandCohortMember: booleanValue,
+  blobHold: oneOf<BlobHoldPolicy>({ eager: true, 'on-demand': true }),
 });
 
 const strandReactivity = objectOf<Block<'strandReactivity'>>(

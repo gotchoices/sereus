@@ -269,9 +269,10 @@ export interface StartStrandConfig {
    * What this node does, resolved once by the owning {@link CadreNode} (`node-roles.ts`).
    * Retained with the launch config, so a strand woken from hibernation is rebuilt with the
    * same roles. Read here for the FRET tier, Ring Zulu, the relay-server default, the
-   * cohort-topic host profile, and — `strandCohortMember` — whether the strand node stores
-   * the strand's blocks or is built as a client that reads and writes through the machines
-   * that do (`buildStrandRuntime`; `startStrand` resolves no store for a client).
+   * cohort-topic host profile, the blob hold policy, and — `strandCohortMember` — whether the
+   * strand node stores the strand's blocks or is built as a client that reads and writes
+   * through the machines that do (`buildStrandRuntime`; `startStrand` resolves no store for a
+   * client).
    */
   roles: NodeRoles;
   defaultLatencyHint: LatencyHint;
@@ -1304,6 +1305,12 @@ export class StrandInstanceManager {
         ...(config.storage?.allotmentBytes !== undefined
           && { storageAllotment: { bytes: config.storage.allotmentBytes } }),
         fretProfile: config.roles.overlayTier,
+        // Whether this node keeps the blobs its cohorts make it responsible for, or only the ones
+        // it put, pinned or read (`NodeRoles.blobHold`; `docs/cadre/node-storage.md` → "Holding
+        // the network's blobs"). Strand nodes only: the control node is built without a `blobs`
+        // option at all, because no Sereus schema declares a `blobref` column on the control
+        // network and nothing announces a blob into it, so the setting would read on nothing.
+        blobs: { hold: config.roles.blobHold },
         relay: relayServer.enabled,
         // NOTE: unlike the control node, a strand node has no unauthorized-reservation budget,
         // so with the per-connection cap off any peer that reaches this node can hold one of

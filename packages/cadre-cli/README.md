@@ -346,7 +346,7 @@ Prints the enrolled approver keys, one per line, or a JSON array under `--json`.
 | `controlNetwork.partyId` | `CADRE_PARTY_ID` | Required. The party's ID; a placeholder on a node waiting to be claimed |
 | `controlNetwork.bootstrapNodes` | `CADRE_BOOTSTRAP_NODES` | Required. Multiaddrs of the party's machines to dial at start; `[]` when there are none |
 | `nodeClass` | `CADRE_NODE_CLASS` | Required. `server` for an always-on node, else `device` ([Node classes](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node.md#node-classes)) |
-| `roles` | four `CADRE_ROLE_*` variables | Overrides of the decisions `nodeClass` presets, one role at a time ([Node roles](#node-roles)) |
+| `roles` | five `CADRE_ROLE_*` variables | Overrides of the decisions `nodeClass` presets, one role at a time ([Node roles](#node-roles)) |
 | `identity.keyFile` | `CADRE_KEY_FILE` | The node's private key file. Without it the node has a new peer ID on every start |
 | `nodeState.dir` | `CADRE_NODE_STATE_DIR` | Directory for the node's own durable files. Default: the config file's directory |
 | `storage.type`, `storage.path`, `storage.allotmentBytes` | `CADRE_STORAGE_TYPE`, `CADRE_STORAGE_PATH`, `CADRE_STORAGE_ALLOTMENT` | `file` or `memory`, the data directory that `file` requires, and the storage allotment in bytes (below) |
@@ -362,7 +362,7 @@ Prints the enrolled approver keys, one per line, or a JSON array under `--json`.
 
 ### Node roles
 
-`nodeClass` is a preset rather than a classification: it settles four decisions — the node's **roles** — that the optional `roles` block can each set on its own. A role left out of the block keeps the class's value, and `roles: {}` means the same as no block at all.
+`nodeClass` is a preset rather than a classification: it settles five decisions — the node's **roles** — that the optional `roles` block can each set on its own. A role left out of the block keeps the class's value, and `roles: {}` means the same as no block at all.
 
 ```yaml
 nodeClass: server
@@ -371,6 +371,7 @@ roles:                      # optional, and so is every role in it
   overlayTier: core         # 'edge' or 'core'
   reactivity: forwarder     # 'forwarder' or 'subscriber'
   strandCohortMember: true  # true or false
+  blobHold: eager           # 'eager' or 'on-demand'
 ```
 
 | Role | Variable |
@@ -379,10 +380,12 @@ roles:                      # optional, and so is every role in it
 | `overlayTier` | `CADRE_ROLE_OVERLAY_TIER` |
 | `reactivity` | `CADRE_ROLE_REACTIVITY` |
 | `strandCohortMember` | `CADRE_ROLE_STRAND_COHORT_MEMBER` |
+| `blobHold` | `CADRE_ROLE_BLOB_HOLD` |
 
 [Node classes](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node.md#node-classes) says what each role decides, what the presets are, and what `alwaysOn` turns on. `cadre status` prints the resolved roles beside the class, so an operator sees what the node is doing and not only which roles were overridden.
 
 - **A misspelled role, or a value outside a role's own set, stops the node**, in the same report as the rest of the file's problems, rather than falling back to the preset.
+- **`blobHold: on-demand` keeps only the blobs this node put, pinned or read**, instead of a non-evictable hold on every blob its cohorts assign it; it is the `device` default and `eager` is the `server` default. Strand nodes only. A party whose machines all hold on demand keeps one copy of each blob, on the machine that wrote it. See [Holding the network's blobs](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node-storage.md#holding-the-networks-blobs).
 - **`strandCohortMember: false` runs every strand as a client**: the node reads and writes each strand through the machines that store it, keeps no strand data under `storage.path`, and is in no strand's cluster. It then hosts no storage replicas, so a strand no app on the machine has claimed is only announced. A client needs a serving machine reachable to open a strand. See [A node that holds no strand blocks](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node.md#a-node-that-holds-no-strand-blocks).
 
 ### Listen and announce addresses

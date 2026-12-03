@@ -211,7 +211,7 @@ function formatRuntimeSection(runtime: RuntimeLive | RuntimeUnreachable): string
 
 /**
  * The resolved roles on one line, in the `name=value` shape the strand counts use. Built from the
- * object's own keys rather than naming the four, so a role cadre-core adds shows up here without
+ * object's own keys rather than naming the roles, so a role cadre-core adds shows up here without
  * an edit — including one a node of a different build reports.
  */
 function formatRoles(roles: NodeRoles | null): string {

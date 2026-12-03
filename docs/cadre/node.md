@@ -43,7 +43,7 @@ A failed launch leaves nothing tracked: `getStrand(id)` returns `undefined`, and
 
 `nodeClass` is required and says what kind of machine this node runs on. `device` is a phone, a laptop or a browser tab running an app: connected some of the time, and running only the strands its app uses. `server` is an always-on node: a `cadre-cli` process on a server or a home machine, a cadre-host child, or a provider's container.
 
-The class decides nothing by itself. It is the **preset** for four separate decisions — the node's **roles** — each of which a deployment can set on its own through the optional `roles` block:
+The class decides nothing by itself. It is the **preset** for five separate decisions — the node's **roles** — each of which a deployment can set on its own through the optional `roles` block:
 
 | Role | What it decides | `device` | `server` |
 |---|---|---|---|
@@ -51,10 +51,13 @@ The class decides nothing by itself. It is the **preset** for four separate deci
 | `overlayTier` | The FRET resource tier of the control node and every strand node | `edge` | `core` |
 | `reactivity` | Whether the node may carry other subscribers' [change notifications](../strands/app-schema.md#change-notifications) | `forwarder` | `forwarder` |
 | `strandCohortMember` | Whether the node holds and signs the blocks of the strands it runs | `true` | `true` |
+| `blobHold` | Whether the node keeps the large files its cohorts make it responsible for, or only the ones it put or read ([Holding the network's blobs](node-storage.md#holding-the-networks-blobs)) | `on-demand` | `eager` |
 
-A role left out of `roles` takes its preset's value. A misspelled role name, or a value outside a role's own set, is refused when the node is constructed rather than resolving quietly to the preset. So `roles: { alwaysOn: true }` on a `device` changes that one decision and leaves the other three at the device defaults.
+A role left out of `roles` takes its preset's value. A misspelled role name, or a value outside a role's own set, is refused when the node is constructed rather than resolving quietly to the preset. So `roles: { alwaysOn: true }` on a `device` changes that one decision and leaves the other four at the device defaults.
 
-Two of the four are the same under both presets, for different reasons. `reactivity` is `forwarder` because that is what every node already does; whether a phone should forward is an open question that this option exists to let a deployment test. `strandCohortMember` is `true` because a machine that stores what it uses is the right default for a party's handful of strands; `false` is for a strand too large for every machine to store, such as a vote with thousands of phones ([A node that holds no strand blocks](#a-node-that-holds-no-strand-blocks)).
+Two of the five are the same under both presets, for different reasons. `reactivity` is `forwarder` because that is what every node already does; whether a phone should forward is an open question that this option exists to let a deployment test. `strandCohortMember` is `true` because a machine that stores what it uses is the right default for a party's handful of strands; `false` is for a strand too large for every machine to store, such as a vote with thousands of phones ([A node that holds no strand blocks](#a-node-that-holds-no-strand-blocks)).
+
+`blobHold` is the one role whose value turns on what a machine should be asked to keep rather than on what it can do. A phone keeps only the large files it put or read; an always-on machine keeps the ones its cohorts make it responsible for, which is what makes a party's large files redundant and what a party of nothing but phones therefore gives up ([Holding the network's blobs](node-storage.md#holding-the-networks-blobs)).
 
 ### What always on turns on
 

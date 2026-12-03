@@ -100,7 +100,7 @@ describe('config file validation', () => {
   });
 
   /**
-   * The node class is only a preset, so a file may override any of the four roles on its own.
+   * The node class is only a preset, so a file may override any of the five roles on its own.
    * The block has to survive validation into the config the node is built from — a checker that
    * accepted it and returned nothing would leave the node on its class's presets in silence.
    */
@@ -108,11 +108,11 @@ describe('config file validation', () => {
     const configPath = writeConfig({
       ...VALID,
       nodeClass: 'device',
-      roles: { alwaysOn: true, overlayTier: 'core', reactivity: 'subscriber', strandCohortMember: true },
+      roles: { alwaysOn: true, overlayTier: 'core', reactivity: 'subscriber', strandCohortMember: true, blobHold: 'eager' },
     });
 
     await expect(loadValidatedConfig(configPath, {})).resolves.toMatchObject({
-      roles: { alwaysOn: true, overlayTier: 'core', reactivity: 'subscriber', strandCohortMember: true },
+      roles: { alwaysOn: true, overlayTier: 'core', reactivity: 'subscriber', strandCohortMember: true, blobHold: 'eager' },
     });
   });
 
@@ -131,8 +131,9 @@ describe('config file validation', () => {
       CADRE_ROLE_OVERLAY_TIER: 'edge',
       CADRE_ROLE_REACTIVITY: 'subscriber',
       CADRE_ROLE_STRAND_COHORT_MEMBER: 'true',
+      CADRE_ROLE_BLOB_HOLD: 'on-demand',
     })).resolves.toMatchObject({
-      roles: { alwaysOn: false, overlayTier: 'edge', reactivity: 'subscriber', strandCohortMember: true },
+      roles: { alwaysOn: false, overlayTier: 'edge', reactivity: 'subscriber', strandCohortMember: true, blobHold: 'on-demand' },
     });
   });
 

@@ -106,7 +106,7 @@ An app on a phone or in a browser does not construct `CadreNode` itself. It call
 
 `nodeClass` says what kind of machine this node runs on. `'device'` is a phone, a laptop or a browser tab running an app, connected some of the time. `'server'` is an always-on machine: it also runs a relay server by default and keeps a copy of every strand its `strandFilter` admits, including strands no app on that machine uses. Under either preset a node stores the data of the strands it runs; the `strandCohortMember` role below is what changes that.
 
-The class is only the preset for four decisions, the node's **roles**, which `roles` sets one at a time:
+The class is only the preset for five decisions, the node's **roles**, which `roles` sets one at a time:
 
 ```ts
 roles: {
@@ -114,10 +114,13 @@ roles: {
 	overlayTier: 'core',       // FRET resource tier: 'edge' or 'core'
 	reactivity: 'subscriber',  // 'forwarder' may carry other subscribers' change notifications
 	strandCohortMember: true,  // hold and sign the blocks of the strands this node runs
+	blobHold: 'eager',         // 'eager' keeps the blobs this node's cohorts assign it; 'on-demand' only what it put or read
 }
 ```
 
-A role left out takes its preset's value (`device`: `false`, `'edge'`, `'forwarder'`, `true`; `server`: `true`, `'core'`, `'forwarder'`, `true`). A misspelled role name, or a value outside a role's own set, throws. `NODE_ROLE_PRESETS` and `resolveNodeRoles` are exported for a program that wants to show an operator what a config resolves to. See [Node classes](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node.md#node-classes).
+A role left out takes its preset's value (`device`: `false`, `'edge'`, `'forwarder'`, `true`, `'on-demand'`; `server`: `true`, `'core'`, `'forwarder'`, `true`, `'eager'`). A misspelled role name, or a value outside a role's own set, throws. `NODE_ROLE_PRESETS` and `resolveNodeRoles` are exported for a program that wants to show an operator what a config resolves to. See [Node classes](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node.md#node-classes).
+
+`blobHold: 'on-demand'` — the `device` default — keeps only the blobs this node put, pinned or read, instead of taking a non-evictable hold on every blob its cohorts assign it, so a phone in a party does not store every large file the party ever attached. It applies to strand nodes only; the control node is built with no blob settings, since nothing announces a blob into the control network. In a party whose machines all hold on demand each blob has one copy, on the machine that wrote it. See [Holding the network's blobs](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node-storage.md#holding-the-networks-blobs).
 
 `strandCohortMember: false` makes the node a **client** of every strand it runs: it reads and writes the strand through the machines that store it, and is left out of every cluster, so it is never on the path of another machine's save. It still opens each strand scope's storage — a client keeps its own blob records, blob pieces and clock high-water mark — and never reads the block store beside them. It cannot host storage replicas, so `hostUnclaimedStrands` defaults to `false` on it and an explicit `true` throws naming both settings. A client needs a serving machine reachable to open or found a strand. See [A node that holds no strand blocks](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node.md#a-node-that-holds-no-strand-blocks).
 

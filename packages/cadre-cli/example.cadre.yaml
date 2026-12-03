@@ -36,6 +36,7 @@ nodeClass: server
 #   overlayTier: core
 #   reactivity: forwarder
 #   strandCohortMember: true
+#   blobHold: eager
 
 # Strand filtering (optional, defaults to 'all')
 # Options: 'all', 'none', { sAppId: "..." }, { strandId: "..." }

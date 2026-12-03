@@ -6,6 +6,7 @@ import { signSchema } from '../src/schema-verification.js';
 import type { StrandRow, SAppConfig } from '../src/types.js';
 import type { StartStrandConfig } from '../src/strand-instance-manager.js';
 import { NODE_ROLE_PRESETS } from '../src/node-roles.js';
+import type { NodeClass } from '../src/node-class.js';
 
 /**
  * A strand instance OWNS one opened storage for its lifetime.
@@ -96,6 +97,12 @@ function createStartConfig(strandId: string, open: (id: string) => Promise<NodeS
     defaultLatencyHint: 'interactive',
     storage: { open }
   };
+}
+
+/** The `blobs` option handed to the Nth (0-based) `createLibp2pNode` call. */
+function blobsOfCall(index: number): { hold?: string } | undefined {
+  const calls = mocks.createLibp2pNode.mock.calls as unknown[][];
+  return (calls[index]![0] as { blobs?: { hold?: string } }).blobs;
 }
 
 /** The `storage` option handed to the Nth (0-based) `createLibp2pNode` call. */
@@ -191,6 +198,26 @@ describe('StrandInstanceManager storage ownership', () => {
 
     expect(manager.hasStrand('s5')).toBe(false);
     expect(defaultCachePool().stats().stores.length).toBe(storesBefore);
+  });
+
+  /**
+   * A `responsible` blob hold is not evictable, so it spends the machine's storage allotment
+   * without limit — which is why the class presets disagree about taking one, and why that
+   * disagreement has to reach the node rather than stop at the resolved roles. `node-roles.spec.ts`
+   * pins the presets; this pins the wiring from a preset into the built strand node.
+   */
+  it.each<[NodeClass, string]>([
+    ['device', 'on-demand'],
+    ['server', 'eager']
+  ])('builds a %s strand node with blobs.hold %s', async (nodeClass, hold) => {
+    const manager = new StrandInstanceManager();
+    await manager.startStrand({
+      ...createStartConfig(`blobs-${nodeClass}`, async () => memoryNodeStorage()),
+      roles: NODE_ROLE_PRESETS[nodeClass]
+    });
+
+    expect(blobsOfCall(0)?.hold).toBe(hold);
+    await manager.stopStrand(`blobs-${nodeClass}`);
   });
 
   it('a strand launched with no storage opener still starts, quiesces, resumes and stops', async () => {

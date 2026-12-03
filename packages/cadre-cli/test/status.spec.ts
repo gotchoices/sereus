@@ -24,7 +24,7 @@ const HEALTH: HealthStatus = {
     nodeClass: 'device',
     // A device that was told to stay on: the overridden role and the three presets, so the
     // report is checked against roles that are not all one class's defaults.
-    roles: { alwaysOn: true, overlayTier: 'edge', reactivity: 'forwarder', strandCohortMember: true },
+    roles: { alwaysOn: true, overlayTier: 'edge', reactivity: 'forwarder', strandCohortMember: true, blobHold: 'eager' },
     strands: { total: 4, syncing: 1, active: 1, idle: 1, hibernating: 1 },
     connectionPaths: {
       total: 0,
@@ -51,7 +51,7 @@ const CONFIG: ConfigSummary = {
   config: 'cadre.yaml',
   partyId: 'party-live',
   nodeClass: 'device',
-  roles: { alwaysOn: true, overlayTier: 'edge', reactivity: 'forwarder', strandCohortMember: true },
+  roles: { alwaysOn: true, overlayTier: 'edge', reactivity: 'forwarder', strandCohortMember: true, blobHold: 'eager' },
   bootstrapNodes: 2,
   strandFilter: 'all',
   hibernation: false,
@@ -149,7 +149,7 @@ describe('formatStatusReport', () => {
     expect(text).toContain('12D3KooWLivePeer');
     expect(text).toContain('/ip4/10.0.0.5/tcp/4001');
     expect(text).toContain('total=4 syncing=1 active=1 idle=1 hibernating=1');
-    expect(text).toContain('alwaysOn=true overlayTier=edge reactivity=forwarder strandCohortMember=true');
+    expect(text).toContain('alwaysOn=true overlayTier=edge reactivity=forwarder strandCohortMember=true blobHold=eager');
   });
 
   it('renders a clearly-labeled "not reachable" line (never "Running: false") when unreachable', async () => {

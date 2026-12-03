@@ -3,10 +3,11 @@
  * presets that supply the ones an embedder does not set.
  *
  * A node class says what kind of machine this is; it does not say what the machine should do.
- * Four decisions follow from it by default, and each is worth setting on its own in a real
+ * Five decisions follow from it by default, and each is worth setting on its own in a real
  * deployment: whether the machine is always on, how much overlay work it takes, whether it
- * forwards other subscribers' change notifications, and whether it holds and signs the data of
- * the strands it runs. Bundling them into the class meant every consumer mapped the class
+ * forwards other subscribers' change notifications, whether it holds and signs the data of
+ * the strands it runs, and whether it holds the large files (blobs) the network makes it
+ * responsible for. Bundling them into the class meant every consumer mapped the class
  * itself, in its own place, with its own reasoning.
  *
  * Inside cadre-core this module is the only place a node class is turned into behaviour: a
@@ -24,6 +25,8 @@
  * See `docs/cadre/node.md` → "Node classes".
  */
 
+import type { BlobHoldPolicy } from '@optimystic/db-p2p';
+
 import type { NodeClass } from './node-class.js';
 
 /** How much overlay work a node takes: FRET's resource tier. */
@@ -31,6 +34,10 @@ export type OverlayTier = 'edge' | 'core';
 
 /** Whether a node may carry other subscribers' change notifications, or only receive its own. */
 export type ReactivityRole = 'forwarder' | 'subscriber';
+
+// Whether a node holds the blobs its cohorts make it responsible for: Optimystic's own type, so
+// a policy added upstream is a compile error here rather than a union that silently disagrees.
+export type { BlobHoldPolicy };
 
 /**
  * What one node does, with every decision settled. Resolved once per node by
@@ -85,6 +92,30 @@ export interface NodeRoles {
 	 * → "Node classes". Contradicts `hostUnclaimedStrands: true` ({@link resolveHostUnclaimedStrands}).
 	 */
 	strandCohortMember: boolean;
+	/**
+	 * Does this node keep the large files (Optimystic **blobs**) the network makes it responsible
+	 * for, or only the ones it put, pinned or read?
+	 *
+	 * A blob's reference carries a digest and the key network turns that digest into a cohort
+	 * exactly as it does for a block, so every machine serving a strand's blocks is in the cohort
+	 * of some of that strand's blobs. `'eager'` takes a `responsible` hold on every one of them,
+	 * which is NOT evictable and so spends the machine's storage allotment without limit.
+	 * `'on-demand'` declines every announcement before any lookup, runs no reader repair, and
+	 * keeps only what this machine put, pinned or read — a phone in a party does not store the
+	 * group's whole photo library because it happens to serve the strand holding it.
+	 *
+	 * Strands only: no Sereus schema declares a `blobref` column on the control network and
+	 * nothing announces a blob into it, so the control node is built without the option at all —
+	 * the same scoping, for the same reason, as {@link strandCohortMember}.
+	 *
+	 * Moot on a node with `strandCohortMember: false`: a client is in no cohort, so it receives
+	 * no announcements and takes no `responsible` hold whatever this says. The role matters
+	 * precisely on the DEFAULT device configuration, which is a serving cohort member.
+	 *
+	 * See `docs/cadre/node-storage.md` → "Holding the network's blobs" for what `on-demand`
+	 * keeps, and for what a party of nothing but on-demand machines gives up.
+	 */
+	blobHold: BlobHoldPolicy;
 }
 
 /**
@@ -123,12 +154,13 @@ export function resolveHostUnclaimedStrands(explicit: boolean | undefined, roles
  * it be answered by configuring a simulation rather than by changing code.
  */
 export const NODE_ROLE_PRESETS: Readonly<Record<NodeClass, Readonly<NodeRoles>>> = {
-	device: { alwaysOn: false, overlayTier: 'edge', reactivity: 'forwarder', strandCohortMember: true },
-	server: { alwaysOn: true, overlayTier: 'core', reactivity: 'forwarder', strandCohortMember: true }
+	device: { alwaysOn: false, overlayTier: 'edge', reactivity: 'forwarder', strandCohortMember: true, blobHold: 'on-demand' },
+	server: { alwaysOn: true, overlayTier: 'core', reactivity: 'forwarder', strandCohortMember: true, blobHold: 'eager' }
 };
 
 const OVERLAY_TIERS: readonly OverlayTier[] = ['edge', 'core'];
 const REACTIVITY_ROLES: readonly ReactivityRole[] = ['forwarder', 'subscriber'];
+const BLOB_HOLD_POLICIES: readonly BlobHoldPolicy[] = ['eager', 'on-demand'];
 
 /**
  * Every role name, as a record so a role added to {@link NodeRoles} without a line here is a
@@ -138,7 +170,8 @@ const ROLE_NAMES: Record<keyof NodeRoles, true> = {
 	alwaysOn: true,
 	overlayTier: true,
 	reactivity: true,
-	strandCohortMember: true
+	strandCohortMember: true,
+	blobHold: true
 };
 
 /**
@@ -169,7 +202,10 @@ export function resolveNodeRoles(nodeClass: NodeClass, overrides?: Partial<NodeR
 			: checkedOneOf('reactivity', given.reactivity, REACTIVITY_ROLES),
 		strandCohortMember: given.strandCohortMember === undefined
 			? preset.strandCohortMember
-			: checkedBoolean('strandCohortMember', given.strandCohortMember)
+			: checkedBoolean('strandCohortMember', given.strandCohortMember),
+		blobHold: given.blobHold === undefined
+			? preset.blobHold
+			: checkedOneOf('blobHold', given.blobHold, BLOB_HOLD_POLICIES)
 	};
 }
 

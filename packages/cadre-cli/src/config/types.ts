@@ -45,7 +45,7 @@ export interface CliConfig {
   nodeClass: NodeClass;
 
   /**
-   * Per-role overrides of what {@link nodeClass} means — each of the four decisions the class
+   * Per-role overrides of what {@link nodeClass} means — each of the five decisions the class
    * would otherwise settle, settable one at a time. Absent, or present and empty, leaves every
    * role at the class's preset. See `CadreNodeConfig.roles` in `@serfab/cadre-core` for what each
    * role does, and `docs/cadre/node.md` → "Node classes" for the presets.

@@ -18,8 +18,8 @@ import type { NodeClass } from '../src/node-class.js';
  */
 describe('resolveNodeRoles', () => {
   it.each<[NodeClass, NodeRoles]>([
-    ['device', { alwaysOn: false, overlayTier: 'edge', reactivity: 'forwarder', strandCohortMember: true }],
-    ['server', { alwaysOn: true, overlayTier: 'core', reactivity: 'forwarder', strandCohortMember: true }]
+    ['device', { alwaysOn: false, overlayTier: 'edge', reactivity: 'forwarder', strandCohortMember: true, blobHold: 'on-demand' }],
+    ['server', { alwaysOn: true, overlayTier: 'core', reactivity: 'forwarder', strandCohortMember: true, blobHold: 'eager' }]
   ])('%s with no overrides is its preset', (nodeClass, expected) => {
     expect(resolveNodeRoles(nodeClass)).toEqual(expected);
     expect(resolveNodeRoles(nodeClass, {})).toEqual(expected);
@@ -32,6 +32,7 @@ describe('resolveNodeRoles', () => {
     ['a device raised to the core tier', 'device', { overlayTier: 'core' }, { overlayTier: 'core', alwaysOn: false }],
     ['a phone that only receives notifications', 'device', { reactivity: 'subscriber' }, { reactivity: 'subscriber' }],
     ['strand cohort membership stated explicitly', 'device', { strandCohortMember: true }, { strandCohortMember: true }],
+    ['a device told to hold blobs eagerly', 'device', { blobHold: 'eager' }, { blobHold: 'eager' }],
     ['a role present as undefined keeps the preset', 'server', { overlayTier: undefined }, { overlayTier: 'core' }]
   ])('%s', (_label, nodeClass, overrides, expected) => {
     expect(resolveNodeRoles(nodeClass, overrides)).toEqual({ ...NODE_ROLE_PRESETS[nodeClass], ...expected });
@@ -39,8 +40,8 @@ describe('resolveNodeRoles', () => {
 
   // Values a JavaScript embedder can hand in untyped, from a config file or an environment
   // variable; cast through `unknown` because TypeScript would refuse them at the call. One row
-  // per REJECTION, not per role: the two string roles share `checkedOneOf` and the two boolean
-  // roles share `checkedBoolean`, so a second role through the same checker proves nothing.
+  // per REJECTION, not per role: every string role shares `checkedOneOf` and every boolean role
+  // shares `checkedBoolean`, so a second role through the same checker proves nothing.
   it.each<[string, Partial<NodeRoles>]>([
     ['a string role outside its set', { overlayTier: 'fast' } as unknown as Partial<NodeRoles>],
     ['a string role that is not a string', { overlayTier: null } as unknown as Partial<NodeRoles>],

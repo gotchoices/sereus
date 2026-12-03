@@ -11,12 +11,15 @@ export {
   isPublishedProfile
 } from './node-class.js';
 
-// What a node DOES: the four separately-settable roles, the per-class presets, and the
-// resolution an embedder's `CadreNodeConfig.roles` goes through
+// What a node DOES: the five separately-settable roles, the per-class presets, and the
+// resolution an embedder's `CadreNodeConfig.roles` goes through. `BlobHoldPolicy` is
+// Optimystic's own type, re-exported so a program checking a config file against the role's
+// value set does not depend on db-p2p itself.
 export {
   type NodeRoles,
   type OverlayTier,
   type ReactivityRole,
+  type BlobHoldPolicy,
   NODE_ROLE_PRESETS,
   resolveNodeRoles
 } from './node-roles.js';

@@ -902,7 +902,7 @@ export interface CadreNodeConfig {
   nodeClass: NodeClass;
 
   /**
-   * Per-role overrides of what {@link nodeClass} means — each of the four decisions the class
+   * Per-role overrides of what {@link nodeClass} means — each of the five decisions the class
    * would otherwise settle on its own, settable one at a time. A role left out takes the
    * class's preset; a misnamed role, or a value outside a role's own set, throws at
    * construction rather than falling back to the preset. See {@link NodeRoles} for what each role does and
@@ -911,6 +911,11 @@ export interface CadreNodeConfig {
    * `strandCohortMember: false` runs every strand as a client that stores none of its blocks
    * (`docs/cadre/node.md` → "Node classes"); together with an explicit {@link hostUnclaimedStrands}
    * `true` it is refused at construction, since a replica that stores nothing is a contradiction.
+   *
+   * `blobHold` is the one role a `device` and a `server` are given different values of beyond
+   * their capacity settings: a phone keeps only the large files it put or read, while an
+   * always-on machine keeps the ones its cohorts make it responsible for
+   * (`docs/cadre/node-storage.md` → "Holding the network's blobs").
    */
   roles?: Partial<NodeRoles>;
 
