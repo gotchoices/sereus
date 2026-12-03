@@ -57,7 +57,7 @@ A role left out of `roles` takes its preset's value. A misspelled role name, or 
 
 Two of the five are the same under both presets, for different reasons. `reactivity` is `forwarder` because that is what every node already does; whether a phone should forward is an open question that this option exists to let a deployment test. `strandCohortMember` is `true` because a machine that stores what it uses is the right default for a party's handful of strands; `false` is for a strand too large for every machine to store, such as a vote with thousands of phones ([A node that holds no strand blocks](#a-node-that-holds-no-strand-blocks)).
 
-`blobHold` is the one role whose value turns on what a machine should be asked to keep rather than on what it can do. A phone keeps only the large files it put or read; an always-on machine keeps the ones its cohorts make it responsible for, which is what makes a party's large files redundant and what a party of nothing but phones therefore gives up ([Holding the network's blobs](node-storage.md#holding-the-networks-blobs)).
+The presets differ on `blobHold` because only an always-on machine can be asked to keep large files it did not write. That is what makes a party's large files redundant, and what a party of nothing but phones gives up ([Holding the network's blobs](node-storage.md#holding-the-networks-blobs)).
 
 ### What always on turns on
 

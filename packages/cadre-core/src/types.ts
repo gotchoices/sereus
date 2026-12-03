@@ -912,9 +912,8 @@ export interface CadreNodeConfig {
    * (`docs/cadre/node.md` → "Node classes"); together with an explicit {@link hostUnclaimedStrands}
    * `true` it is refused at construction, since a replica that stores nothing is a contradiction.
    *
-   * `blobHold` is the one role a `device` and a `server` are given different values of beyond
-   * their capacity settings: a phone keeps only the large files it put or read, while an
-   * always-on machine keeps the ones its cohorts make it responsible for
+   * The two classes differ on `blobHold`: a phone keeps only the large files it put or read,
+   * while an always-on machine keeps the ones its cohorts make it responsible for
    * (`docs/cadre/node-storage.md` → "Holding the network's blobs").
    */
   roles?: Partial<NodeRoles>;

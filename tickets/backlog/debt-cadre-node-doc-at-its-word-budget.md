@@ -14,9 +14,13 @@ Measure it with `node scripts/check-docs.mjs` (the count it reports is not `wc -
 
 The effect is on whoever edits next, not on anyone reading today. The document is correct and the gate is doing its job. But the next person to add a sentence anywhere in it — documenting a new role, a new platform contract, a new storage option — gets a failure naming a size rule instead of their own change, and has to choose between trimming someone else's prose and doing an unplanned split under time pressure. Doing the split deliberately, once, is cheaper than making every future editor decide.
 
+## Measured again after the `blobHold` role landed
+
+`strand-blob-hold-is-a-node-role` added a role row and a paragraph to the document and left it at **5,891** words of the 6,000; its review rewrote that paragraph shorter, leaving **5,864**. So the headroom is now about 136 words rather than the dozen this ticket was filed with — bought by trimming prose, twice, which is the choice this ticket exists to stop future editors having to make. Measure with `node scripts/check-docs.mjs`.
+
 ## What the document covers
 
-It is the reference for one party's machine: node classes and what each turns on, the four roles and their presets, what `alwaysOn` changes, the machine that stores no workspace blocks, workspace filtering, storage and what the platform supplies, and the machine's own address record. Those are separable topics with separable readers — an app author choosing a node class, a platform author implementing the storage contract, and an operator reading the address record are three different people.
+It is the reference for one party's machine: node classes and what each turns on, the five roles and their presets, what `alwaysOn` changes, the machine that stores no workspace blocks, workspace filtering, storage and what the platform supplies, and the machine's own address record. Those are separable topics with separable readers — an app author choosing a node class, a platform author implementing the storage contract, and an operator reading the address record are three different people.
 
 ## What the split should preserve
 

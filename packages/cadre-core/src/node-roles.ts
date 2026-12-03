@@ -108,8 +108,10 @@ export interface NodeRoles {
 	 * nothing announces a blob into it, so the control node is built without the option at all —
 	 * the same scoping, for the same reason, as {@link strandCohortMember}.
 	 *
-	 * Moot on a node with `strandCohortMember: false`: a client is in no cohort, so it receives
-	 * no announcements and takes no `responsible` hold whatever this says. The role matters
+	 * Near enough moot on a node with `strandCohortMember: false`: a client is in no cohort, so it
+	 * takes no `responsible` hold whatever this says. It is still announced TO — by any peer that
+	 * has not read it as a client — and answers `declined` when on-demand against
+	 * `not-responsible` when eager, which only makes the announcer stop sooner. The role matters
 	 * precisely on the DEFAULT device configuration, which is a serving cohort member.
 	 *
 	 * See `docs/cadre/node-storage.md` → "Holding the network's blobs" for what `on-demand`
@@ -160,7 +162,15 @@ export const NODE_ROLE_PRESETS: Readonly<Record<NodeClass, Readonly<NodeRoles>>>
 
 const OVERLAY_TIERS: readonly OverlayTier[] = ['edge', 'core'];
 const REACTIVITY_ROLES: readonly ReactivityRole[] = ['forwarder', 'subscriber'];
-const BLOB_HOLD_POLICIES: readonly BlobHoldPolicy[] = ['eager', 'on-demand'];
+/**
+ * Every blob hold policy, written as a record for the reason {@link ROLE_NAMES} is one: the two
+ * unions above are declared in this file, where a list that fell behind sits beside the union it
+ * lists, but `BlobHoldPolicy` is Optimystic's. A plain `readonly BlobHoldPolicy[]` accepts a SHORT
+ * list, so a policy added upstream would compile here and be refused at run time as a typo.
+ */
+const BLOB_HOLD_POLICIES = Object.keys(
+	{ eager: true, 'on-demand': true } satisfies Record<BlobHoldPolicy, true>
+) as readonly BlobHoldPolicy[];
 
 /**
  * Every role name, as a record so a role added to {@link NodeRoles} without a line here is a
