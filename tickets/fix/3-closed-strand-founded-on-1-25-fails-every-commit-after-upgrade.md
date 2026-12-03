@@ -1,6 +1,6 @@
 description: A private shared workspace created on release 1.25 stops accepting any change once all of its machines are upgraded to 2.0 — each machine trusts only itself. Three likely explanations have been tested and ruled out; what remains is to find out whether the machines are missing the records that say they belong to each other.
 architecture: docs/strands/admission.md#who-the-strands-machines-will-talk-to
-files: packages/cadre-core/src/strand-revocation-enforcer.ts (`deriveAdmissionSets`, `readStrandRevocationRows`), packages/cadre-core/src/strand-admission-protocol.ts, packages/cadre-core/src/strand-membership-reconciler.ts (`reconcileSiblings`), packages/cadre-core/src/strand-party-peers.ts, docs/strands/membership.md
+files: packages/cadre-core/src/strand-revocation-enforcer.ts (`deriveAdmissionSets`, `readStrandRevocationRows`), packages/cadre-core/src/strand-admission-protocol.ts, packages/cadre-core/src/strand-membership-reconciler.ts (`reconcileSiblings`), packages/cadre-core/src/strand-party-peers.ts, docs/strands/admission.md
 repro: none
 ----
 
@@ -49,7 +49,7 @@ Two things make the first reading likely:
 
 ## Decide the fix by what is found
 
-Project policy is "no backwards compat yet" (`AGENTS.md`). If the cause is a 1.25-era record 2.0 rightly does not trust, the fix is documentation: the release notes and `docs/strands/membership.md` → "Limits and accepted tradeoffs" say an in-place upgrade of a 1.25 closed strand is not supported and the path is export and restore into a strand founded on 2.0. If the cause would also bite a strand founded on 2.0 — and a strand whose sibling bindings are missing for any reason is exactly that — it is a bug and must be fixed, because a strand that cannot write also cannot write the bindings that would heal it. Say which in the handoff.
+Project policy is "no backwards compat yet" (`AGENTS.md`). If the cause is a 1.25-era record 2.0 rightly does not trust, the fix is documentation: the release notes and `docs/strands/admission.md` → "Limits and accepted tradeoffs" say an in-place upgrade of a 1.25 closed strand is not supported and the path is export and restore into a strand founded on 2.0. If the cause would also bite a strand founded on 2.0 — and a strand whose sibling bindings are missing for any reason is exactly that — it is a bug and must be fixed, because a strand that cannot write also cannot write the bindings that would heal it. Say which in the handoff.
 
 One observation to keep separate: on a three-machine strand the super-majority is unanimous, so such a strand has no tolerance for one quiet machine. If that turns out to matter here, file it rather than folding it in.
 

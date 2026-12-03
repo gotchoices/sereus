@@ -14,10 +14,12 @@
  * In memory and session-scoped: the enforcer clears it on stop, so a quiesce → resume
  * reports afresh rather than staying quiet about a refusal that is still happening.
  *
- * NOTE: deliberately NOT the shared TTL-with-caps base the NOTE on
- * `StrandAdmissionGrants` anticipates. Those stores answer a verdict and cap per proving
- * key; this one is a report-once latch with no key dimension, and it evicts the
- * longest-ago report rather than the soonest expiry.
+ * NOTE: this is the THIRD store of the TTL-with-caps shape, after `StrandAdmissionGrants`
+ * and `DelegateAdmissionStore`, whose own NOTE named a third as the point to extract a
+ * shared base. `size`, `clear`, `prune` and `evictAtCap` are the same code again here; the
+ * two differences this class has — no per-key cap, and a read that latches rather than
+ * answering a verdict — are in the members a base would NOT own. Ticket
+ * `debt-ttl-with-caps-store-copied-three-times`.
  */
 
 /** Why a closed strand's per-stream gate refused a peer. */

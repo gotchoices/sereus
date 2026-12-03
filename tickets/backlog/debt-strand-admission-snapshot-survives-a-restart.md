@@ -1,8 +1,8 @@
 ----
 description: Right after one of a shared workspace's machines restarts, there is a short period in which it will talk to anyone, because it has not yet re-read the list of who belongs. Remember the last list across restarts so that period disappears.
 prereq: strand-closed-admission-is-an-allowlist
-architecture: docs/strands/membership.md
-files: packages/cadre-core/src/strand-revocation-enforcer.ts, packages/cadre-core/src/strand-instance-manager.ts, docs/strands/membership.md
+architecture: docs/strands/admission.md
+files: packages/cadre-core/src/strand-revocation-enforcer.ts, packages/cadre-core/src/strand-instance-manager.ts, docs/strands/admission.md
 tradeoffs: The window is already short and only reachable by a peer that dials during it, while persisting the set adds a second place the admission answer can come from — one that can be stale, tampered with on disk, or wrong after the machine was removed from the strand while it was off.
 ----
 
@@ -10,7 +10,7 @@ tradeoffs: The window is already short and only reachable by a peer that dials d
 
 A closed strand's machine decides who to serve from a snapshot of its own membership rows (`strand-revocation-enforcer.ts`). The snapshot is read through the strand's Quereus database, and that database cannot be built without reading blocks from the strand's other machines — so on every launch and every wake from hibernation there is an interval in which the machine holds no evidence about anybody. Ticket `strand-closed-admission-is-an-allowlist` settled that the machine admits every peer during that interval, because refusing on no evidence would refuse the strand's own cohort and the machine would never start.
 
-The interval is one per launch and is logged, and `docs/strands/membership.md` → "Limits and accepted tradeoffs" records it. What would close it for the common case — a machine restarting on a strand it has served before — is remembering the last set it derived and starting from that instead of from nothing. A first-ever launch of a machine on a strand would still have the window; there is nothing to remember yet.
+The interval is one per launch and is logged, and `docs/strands/admission.md` → "Limits and accepted tradeoffs" records it. What would close it for the common case — a machine restarting on a strand it has served before — is remembering the last set it derived and starting from that instead of from nothing. A first-ever launch of a machine on a strand would still have the window; there is nothing to remember yet.
 
 ## What makes this worth doing
 

@@ -177,10 +177,13 @@ export class StrandPartyMachines {
     // unreached-machines report, a commit's awaited machines, the redial loop's party machines —
     // then sees serving machines only.
     const serving = peers.live.filter((peer) => peer.serves);
+    if (this.stopped) {
+      return;
+    }
     // Set before the change check below, which deliberately ignores a client's row because
     // the cohort gate's answer cannot turn on it. The refusal report's answer can.
     this.lastLive = new Set(peers.live.map((peer) => peer.strandPeerId));
-    if (this.stopped || (sameMachines(this.last, serving) && sameIds(this.lastRemoved, peers.removed))) {
+    if (sameMachines(this.last, serving) && sameIds(this.lastRemoved, peers.removed)) {
       return;
     }
     this.last = serving;

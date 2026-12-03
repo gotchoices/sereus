@@ -239,7 +239,9 @@ interface StrandAdmissionGrant {
  * `evictAtCap` are the same code in both classes, and only `grant` and `has`
  * differ. Two copies of 40 lines is cheaper than the indirection that would
  * remove them; a THIRD store of this shape is the point at which to extract a
- * shared TTL-with-caps base and have both of these extend it.
+ * shared TTL-with-caps base and have both of these extend it. That third store
+ * now exists (`StrandRefusalReports` in `strand-refusal-report.ts`), so the
+ * extraction is due: ticket `debt-ttl-with-caps-store-copied-three-times`.
  */
 export class StrandAdmissionGrants {
   private readonly grants = new Map<string, StrandAdmissionGrant>();

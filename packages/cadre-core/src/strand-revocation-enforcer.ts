@@ -476,9 +476,19 @@ export interface StrandRevocationEnforcerDeps {
  */
 const MAX_LOGGED_PEER_IDS = 10;
 
-/** `peerIds` for a log line: up to {@link MAX_LOGGED_PEER_IDS} of them, then how many were left out. */
+/**
+ * `peerIds` for a log line: up to {@link MAX_LOGGED_PEER_IDS} of them, then how many were
+ * left out. Iterated to the cap rather than spread and sliced, because `debug` evaluates
+ * its arguments whether or not the namespace is on: a wide strand refreshes every
+ * {@link REVOCATION_WIDE_STRAND_REFRESH_MS} and copying its whole admitted set each time
+ * would be work nobody reads.
+ */
 function samplePeerIds(peerIds: ReadonlySet<string>): string {
-  const shown = [...peerIds].slice(0, MAX_LOGGED_PEER_IDS);
+  const shown: string[] = [];
+  for (const peerId of peerIds) {
+    if (shown.length === MAX_LOGGED_PEER_IDS) break;
+    shown.push(peerId);
+  }
   const omitted = peerIds.size - shown.length;
   return `[${shown.join(' ')}${omitted > 0 ? ` +${omitted} more` : ''}]`;
 }
@@ -572,6 +582,8 @@ export class StrandRevocationEnforcer {
   private readonly grants = new StrandAdmissionGrants();
   /** Which refusals have already been reported — see {@link reportRefusal}. */
   private readonly refusals = new StrandRefusalReports();
+  /** Whether {@link isOwnPartyMachine} has already said its accessor throws. */
+  private partyMachinesUnavailable = false;
   /** True from the first successful {@link StrandRevocationEnforcerDeps.readRows}; never cleared. */
   private snapshotReady = false;
   private readonly backstopMs: number;
@@ -801,12 +813,20 @@ export class StrandRevocationEnforcer {
    * Does this party's own control record name `remotePeerId` as a machine of this strand?
    * False when no list was wired, and false with one log line when its accessor throws —
    * a refusal must still be refused and still be logged when attribution is unavailable.
+   *
+   * The throw is logged ONCE per runtime, outside the de-duplication the refusal report
+   * itself gets: this runs before that report is asked, on a gate that sees a stream per
+   * request, so a standing failure logged per call would bury the refusals it is failing
+   * to attribute.
    */
   private isOwnPartyMachine(remotePeerId: string): boolean {
     try {
       return this.deps.partyStrandPeerIds?.().has(remotePeerId) === true;
     } catch (error) {
-      log('[%s] party machines unavailable — refusal of %s not attributed: %o', this.deps.label, remotePeerId, error);
+      if (!this.partyMachinesUnavailable) {
+        this.partyMachinesUnavailable = true;
+        log('[%s] party machines unavailable — refusals are not attributed to this party: %o', this.deps.label, error);
+      }
       return false;
     }
   }

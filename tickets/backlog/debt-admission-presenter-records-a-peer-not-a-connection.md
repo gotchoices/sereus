@@ -1,7 +1,7 @@
 ----
 description: When a machine of an invitation-only shared workspace restarts, it forgets that it had let a joiner in — and the joiner is shut out again for up to fifteen minutes, because the joiner's own machine believes it has already introduced itself to that machine and does not do it again. Record an introduction against the connection it was made over, not against the machine, so any reconnection prompts a fresh one.
-architecture: docs/strands/membership.md#who-the-strands-machines-will-talk-to
-files: packages/cadre-core/src/strand-admission-protocol.ts (`StrandAdmissionPresenter.presentedTo`, `claim`, `presentToPeer`, `restartLadderOnReconnect`, `currentConnectionId`, `AdmitLadder.connectionId`), docs/strands/membership.md
+architecture: docs/strands/admission.md#who-the-strands-machines-will-talk-to
+files: packages/cadre-core/src/strand-admission-protocol.ts (`StrandAdmissionPresenter.presentedTo`, `claim`, `presentToPeer`, `restartLadderOnReconnect`, `currentConnectionId`, `AdmitLadder.connectionId`), docs/strands/admission.md
 repro: static
 severity: wrong-result
 likelihood: unusual
@@ -36,4 +36,4 @@ private readonly presentedOver = new Map<string, string | undefined>();
 
 - **A sweep still bounds itself.** The whole point of the existing set is that one sweep presents to a peer once; a per-connection key must not turn a peer that pushes identify repeatedly on one connection into a presentation per push.
 - **An identify-push is not a reconnect.** libp2p dispatches `peer:identify` both on a new connection and on every push over an existing one (`IdentifyResult.connection` names which). The whole value of this change is telling those apart, and it is worth a test that drives both, beside the one the ladder's reconnect reset already has.
-- **Say what the limit is now.** `docs/strands/membership.md` → "Limits and accepted tradeoffs" says a proof "stands for 30 minutes on the machine that took it". It does not say that the machine losing it is not noticed. Whichever way this lands, that section should state what a restart of the serving machine costs.
+- **Say what the limit is now.** `docs/strands/admission.md` → "Limits and accepted tradeoffs" says a proof "stands for 30 minutes on the machine that took it". It does not say that the machine losing it is not noticed. Whichever way this lands, that section should state what a restart of the serving machine costs.

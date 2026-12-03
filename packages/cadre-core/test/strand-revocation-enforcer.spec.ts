@@ -274,6 +274,33 @@ describe('stream predicate (authorizeStream) — the allowlist', () => {
     expect(enforcer.authorizeStream('total-stranger', 'proto')).toBe(false);
     expect(refused).toHaveLength(1);
   });
+
+  it('reports the same machine again once the verdict changes', async () => {
+    // What an app is told has to change with it: "waiting for a record that you belong" and
+    // "holding a record that your key has left" are different things to say about the same
+    // sibling, and the second is what a key replacement that missed a machine looks like.
+    let current = rows(['live'], [['live', 'bound-sibling']]);
+    const refused: StrandPartyMachineRefusal[] = [];
+    const enforcer = new StrandRevocationEnforcer({
+      label: 'reporting-strand',
+      readRows: () => Promise.resolve(current),
+      partyStrandPeerIds: () => new Set(['stale-sibling']),
+      onPartyMachineRefused: (refusal) => refused.push(refusal)
+    });
+    await enforcer.refresh();
+    expect(enforcer.authorizeStream('stale-sibling', 'proto')).toBe(false);
+
+    // The party replaced its membership key and this machine's binding stayed under the old
+    // one, which has no member row left: an orphaned binding is the deny set.
+    current = rows(['live'], [['live', 'bound-sibling'], ['departed', 'stale-sibling']]);
+    await enforcer.refresh();
+
+    expect(enforcer.authorizeStream('stale-sibling', 'proto')).toBe(false);
+    expect(refused).toEqual([
+      { peerId: 'stale-sibling', verdict: 'unclaimed' },
+      { peerId: 'stale-sibling', verdict: 'revoked' }
+    ]);
+  });
 });
 
 describe('refresh contract', () => {
