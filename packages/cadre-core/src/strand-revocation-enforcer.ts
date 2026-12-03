@@ -206,7 +206,11 @@
  * the same code path. The admitted half does need one, because an empty claim
  * set means "no evidence", not "nobody belongs"; that carve-out is the
  * {@link StrandRevocationEnforcer.ready} flag, read by {@link
- * StrandRevocationEnforcer.isAdmitted} and so by the per-stream gate.
+ * StrandRevocationEnforcer.isAdmitted} and so by the per-stream gate. The
+ * carve-out stops where the flag does: `doRefresh` below latches `ready` on any
+ * read that did not throw, including one that returns no member keys at all,
+ * which is the same "no evidence" arriving one step later (ticket
+ * `debt-admission-snapshot-latches-ready-on-an-empty-membership-read`).
  */
 
 import debug from 'debug';
