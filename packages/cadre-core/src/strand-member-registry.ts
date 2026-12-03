@@ -48,6 +48,11 @@ export type StrandAdmission =
  * {@link EnrollmentService} make real authorization decisions against a strand's
  * `Invite`/`ConsumedInvite`/`Member` tables instead of a placeholder.
  *
+ * No runtime path reaches this class or {@link StrandMemberRegistry}: an ordinary
+ * join is performed by the membership loop (`strand-membership-reconciler.ts`),
+ * which calls the writer primitives directly. They exist so `EnrollmentService`
+ * has a real implementation to be configured with.
+ *
  * Each instance is scoped to ONE strand's database (the `Strand.*` tables live
  * inside the connected strand DB), so the `strandId` arguments on the interface
  * are accepted for signature compatibility but the queries run against this db.

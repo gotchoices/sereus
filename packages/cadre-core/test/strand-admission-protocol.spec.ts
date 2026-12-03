@@ -7,6 +7,7 @@ import {
   StrandAdmissionService,
   StrandAdmissionPresenter,
   presentAdmissionProof,
+  STRAND_ADMISSION_RETRY_INTERVAL_MS,
   type StrandAdmissionJudge,
   type StrandAdmitResponse
 } from '../src/strand-admission-protocol.js';
@@ -29,6 +30,9 @@ import { freshKeyPair } from './strand-spec-helpers.js';
  */
 
 const STRAND = 'strand-under-test';
+
+/** Sweep cadence the presenter tests run at, so a sweep timer is tellable from a ladder rung. */
+const SWEEP_MS = 1_000_000;
 
 /** A real Ed25519 peer id, so nothing here depends on an unparsable string being tolerated. */
 async function freshPeerId(): Promise<string> {
@@ -231,23 +235,28 @@ describe('StrandAdmissionService.handleStream — unreadable requests and the st
 });
 
 /**
- * A scheduler that fires nothing on its own; `fire()` runs the one pending sweep.
- * `armed()` is how a test waits for a sweep to SETTLE: the presenter arms its
+ * A scheduler that fires nothing on its own; `fire()` runs whichever timer was armed
+ * first. `armed()` is how a test waits for a pass to SETTLE: the presenter arms its
  * successor only once the pass it is running has finished presenting.
+ *
+ * `delays()` reports the delay of every pending timer, in the order they were armed,
+ * which is what separates the presenter's two cadences — a retry ladder's rung is
+ * armed by the pass that did not grant, the sweep by the pass that finished.
  */
-function fakeScheduler(): TimeoutScheduler & { fire(): void; armed(): number } {
-  const pending: Array<() => void> = [];
+function fakeScheduler(): TimeoutScheduler & { fire(): void; armed(): number; delays(): number[] } {
+  const pending: Array<{ fn: () => void; ms: number }> = [];
   return {
     armed: () => pending.length,
-    setTimeout: (fn) => { pending.push(fn); return fn; },
+    delays: () => pending.map((entry) => entry.ms),
+    setTimeout: (fn, ms) => { pending.push({ fn, ms }); return fn; },
     clearTimeout: (handle) => {
-      const index = pending.indexOf(handle as () => void);
+      const index = pending.findIndex((entry) => entry.fn === handle);
       if (index >= 0) pending.splice(index, 1);
     },
     fire: () => {
-      const fn = pending.shift();
-      expect(fn, 'no sweep was armed').toBeDefined();
-      fn!();
+      const entry = pending.shift();
+      expect(entry, 'no timer was armed').toBeDefined();
+      entry!.fn();
     }
   };
 }
@@ -302,6 +311,61 @@ describe('StrandAdmissionPresenter — one presentation per peer per sweep', () 
     presenter.stop();
     expect(dialed.filter((id) => id === peers[0]!.toString()).length).toBe(2);
     expect(dialed.filter((id) => id === peers[1]!.toString()).length).toBe(2);
+  });
+});
+
+describe('StrandAdmissionPresenter — the retry ladder', () => {
+  it('presents again a second after a peer that could not judge yet, and stops once it grants', async () => {
+    // The reproduction for gotchoices/sereus#72: the machine a joiner was handed
+    // addresses for had not finished its first membership read, so it answered
+    // `unavailable` — and before the ladder the joiner waited out the sweep (half the
+    // grant TTL, fifteen minutes) with no database, long past the first-sync gate.
+    const member = freshKeyPair();
+    const judge = await judgeOver([member.publicKeyB64], false);
+    const service = serviceOver(judge);
+    const own = await receiverPeerId();
+    const peer = await receiverPeerId();
+    const node = {
+      peerId: own,
+      getConnections: () => [{ remotePeer: peer, id: 'conn-1' }],
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dialProtocol: async () => {
+        const { clientStream, serverStream } = duplexPair();
+        void runHandleStream(service, serverStream, own.toString());
+        return clientStream;
+      }
+    } as unknown as Libp2p;
+    const scheduler = fakeScheduler();
+    const presenter = new StrandAdmissionPresenter({
+      strandId: STRAND,
+      node,
+      provingKeys: () => [member],
+      repeatMs: SWEEP_MS,
+      scheduler
+    });
+
+    presenter.start();
+    // The launch pass settled with a rung of its own armed ahead of the next sweep —
+    // not the sweep alone, which is all the pre-ladder presenter had.
+    await vi.waitFor(() => expect(scheduler.delays()).toEqual([STRAND_ADMISSION_RETRY_INTERVAL_MS, SWEEP_MS]));
+    expect(judge.grantCount).toBe(0);
+
+    // The receiver's first membership read lands — the state it reaches within seconds
+    // of a peer it can read from appearing — and the rung comes due.
+    await judge.refresh();
+    scheduler.fire();
+    await vi.waitFor(() => expect(judge.grantCount).toBe(1));
+    expect(judge.isAdmitted(own.toString())).toBe(true);
+
+    // Whatever the retry still had to do after the receiver recorded the grant is
+    // microtask work over the loopback stream pair, so one real macrotask drains it.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // The grant cleared the peer's ladder: only the sweep is left armed, which is
+    // what refreshes the grant before it lapses.
+    expect(scheduler.delays()).toEqual([SWEEP_MS]);
+    presenter.stop();
   });
 });
 

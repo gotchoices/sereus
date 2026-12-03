@@ -48,7 +48,7 @@
  */
 
 import debug from 'debug';
-import type { Connection, DialTarget, IdentifyResult, Libp2p, PeerId } from '@libp2p/interface';
+import type { Connection, DialTarget, IdentifyResult, Libp2p } from '@libp2p/interface';
 import type { Ed25519KeyPair } from './ed25519-key.js';
 import {
   signAdmissionProof,
@@ -444,12 +444,53 @@ function describeTarget(target: DialTarget): string {
  */
 export const STRAND_ADMISSION_PRESENT_INTERVAL_MS = STRAND_ADMISSION_GRANT_TTL_MS / 2;
 
+/**
+ * Bottom rung of the per-peer retry ladder: how long after a peer answered anything
+ * other than `granted` before it is presented to again. Doubles per non-granted
+ * outcome up to {@link STRAND_ADMISSION_MAX_RETRY_INTERVAL_MS}.
+ *
+ * Deliberately the same value and the same shape as the membership reconciler's
+ * unfinished-join ladder (`strand-membership-reconciler.ts` →
+ * `INITIAL_JOIN_RETRY_INTERVAL_MS`), and sized for the same reason: what it retries
+ * resolves in about a second — a receiver finishing its first membership read, an
+ * invitation row replicating to it, a relayed dial that timed out once.
+ */
+export const STRAND_ADMISSION_RETRY_INTERVAL_MS = 1_000;
+
+/**
+ * Cap of the per-peer retry ladder. Sized against the window the ladder has to land
+ * inside: the first-sync gate gives a joiner `DEFAULT_STRAND_FIRST_SYNC_TIMEOUT_MS`
+ * (`strand-first-sync-gate.ts`) to be served at all, so the ladder must keep covering
+ * that whole window rather than exhausting itself a couple of minutes in. A minute
+ * between attempts on a peer that has refused many times in a row is cheap — one
+ * ~1 KiB request→response — and still prompt relative to that window.
+ */
+export const STRAND_ADMISSION_MAX_RETRY_INTERVAL_MS = 60_000;
+
 /** One peer to present to, and how to reach it. */
 interface AdmitTarget {
   /** The peer's id — a sweep presents at most once per peer id. */
   peerId: string;
   /** What `dialProtocol` is given: the peer id itself, or the addresses that reach it. */
   dial: DialTarget;
+}
+
+/**
+ * One peer's retry ladder — see {@link StrandAdmissionPresenter}'s "The retry ladder".
+ * Per peer, so one peer refusing never slows another's retries.
+ */
+interface AdmitLadder {
+  /** The delay the armed rung used, ms; the next rung is this doubled, capped. */
+  delayMs: number;
+  /** The armed retry timer, or undefined while its retry is in flight. */
+  timer: unknown;
+  /** How to reach the peer on the retry — the target the last attempt used. */
+  dial: DialTarget;
+  /**
+   * The connection the last attempt ran over, or undefined when none was open (a dial
+   * that failed). What tells a reconnect from an identify-push on the same connection.
+   */
+  connectionId: string | undefined;
 }
 
 /** Dependencies the {@link StrandAdmissionPresenter} needs. */
@@ -461,9 +502,10 @@ export interface StrandAdmissionPresenterDeps {
   /**
    * The keys this machine can prove with, read LAZILY per sweep — a staged
    * invitation is spent between sweeps, and re-presenting a consumed credential
-   * would only earn a refusal. Party membership key first (see {@link start}
-   * for why the order matters). A throw is contained: a malformed key means this
-   * machine presents nothing, never that bring-up fails.
+   * would only earn a refusal. A staged invitation comes FIRST — see "Which proof
+   * goes first" in {@link StrandAdmissionPresenter}'s own doc. A throw is
+   * contained: a malformed key means this machine presents nothing, never that
+   * bring-up fails.
    */
   provingKeys: () => readonly Ed25519KeyPair[];
   /**
@@ -504,17 +546,65 @@ export interface StrandAdmissionPresenterDeps {
  * per sweep, so stopping it late is a cost rather than a fault — which is why
  * nothing here reads the database to ask whether it is still needed.
  *
+ * ## The retry ladder
+ *
+ * The sweep alone is far too slow to get a joiner admitted: half the grant TTL is
+ * fifteen minutes, and the first-sync gate gives up in six
+ * (`DEFAULT_STRAND_FIRST_SYNC_TIMEOUT_MS`). The peer a joiner must reach is often
+ * momentarily unable to admit it — it has not finished its first membership read
+ * (`unavailable`), the invitation row has not replicated to it yet (`refused`), or
+ * one relayed dial spent its budget (`unreachable`) — and every one of those
+ * resolves in seconds. So every non-granted outcome arms a retry, per peer, on a
+ * doubling ladder from {@link STRAND_ADMISSION_RETRY_INTERVAL_MS} capped at
+ * {@link STRAND_ADMISSION_MAX_RETRY_INTERVAL_MS}. Same vocabulary and same shape as
+ * the membership reconciler's unfinished-join ladder.
+ *
+ * Four things move a ladder:
+ *
+ *  - **A grant clears it.** The sweep is what refreshes a standing grant; the
+ *    ladder exists only to reach a peer that has not granted yet.
+ *  - **A sweep supersedes every ladder.** It presents to everyone anyway, so it
+ *    cancels the pending rungs and each of its own non-granted outcomes starts a
+ *    fresh ladder at the bottom.
+ *  - **A new connection restarts one at the bottom rung** — the strongest evidence
+ *    available that whatever made the last attempt fail has changed. An
+ *    identify-push on the connection the last attempt already ran over is not a new
+ *    connection and leaves the rung alone.
+ *  - **{@link StrandAdmissionPresenter.stop} drops them all.**
+ *
+ * ## Which proof goes first
+ *
+ * A staged formation invitation is presented BEFORE the party's own membership key
+ * (the order {@link StrandAdmissionPresenterDeps.provingKeys} returns). An
+ * invitation is staged only while a join is outstanding, and during a join the
+ * membership-key proof is CERTAIN to be refused — the party has no `Strand.Member`
+ * row anywhere yet — so ordering by which proof can actually place beats ordering by
+ * which party shape is more common. A seated party holding a stale staged invitation
+ * pays one extra attempt for it, bounded by one request budget, in the window
+ * between a join landing and its invitation being dropped.
+ *
  * NOTE: cost while it runs is one `peer:identify` listener plus one timer per
  * running closed strand, and one stream per peer per sweep — linear in strand
  * count, negligible at the handful a device or host runs, and gone once the join
  * finishes. The same shape `PeerJoinBackfill`'s own NOTE bounds: if a node ever
  * hosts strands by the hundred, move to one shared listener that dispatches by
  * strand id rather than shortening the sweep.
+ *
+ * NOTE: the ladder's steady-state cost is a peer that keeps answering `refused`
+ * being presented to about once a minute, rather than once per sweep, for as long
+ * as the presenter runs — and the presenter is stopped only when the membership
+ * reconciler latches done, so a strand whose reconciler is never armed (a storage
+ * replica, a machine holding no membership key) keeps paying it. Accepted: one
+ * ~1 KiB request→response a minute per unplaced peer. If that ever shows up as
+ * traffic, stop each ladder after a rung count rather than lengthening the sweep —
+ * lengthening it is what put issue #72's joiner on a fifteen-minute wait.
  */
 export class StrandAdmissionPresenter {
   private readonly onIdentify: (evt: CustomEvent<IdentifyResult>) => void;
   /** Peer ids presented to since the current sweep began — see {@link sweep}. */
   private readonly presentedTo = new Set<string>();
+  /** Retry ladder per peer that has not granted yet, keyed by peer id. */
+  private readonly ladders = new Map<string, AdmitLadder>();
   private readonly repeatMs: number;
   private readonly scheduler: TimeoutScheduler;
   private timer: unknown;
@@ -526,7 +616,7 @@ export class StrandAdmissionPresenter {
   constructor(private readonly deps: StrandAdmissionPresenterDeps) {
     this.repeatMs = deps.repeatMs ?? STRAND_ADMISSION_PRESENT_INTERVAL_MS;
     this.scheduler = deps.scheduler ?? defaultTimeoutScheduler;
-    this.onIdentify = (evt) => this.presentToPeer(evt.detail.peerId);
+    this.onIdentify = (evt) => this.presentToPeer(evt.detail);
   }
 
   /** Peer ids presented to in the current sweep — test/diagnostic surface. */
@@ -573,9 +663,10 @@ export class StrandAdmissionPresenter {
   }
 
   /**
-   * Unsubscribe and schedule nothing further. An attempt already in flight is not
-   * cancelled — it is bounded by its own deadline and fails on its own once the
-   * node stops, which is the next thing `releaseRuntime` does. Idempotent.
+   * Unsubscribe and schedule nothing further — the sweep timer and every pending
+   * ladder rung. An attempt already in flight is not cancelled — it is bounded by
+   * its own deadline and fails on its own once the node stops, which is the next
+   * thing `releaseRuntime` does. Idempotent.
    */
   stop(): void {
     if (this.stopped) return;
@@ -586,6 +677,7 @@ export class StrandAdmissionPresenter {
     }
     this.scheduler.clearTimeout(this.timer);
     this.timer = undefined;
+    this.clearLadders();
     log('[%s] admission presenter stopped', this.deps.strandId);
   }
 
@@ -598,28 +690,15 @@ export class StrandAdmissionPresenter {
    * identify listener do that. A grant for a peer still connected is refreshed by
    * the sweep itself.
    *
-   * NOTE: a peer that answered `unavailable` — its own membership snapshot has
-   * never been read — is not retried before the next sweep, so up to half the
-   * grant TTL. Harmless, because a machine in that state has no evidence to
-   * refuse anyone with and admits every peer
-   * (`strand-revocation-enforcer.ts` → `isAdmitted`). If a joiner is ever seen
-   * waiting on a peer that answered `unavailable`, retry that peer on a short
-   * ladder instead of waiting out the sweep.
-   *
-   * NOTE: a peer that answered `refused` is not retried either, and that one is
-   * not harmless on its face — the peer IS refusing this machine's streams. It is
-   * accepted because the heal does not go through this presenter: a `refused` here
-   * almost always means the invitation (or the party's `Member` row) has not
-   * replicated to that peer yet, and what fixes it is the durable binding arriving
-   * there once the join lands via a machine that DID admit this one. A joiner needs
-   * one admitting machine, and the machine that issued its invitation is the one it
-   * was handed addresses for. If a joiner is ever seen stuck with every peer
-   * answering `refused`, the fix is to retry on the same short ladder rather than
-   * to widen what a proof can place against.
+   * It drops every pending ladder rung in the same breath, and for the same reason:
+   * it is about to present to all of those peers anyway, so a rung left armed would
+   * only race its pass. Each non-granted outcome of this pass arms a fresh ladder at
+   * the bottom rung (see "The retry ladder" in the class doc).
    */
   private sweep(cause: string): void {
     this.enqueue(async () => {
       this.presentedTo.clear();
+      this.clearLadders();
       const proofs = this.mintProofs();
       log('[%s] admission sweep (%s): %d proof(s) to present', this.deps.strandId, cause, proofs.length);
       if (proofs.length > 0) {
@@ -639,16 +718,53 @@ export class StrandAdmissionPresenter {
    * Present to one peer this sweep has not reached yet, as its identify arrives.
    * Dialed by the `PeerId` the event carried, so libp2p reuses the connection
    * that just identified.
+   *
+   * A peer that is mid-ladder is the other case this handles: when the identify ran
+   * over a connection other than the one that peer's last attempt used, this is a
+   * NEW connection rather than an identify-push on the old one, and the ladder
+   * restarts at the bottom rung.
    */
-  private presentToPeer(peerId: PeerId): void {
-    const id = peerId.toString();
-    if (this.stopped || this.presentedTo.has(id) || this.deps.excluded?.has(id)) return;
+  private presentToPeer(result: IdentifyResult): void {
+    const id = result.peerId.toString();
+    if (this.stopped || this.deps.excluded?.has(id)) return;
+    if (this.restartLadderOnReconnect(id, result.connection.id)) return;
+    if (this.presentedTo.has(id)) return;
     this.enqueue(async () => {
       const proofs = this.mintProofs();
       if (proofs.length > 0) {
-        await this.presentTo([{ peerId: id, dial: peerId }], proofs);
+        await this.presentTo([{ peerId: id, dial: result.peerId }], proofs);
       }
     });
+  }
+
+  /**
+   * A peer mid-ladder has reconnected: restart its ladder at the bottom rung and
+   * report that this identify was handled. False when the peer has no ladder (it
+   * granted, or has not been presented to) or when `connectionId` is the connection
+   * its last attempt already ran over — an identify-push, which is no evidence of
+   * anything having changed.
+   *
+   * Arming the bottom rung rather than presenting immediately is what keeps a
+   * flapping peer to one small stream per second. The ladder keeps its recorded dial
+   * target: that is the target already known to reach this peer, and for a joiner's
+   * seed machine it is the configured bootstrap addresses rather than a bare peer id.
+   *
+   * A reset here is a deliberate divergence from `PeerJoinBackfill`, which keeps its
+   * backoff across reconnects on the grounds that clearing it re-dials an unreachable
+   * peer on every reconnect. The two differ in what one attempt costs: a backfill
+   * attempt pushes a whole store, an admission attempt is one ~1 KiB
+   * request→response, so paying it per reconnect to admit a joiner seconds sooner is
+   * the right trade here and the wrong one there.
+   */
+  private restartLadderOnReconnect(peerId: string, connectionId: string): boolean {
+    const ladder = this.ladders.get(peerId);
+    if (ladder === undefined || ladder.connectionId === connectionId) {
+      return false;
+    }
+    log('[%s] %s reconnected (connection %s) — restarting its admission retry ladder',
+      this.deps.strandId, peerId, connectionId);
+    this.armRung(peerId, ladder.dial, connectionId, STRAND_ADMISSION_RETRY_INTERVAL_MS);
+    return true;
   }
 
   /**
@@ -689,9 +805,11 @@ export class StrandAdmissionPresenter {
   /**
    * Present each key's proof to one peer in turn, stopping at the first that is
    * granted: a grant covers the peer id whichever key placed it, so a second
-   * request would spend a stream for nothing. The party's own membership key is
-   * tried first because a seated party's machines are the common case; a joining
-   * party has no `Member` row yet, so its invitation proof is what places.
+   * request would spend a stream for nothing. A staged formation invitation is
+   * presented first — see "Which proof goes first" in the class doc.
+   *
+   * This is the one place an outcome becomes ladder state: a grant clears this
+   * peer's ladder, and every other way the loop can end arms its next rung.
    */
   private async presentToTarget(target: AdmitTarget, proofs: readonly StrandAdmissionProof[]): Promise<void> {
     for (const proof of proofs) {
@@ -701,8 +819,98 @@ export class StrandAdmissionPresenter {
       });
       log('[%s] admission proof under %s presented to %s: %s',
         this.deps.strandId, proof.publicKey, target.peerId, outcome);
-      if (outcome === 'granted') return;
+      if (outcome === 'granted') {
+        this.clearLadder(target.peerId);
+        return;
+      }
     }
+    this.armNextRung(target);
+  }
+
+  /**
+   * Arm this peer's next rung after an attempt that did not grant: the last rung
+   * doubled, capped at {@link STRAND_ADMISSION_MAX_RETRY_INTERVAL_MS}, or the bottom
+   * rung when the peer had no ladder. The connection the attempt ran over is recorded
+   * with it, so a later identify can be told apart from a push.
+   */
+  private armNextRung(target: AdmitTarget): void {
+    if (this.stopped) return;
+    const lastMs = this.ladders.get(target.peerId)?.delayMs;
+    const delayMs = lastMs === undefined
+      ? STRAND_ADMISSION_RETRY_INTERVAL_MS
+      : Math.min(lastMs * 2, STRAND_ADMISSION_MAX_RETRY_INTERVAL_MS);
+    this.armRung(target.peerId, target.dial, this.currentConnectionId(target.peerId), delayMs);
+    log('[%s] %s did not grant — presenting again in %dms', this.deps.strandId, target.peerId, delayMs);
+  }
+
+  /** Replace whatever rung this peer has armed with one `delayMs` away. */
+  private armRung(peerId: string, dial: DialTarget, connectionId: string | undefined, delayMs: number): void {
+    this.scheduler.clearTimeout(this.ladders.get(peerId)?.timer);
+    const ladder: AdmitLadder = { delayMs, timer: undefined, dial, connectionId };
+    this.ladders.set(peerId, ladder);
+    ladder.timer = this.scheduler.setTimeout(() => {
+      ladder.timer = undefined;
+      this.retryLadder(peerId);
+    }, delayMs);
+  }
+
+  /**
+   * One ladder rung has come due. Straight to {@link presentToTarget}, deliberately
+   * NOT through {@link presentTo}: that filters on {@link claim}, and this peer is
+   * already in the current sweep's {@link presentedTo} set, so a retry routed through
+   * it would be dropped silently. Still through {@link enqueue}, so a retry and a
+   * sweep cannot present at the same time.
+   */
+  private retryLadder(peerId: string): void {
+    const ladder = this.ladders.get(peerId);
+    if (this.stopped || ladder === undefined) return;
+    this.enqueue(async () => {
+      // Anything that REPLACED this peer's ladder since the rung was armed — a sweep,
+      // or a reconnect — has already taken over presenting to it, so this rung is
+      // stale. Identity rather than presence: {@link armRung} always stores a new
+      // object, and a sweep that re-armed the peer at its own bottom rung must not
+      // have a doubled rung arrive on top of it.
+      if (this.stopped || this.ladders.get(peerId) !== ladder) return;
+      const proofs = this.mintProofs();
+      if (proofs.length === 0) {
+        log('[%s] admission retry for %s has no key to prove with — ladder stalled until the next sweep',
+          this.deps.strandId, peerId);
+        return;
+      }
+      await this.presentToTarget({ peerId, dial: ladder.dial }, proofs);
+    });
+  }
+
+  /** A grant stands for this peer: it needs no retry, and the sweep refreshes it from here. */
+  private clearLadder(peerId: string): void {
+    this.scheduler.clearTimeout(this.ladders.get(peerId)?.timer);
+    this.ladders.delete(peerId);
+  }
+
+  /** Drop every ladder and its pending rung — what a sweep and {@link stop} both do. */
+  private clearLadders(): void {
+    for (const ladder of this.ladders.values()) {
+      this.scheduler.clearTimeout(ladder.timer);
+    }
+    this.ladders.clear();
+  }
+
+  /**
+   * The id of a connection open to `peerId` now, or undefined when none is. Recorded
+   * on the ladder so a later `peer:identify` can be told apart: a different id is a
+   * new connection, the same id is an identify-push on the one already presented over.
+   *
+   * NOTE: a peer holding SEVERAL connections at once has the first of them recorded,
+   * which is not necessarily the one the attempt ran over — so an identify-push on one
+   * of its others reads as a reconnect and costs that peer one bottom-rung retry.
+   * Accepted: a strand peer normally holds one connection, and the cost of being wrong
+   * is a single ~1 KiB exchange. If multi-connection peers ever show up as retry
+   * traffic, carry the connection id out of the attempt itself rather than looking it
+   * up after, which means threading it through `presentAdmissionProof`'s return.
+   */
+  private currentConnectionId(peerId: string): string | undefined {
+    return this.deps.node.getConnections()
+      .find((connection) => connection.remotePeer.toString() === peerId)?.id;
   }
 
   /** The configured seed machines, each dialed by the whole group of addresses that reach it. */

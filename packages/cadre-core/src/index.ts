@@ -361,6 +361,8 @@ export {
   presentAdmissionProof,
   STRAND_ADMIT_PROTOCOL,
   STRAND_ADMISSION_PRESENT_INTERVAL_MS,
+  STRAND_ADMISSION_RETRY_INTERVAL_MS,
+  STRAND_ADMISSION_MAX_RETRY_INTERVAL_MS,
   type StrandAdmitRequest,
   type StrandAdmitResponse,
   type StrandAdmitStatus,

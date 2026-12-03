@@ -156,10 +156,6 @@ A manager can seat a member directly with `addMemberByManager`, signing over the
 
 A cancellation is a new row, never a delete of the `Invite` row: a deleted invitation could be re-created by presenting its original signatures again. It is accepted even on a node that does not hold the `Invite` row yet, because refusing it there would leave the invitation usable.
 
-### The `EnrollmentService` adapters
-
-`StrandMemberVerifier` and `StrandMemberRegistry` (`strand-member-registry.ts`) implement `EnrollmentService`'s member-registration interfaces over a strand's tables. No runtime path uses them; the membership loop performs joins.
-
 ## Binding the party's machines
 
 A binding is a signed, replicated record that one machine acts for one member. It is what admits a machine ([Who the strand's machines will talk to](#who-the-strands-machines-will-talk-to)), and a binding under a key with no member row is how a removed party's machines are recognised ([What removal does to the network](#what-removal-does-to-the-network)). So every machine of every member party needs one, and one left unbound is refused.
@@ -172,7 +168,7 @@ A binding is signed by the member's key and needs no manager. Every machine of a
 - **Each machine that holds the membership key binds every live sibling.** On each pass the loop reads the strand's `StrandPeer` rows and the party's current machines, and writes a binding for every live machine that lacks one under the party's current key. A machine that was offline while the party's key changed is already bound when it returns, and a machine that holds no membership key is bound by its siblings.
 - **A removed machine's binding is cleared only under the party's current key**, and only while no replacement is pending in this strand ([Replacing the party's key](keys.md#replacing-the-partys-key)). A binding under a key that has left is never cleared: it is the evidence that gets the removed machine refused.
 
-A machine whose only binding is under a key that has left the strand is refused by every other machine and cannot write its own new binding. A sibling binds it under the current key, the others stop refusing it, and its own loop starts again — also the recovery for a machine whose `StrandPeer` row reached the party only after a key replacement, since the row's arrival wakes every sibling's loop.
+A machine whose only binding is under a key that has left the strand cannot recover alone. A sibling binds it under the current key, the others stop refusing it, and its own loop starts again — also the recovery for a machine whose `StrandPeer` row reached the party only after a key replacement, since the row's arrival wakes every sibling's loop.
 
 A pass runs at launch and wake, when an invitation arrives, when the party's `StrandPeer`, `CadrePeer` or `Revocation` table changes, and on the loop's own retry timer.
 
@@ -183,9 +179,9 @@ Bindings are added and deleted, never edited, because an update would let any me
 A closed strand's machines serve only peers they hold a record of. The refusal is on the strand's database protocols, which every read and every transaction travels, so a refused peer can neither read a row nor commit one. Three things get a peer served.
 
 - **A binding**, the ordinary case: a `MemberPeer` row under a live `Member` row is the strand's own statement that the peer id is one of that member's machines.
-- **An admission proof**, for a machine with no binding yet. It signs a short statement naming the strand and its own peer id and offers it to each machine it meets, over a protocol reserved for this. An accepted proof stands for 30 minutes on the machine that took it — time for the binding to replicate.
+- **An admission proof**, for a machine with no binding yet. It signs a short statement naming the strand and its own peer id and offers it to each machine it meets, over a protocol reserved for this. A machine that does not accept it is offered the proof again a second later, then on a doubling delay up to a minute. An accepted proof stands for 30 minutes on the machine that took it — time for the binding to replicate.
 
-    *The two keys that can sign one.* The party's own membership key, once that key has a `Member` row, covers a machine not yet bound, or whose binding has not replicated to the peer it dialled. The private key of a membership invitation that can still be redeemed covers the first machine of a joining party, that nobody has bound and nobody yet can.
+    *The two keys that can sign one.* The party's own membership key, once that key has a `Member` row, covers a machine not yet bound, or whose binding has not replicated to the peer it dialled. The private key of a membership invitation that can still be redeemed covers the first machine of a joining party, that nobody has bound and nobody yet can. A joiner offers its invitation first: during a join its membership key cannot yet be accepted.
 - **The launch window.** Until a machine has read its own membership rows once, it holds no evidence about anyone and serves everyone.
 
 Removal outranks all three: a peer in the deny set below is refused whatever it presents.
@@ -284,7 +280,7 @@ for (const { inviteKey } of await listOutstandingInvites(db)) {
 - **The last-member rule can be broken by concurrent removals.** Two nodes out of contact that each remove a different member can both see a remaining member and converge on none. Two that each remove the other's manager row can likewise converge on no manager, which `isStrandSealed` then reports as sealed although nobody signed a seal.
 - **A seal takes effect on a node only when it arrives there.** Until then that node still sees a manager and still admits, so a party that holds an invitation issued before the seal can redeem it there and stay a member after the seal arrives. An invitation can likewise be redeemed on a node that has not received its cancellation.
 - **An invitation names no invitee.** The strand keeps no record of whom it was meant for, so removal cannot cancel a departing member's invitations (ticket `feat-strand-invitee-bound-invites`).
-- **A machine serves every peer until its first successful read of the membership rows.** It cannot do otherwise: those rows live in the strand's database, and building that database means reading blocks from the strand's other machines. The window is one per launch or wake and is logged. Ticket `debt-strand-admission-snapshot-survives-a-restart` would close it for a restart.
+- **Nothing bounds the [launch window](#who-the-strands-machines-will-talk-to).** Those rows live in the strand's database, and building it means reading blocks from the strand's other machines, so no machine can read them before it serves. The window is one per launch or wake and is logged. Ticket `debt-strand-admission-snapshot-survives-a-restart` would close it for a restart.
 - **A legitimate machine with no claim the peer it dialled can see is refused** until a sibling's binding for it replicates there or it presents a proof. That turns a replication delay into a connection failure the user sees, which the deny list never did.
 - **Nothing is checked when a transaction commits.** A peer admitted by the launch window or by a proof can write the app's own tables, not only the membership tables. Narrowing it would need per-collection authorisation inside Optimystic's commit path, which does not exist. Revisit if it appears.
 - **A member can prove a peer id that is not one of its own machines**, which gets that peer served for 30 minutes. It adds no authority the member lacked — it could write that peer's binding durably instead — and a cap on live grants per key bounds how many at once.

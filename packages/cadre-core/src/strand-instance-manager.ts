@@ -187,17 +187,22 @@ function holdsPublishForMembership(config: StartStrandConfig): boolean {
  *
  * Both are offered rather than one guessed, because the two cover different halves of the same
  * sequence: a joining party's own key has no `Strand.Member` row anywhere yet, and once the join
- * is finished the invitation is spent. The membership key comes FIRST — a seated party's
- * machines are the common case, and the presenter stops at the first proof a peer grants.
+ * is finished the invitation is spent.
+ *
+ * A staged invitation comes FIRST, and the presenter stops at the first proof a peer grants. An
+ * invitation is staged only while a join is outstanding, and during a join the membership-key
+ * proof is CERTAIN to be refused — so ordering by which proof can actually place beats ordering
+ * by which party shape is more common. A seated party holding a stale staged invitation pays one
+ * extra attempt, which only happens between a join landing and its invitation being dropped.
  */
 function admissionProvingKeys(config: StartStrandConfig): readonly Ed25519KeyPair[] {
   const keys: Ed25519KeyPair[] = [];
-  if (config.partyMemberPrivateKey !== undefined) {
-    keys.push(strandMemberKeyPair(config.partyMemberPrivateKey));
-  }
   const invite = config.pendingMembershipInvite?.get();
   if (invite) {
     keys.push({ privateKeyB64: invite.invitePrivateKey, publicKeyB64: invite.inviteKey });
+  }
+  if (config.partyMemberPrivateKey !== undefined) {
+    keys.push(strandMemberKeyPair(config.partyMemberPrivateKey));
   }
   return keys;
 }
