@@ -5,6 +5,7 @@ import type { CollectionChangeListener, ICohortReachability, IKeyNetwork, IPeerN
 import type { PeerJoinBackfillConfig } from './peer-join-backfill.js';
 import type { StrandReactivityConfig } from './strand-reactivity.js';
 import type { StrandRevocationEnforcementConfig } from './strand-revocation-enforcer.js';
+import type { StrandPartyMachineRefusalEvent } from './strand-refusal-report.js';
 import type { StrandMembershipReconciliationConfig } from './strand-membership-reconciler.js';
 import type { StrandFirstSyncConfig } from './strand-first-sync-gate.js';
 import type { StrandDatabase } from './strand-database.js';
@@ -1955,6 +1956,30 @@ export interface CadreNodeEvents {
    * and is not re-offered after the next start.
    */
   'strand:revoked': { strandId: string };
+  /**
+   * Emitted when this node is refusing a machine that its OWN party's control database
+   * names as a machine of this closed strand — a sibling whose binding has not reached
+   * this machine, or one whose only binding is under a key the party has replaced. Every
+   * refusal looks like an outage to the rest of the system (a refused stream is a peer
+   * that did not answer, so a commit fails for want of approvals), and this is the one
+   * refusal an app should tell its user is a membership problem instead.
+   *
+   * `verdict` says which: `'unclaimed'` means this node holds no record that the machine
+   * belongs and is waiting for one to replicate or for the machine to present a proof;
+   * `'revoked'` means it holds a record that the machine's member key has left.
+   *
+   * Nothing is stopped, retried or torn down. The machines normally heal this themselves
+   * — a sibling that holds the party's membership key writes the missing binding — so
+   * treat it as "this strand is still settling" rather than a failure, and re-check
+   * before telling a user anything final. Emitted once per machine per verdict, and again
+   * at most every five minutes while the refusal stands.
+   *
+   * Only a node that tracks its party's machines for the strand can attribute a refusal
+   * this way, which today means a node offering offline mode
+   * (`CadreNodeConfig.strandOffline`). Elsewhere the refusal is in the log and not here
+   * (`docs/strands/admission.md` → "Limits and accepted tradeoffs").
+   */
+  'strand:refusing-party-machine': StrandPartyMachineRefusalEvent;
   /**
    * Emitted when this node holds a staged membership invitation for a CLOSED strand
    * that its own writes cannot redeem — the shape a REMOVED party hits when a manager

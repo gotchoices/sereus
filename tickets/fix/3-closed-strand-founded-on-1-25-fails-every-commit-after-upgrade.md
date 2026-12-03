@@ -1,5 +1,5 @@
 description: A private shared workspace created on release 1.25 stops accepting any change once all of its machines are upgraded to 2.0 — each machine trusts only itself. Three likely explanations have been tested and ruled out; what remains is to find out whether the machines are missing the records that say they belong to each other.
-architecture: docs/strands/membership.md#who-the-strands-machines-will-talk-to
+architecture: docs/strands/admission.md#who-the-strands-machines-will-talk-to
 files: packages/cadre-core/src/strand-revocation-enforcer.ts (`deriveAdmissionSets`, `readStrandRevocationRows`), packages/cadre-core/src/strand-admission-protocol.ts, packages/cadre-core/src/strand-membership-reconciler.ts (`reconcileSiblings`), packages/cadre-core/src/strand-party-peers.ts, docs/strands/membership.md
 repro: none
 ----

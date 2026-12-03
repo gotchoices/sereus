@@ -218,7 +218,7 @@ async function expectRowsOnNewKey({ a1, a2, a3, a4, oldMemberKey }: PartyOnStran
  *
  * That orphaned binding IS the deny record: the revoked-peer gate derives its deny set from a
  * binding under a key with no member row, and the `Revocation` tombstone keeps only a stamp
- * (docs/strands/membership.md → "What removal does to the network"). Lose it and A3 is merely
+ * (docs/strands/admission.md → "What removal does to the network"). Lose it and A3 is merely
  * unclaimed — refused per stream, but nothing hangs up on it and nothing refuses its dial — so
  * the cuts this run gates on come undone and the awaited cut of a later run never arrives.
  */

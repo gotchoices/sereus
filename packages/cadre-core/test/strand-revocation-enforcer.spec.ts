@@ -13,6 +13,7 @@ import {
   type StrandRevocationEnforcerDeps
 } from '../src/strand-revocation-enforcer.js';
 import { signAdmissionProof } from '../src/strand-admission-proof.js';
+import type { StrandPartyMachineRefusal } from '../src/strand-refusal-report.js';
 import type { TableChangeWatch, TableChangeWatchOptions } from '../src/table-change-watch.js';
 import type { TimeoutScheduler } from '../src/timeout-scheduler.js';
 import {
@@ -32,7 +33,8 @@ import { freshKeyPair, openStrand } from './strand-spec-helpers.js';
  * proof grants, the refresh contract (serialized; a failed read keeps the
  * previous snapshot; the schedule driven through an injected change
  * subscription), the
- * synchronous stream predicate, and the connection-gater composition.
+ * synchronous stream predicate with the refusal report it is the only gate to carry, and
+ * the connection-gater composition.
  *
  * The proof format itself and the grant store's caps and expiry are
  * `strand-admission-proof.spec.ts`; here a proof only appears as the thing that
@@ -247,6 +249,30 @@ describe('stream predicate (authorizeStream) — the allowlist', () => {
     expect(enforcer.authorizeStream('total-stranger', 'proto')).toBe(true);
     expect(enforcer.authorizeStream('member-peer', 'proto')).toBe(true);
     expect(enforcer.authorizeStream('revoked-peer', 'proto')).toBe(false);
+  });
+
+  it('reports a refused machine of its own party once, and does not report a stranger', async () => {
+    // The diagnosis gap this exists to close: a refused stream is a peer that did not
+    // answer, so without this an app can only say "offline" for a sibling it is itself
+    // refusing. The party's machine list is the control database's, not the strand's, so
+    // a stranger is refused just as firmly and reported to nobody.
+    const refused: StrandPartyMachineRefusal[] = [];
+    const enforcer = new StrandRevocationEnforcer({
+      label: 'reporting-strand',
+      readRows: async () => rows(['live'], [['live', 'bound-sibling']]),
+      partyStrandPeerIds: () => new Set(['bound-sibling', 'unbound-sibling']),
+      onPartyMachineRefused: (refusal) => refused.push(refusal)
+    });
+    await enforcer.refresh();
+
+    expect(enforcer.authorizeStream('unbound-sibling', 'proto')).toBe(false);
+    expect(refused).toEqual([{ peerId: 'unbound-sibling', verdict: 'unclaimed' }]);
+
+    // Optimystic opens a stream per request, so the sibling is refused again within
+    // seconds; the report must not follow it.
+    expect(enforcer.authorizeStream('unbound-sibling', 'proto')).toBe(false);
+    expect(enforcer.authorizeStream('total-stranger', 'proto')).toBe(false);
+    expect(refused).toHaveLength(1);
   });
 });
 

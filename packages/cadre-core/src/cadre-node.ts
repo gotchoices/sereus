@@ -7899,6 +7899,7 @@ export class CadreNode implements SAppIdLookup {
         this.forgetRevokedJoin(revokedStrandId);
         this.emit('strand:revoked', { strandId: revokedStrandId });
       },
+      onPartyMachineRefused: (refusal) => this.emit('strand:refusing-party-machine', refusal),
       // Where the strand node saves its network state and what it re-imports when it is
       // built. Retained with the launch config, so a hibernation wake rebuilds the node
       // over the table the quiesced node last saved. `?? undefined`: the field is `null`

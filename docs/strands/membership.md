@@ -2,7 +2,7 @@
 
 A closed strand records who belongs to it in tables inside its own database. This document covers how the founder writes the first rows, how another party joins with a single-use invitation, how each party's machines are recorded, what a manager may do, and what removing a member does and does not achieve. It is for app developers who manage a closed strand's members and for maintainers of the membership code.
 
-Related: [Strands: model and lifecycle](lifecycle.md) · [Inviting and joining](formation.md) · [Closed-strand keys and what a joiner keeps](keys.md) · [Adding and removing machines](../cadre/membership.md)
+Related: [Closed-strand admission and refusal](admission.md) · [Strands: model and lifecycle](lifecycle.md) · [Inviting and joining](formation.md) · [Closed-strand keys and what a joiner keeps](keys.md) · [Adding and removing machines](../cadre/membership.md)
 
 ## The membership tables
 
@@ -68,7 +68,7 @@ The founding member and manager key is the public half of the founder party's me
 
 The founding `Member` and `Manager` rows carry no signature, because no earlier key exists to sign them. The schema accepts them only in the founding state, which requires among other things that no manager stamp has ever been retired; the founding branch of `Manager.Authorized` lists the conditions. Every later row needs a signature from a key already seated.
 
-On every machine but the founder, the member row and the binding are separate commits, member first, and [the deny set](#what-removal-does-to-the-network) depends on that order. The founder writes both in one transaction, which is acceptable because it commits before any other party has joined.
+On every machine but the founder, the member row and the binding are separate commits, member first, and [the deny set](admission.md#what-removal-does-to-the-network) depends on that order. The founder writes both in one transaction, which is acceptable because it commits before any other party has joined.
 
 ### Repeating the bootstrap
 
@@ -158,7 +158,7 @@ A cancellation is a new row, never a delete of the `Invite` row: a deleted invit
 
 ## Binding the party's machines
 
-A binding is a signed, replicated record that one machine acts for one member. It is what admits a machine ([Who the strand's machines will talk to](#who-the-strands-machines-will-talk-to)), and a binding under a key with no member row is how a removed party's machines are recognised ([What removal does to the network](#what-removal-does-to-the-network)). So every machine of every member party needs one, and one left unbound is refused.
+A binding is a signed, replicated record that one machine acts for one member. It is what admits a machine ([Who the strand's machines will talk to](admission.md#who-the-strands-machines-will-talk-to)), and a binding under a key with no member row is how a removed party's machines are recognised ([What removal does to the network](admission.md#what-removal-does-to-the-network)). So every machine of every member party needs one, and one left unbound is refused.
 
 A binding is signed by the member's key and needs no manager. Every machine of a party holds the party's membership key, so any machine of the party can bind any machine of the party. The membership loop does this:
 
@@ -173,32 +173,6 @@ A machine whose only binding is under a key that has left the strand cannot reco
 A pass runs at launch and wake, when an invitation arrives, when the party's `StrandPeer`, `CadrePeer` or `Revocation` table changes, and on the loop's own retry timer.
 
 Bindings are added and deleted, never edited, because an update would let any member point another member's binding at its own key.
-
-## Who the strand's machines will talk to
-
-A closed strand's machines serve only peers they hold a record of. The refusal is on the strand's database protocols, which every read and every transaction travels, so a refused peer can neither read a row nor commit one. Three things get a peer served.
-
-- **A binding**, the ordinary case: a `MemberPeer` row under a live `Member` row is the strand's own statement that the peer id is one of that member's machines.
-- **An admission proof**, for a machine with no binding yet. It signs a short statement naming the strand and its own peer id and offers it to each machine it meets, over a protocol reserved for this. A machine that does not accept it is offered the proof again a second later, then on a doubling delay up to a minute. An accepted proof stands for 30 minutes on the machine that took it — time for the binding to replicate.
-
-    *The two keys that can sign one.* The party's own membership key, once that key has a `Member` row, covers a machine not yet bound, or whose binding has not replicated to the peer it dialled. The private key of a membership invitation that can still be redeemed covers the first machine of a joining party, that nobody has bound and nobody yet can. A joiner offers its invitation first: during a join its membership key cannot yet be accepted.
-- **The launch window.** Until a machine has read its own membership rows once, it holds no evidence about anyone and serves everyone.
-
-Removal outranks all three: a peer in the deny set below is refused whatever it presents.
-
-### What removal does to the network
-
-Deleting a member's row does not by itself stop that party's machines from using the connections they hold, so each machine of a closed strand also keeps a **deny set**: every strand peer id bound under a key with no member row, and under no key that has one. Such a binding can only mean the member existed and was removed, because a binding is accepted only when its member row exists and every writer commits the member row first.
-
-- **Remaining machines refuse the removed party's machines.** On top of the refusal every unclaimed peer gets, a machine in the deny set is refused at the connection, dial and relay-reservation layers too, and the connections it already holds are closed.
-- **The leftover bindings are the record.** The `Revocation` tombstone keeps only a stamp, so the removed member's bindings are the only replicated record of which machines belonged to it. Removal leaves them, and only a manager can clear one.
-- **Each machine acts when the removal reaches it.** A machine that has not yet received the removal keeps serving the removed party, because it denies only on rows it holds: refusing on an incomplete view would cut off a legitimate member for a reason that member can neither see nor fix.
-- **The first write after a removal may need a retry.** The remaining machines must first detect that the removed machines are unreachable, and a write made seconds after the removal can fail.
-- **The removed party's machines also refuse each other.** Their bindings are orphaned on their own replicas too. A machine never refuses itself, but it refuses its siblings, so an app that keeps a removed strand as a read-only archive has one archive per machine, each as of the moment the removal reached it.
-- **A machine removed from its own cadre is refused the same way.** Its party replaces its membership key in the strand, leaving that machine's binding under a key that is no longer a member ([Replacing the party's key](keys.md#replacing-the-partys-key)).
-- **A delegate grant does not get around the deny set.** A grant ([Delegate grants](../network/strand-addressing.md#delegate-grants)) admits a connection and a relay slot on the granting party's machine only; every strand node the removed machine reaches still refuses its requests.
-
-An open strand has no member rows, so none of this starts: its machines serve every peer.
 
 ## Who may administer a closed strand
 
@@ -225,7 +199,7 @@ Members of a sealed strand can still leave until one remains, and can still add 
 
 ## Removing members
 
-Removal follows the same rules as admission:
+Removal follows the same rules as admission. What it does to the connections the removed party's machines hold is [What removal does to the network](admission.md#what-removal-does-to-the-network), which defines the **deny set** this section refers to.
 
 - **Any manager can remove any member** with `revokeMember`.
 - **A member can leave** with `leaveStrand`, signed by its own key. The signature is checked against the row being deleted, so one member cannot remove another this way. Its bindings can go in that transaction, not a later one: they are then the record of the removal.
@@ -280,13 +254,6 @@ for (const { inviteKey } of await listOutstandingInvites(db)) {
 - **The last-member rule can be broken by concurrent removals.** Two nodes out of contact that each remove a different member can both see a remaining member and converge on none. Two that each remove the other's manager row can likewise converge on no manager, which `isStrandSealed` then reports as sealed although nobody signed a seal.
 - **A seal takes effect on a node only when it arrives there.** Until then that node still sees a manager and still admits, so a party that holds an invitation issued before the seal can redeem it there and stay a member after the seal arrives. An invitation can likewise be redeemed on a node that has not received its cancellation.
 - **An invitation names no invitee.** The strand keeps no record of whom it was meant for, so removal cannot cancel a departing member's invitations (ticket `feat-strand-invitee-bound-invites`).
-- **Nothing bounds how long the [launch window](#who-the-strands-machines-will-talk-to) lasts.** The membership rows live in the strand's database, and building it means reading blocks from the strand's other machines. The window is one per launch or wake and is logged. Ticket `debt-strand-admission-snapshot-survives-a-restart` would close it for a restart.
-- **A legitimate machine with no claim the peer it dialled can see is refused** until a sibling's binding for it replicates there or it presents a proof. That turns a replication delay into a connection failure the user sees, which the deny list never did.
-- **Nothing is checked when a transaction commits.** A peer admitted by the launch window or by a proof can write the app's own tables, not only the membership tables. Narrowing it would need per-collection authorisation inside Optimystic's commit path, which does not exist. Revisit if it appears.
-- **A member can prove a peer id that is not one of its own machines**, which gets that peer served for 30 minutes. It adds no authority the member lacked — it could write that peer's binding durably instead — and a cap on live grants per key bounds how many at once.
-- **Some protocols stay reachable by any peer that can open a connection.** The admission exchange is one by design, since a machine no binding has placed must reach it. The others are Optimystic's change-notification registration, off unless an operator turns it on ([Change notifications](app-schema.md#change-notifications)), and the overlay's own routing; both carry metadata, not rows.
-- **Relay reservations are decided on revocation alone**, because one wrongly denied does not recover by itself. A peer with no claim can hold a forwarding slot on a strand node that runs the relay server; what it gets is capacity, not data, since its database requests are still refused.
-- **Admission fails open on a read error.** A failed read of the membership tables leaves a machine's previous view in place.
 - **Leaving at the control layer does not leave the membership.** `unpublishStrand` and `forgetJoinedStrand` remove the party's control rows. They do not delete the party's `Member` or `Manager` row, and `unpublishStrand` deletes only the calling machine's binding, if the strand is reachable and the party still a member. `unpublishStrand` also destroys the party's membership key, so nobody can sign for those seats again. A party that is the strand's only manager should promote a successor, resign and `leaveStrand` first.
 - **A join can be saved in part.** Optimystic commits `Member` and `ConsumedInvite` as separate collections and can save only one. If the consumption is saved without the member row, the invitation is spent and cannot seat the party. The membership loop logs one warning and drops the invitation; a manager admits the party with `addMemberByManager` (ticket `strand-half-committed-join-recovery`).
 - **A founding commit can be saved in part.** If the founder's binding is saved without its member row, every machine reads the founder as removed until a later bootstrap run seats the member.

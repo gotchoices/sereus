@@ -17,6 +17,7 @@ import {
   readStrandRevocationRows,
   type StrandRevocationEnforcementConfig
 } from './strand-revocation-enforcer.js';
+import type { StrandPartyMachineRefusalEvent } from './strand-refusal-report.js';
 import {
   StrandAdmissionService,
   StrandAdmissionPresenter
@@ -206,6 +207,9 @@ function admissionProvingKeys(config: StartStrandConfig): readonly Ed25519KeyPai
   }
   return keys;
 }
+
+/** The answer when no tracker of the party's machines is built for a strand. */
+const EMPTY_PEER_IDS: ReadonlySet<string> = new Set();
 
 /**
  * The `isNetworkMember` predicate one strand's libp2p node is built with, or `undefined` when
@@ -436,6 +440,22 @@ export interface StartStrandConfig {
    * this node's behalf — what to do about it is the app's call.
    */
   onSelfRevoked?: (strandId: string) => void;
+
+  /**
+   * Called when a closed strand's per-stream gate refuses a peer that this party's OWN
+   * control database names as a machine of the strand — a sibling whose binding has not
+   * reached this machine, or one whose only binding is under a key the party has replaced.
+   * It is the refusal an app must not report to its user as a network outage, which is
+   * what every refusal otherwise looks like. `CadreNode` wires it to its
+   * `strand:refusing-party-machine` event; nothing is retried or torn down on its
+   * account.
+   *
+   * De-duplicated per (peer id, verdict) with a cool-off, so a sibling that keeps dialling
+   * is reported once (`strand-refusal-report.ts`). Reported only on a node that tracks the
+   * party's machines for this strand, which today means {@link offline} with
+   * {@link partyPeers}. Retained with the launch config.
+   */
+  onPartyMachineRefused?: (refusal: StrandPartyMachineRefusalEvent) => void;
 
   /**
    * Called when the membership reconciler reports a blocked re-join — this node holds a
@@ -697,7 +717,7 @@ export class StrandInstanceManager {
    * machine bindings that follow the seat are not covered: the loop reports its decision as
    * soon as the seat is decided and writes them with the app already writing, because an
    * admission proof signed by the seated key carries the machine until they replicate
-   * (docs/strands/membership.md → "Who the strand's machines will talk to").
+   * (docs/strands/admission.md → "Who the strand's machines will talk to").
    *
    * An entry, `instance.database` and a {@link firstSyncGates} entry are mutually exclusive:
    * stage 1 moves the handle from the gate to here, stage 2 from here to the instance. Every
@@ -1179,6 +1199,14 @@ export class StrandInstanceManager {
             // treats as "nothing to tear down".
             getNetwork: () => instance.libp2pNode,
             onSelfRevoked: () => config.onSelfRevoked?.(strandId),
+            // Read per refusal, never captured, for the same reason as `getNetwork`: the
+            // tracker below is built after this enforcer and dropped on quiesce. In memory
+            // and synchronous, so a refused peer can never make this machine read anything.
+            // Absent on a node that does not track the party's machines, which leaves the
+            // refusal a log line (`docs/strands/admission.md` → "Limits and accepted
+            // tradeoffs").
+            partyStrandPeerIds: () => this.partyMachines.get(strandId)?.liveStrandPeerIds() ?? EMPTY_PEER_IDS,
+            onPartyMachineRefused: (refusal) => config.onPartyMachineRefused?.({ strandId, ...refusal }),
             // The membership reconciler below stops on a self-revocation ("stop rather than
             // fight"); a sibling binding this machine back in is what restarts it. Looked up
             // at call time: the reconciler is built after the enforcer, and dropped with it.
@@ -2317,7 +2345,7 @@ export class StrandInstanceManager {
       // accepted tradeoffs", ticket `debt-replication-proof-above-cohort-size`), so a far
       // machine can refuse a bound peer whose binding has not reached it. Weighed when the
       // allowlist landed and KEPT: that refusal is the same documented limit as any
-      // not-yet-replicated binding (membership.md → "Who the strand's machines will talk to"),
+      // not-yet-replicated binding (admission.md → "Who the strand's machines will talk to"),
       // it is visible as a connection failure rather than silent, and the next launch or wake
       // re-arms the presenter. The alternative — run the presenter until every peer answers
       // `granted` — has no terminating condition on a strand whose peer set keeps changing. This
@@ -2419,7 +2447,7 @@ export class StrandInstanceManager {
    * `unpublishStrand` — the documented order for a strand it manages — and having done that,
    * this clear is refused too, deliberately: with the member row gone the binding is no longer
    * stale but the strand's record that this machine's peer id is DENIED, which only a manager
-   * may clear (docs/strands/membership.md → "What removal does to the network").
+   * may clear (docs/strands/admission.md → "What removal does to the network").
    * The strand's own membership reconciler is stopped —
    * and its in-flight pass awaited — FIRST, so a pass that was already past its
    * own stopped check cannot re-register the binding this is about to clear.

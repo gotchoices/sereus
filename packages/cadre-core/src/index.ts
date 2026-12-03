@@ -335,6 +335,18 @@ export {
   type StrandRevocationNetwork
 } from './strand-revocation-enforcer.js';
 
+// What a closed strand says when its per-stream gate refuses a peer, and the
+// de-duplication that keeps a peer which keeps dialling from burying the log.
+export {
+  StrandRefusalReports,
+  STRAND_REFUSAL_REPORT_COOL_OFF_MS,
+  MAX_STRAND_REFUSAL_REPORTS,
+  type StrandRefusal,
+  type StrandRefusalVerdict,
+  type StrandPartyMachineRefusal,
+  type StrandPartyMachineRefusalEvent
+} from './strand-refusal-report.js';
+
 // The signed claim a closed strand's machine presents when no binding for it has
 // reached the machine it is dialling, and the short-lived grants a placed proof
 // records. The exchange that carries a proof is `strand-admission-protocol.ts`

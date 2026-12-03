@@ -274,6 +274,7 @@ A formation invitation may carry a `validationUrl`: an HTTP endpoint run by an a
 | Event | Fires when |
 | --- | --- |
 | `strand:revoked` | This node learned that its party is no longer a member of a closed strand. Not guaranteed to arrive. Nothing is stopped. |
+| `strand:refusing-party-machine` | This node is refusing a machine its own party names for the strand, because it holds no record that the machine belongs (`verdict: 'unclaimed'`) or holds one saying its key has left (`'revoked'`). Say "still settling", not "offline". |
 | `strand:rejoin-blocked` | The node holds a membership invitation it cannot redeem, usually because its party was removed. A manager admits the party with `addMemberByManager`. |
 | `strand:party-key-rotated` | On the machine that replaced the party's key in a closed strand, once the replacement is recorded. |
 | `strand:party-key-rotation-blocked` | A key replacement cannot finish here because the party is not a manager of the strand. |

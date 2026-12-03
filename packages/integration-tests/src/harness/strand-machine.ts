@@ -456,7 +456,7 @@ export function runningPartyKey(node: CadreNode, strandId: string): string | und
  * Has `node`'s closed-strand admission judge read the strand's membership rows at least once?
  *
  * Until it has, it holds no evidence about anyone and admits EVERY peer, the launch window
- * (`docs/strands/membership.md` → "Who the strand's machines will talk to"). So a scenario that
+ * (`docs/strands/admission.md` → "Who the strand's machines will talk to"). So a scenario that
  * asserts a refusal has to establish this first, or it is asserting against a machine that was
  * never judging. `CadreNode.refreshRevocationEnforcement` drives the read and resolves once it
  * has settled, but it never rejects — a failed read leaves the judge unready and silent, which

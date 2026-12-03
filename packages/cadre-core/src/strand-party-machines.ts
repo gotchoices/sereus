@@ -26,6 +26,11 @@
  * (`StrandConnectionOptions.cohortReachability`), where the queue and the offline live-read
  * path both ask it. Only a node offering offline mode builds either.
  *
+ * A second reader rides the same read: a closed strand's refusal report asks
+ * {@link StrandPartyMachines.liveStrandPeerIds} whether a peer it has just refused is one
+ * of this party's own machines (`strand-revocation-enforcer.ts`). It adds no read of its
+ * own, which is why that report is available exactly where this tracker is.
+ *
  * Removal. The same read names the machines removed from the cadre. Optimystic's own gate, which
  * runs first, keeps waiting for a machine its strand node remembers or was seeded with, so
  * `StrandInstanceManager` refuses a removed machine's peer id as a member, and
@@ -64,6 +69,7 @@ export interface StrandPartyMachinesDeps {
  */
 export class StrandPartyMachines {
   private last: readonly PartyStrandPeer[] = [];
+  private lastLive: ReadonlySet<string> = new Set();
   private lastRemoved: ReadonlySet<string> = new Set();
   private failed = false;
   private inFlight: Promise<void> | null = null;
@@ -116,6 +122,16 @@ export class StrandPartyMachines {
     return this.lastRemoved;
   }
 
+  /**
+   * The strand peer ids of every LIVE machine of the party, clients included, from the last
+   * good read; empty before one. Clients are in, unlike {@link machines}: the reader is the
+   * closed strand's refusal report (`strand-revocation-enforcer.ts`), and a client needs its
+   * binding like any other machine, so a client refused for want of one is the same problem.
+   */
+  liveStrandPeerIds(): ReadonlySet<string> {
+    return this.lastLive;
+  }
+
   /** Whether the most recent read failed, so the answer in {@link machines} may be stale. */
   lastReadFailed(): boolean {
     return this.failed;
@@ -161,6 +177,9 @@ export class StrandPartyMachines {
     // unreached-machines report, a commit's awaited machines, the redial loop's party machines —
     // then sees serving machines only.
     const serving = peers.live.filter((peer) => peer.serves);
+    // Set before the change check below, which deliberately ignores a client's row because
+    // the cohort gate's answer cannot turn on it. The refusal report's answer can.
+    this.lastLive = new Set(peers.live.map((peer) => peer.strandPeerId));
     if (this.stopped || (sameMachines(this.last, serving) && sameIds(this.lastRemoved, peers.removed))) {
       return;
     }

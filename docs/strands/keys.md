@@ -79,7 +79,7 @@ The node's identity key and the owner key are kept in the platform's secure stor
 
 A machine removed from a party's cadre still holds the party's membership key for every closed strand. Removing the machine therefore replaces that key in each closed strand the party holds a key for. [Removing a machine](../cadre/removing-machines.md) covers the removal itself; this section covers what happens in each strand.
 
-The aim is to leave the removed machine with a [binding](membership.md#binding-the-partys-machines) under a key that is no longer a member, while every remaining machine has a binding under a key that is. Every machine in the strand then refuses the removed machine from the membership rows alone ([What removal does to the network](membership.md#what-removal-does-to-the-network)).
+The aim is to leave the removed machine with a [binding](membership.md#binding-the-partys-machines) under a key that is no longer a member, while every remaining machine has a binding under a key that is. Every machine in the strand then refuses the removed machine from the membership rows alone ([What removal does to the network](admission.md#what-removal-does-to-the-network)).
 
 ### The pending key
 
@@ -197,7 +197,7 @@ A machine that launches a party-wide join it did not form itself, such as a repl
 ## Limits and accepted tradeoffs
 
 - **Both keys are stored unencrypted on every machine of the party.** See [Accepted residual risk](#accepted-residual-risk).
-- **Nothing checks the read secret when a peer connects or reads.** cadre-core never gives it to the strand's network node or its storage, and no code encrypts strand data with it or authenticates a peer by it. It is used to tell a joiner that the strand is closed and to detect [a founder that is the read-secret key](#a-strand-whose-founder-is-the-read-secret-key-is-refused). What is checked instead is the peer's own claim on the strand: a closed strand's machine serves only the peers its membership rows name, or one that proved a claim to it ([Who the strand's machines will talk to](membership.md#who-the-strands-machines-will-talk-to)).
+- **Nothing checks the read secret when a peer connects or reads.** cadre-core never gives it to the strand's network node or its storage, and no code encrypts strand data with it or authenticates a peer by it. It is used to tell a joiner that the strand is closed and to detect [a founder that is the read-secret key](#a-strand-whose-founder-is-the-read-secret-key-is-refused). What is checked instead is the peer's own claim on the strand: a closed strand's machine serves only the peers its membership rows name, or one that proved a claim to it ([Who the strand's machines will talk to](admission.md#who-the-strands-machines-will-talk-to)).
 - **The read secret is never replaced in a running strand.** A removed party and a removed machine keep it, and keep the data they replicated. Only forming a new strand changes it.
 - **A membership key is replaced only when its party removes a machine.** A manager removing a party does not change that party's key, and there is no call that replaces a key on request.
 - **The new key is unencrypted once it is current.** The pending row is encrypted to the remaining machines; the `StrandPartyKey` row that replaces it is not, because a machine admitted later must be able to read it. The removed machine could receive that row only from a sibling that holds it and has not yet received the removal. Revisit if such a sibling is observed.

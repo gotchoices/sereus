@@ -44,6 +44,7 @@ An index of the documentation by task and by folder. Every reader starts with [C
 - [Strands: model and lifecycle](strands/lifecycle.md): the entry document for strands.
 - [Inviting and joining](strands/formation.md): formation invitations, the protocol, the first-sync rule.
 - [Closed-strand membership](strands/membership.md): members, managers, invitations, removal.
+- [Closed-strand admission and refusal](strands/admission.md): what gets a peer served, the deny set, what a refusal reports.
 - [Closed-strand keys and what a joiner keeps](strands/keys.md): the read secret, membership keys, join records.
 - [Writing to a strand](strands/writes.md): commit durability and offline mode.
 - [App schemas](strands/app-schema.md): versions, upgrades, change notifications.

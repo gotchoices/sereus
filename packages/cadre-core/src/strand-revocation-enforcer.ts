@@ -35,6 +35,22 @@
  * the door on a joiner whose first sync must travel through the machines judging
  * it.
  *
+ * ## A refusal is reported, and only at the per-stream gate
+ *
+ * A refused stream is indistinguishable from a machine that is offline: the peer does not
+ * answer, so a commit fails for want of approvals exactly as it would in an outage. The
+ * per-stream gate is therefore the one gate that says what it refused — a de-duplicated
+ * log line per (peer id, verdict), plus
+ * {@link StrandRevocationEnforcerDeps.onPartyMachineRefused} when the refused peer is one
+ * this party's own control database names for the strand, which is the case an app must
+ * not show its user as an outage. `strand-refusal-report.ts` holds the de-duplication.
+ *
+ * It belongs at THAT gate and nowhere else. {@link
+ * StrandRevocationEnforcer.isAdmitted} is also the cohort-membership predicate and the
+ * block catch-up's push gate, both called per peer inside assembly loops, where a report
+ * would fire for peers nothing was refused to; the three connection-level hooks judge on
+ * the deny set alone and already log their own denials.
+ *
  * ## Why the deny half is revocation-keyed, never membership-keyed
  *
  * A strand node maintains a materialized in-memory set of revoked peer ids:
@@ -208,6 +224,11 @@ import {
   type StrandAdmissionProof,
   type StrandAdmissionProofKind
 } from './strand-admission-proof.js';
+import {
+  StrandRefusalReports,
+  type StrandPartyMachineRefusal,
+  type StrandRefusalVerdict
+} from './strand-refusal-report.js';
 
 const log = debug('sereus:cadre:strand-revocation');
 
@@ -404,6 +425,34 @@ export interface StrandRevocationEnforcerDeps {
    */
   onSelfRestored?: () => void;
   /**
+   * This party's own machines for the strand, by strand peer id — the last read of the
+   * party's control database (`StrandPartyMachines.liveStrandPeerIds`), clients included,
+   * since a client needs its binding like any other machine. It is what turns a refusal
+   * into {@link onPartyMachineRefused}.
+   *
+   * Read SYNCHRONOUSLY on a refusal, and in memory only: a peer this machine refuses must
+   * never be able to make it read a database, the same rule
+   * {@link StrandRevocationEnforcer.placeAdmissionProof} keeps.
+   *
+   * Absent, or its accessor throwing: {@link onPartyMachineRefused} never fires and a
+   * refusal is a log line only. `StrandInstanceManager` holds this list only on a node
+   * offering offline mode (`docs/strands/admission.md` → "Limits and accepted tradeoffs").
+   */
+  partyStrandPeerIds?: () => ReadonlySet<string>;
+  /**
+   * Called when the per-stream gate refuses a peer that {@link partyStrandPeerIds} names —
+   * this party's OWN machine for the strand, which is the one refusal an app must not
+   * report to its user as a network outage. De-duplicated with the log line
+   * (`strand-refusal-report.ts`): once per refusal per peer, again when the verdict
+   * changes, and again after the cool-off. A sibling refused BEFORE the party's machine
+   * list first reads is reported as a stranger (log only) and then reported here when the
+   * list arrives — the list is part of what a report is de-duplicated on, for that reason.
+   * `StrandInstanceManager` wires it through to
+   * `CadreNode`'s `strand:refusing-party-machine`. A throw is logged and swallowed, as for
+   * {@link onSelfRevoked}.
+   */
+  onPartyMachineRefused?: (refusal: StrandPartyMachineRefusal) => void;
+  /**
    * Subscribe `onChange` to changes in the five tables the snapshot reads —
    * `Strand.Member`, `Strand.MemberPeer`, `Strand.Invite`,
    * `Strand.ConsumedInvite` and `Strand.CancelledInvite`
@@ -418,6 +467,20 @@ export interface StrandRevocationEnforcerDeps {
   cohortBreadth?: number;
   /** Timer seam for the watch; omit for real (unref'd) timeouts. */
   scheduler?: TimeoutScheduler;
+}
+
+/**
+ * How many peer ids one log line names per set before it falls back to a count. A party
+ * runs a handful of machines and a strand a handful of parties, so this covers every
+ * ordinary strand's whole set; a wider one is sampled rather than wrapped across the log.
+ */
+const MAX_LOGGED_PEER_IDS = 10;
+
+/** `peerIds` for a log line: up to {@link MAX_LOGGED_PEER_IDS} of them, then how many were left out. */
+function samplePeerIds(peerIds: ReadonlySet<string>): string {
+  const shown = [...peerIds].slice(0, MAX_LOGGED_PEER_IDS);
+  const omitted = peerIds.size - shown.length;
+  return `[${shown.join(' ')}${omitted > 0 ? ` +${omitted} more` : ''}]`;
 }
 
 /** Every `Strand.MemberPeer` binding — live-membered and orphaned alike. */
@@ -507,6 +570,8 @@ export class StrandRevocationEnforcer {
   private proofKeys: StrandAdmissionKeys = { memberKeys: new Set(), redeemableInviteKeys: new Set() };
   /** Peer ids admitted by a proof they presented, rather than by a recorded binding. */
   private readonly grants = new StrandAdmissionGrants();
+  /** Which refusals have already been reported — see {@link reportRefusal}. */
+  private readonly refusals = new StrandRefusalReports();
   /** True from the first successful {@link StrandRevocationEnforcerDeps.readRows}; never cleared. */
   private snapshotReady = false;
   private readonly backstopMs: number;
@@ -579,6 +644,8 @@ export class StrandRevocationEnforcer {
    * is discarded. Admission grants go with it: a grant is evidence shown over a
    * transport this runtime is dropping, so a quiesce → resume re-proves rather
    * than inheriting grants recorded against a transport that no longer exists.
+   * Reported refusals go too, so a refusal that is still happening after a resume
+   * is said again rather than suppressed by the last runtime's report.
    */
   stop(): void {
     if (this.stopped) return;
@@ -586,6 +653,7 @@ export class StrandRevocationEnforcer {
     this.watch?.dispose();
     this.watch = undefined;
     this.grants.clear();
+    this.refusals.clear();
     log('[%s] revocation enforcer stopped', this.deps.label);
   }
 
@@ -683,13 +751,64 @@ export class StrandRevocationEnforcer {
    * This is the boundary that matters, because every row a peer reads and every
    * transaction it commits travels one of those protocols: refusing an unclaimed
    * peer's streams refuses its reads AND its writes, with no commit-time check
-   * anywhere (`docs/strands/membership.md` → "Limits and accepted tradeoffs").
+   * anywhere (`docs/strands/admission.md` → "Limits and accepted tradeoffs").
    * Fail-closed by contract — only a literal `true` admits, and a throw, a
    * rejection or a timeout denies — so a judge that cannot answer closes the
    * door rather than opening it.
+   *
+   * Being that boundary is also why it is the one gate that REPORTS what it refused
+   * ({@link reportRefusal}): a refusal here is the one a user eventually sees, as an
+   * outage.
    */
-  authorizeStream(remotePeerId: string, _protocol: string): boolean {
-    return this.isAdmitted(remotePeerId);
+  authorizeStream(remotePeerId: string, protocol: string): boolean {
+    if (this.isAdmitted(remotePeerId)) {
+      return true;
+    }
+    this.reportRefusal(remotePeerId, protocol);
+    return false;
+  }
+
+  /**
+   * Log one refusal and, when the refused peer is one of this party's own machines, signal
+   * it to the embedder — both de-duplicated per (peer id, verdict, own-machine) so a peer
+   * that keeps dialling is reported once rather than once per stream
+   * (`strand-refusal-report.ts` argues the policy).
+   *
+   * Here and NOT in {@link isAdmitted} deliberately. That method is also the strand's
+   * cohort-membership predicate and its block-catch-up push gate
+   * (`strand-instance-manager.ts`), which call it inside per-peer loops on hot paths: a
+   * report there would fire for peers nothing was refused to, as often as a cohort is
+   * assembled. A stream is where a refusal actually costs the peer something.
+   */
+  private reportRefusal(remotePeerId: string, protocol: string): void {
+    const verdict: StrandRefusalVerdict = this.revokedPeerIds.has(remotePeerId) ? 'revoked' : 'unclaimed';
+    const partyMachine = this.isOwnPartyMachine(remotePeerId);
+    if (!this.refusals.shouldReport(remotePeerId, { verdict, partyMachine })) {
+      return;
+    }
+    log('[%s] refused %s on %s: %s%s', this.deps.label, remotePeerId, protocol,
+      verdict === 'revoked' ? 'in the deny set' : 'no claim on the membership rows this machine has read',
+      partyMachine ? ' — and THIS party names it as a machine of the strand' : '');
+    if (partyMachine) {
+      this.signalEmbedder(
+        () => this.deps.onPartyMachineRefused?.({ peerId: remotePeerId, verdict }),
+        'onPartyMachineRefused'
+      );
+    }
+  }
+
+  /**
+   * Does this party's own control record name `remotePeerId` as a machine of this strand?
+   * False when no list was wired, and false with one log line when its accessor throws —
+   * a refusal must still be refused and still be logged when attribution is unavailable.
+   */
+  private isOwnPartyMachine(remotePeerId: string): boolean {
+    try {
+      return this.deps.partyStrandPeerIds?.().has(remotePeerId) === true;
+    } catch (error) {
+      log('[%s] party machines unavailable — refusal of %s not attributed: %o', this.deps.label, remotePeerId, error);
+      return false;
+    }
   }
 
   /**
@@ -741,8 +860,11 @@ export class StrandRevocationEnforcer {
       this.revokedPeerIds = revoked;
       this.proofKeys = { memberKeys: rows.memberKeys, redeemableInviteKeys: rows.redeemableInviteKeys };
       this.snapshotReady = true;
-      log('[%s] snapshot refreshed: %d revoked, %d admitted peer(s), %d redeemable invite(s)',
-        this.deps.label, revoked.size, admitted.size, rows.redeemableInviteKeys.size);
+      // The peer ids, not just the counts: "is this sibling in my admitted set?" is the
+      // question a report of mutual refusal turns on, and a count cannot answer it.
+      log('[%s] snapshot refreshed: %d revoked %s, %d admitted %s, %d redeemable invite(s)',
+        this.deps.label, revoked.size, samplePeerIds(revoked), admitted.size, samplePeerIds(admitted),
+        rows.redeemableInviteKeys.size);
       this.followUpWideStrand(rows);
       // Awaited inside the refresh, so an on-demand refresh() resolves only once
       // the cut has been made — that is what makes "revoke, then refresh" an
@@ -863,15 +985,15 @@ export class StrandRevocationEnforcer {
     this.selfRevokedSignaled = selfRevoked;
     if (selfRevoked) {
       log('[%s] THIS node is revoked from the strand (removed or left) — signalling', this.deps.label);
-      this.signalSelf(this.deps.onSelfRevoked, 'onSelfRevoked');
+      this.signalEmbedder(this.deps.onSelfRevoked, 'onSelfRevoked');
     } else {
       log('[%s] THIS node is no longer revoked from the strand — signalling', this.deps.label);
-      this.signalSelf(this.deps.onSelfRestored, 'onSelfRestored');
+      this.signalEmbedder(this.deps.onSelfRestored, 'onSelfRestored');
     }
   }
 
-  /** Fire one of the self-state handlers; a throw is logged and must not derail the sweep. */
-  private signalSelf(handler: (() => void) | undefined, name: string): void {
+  /** Fire one embedder handler; a throw is logged and must not derail the caller. */
+  private signalEmbedder(handler: (() => void) | undefined, name: string): void {
     try {
       handler?.();
     } catch (error) {
