@@ -477,6 +477,11 @@ export interface StrandRevocationEnforcerDeps {
  * How many peer ids one log line names per set before it falls back to a count. A party
  * runs a handful of machines and a strand a handful of parties, so this covers every
  * ordinary strand's whole set; a wider one is sampled rather than wrapped across the log.
+ *
+ * NOTE: `docs/strands/admission.md` → "Limits and accepted tradeoffs" has an operator
+ * read absence from this set as proof a machine is bound nowhere, which the sample only
+ * supports while the set fits. If strands of more than this many admitted peers become
+ * ordinary, log the whole set at a second level, or say in the line that it was truncated.
  */
 const MAX_LOGGED_PEER_IDS = 10;
 
