@@ -8,9 +8,12 @@
  * refusal is temporary: the same proof is granted once presented again. Putting the strand to sleep
  * and waking it starts a fresh presenter, which presents at once.
  *
+ * For cadre-core 2.0.0 only. cadre-core after 2.0.0 (master `e3b4cecc`) re-presents a proof that was
+ * not granted on a per-peer ladder (1 s doubling to 60 s), which makes this unnecessary: remove the
+ * call (and this file) with the release that carries it.
+ *
  * EXPLICIT ONLY. Nothing in this package calls it: an app calls it after a join it wants to finish
- * soon, so that tests and apps built on cadre-client still see #72 for what it is. Remove the call
- * (and this file) once sereus presents again promptly after a refusal.
+ * soon, so that tests and apps built on cadre-client still see #72 for what it is.
  *
  * Each nudge restarts the strand's node, which re-dials its peers; on a slow link it also restarts a
  * first sync in progress. It acts only while the strand has no database. Call it for a CLOSED

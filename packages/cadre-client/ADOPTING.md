@@ -187,7 +187,8 @@ const token = node.encodeInvitation(await client.invitations.withBootstrap(invit
 
 ### Joining a closed strand: an explicit workaround for #72
 
-On sereus 2.0.0 a joiner of a closed strand can wait 15 minutes to be admitted
+On sereus 2.0.0 (fixed on master after it, by a 1 s retry ladder in the admission presenter; drop
+this with the release that carries it) a joiner of a closed strand can wait 15 minutes to be admitted
 ([gotchoices/sereus#72](https://github.com/gotchoices/sereus/issues/72)): a machine of the inviter's
 that cannot judge the joiner's admission proof yet refuses it, and the joiner presents it again only
 at the presenter's 15-minute sweep, after `attachStrandWhenWritable` has given up. An app that wants
