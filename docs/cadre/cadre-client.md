@@ -180,3 +180,7 @@ with `WORKAROUND(sereus: …)` naming the same feature.
   cap. Revisit when the control schema holds a party-level bootstrap policy.
 - **The list is rewritten after minting.** `createOpenInvitation` takes no list or policy. Revisit
   when it does.
+- **A closed strand's joiner is restarted until admitted, when the app asks** (`retryStrandAdmission`,
+  #72). A refused admission proof is presented again only at the presenter's 15-minute sweep;
+  restarting the strand presents it at once. Explicit: nothing calls it but the app. Revisit when a
+  refused or unjudgeable proof is presented again promptly.
