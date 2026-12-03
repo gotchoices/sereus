@@ -2319,12 +2319,12 @@ export class StrandInstanceManager {
       // allowlist landed and KEPT: that refusal is the same documented limit as any
       // not-yet-replicated binding (membership.md → "Who the strand's machines will talk to"),
       // it is visible as a connection failure rather than silent, and the next launch or wake
-      // re-arms the presenter. The alternative — sweep until every peer answers `granted` — has
-      // no terminating condition on a strand whose peer set keeps changing, and would cost a
-      // timer and a dial per peer per strand indefinitely on every machine. If a strand wider
-      // than its cluster size is ever seen refusing a bound peer in practice, that is the
-      // condition to revisit on, and the fix is confirming the binding read back from a peer —
-      // not lengthening the grant TTL.
+      // re-arms the presenter. The alternative — run the presenter until every peer answers
+      // `granted` — has no terminating condition on a strand whose peer set keeps changing. This
+      // stop is what bounds the presenter's retry ladder, whose own cost while it runs is on
+      // `StrandAdmissionPresenter`. If a strand wider than its cluster size is ever seen refusing
+      // a bound peer in practice, that is the condition to revisit on, and the fix is confirming
+      // the binding read back from a peer — not lengthening the grant TTL.
       onDone: () => this.admissionPresenters.get(strandId)?.stop(),
       // Wired HERE rather than captured when the hold was taken, so the reconciler `rekeyParty`
       // rebuilds over a running instance keeps the hold releasable.

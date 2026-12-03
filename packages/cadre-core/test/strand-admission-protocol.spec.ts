@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { generateKeyPair } from '@libp2p/crypto/keys';
 import { peerIdFromPrivateKey } from '@libp2p/peer-id';
-import type { Libp2p, PeerId } from '@libp2p/interface';
+import type { IdentifyResult, Libp2p, PeerId } from '@libp2p/interface';
 import type { Multiaddr } from '@multiformats/multiaddr';
 import {
   StrandAdmissionService,
@@ -358,14 +358,64 @@ describe('StrandAdmissionPresenter — the retry ladder', () => {
     await vi.waitFor(() => expect(judge.grantCount).toBe(1));
     expect(judge.isAdmitted(own.toString())).toBe(true);
 
-    // Whatever the retry still had to do after the receiver recorded the grant is
-    // microtask work over the loopback stream pair, so one real macrotask drains it.
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
     // The grant cleared the peer's ladder: only the sweep is left armed, which is
-    // what refreshes the grant before it lapses.
-    expect(scheduler.delays()).toEqual([SWEEP_MS]);
+    // what refreshes the grant before it lapses. Waited for rather than asserted
+    // once, because the prover clears the ladder when it READS the granted reply,
+    // which is some way behind the receiver recording the grant.
+    await vi.waitFor(() => expect(scheduler.delays()).toEqual([SWEEP_MS]));
     presenter.stop();
+  });
+
+  it('doubles the rung on a peer that keeps refusing, and restarts it only on a NEW connection', async () => {
+    // The three ways an identify can land on a peer mid-ladder, which is the only
+    // branching the ladder has: a push on the connection the last attempt ran over is
+    // no evidence anything changed and must leave the rung where it is, while a
+    // different connection is the strongest evidence available and goes back to the
+    // bottom rung.
+    const judge = await judgeOver([freshKeyPair().publicKeyB64], false);
+    const service = serviceOver(judge);
+    const own = await receiverPeerId();
+    const peer = await receiverPeerId();
+    let onIdentify: ((evt: CustomEvent<IdentifyResult>) => void) | undefined;
+    const node = {
+      peerId: own,
+      getConnections: () => [{ remotePeer: peer, id: 'conn-1' }],
+      addEventListener: (_type: string, fn: (evt: CustomEvent<IdentifyResult>) => void) => { onIdentify = fn; },
+      removeEventListener: () => {},
+      dialProtocol: async () => {
+        const { clientStream, serverStream } = duplexPair();
+        void runHandleStream(service, serverStream, own.toString());
+        return clientStream;
+      }
+    } as unknown as Libp2p;
+    const scheduler = fakeScheduler();
+    const presenter = new StrandAdmissionPresenter({
+      strandId: STRAND,
+      node,
+      provingKeys: () => [freshKeyPair()],
+      repeatMs: SWEEP_MS,
+      scheduler
+    });
+
+    presenter.start();
+    await vi.waitFor(() => expect(scheduler.delays()).toEqual([STRAND_ADMISSION_RETRY_INTERVAL_MS, SWEEP_MS]));
+
+    // That rung comes due and is refused again, so the next one is twice as far out.
+    scheduler.fire();
+    await vi.waitFor(() => expect(scheduler.delays()).toEqual([SWEEP_MS, STRAND_ADMISSION_RETRY_INTERVAL_MS * 2]));
+
+    const identify = (connectionId: string) => onIdentify?.(
+      { detail: { peerId: peer, connection: { id: connectionId } } } as unknown as CustomEvent<IdentifyResult>
+    );
+
+    identify('conn-1');
+    expect(scheduler.delays()).toEqual([SWEEP_MS, STRAND_ADMISSION_RETRY_INTERVAL_MS * 2]);
+
+    identify('conn-2');
+    expect(scheduler.delays()).toEqual([SWEEP_MS, STRAND_ADMISSION_RETRY_INTERVAL_MS]);
+
+    presenter.stop();
+    expect(scheduler.armed()).toBe(0);
   });
 });
 
