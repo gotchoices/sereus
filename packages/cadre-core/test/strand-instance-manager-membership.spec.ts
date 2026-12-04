@@ -3,6 +3,7 @@ import { generatePrivateKey, getPublicKey } from '@optimystic/quereus-plugin-cry
 import type { Database } from '@quereus/quereus';
 import { StrandInstanceManager } from '../src/strand-instance-manager.js';
 import { StrandAwaitingFirstSyncError } from '../src/strand-first-sync-gate.js';
+import { StrandSeatUnobtainableError, type StrandSeat } from '../src/strand-seat-outcome.js';
 import { signSchema } from '../src/schema-verification.js';
 import { generateStrandMemberKey, strandMemberKeyPair } from '../src/strand-member-key.js';
 import type { StrandRow, SAppConfig } from '../src/types.js';
@@ -354,7 +355,11 @@ describe('withholding the database until the party\'s seat is decided', () => {
     expect(instance.database).toBe(lastStrandDatabase());
   });
 
-  it('releases on \'unobtainable\' too — a dead invitation never leaves the app withheld with no error', async () => {
+  it('hands an UNOBTAINABLE seat\'s database over too, and rejects the waiters with the reason', async () => {
+    // The lie this ticket removes. The database still goes out, because the strand is perfectly
+    // readable and the party is a member under its current key or it is not; what must not
+    // happen is `addStrand` resolving as though the app may write, leaving it to find out at
+    // its first write, which the remaining members refuse.
     mocks.gateState.headerHeld = false;
     const onWritable = vi.fn();
     const manager = new StrandInstanceManager();
@@ -363,16 +368,67 @@ describe('withholding the database until the party\'s seat is decided', () => {
     await vi.waitFor(() => { expect(mocks.reconcilerReconcile).toHaveBeenCalledTimes(1); });
     expect(instance.database).toBeUndefined();
 
-    lastReconcilerArgs()[0].onMembershipDecided!('unobtainable');
+    const waiting = manager.whenWritable('mem-dead', { timeoutMs: 5_000 });
+    lastReconcilerArgs()[0].onMembershipDecided!('unobtainable', 'invitation-dead');
 
-    expect(instance.status).toBe('active');
+    const rejection = await waiting.then(() => null, (error: unknown) => error);
+    expect(rejection).toBeInstanceOf(StrandSeatUnobtainableError);
+    expect((rejection as StrandSeatUnobtainableError).reason).toBe('invitation-dead');
     expect(instance.database).toBe(lastStrandDatabase());
-    expect(onWritable).toHaveBeenCalledWith('mem-dead');
+    expect(instance.seat).toEqual({ outcome: 'unobtainable', reason: 'invitation-dead' });
+    expect(onWritable).toHaveBeenCalledWith('mem-dead', { outcome: 'unobtainable', reason: 'invitation-dead' });
 
-    // The loop reports once per pass and keeps no latch of its own, so the manager owns the
-    // once-only: a second report finds nothing held.
-    lastReconcilerArgs()[0].onMembershipDecided!('seated');
-    expect(onWritable).toHaveBeenCalledTimes(1);
+    // A later waiter reads the recorded seat rather than the published database, so the two
+    // orderings of a waiter and the decision reach the same answer.
+    await expect(manager.whenWritable('mem-dead')).rejects.toThrow(StrandSeatUnobtainableError);
+  });
+
+  it('announces a seat that becomes obtainable later, and nothing while the same answer stands', async () => {
+    // The loop reports once per pass and an idle pass re-arms on the flat poll interval, so
+    // without the change test an app would get the same event every interval for as long as the
+    // strand runs. What IS news is a manager admitting this party's key by hand: the strand
+    // becomes writable in the app's eyes for the first time, and nothing else would say so.
+    mocks.gateState.headerHeld = false;
+    const announced: Array<StrandSeat | undefined> = [];
+    const manager = new StrandInstanceManager();
+    const instance = await manager.startStrand(joinerWithStagedInvite('mem-later', {
+      onWritable: (_strandId, seat) => { announced.push(seat); },
+    }));
+    mocks.gateState.headerHeld = true;
+    await vi.waitFor(() => { expect(mocks.reconcilerReconcile).toHaveBeenCalledTimes(1); });
+
+    const decide = lastReconcilerArgs()[0].onMembershipDecided!;
+    decide('unobtainable', 'not-admitted');
+    decide('unobtainable', 'not-admitted');
+    decide('seated');
+    decide('seated');
+
+    expect(announced).toEqual([
+      { outcome: 'unobtainable', reason: 'not-admitted' },
+      { outcome: 'seated' },
+    ]);
+    expect(instance.seat).toEqual({ outcome: 'seated' });
+    await expect(manager.whenWritable('mem-later')).resolves.toBe(instance);
+  });
+
+  it('leaves a launch with no seat decision writable — the open strand, founder and nothing-staged path', async () => {
+    // The overwhelmingly common launch, and the one a regression here would break: no hold is
+    // taken, no seat is ever decided, and the waiters must resolve exactly as they did before
+    // the seat existed.
+    mocks.gateState.headerHeld = false;
+    const manager = new StrandInstanceManager();
+    const instance = await manager.startStrand(createStartConfig('mem-no-seat', 'c', {
+      partyMemberPrivateKey: partyKey,
+      firstSync: { backstopMs: 10 },
+    }));
+
+    expect(instance.status).toBe('syncing');
+    const waiting = manager.whenWritable('mem-no-seat', { timeoutMs: 5_000 });
+    mocks.gateState.headerHeld = true;
+
+    await expect(waiting).resolves.toBe(instance);
+    expect(instance.seat).toBeUndefined();
+    expect(instance.database).toBe(lastStrandDatabase());
   });
 });
 

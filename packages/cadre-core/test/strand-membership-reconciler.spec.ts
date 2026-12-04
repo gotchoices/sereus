@@ -11,6 +11,7 @@ import {
   classifyConsumeFailure,
   type PendingMembershipInviteSource,
 } from '../src/strand-membership-reconciler.js';
+import type { StrandSeatOutcome, StrandSeatUnobtainableReason } from '../src/strand-seat-outcome.js';
 import type { PartyStrandPeerSource, PartyStrandPeers, PendingPartyKeyState } from '../src/strand-party-peers.js';
 import type { TimeoutScheduler } from '../src/timeout-scheduler.js';
 import {
@@ -133,7 +134,7 @@ interface ReconcilerOverrides {
   isSelfRevoked?: () => boolean;
   onRejoinBlocked?: () => void;
   onPendingKeySeated?: () => void;
-  onMembershipDecided?: (outcome: 'seated' | 'unobtainable') => void;
+  onMembershipDecided?: (outcome: StrandSeatOutcome, reason?: StrandSeatUnobtainableReason) => void;
   scheduler?: TimeoutScheduler;
   pollIntervalMs?: number;
   partyMemberPrivateKey?: string;
@@ -495,12 +496,12 @@ describe('waiting and failure classification', () => {
     // first transaction against the strand's one serialized Database, versus this redemption.
     const { db, founder } = await openClosedStrand();
     const joiner = await freshParty();
-    const decided: Array<'seated' | 'unobtainable'> = [];
+    const decided: string[] = [];
     const slot = inviteSlot(phantomInvite());
     const reconciler = reconcilerOver(db, joiner.privateKey, {
       pendingInvite: slot.source,
       getOwnPeerId: () => 'joiner-machine',
-      onMembershipDecided: (outcome) => { decided.push(outcome); },
+      onMembershipDecided: (outcome, reason) => { decided.push(reason ? `${outcome}:${reason}` : outcome); },
     });
 
     // The Invite row has not replicated here, so the redemption is refused retryably.
@@ -668,16 +669,16 @@ describe('waiting and failure classification', () => {
 
   it('an undecodable party key is terminal with a log, never a throw, and answers every later kick', async () => {
     const { db } = await openClosedStrand();
-    const decided: Array<'seated' | 'unobtainable'> = [];
+    const decided: string[] = [];
     const reconciler = reconcilerOver(db, 'not-a-protobuf-key', {
-      onMembershipDecided: (outcome) => { decided.push(outcome); },
+      onMembershipDecided: (outcome, reason) => { decided.push(reason ? `${outcome}:${reason}` : outcome); },
     });
 
     await expect(reconciler.reconcile()).resolves.toBeUndefined();
 
     expect(reconciler.stopped).toBe(true);
     expect(reconciler.done).toBe(false);
-    expect(decided).toEqual(['unobtainable']);
+    expect(decided).toEqual(['unobtainable:party-key-undecodable']);
 
     // A kick at an ALREADY stopped loop must answer too: `StrandInstanceManager` withholds a
     // joiner's database on a hold it takes after the stop whenever the stop landed first (here,
@@ -685,7 +686,7 @@ describe('waiting and failure classification', () => {
     // nothing answers withholds that database for the life of the runtime.
     await expect(reconciler.reconcile()).resolves.toBeUndefined();
 
-    expect(decided).toEqual(['unobtainable', 'unobtainable']);
+    expect(decided).toEqual(['unobtainable:party-key-undecodable', 'unobtainable:party-key-undecodable']);
   }, 30_000);
 
   it('a pass with no live database (quiesce race) simply waits for the next tick', async () => {

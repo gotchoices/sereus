@@ -166,7 +166,9 @@ describe('first-sync gate in StrandInstanceManager', () => {
     expect(instance.database).toBeDefined();
     expect(isAwaitingFirstSync(instance)).toBe(false);
     expect(onWritable).toHaveBeenCalledTimes(1);
-    expect(onWritable).toHaveBeenCalledWith('gate-opens');
+    // No seat: an open strand, or a closed one with nothing staged, decides none, and an unset
+    // seat is what keeps the strand writable exactly as it was before seats existed.
+    expect(onWritable).toHaveBeenCalledWith('gate-opens', undefined);
     // Already writable: a later wait is immediate, and no second announcement.
     await expect(manager.whenWritable('gate-opens')).resolves.toBe(instance);
     expect(onWritable).toHaveBeenCalledTimes(1);

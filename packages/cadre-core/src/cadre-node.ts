@@ -137,7 +137,8 @@ import {
   isPushPlatform
 } from './device-token.js';
 import { StrandWatcher, DEFAULT_STRAND_WATCH_BACKSTOP_MS, type StrandQueryable, type SAppIdLookup } from './strand-watcher.js';
-import { StrandInstanceManager, liveStrandStatus } from './strand-instance-manager.js';
+import { StrandInstanceManager, liveStrandStatus, unobtainableSeatReason } from './strand-instance-manager.js';
+import type { StrandSeat } from './strand-seat-outcome.js';
 import { PeerJoinBackfill } from './peer-join-backfill.js';
 import { WebrtcUpgradeService } from './webrtc-upgrade.js';
 import { deriveCohortMembers } from './strand-cohort.js';
@@ -6436,14 +6437,24 @@ export class CadreNode implements SAppIdLookup {
   }
 
   /**
-   * A gated joiner's database was just published (`StartStrandConfig.onWritable`): the
-   * instance is `'active'` now, so re-arm its idle timer as any activity would. Nothing
-   * records activity on a gated joiner, so its idle timer may already have fired — the
-   * instance read `'idle'` with a hibernate timer pending — and without this the flip
-   * back to `'active'` would leave that timer to quiesce a strand the app just started
-   * using. Emits `strand:writable` after the timers are settled.
+   * A gated joiner's database was just published, or this party's seat in a closed strand
+   * changed on a database the app already holds (`StartStrandConfig.onWritable`): the instance is
+   * `'active'` now, so re-arm its idle timer as any activity would. Nothing records activity on a
+   * gated joiner, so its idle timer may already have fired — the instance read `'idle'` with a
+   * hibernate timer pending — and without this the flip back to `'active'` would leave that timer
+   * to quiesce a strand the app just started using.
+   *
+   * Everything above the event is about a database that now EXISTS, not about writability, so it
+   * runs for either seat: the replica's sApp id and a pending key rotation both wait on the
+   * database, whether or not this party is seated on the strand.
+   *
+   * The event is the one thing the seat picks. `strand:writable` means the app may write, so an
+   * unobtainable seat emits `strand:seat-unobtainable` instead — the strand is readable and its
+   * writes are refused, and the reason says which remedy applies. No de-duplication here: the
+   * manager announces only a CHANGE of the recorded seat (`strand-instance-manager.ts`), which is
+   * what keeps a loop re-deciding every poll interval from re-emitting all day.
    */
-  private handleStrandWritable(strandId: string): void {
+  private handleStrandWritable(strandId: string, seat?: StrandSeat): void {
     const instance = this.strandManager.getInstance(strandId);
     if (instance) {
       this.hibernationManager.recordActivity(instance);
@@ -6452,6 +6463,10 @@ export class CadreNode implements SAppIdLookup {
     // A rotation pending for a strand that was still syncing when its row was written waits
     // for the database; this is the moment it exists.
     void this.driveRotationIfPending(strandId, 'strand writable');
+    if (seat?.outcome === 'unobtainable') {
+      this.emit('strand:seat-unobtainable', { strandId, reason: seat.reason });
+      return;
+    }
     this.emit('strand:writable', { strandId });
   }
 
@@ -6982,7 +6997,14 @@ export class CadreNode implements SAppIdLookup {
     // wait picks it up). Founders and machines that already hold the Header resolve at
     // once. Only a LIVE gated instance is waited on — a hibernating one is returned as
     // it always was (no database either; a wake publishes it).
-    if (config.awaitFirstSync !== false && this.strandManager.isAwaitingFirstSync(strandRow.Id)) {
+    //
+    // A strand whose database is already out but whose party the membership loop found no seat
+    // for is waited on too, so this call rejects with `StrandSeatUnobtainableError` rather than
+    // resolving a strand every write to which is refused: `isAwaitingFirstSync` answers false
+    // once the database goes to the app, and the wait's own fast path is what turns the recorded
+    // seat into that rejection.
+    if (config.awaitFirstSync !== false
+      && (this.strandManager.isAwaitingFirstSync(strandRow.Id) || unobtainableSeatReason(instance) !== undefined)) {
       await this.strandManager.whenWritable(strandRow.Id, { timeoutMs: this.config.strandFirstSync?.timeoutMs });
     }
     return instance;
@@ -6997,6 +7019,11 @@ export class CadreNode implements SAppIdLookup {
    * `false`) or that holds a strand the watcher launched. Resolves immediately for a
    * strand that is already writable; rejects immediately for one this node does not run.
    * A hibernating strand is not woken — wake it first if that is what is wanted.
+   *
+   * On a closed strand whose seat the membership loop cannot obtain it rejects with
+   * `StrandSeatUnobtainableError` instead: the strand is readable, its writes are refused, and
+   * `reason` names the remedy. Unlike the first-sync rejection that is NOT answered by calling
+   * again, so a caller that retries one must tell the two apart.
    */
   async whenStrandWritable(strandId: string, options?: { timeoutMs?: number }): Promise<StrandInstance> {
     return await this.strandManager.whenWritable(strandId, {
@@ -8023,7 +8050,7 @@ export class CadreNode implements SAppIdLookup {
       // The joiner's first-sync write gate (strand-first-sync-gate.ts): a launch that
       // comes up `'syncing'` announces the moment its database is published.
       firstSync: this.config.strandFirstSync,
-      onWritable: (writableStrandId) => this.handleStrandWritable(writableStrandId),
+      onWritable: (writableStrandId, seat) => this.handleStrandWritable(writableStrandId, seat),
       onCommitDurability: (commit) => this.emit('strand:commit-durability', commit),
       onCommitHeld: (held) => this.emit('strand:commit-held', held),
       offline: this.config.strandOffline && {

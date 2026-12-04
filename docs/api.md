@@ -151,7 +151,7 @@ A node starts a strand only when the app has given it an sApp config for that st
 
 - `strand:discovered` event: Fires once per strand per session, for each strand of the party, or joined from another party, that no sApp config claims. Carries the `StrandRow` to pass to `addStrand`.
 - `getDiscoveredStrands()`: The strands offered and not yet claimed. An entry leaves when the strand is claimed or its row is removed.
-- `addStrand({ strandRow, sAppConfig })`: Starts the strand here and resolves with a writable instance. On a joining machine it waits for the first sync — and, on a closed strand, for this party's seat — and rejects with the retryable `StrandAwaitingFirstSyncError` if that outlasts `strandFirstSync.timeoutMs`; the strand stays up and keeps trying.
+- `addStrand({ strandRow, sAppConfig })`: Starts the strand here and resolves with a writable instance. On a joining machine it waits for the first sync — and, on a closed strand, for this party's seat — and rejects with the retryable `StrandAwaitingFirstSyncError` if that outlasts `strandFirstSync.timeoutMs`; the strand stays up and keeps trying. It rejects with `StrandSeatUnobtainableError` instead when the strand's members cannot be made to seat this party at all ([What the app sees](strands/first-sync.md#what-the-app-sees)).
 - `whenStrandWritable(strandId, { timeoutMs })`: Resolves when a started strand becomes writable. The promise form of `strand:writable`. It does not wake a hibernating strand.
 
 `strand:discovered` can fire inside `start()`, before the app's handler is attached. An app that claims discovered strands subscribes first and then reads `getDiscoveredStrands()`. A strand discovered between the two steps reaches the handler twice, so the handler tracks the strand ids it is claiming; `getStrands()` lists a strand only after `addStrand` resolves.
@@ -252,7 +252,8 @@ A formation invitation may carry a `validationUrl`: an HTTP endpoint run by an a
 | --- | --- |
 | `strand:discovered` | The party holds a strand, or the node remembers a join, that no sApp config claims. Once per strand per session. |
 | `strand:started` | A strand started on this machine. Its status is `active`, or `syncing` on a machine still waiting for its first sync. |
-| `strand:writable` | A strand that started in `syncing` has had its `database` set: its first sync finished and, on a closed strand, its party's seat was decided. |
+| `strand:writable` | A strand that started in `syncing` has had its `database` set and this machine may write to it: its first sync finished and, on a closed strand, its party is seated. |
+| `strand:seat-unobtainable` | Emitted in place of the row above: a closed strand this party has no seat in, so it is readable and its writes are refused. `reason` names who has to act. One event per distinct answer. |
 | `strand:stopped` | A strand stopped on this machine. |
 | `strand:error` | A strand failed to start, on every failed attempt; a deferred app schema apply failed; or a running strand was stopped because another member recorded a newer app schema version ([A running member stops](strands/app-schema.md#a-running-member-stops)). |
 | `strand:idle` | A strand saw no activity for its idle period. Only with the hibernation timers on. |
@@ -307,6 +308,7 @@ The table lists the errors an app's own calls throw. Described elsewhere: the pr
 | `FormationUnreachableError` | `formStrand` | No answer arrived. Always retryable. |
 | `FormationPostApprovalError` | `formStrand` | The inviter approved, so the token is spent, and a step on this machine then failed. Fix the local cause and ask for a new invitation. |
 | `StrandAwaitingFirstSyncError` | `addStrand`, `whenStrandWritable` | The first sync, or a closed strand's seat for this party, did not land in time. The strand keeps trying; wait again. |
+| `StrandSeatUnobtainableError` | `addStrand`, `whenStrandWritable` | A closed strand's members will not seat this party without somebody acting; `reason` says who. The strand stays readable, its writes are refused, and calling again gives the same answer. |
 | `AppSchemaRefusedError`, `AppSchemaOutdatedError` | `addStrand`, `strand:error` | The app's schema can never apply to the strand's tables, or the strand records a higher schema version ([App schema versions across a strand's members](strands/app-schema.md#app-schema-versions-across-a-strands-members)). |
 | `SchemaVerificationError`, `InvalidStrandIdError` | `addStrand`, `foundStrand` | The sApp signature is missing or wrong; the strand id cannot be used as a storage name. |
 | `StrandQueueNotEmptyError` | `unpublishStrand`, `forgetJoinedStrand` | The offline queue holds transactions (`transactionIds`). Nothing was removed. |

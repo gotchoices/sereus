@@ -286,6 +286,7 @@ import { PartialCommitError } from '@optimystic/quereus-plugin-optimystic';
 import { causeChain } from './control-retry.js';
 import type { Ed25519KeyPair } from './ed25519-key.js';
 import type { StrandMembershipInvite } from './types.js';
+import type { StrandSeatOutcome, StrandSeatUnobtainableReason } from './strand-seat-outcome.js';
 import { strandMemberKeyPair } from './strand-member-key.js';
 import {
   StrandOfflineQueueBusyError,
@@ -519,6 +520,10 @@ export interface StrandMembershipReconcilerDeps {
    * this loop will not seat one without outside action. Never called while a redemption is
    * merely waiting to be retried.
    *
+   * `reason` accompanies `'unobtainable'` and names which dead end the loop reached, because each
+   * has its own remedy ({@link StrandSeatUnobtainableReason}); it is absent for `'seated'`. A dead
+   * end none of those names arrives as `'loop-stopped'`.
+   *
    * `StrandInstanceManager` wires it to the release of its membership publish hold: a joiner
    * with a staged invitation does not get its database until a pass has decided, so reporting
    * a redemption that is still being retried would hand the app the database the redemption
@@ -529,7 +534,7 @@ export interface StrandMembershipReconcilerDeps {
    * hold taken after the stop is still released. The receiver therefore acts on the first call
    * and ignores the rest, and must not assume the pass has finished.
    */
-  onMembershipDecided?: (outcome: 'seated' | 'unobtainable') => void;
+  onMembershipDecided?: (outcome: StrandSeatOutcome, reason?: StrandSeatUnobtainableReason) => void;
   /**
    * Whether the revocation enforcer currently flags THIS node's own party as revoked.
    * When it does and nothing is staged, the loop stops rather than fight the enforcer;
@@ -622,7 +627,14 @@ export class StrandMembershipReconciler {
    * Deliberately NOT cleared after the report: once the loop stops it is the standing answer a
    * later kick reports again ({@link reportMembershipDecision}).
    */
-  private passDecision: 'seated' | 'unobtainable' | undefined;
+  private passDecision: StrandSeatOutcome | undefined;
+  /**
+   * Which dead end a {@link passDecision} of `'unobtainable'` names, reported with it. Set and
+   * reset with it, so it stands alongside it as the stopped loop's standing answer. Unset beside
+   * an `'unobtainable'` means no site named one, which {@link reportMembershipDecision} reports
+   * as `'loop-stopped'`.
+   */
+  private passReason: StrandSeatUnobtainableReason | undefined;
   /**
    * Whether this pass has already reported its decision. Two sites call
    * {@link reportMembershipDecision} — {@link attempt}, as soon as step 2 decides, and the pass's
@@ -791,6 +803,7 @@ export class StrandMembershipReconciler {
     }
     this.lastPassIdle = false;
     this.passDecision = undefined;
+    this.passReason = undefined;
     try {
       if (this.deps.isSelfRevoked?.() === true && !this.stagedInviteBlockedBySelfRevocation()) {
         // NOTE: the enforcer's flag lags a re-admission by up to one of its polls. If the
@@ -798,6 +811,10 @@ export class StrandMembershipReconciler {
         // stop lands with the binding missing until the next resume rebuilds the loop. A
         // missing binding only mis-credits diversity today; if it ever gates admission, make
         // this stop also require the binding to be in place.
+        // Decided before the stop, so the pass's `finally` reports WHY rather than falling back on
+        // the `'loop-stopped'` residual: this machine is in the strand's deny set, and only a
+        // remaining manager admitting this party's key lifts that.
+        this.decide('unobtainable', 'party-removed');
         this.finish('this party is revoked from the strand — re-admission arrives (if ever) via a fresh formation, '
           + 'or a sibling binds this machine under the party\'s current key', false);
         return;
@@ -825,14 +842,19 @@ export class StrandMembershipReconciler {
    * reports `'unobtainable'`; one that decided nothing and left the loop running is the retryable
    * case the seam exists to withhold, and reports nothing.
    *
+   * The reason reported is the one the deciding site named ({@link decide}), and `'loop-stopped'`
+   * for a stop that named none. Every stop that has a reason of its own names it AT THE STOP, so
+   * the residual stays rare: the only stop left under it is the public {@link stop}, which the
+   * runtime makes when it is releasing the loop rather than because the seat is out of reach.
+   *
    * Also called for a pass refused because the loop had already stopped, where
    * {@link passDecision} is the LAST pass's — which is the standing answer, since a stopped loop
    * runs no further pass.
    *
    * NOTE: the receiver therefore runs INSIDE a pass, synchronously, with the pass's remaining
-   * steps still to come. `StrandInstanceManager.releaseMembershipPublishHold` is synchronous and
-   * re-enters nothing (a `rearm` it provoked would merely chain behind this pass), which is what
-   * makes that safe. If a receiver is ever added that awaits, or that drives this loop, hand the
+   * steps still to come. `StrandInstanceManager.recordSeatDecision` is synchronous and re-enters
+   * nothing (a `rearm` it provoked would merely chain behind this pass), which is what makes that
+   * safe. If a receiver is ever added that awaits, or that drives this loop, hand the
    * report to a microtask instead of calling it here.
    */
   private reportMembershipDecision(): void {
@@ -840,16 +862,23 @@ export class StrandMembershipReconciler {
     const outcome = this.passDecision ?? (this.stoppedFlag ? 'unobtainable' : undefined);
     if (!outcome) return;
     this.decisionReported = true;
+    const reason = outcome === 'unobtainable' ? this.passReason ?? 'loop-stopped' : undefined;
     try {
-      this.deps.onMembershipDecided?.(outcome);
+      this.deps.onMembershipDecided?.(outcome, reason);
     } catch (error) {
       log('[%s] the membership-decided callback threw: %s', this.deps.label, describeThrown(error));
     }
   }
 
-  /** Record this pass's seat decision; the first decision of a pass wins. */
-  private decide(outcome: 'seated' | 'unobtainable'): void {
-    this.passDecision ??= outcome;
+  /**
+   * Record this pass's seat decision; the first decision of a pass wins, reason and all.
+   * `'seated'` takes no reason; every `'unobtainable'` site names which dead end it reached, so
+   * the app can be told which remedy applies.
+   */
+  private decide(outcome: StrandSeatOutcome, reason?: StrandSeatUnobtainableReason): void {
+    if (this.passDecision !== undefined) return;
+    this.passDecision = outcome;
+    this.passReason = reason;
   }
 
   /**
@@ -1011,7 +1040,7 @@ export class StrandMembershipReconciler {
       this.noteIdlePass();
       // Nobody has admitted this party and it holds nothing to redeem: no pass of this loop
       // seats it until a manager acts.
-      this.decide('unobtainable');
+      this.decide('unobtainable', 'not-admitted');
       return false;
     }
     try {
@@ -1041,7 +1070,7 @@ export class StrandMembershipReconciler {
    */
   private leaveInviteStaged(): void {
     this.waitForPoll();
-    this.decide('unobtainable');
+    this.decide('unobtainable', 'party-key-unreadable');
     if (this.deps.pendingInvite?.get()) {
       this.inviteLeftStagedDeliberately = true;
       log('[%s] the staged invitation is left staged: the party is moving to a key this machine cannot read', this.deps.label);
@@ -1070,7 +1099,7 @@ export class StrandMembershipReconciler {
       this.waitForPoll();
       // Neither key is seated and nothing is staged: the host has to re-invite the party, which
       // no pass of this loop can bring about.
-      this.decide('unobtainable');
+      this.decide('unobtainable', 'needs-another-party');
       return;
     }
     try {
@@ -1396,12 +1425,12 @@ export class StrandMembershipReconciler {
       case 'half-committed':
         this.reportHalfCommittedJoin(failure, error, invite);
         // The invitation is spent and dropped, so no pass of this loop can seat the party from it.
-        this.decide('unobtainable');
+        this.decide('unobtainable', 'invitation-half-committed');
         return;
       case 'sealed':
         // The staged credential is dead with the seal; drop it so the cache stays honest.
         this.deps.pendingInvite?.clear(invite);
-        this.decide('unobtainable');
+        this.decide('unobtainable', 'strand-sealed');
         if (under === 'pending-key') {
           log('[%s] the strand is sealed, so the party\'s pending key can never be admitted there — the staged '
             + 'invitation is dead and dropped; the rotation stays pending', this.deps.label);
@@ -1421,7 +1450,7 @@ export class StrandMembershipReconciler {
         this.deps.pendingInvite?.clear(invite);
         // Dropped, so this pass settles the seat question: another formation, or a manager
         // admission, is what seats the party now.
-        this.decide('unobtainable');
+        this.decide('unobtainable', 'invitation-dead');
         return;
       case 'retry':
         log('[%s] consumeInvite failed — retrying next tick (Invite row not yet replicated here, the cohort '
@@ -1523,6 +1552,9 @@ export class StrandMembershipReconciler {
     try {
       this.keyPair = strandMemberKeyPair(this.deps.partyMemberPrivateKey);
     } catch (error) {
+      // Named at the stop, like step 1's: this stop is reached before step 2 ever runs, so
+      // nothing else can decide the seat and the residual would be all the app ever heard.
+      this.decide('unobtainable', 'party-key-undecodable');
       this.finish(`the party membership key does not decode — nothing can be signed (${describeThrown(error)})`, true);
       return undefined;
     }

@@ -18,6 +18,11 @@ export const DEFAULT_STRAND_PATIENCE_MS = 240_000;
  * Measured on a link with a 1.8 s round trip, a first sync completed at about 150 s against a
  * 120 s budget. So this waits for the strand to become writable, and rejects only when it has not
  * within `patienceMs`.
+ *
+ * Every OTHER rejection propagates unchanged, and on a closed strand one of them is worth telling
+ * apart: `StrandSeatUnobtainableError` means the membership loop found this party no seat in the
+ * strand, so the strand is readable and its writes are refused. Waiting longer is exactly what
+ * does not help there, which is why it is not claimed here; its `reason` says who has to act.
  */
 export async function attachStrandWhenWritable(
 	node: CadreNode,

@@ -9,6 +9,7 @@ import type { StrandPartyMachineRefusalEvent } from './strand-refusal-report.js'
 import type { StrandAdmissionStalledEvent } from './strand-admission-protocol.js';
 import type { StrandMembershipReconciliationConfig } from './strand-membership-reconciler.js';
 import type { StrandFirstSyncConfig } from './strand-first-sync-gate.js';
+import type { StrandSeat, StrandSeatUnobtainableReason } from './strand-seat-outcome.js';
 import type { StrandDatabase } from './strand-database.js';
 import type { StrandCommitDurability, StrandCommitHeld } from './strand-commit-durability.js';
 import type { StrandOfflineConfig, StrandOfflineStatus, StrandQueueState } from './strand-offline.js';
@@ -1388,6 +1389,22 @@ export interface StrandInstance {
    */
   database?: StrandDatabase;
 
+  /**
+   * This party's seat in a CLOSED strand, as the membership loop last decided it
+   * (`strand-membership-reconciler.ts`): `'seated'` when a `Strand.Member` row for the party is
+   * visible locally, `'unobtainable'` when no pass of that loop can seat one without somebody
+   * else acting, with `reason` naming which remedy applies. An unobtainable seat leaves the
+   * strand launched and READABLE while the remaining members refuse every write, which is what
+   * `CadreNode` reports as `strand:seat-unobtainable` rather than `strand:writable`.
+   *
+   * Unset until a seat is decided, and on every strand where none ever is: an open strand, a
+   * founder, a machine the loop is not armed for. That is the common case, and an unset seat
+   * means writable exactly as before. Kept across a hibernation, as the last answer this machine
+   * established; the rebuilt loop decides afresh on its first pass after a resume
+   * (docs/strands/membership.md → "How the runtime completes a join").
+   */
+  seat?: StrandSeat;
+
   /** Membership info for closed strands */
   memberKey?: string;
   memberPrivateKey?: string;
@@ -1894,8 +1911,29 @@ export interface CadreNodeEvents {
    * synced before) never emits this. The event form of what {@link CadreNode.addStrand}
    * awaits; an app that attaches without waiting (`awaitFirstSync: false`, or a strand the
    * watcher auto-launched) hangs its "waiting for the other member" screen on the pair.
+   *
+   * It means the app MAY WRITE, so on a closed strand it is emitted only for a party this
+   * machine holds a seat for, or one where no seat is decided. A joiner whose seat the
+   * membership loop cannot obtain emits {@link CadreNodeEvents['strand:seat-unobtainable']} in
+   * its place, and this event later if the seat does land — so an app waiting for a closed
+   * strand to open listens for both.
    */
   'strand:writable': { strandId: string };
+  /**
+   * Emitted in place of `strand:writable` when the membership loop has decided this party has
+   * no seat in a CLOSED strand: the strand stays launched and READABLE, and the remaining
+   * members refuse every write, because this machine holds no `Strand.Member` row for its
+   * party. `reason` names which of the dead ends the loop reached, each with its own remedy
+   * (`StrandSeatUnobtainableError`'s message spells it out, and
+   * {@link CadreNode.whenStrandWritable} rejects with that error).
+   *
+   * Emitted on a CHANGE of the recorded seat, not per report: the loop re-decides every poll
+   * interval while it runs, and the same answer is not news. So one event per distinct answer,
+   * and `strand:writable` once if a later pass seats the party — which happens for the reasons
+   * somebody else can clear (nobody has admitted this party yet, a key replacement waiting on
+   * the strand's host, or one this machine cannot read). Nothing is stopped or torn down.
+   */
+  'strand:seat-unobtainable': { strandId: string; reason: StrandSeatUnobtainableReason };
   /**
    * Emitted after every commit on a strand's database that wrote something, with whether
    * another member already holds it (`heldElsewhere`) and whether `strand:commit-held` will

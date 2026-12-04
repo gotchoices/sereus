@@ -296,8 +296,21 @@ export {
   type StartStrandConfig,
   type ResumeStrandOverrides,
   isAwaitingFirstSync,
-  liveStrandStatus
+  liveStrandStatus,
+  unobtainableSeatReason
 } from './strand-instance-manager.js';
+
+// A closed strand's seat for this party, as the membership loop decides it: the outcome, the
+// reason no pass of that loop can obtain one, and the error a writable wait rejects with. An
+// app tests the error with `instanceof` and branches on `reason` to say what has to happen next
+// (docs/strands/first-sync.md -> "What the app sees").
+export {
+  StrandSeatUnobtainableError,
+  seatUnobtainableRemedy,
+  type StrandSeat,
+  type StrandSeatOutcome,
+  type StrandSeatUnobtainableReason
+} from './strand-seat-outcome.js';
 
 // The joining machine's first-sync write gate: a non-founder launch withholds its
 // database (status 'syncing') until the strand's Header has arrived from a peer, so a

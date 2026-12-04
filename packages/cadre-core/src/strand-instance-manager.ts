@@ -29,6 +29,12 @@ import {
   type StrandMembershipReconciliationConfig
 } from './strand-membership-reconciler.js';
 import { removeMemberPeer } from './strand-membership-writer.js';
+import {
+  StrandSeatUnobtainableError,
+  type StrandSeat,
+  type StrandSeatOutcome,
+  type StrandSeatUnobtainableReason
+} from './strand-seat-outcome.js';
 import type { PartyStrandPeer, PartyStrandPeerSource } from './strand-party-peers.js';
 import { StrandPartyMachines, cohortGateWaitingForMachines, watchRemovedMachinesInSeed } from './strand-party-machines.js';
 import { strandMemberKeyPair } from './strand-member-key.js';
@@ -137,6 +143,40 @@ interface WritableWaiter {
  */
 export function isAwaitingFirstSync(instance: StrandInstance): boolean {
   return instance.libp2pNode !== undefined && instance.database === undefined;
+}
+
+/**
+ * Why the party has no seat in `instance`'s strand, when the membership loop has decided it has
+ * none ({@link StrandInstance.seat}): the strand is readable and every write to it is refused.
+ * `undefined` for a seated strand and for every strand where no seat is ever decided — an open
+ * strand, a founder, a launch the loop is not armed for — which is the overwhelmingly common
+ * case and the one that must stay writable.
+ */
+export function unobtainableSeatReason(instance: StrandInstance): StrandSeatUnobtainableReason | undefined {
+  return instance.seat?.outcome === 'unobtainable' ? instance.seat.reason : undefined;
+}
+
+/** A seat as a log line names it. */
+function describeSeat(seat: StrandSeat): string {
+  return seat.outcome === 'seated' ? 'seated' : `unseated (${seat.reason})`;
+}
+
+/**
+ * Whether a seat decision on a database the app ALREADY holds is worth announcing through
+ * {@link StartStrandConfig.onWritable}. The loop reports once per pass and an idle pass re-arms
+ * on the flat poll interval, so the same answer arrives every interval for as long as the strand
+ * runs: only a CHANGE of outcome or reason is news.
+ *
+ * A FIRST `'seated'` is not news either. The strand was reported writable when its database was
+ * published, and `strand:writable` is defined as the follow-up to a launch that was gated, never
+ * a second announcement of a strand the app is already writing to. What is news is a seat that
+ * turns obtainable after an `'unobtainable'` report — a manager admitted the party's key by hand,
+ * or a sibling redeemed under the pending key — because the app was told it could not write and
+ * now it can.
+ */
+function seatReportIsNews(previous: StrandSeat | undefined, seat: StrandSeat): boolean {
+  if (previous?.outcome === seat.outcome && previous.reason === seat.reason) return false;
+  return seat.outcome === 'unobtainable' || previous?.outcome === 'unobtainable';
 }
 
 /**
@@ -497,8 +537,16 @@ export interface StartStrandConfig {
    * Never called for a launch that was writable when `startStrand`/`resumeStrand`
    * resolved. `CadreNode` wires it to its `strand:writable` event. Retained with the
    * launch config, so a hibernation resume that comes up gated announces too.
+   *
+   * `seat` is the party's seat in a CLOSED strand as the membership loop decided it
+   * ({@link StrandInstance.seat}), and is what `CadreNode` branches on: a seated or undecided
+   * strand is writable, an `'unobtainable'` one is readable with every write refused. Also
+   * called, with no database changing hands, when a later pass turns an `'unobtainable'` seat
+   * `'seated'` on a database the app already holds, since the strand becomes writable in the
+   * app's eyes for the first time. Only a change of seat is announced that way
+   * ({@link seatReportIsNews}): the loop re-reports its standing answer every poll interval.
    */
-  onWritable?: (strandId: string) => void;
+  onWritable?: (strandId: string, seat?: StrandSeat) => void;
 
   /**
    * Called synchronously inside every commit on the strand's database that wrote something,
@@ -717,8 +765,11 @@ export class StrandInstanceManager {
    * The database of a launch that is synced but NOT yet handed to the app, because the
    * membership reconciler has not decided the party's seat ({@link holdsPublishForMembership}),
    * keyed by strand id. Present from stage 1 of {@link publishDatabase} until stage 2
-   * ({@link publishToApp}), which the loop's own `onMembershipDecided` report — wired in
-   * {@link armMembershipReconciler} — is what reaches.
+   * ({@link publishToApp}), which the loop's own `onMembershipDecided` report, wired in
+   * {@link armMembershipReconciler}, is what reaches through {@link recordSeatDecision}. Either
+   * decision releases it: an unobtainable seat makes the strand readable rather than writable,
+   * which the app is told ({@link StrandInstance.seat}) instead of being made to wait for an
+   * answer that will not change.
    *
    * Why the hold exists: the loop's redemption of a joiner's staged invitation and the app's
    * first transaction compete for the strand's one serialized `Database`, and an app
@@ -2077,10 +2128,16 @@ export class StrandInstanceManager {
     }
     // The membership reconciler likewise: a resume rebuilds it and re-runs the
     // idempotent ladder, which is what makes resume-after-partial-join heal.
+    //
+    // Dropped from the map BEFORE the stop, and not after it: stop() does not wait out the pass
+    // in flight, and such a pass reports `'unobtainable'` on its way out (it ends with the loop
+    // stopped, naming no reason of its own). Being absent from the map is what tells
+    // `recordSeatDecision` that report is a teardown artefact rather than this party's seat, so
+    // a hibernating strand is not left recorded as unseated for its next resume to answer with.
     const membershipReconciler = this.membershipReconcilers.get(instance.strandId);
     if (membershipReconciler) {
-      membershipReconciler.stop();
       this.membershipReconcilers.delete(instance.strandId);
+      membershipReconciler.stop();
     }
     // A still-gated database (a joiner that never received the Header, or a launch whose
     // initialize() failed) is closed through its gate; one withheld for the party's seat
@@ -2341,6 +2398,13 @@ export class StrandInstanceManager {
       return;
     }
     const strandId = instance.strandId;
+    // Late-bound so the seat report below can check it still comes from the loop this manager
+    // holds for the strand. `releaseRuntime` and `rekeyParty` both DROP the loop before stopping
+    // it, and stop() does not wait out the pass in flight: such a pass reports `'unobtainable'`
+    // on its way out, with no reason of its own, and that is a teardown artefact rather than
+    // this party's seat. Identity rather than mere presence, so a straggler outliving a
+    // quiesce-then-resume cannot answer for the runtime that replaced it either.
+    const armed: { loop?: StrandMembershipReconciler } = {};
     const reconciler = new StrandMembershipReconciler({
       label: strandId,
       partyMemberPrivateKey: config.partyMemberPrivateKey,
@@ -2384,8 +2448,12 @@ export class StrandInstanceManager {
       onDone: () => this.admissionPresenters.get(strandId)?.stop(),
       // Wired HERE rather than captured when the hold was taken, so the reconciler `rekeyParty`
       // rebuilds over a running instance keeps the hold releasable.
-      onMembershipDecided: (outcome) => this.releaseMembershipPublishHold(instance, outcome)
+      onMembershipDecided: (outcome, reason) => {
+        if (this.membershipReconcilers.get(strandId) !== armed.loop) return;
+        this.recordSeatDecision(instance, outcome, reason);
+      }
     }, config.membershipReconciliation);
+    armed.loop = reconciler;
     this.membershipReconcilers.set(strandId, reconciler);
     reconciler.start();
   }
@@ -2428,9 +2496,12 @@ export class StrandInstanceManager {
     this.launchConfigs.set(strandId, rekeyed);
     const reconciler = this.membershipReconcilers.get(strandId);
     if (reconciler) {
+      // Dropped first for the reason `releaseRuntime` drops it first: the pass this stop cuts
+      // short reports `'unobtainable'` with no reason of its own, and a loop signing with the
+      // retired key speaks for nothing once the control record names another.
+      this.membershipReconcilers.delete(strandId);
       reconciler.stop();
       await reconciler.settle();
-      this.membershipReconcilers.delete(strandId);
     }
     if (!instance.libp2pNode || this.isQuiescing(strandId)) {
       log('rekeyParty: strand %s has no live runtime; the re-keyed config waits for its resume', strandId);
@@ -2979,8 +3050,14 @@ export class StrandInstanceManager {
    * database can be withheld in ({@link isAwaitingFirstSync}): waiting for the first sync, and
    * waiting for the membership loop to decide this party's seat. The rejection is RETRYABLE
    * whichever phase it lands in: nothing is torn down, the gate keeps probing and the
-   * membership loop keeps going, and a later call — or `strand:writable` — waits afresh. A
-   * quiesced (hibernating) strand is not woken here — the wait spans a resume, so a caller that
+   * membership loop keeps going, and a later call — or `strand:writable` — waits afresh.
+   *
+   * A strand whose database the app already holds but whose party the membership loop found no
+   * seat for rejects AT ONCE with {@link StrandSeatUnobtainableError}, rather than resolving into
+   * a strand every write to which is refused. That rejection is NOT retryable by calling again
+   * (`strand-seat-outcome.ts`), which is the one way the two errors here differ.
+   *
+   * A quiesced (hibernating) strand is not woken here — the wait spans a resume, so a caller that
    * wants one wakes it (`CadreNode.wakeStrand`) and waits. Rejects immediately for an untracked
    * strand, and whenever the strand is stopped while a wait is pending.
    */
@@ -2990,7 +3067,10 @@ export class StrandInstanceManager {
       return Promise.reject(new Error(`Cannot wait for strand ${strandId} to become writable: not tracked`));
     }
     if (instance.database) {
-      return Promise.resolve(instance);
+      const reason = unobtainableSeatReason(instance);
+      return reason
+        ? Promise.reject(new StrandSeatUnobtainableError(strandId, reason))
+        : Promise.resolve(instance);
     }
     const timeoutMs = options?.timeoutMs
       ?? this.launchConfigs.get(strandId)?.firstSync?.timeoutMs
@@ -3094,9 +3174,20 @@ export class StrandInstanceManager {
    * `startStrand` / `resumeStrand` are about to report the strand `'active'`, and
    * `strand:writable` is defined as the follow-up to a gated launch, never a duplicate of
    * `strand:started`.
+   *
+   * The waiters are RESOLVED for a seated strand and for one where no seat was ever decided (an
+   * open strand, a founder, a machine with nothing staged, which is the common path), and
+   * REJECTED with {@link StrandSeatUnobtainableError} when the recorded seat is
+   * `'unobtainable'`: the database still goes out, because the party is a member under its
+   * current key or it is not and no waiting by this machine changes that, but a caller that
+   * asked for a WRITABLE strand is told it has none. {@link recordSeatDecision} records the seat
+   * before calling this, so both orderings of a waiter and the decision reach the same answer: a
+   * waiter that arrives first is settled here, and one that arrives afterwards reads the record
+   * in {@link whenWritable}'s fast path.
    */
   private publishToApp(instance: StrandInstance, database: StrandDatabase): void {
     const strandId = instance.strandId;
+    const unseatedReason = unobtainableSeatReason(instance);
     instance.database = database;
     this.membershipPublishHolds.delete(strandId);
     const wasGated = instance.status !== 'starting';
@@ -3107,15 +3198,18 @@ export class StrandInstanceManager {
       instance.status = 'active';
       // No reason given here: the gate logs what its probe found when it opens, and a database
       // published by a deferred build held no Header at all — it had nobody to read one from.
-      log('Strand %s is now writable', strandId);
+      log('Strand %s: its database is now with the app%s', strandId,
+        unseatedReason ? `, readable only (no seat: ${unseatedReason})` : ' and writable');
     }
     const waiters = this.writableWaiters.get(strandId);
     if (waiters) {
       this.writableWaiters.delete(strandId);
-      waiters.forEach((waiter) => waiter.resolve());
+      waiters.forEach((waiter) => unseatedReason
+        ? waiter.reject(new StrandSeatUnobtainableError(strandId, unseatedReason))
+        : waiter.resolve());
     }
     if (wasGated) {
-      this.launchConfigs.get(strandId)?.onWritable?.(strandId);
+      this.launchConfigs.get(strandId)?.onWritable?.(strandId, instance.seat);
     }
     database.reportPublished();
   }
@@ -3136,23 +3230,64 @@ export class StrandInstanceManager {
   }
 
   /**
-   * The membership loop has decided this party's seat in the strand — `'seated'`, or
-   * `'unobtainable'` because no pass of that loop can seat it without outside action — so a
-   * database withheld for the decision ({@link membershipPublishHolds}) goes to the app now.
+   * The membership loop has decided this party's seat in the strand: `'seated'`, or
+   * `'unobtainable'` with the reason no pass of that loop can seat the party without somebody
+   * else acting. Records it on the instance ({@link StrandInstance.seat}), which is what
+   * {@link publishToApp} and {@link whenWritable} answer their writable waiters from, and hands
+   * over a database withheld for the decision ({@link membershipPublishHolds}) for EITHER
+   * outcome. Withholding an unobtainable strand's database instead was weighed and rejected: the
+   * party is a member under its current key or it is not, the strand is perfectly readable, and
+   * holding it forever would keep the app from queuing anything at all.
    *
-   * The loop reports once per pass with no bookkeeping of its own, so this releases the first
-   * hold it is called for and every later call finds nothing held. A strand whose runtime was
-   * released meanwhile (a quiesce) also holds nothing: {@link releaseRuntime} closed and forgot
-   * the held database.
+   * It runs whether or not a hold is held, because a seat decided after the database went out is
+   * the case that has to be able to correct itself. Three shapes:
+   *
+   * - **A hold is held** (a joiner whose invitation was still staged at launch): the database
+   *   goes to the app, with the seat already recorded so the waiters get the right answer.
+   * - **The database is already published**: a CHANGE of seat is announced through the retained
+   *   config's `onWritable` ({@link seatReportIsNews}) and nothing else moves. This is how a
+   *   party admitted by hand stops being reported as unseated, and how a strand that was never
+   *   gated reports a seat it could not obtain at all.
+   * - **No database either way** (the runtime was released meanwhile, or the strand is still
+   *   behind the first-sync gate): the seat is recorded and nothing is announced. `releaseRuntime`
+   *   closes and forgets a held database, so a decision arriving afterwards has nothing to
+   *   publish.
+   *
+   * Only the loop this manager still holds for the strand reaches here: the report from a loop
+   * being torn down or re-keyed is dropped at the seam in {@link armMembershipReconciler}, so a
+   * teardown's parting `'unobtainable'` is never recorded as the party's seat.
+   *
+   * Synchronous, and re-enters nothing: the loop calls it INSIDE a pass, with that pass's
+   * remaining steps still to come (the NOTE on `reportMembershipDecision` in
+   * `strand-membership-reconciler.ts`).
    */
-  private releaseMembershipPublishHold(instance: StrandInstance, outcome: 'seated' | 'unobtainable'): void {
-    const held = this.membershipPublishHolds.get(instance.strandId);
-    if (!held) {
+  private recordSeatDecision(
+    instance: StrandInstance,
+    outcome: StrandSeatOutcome,
+    reason?: StrandSeatUnobtainableReason
+  ): void {
+    const strandId = instance.strandId;
+    // The one place the reported pair becomes the union the instance carries. A reconciler always
+    // names a reason with `'unobtainable'`; `'loop-stopped'` stands in structurally, so a
+    // reporter that does not cannot make the seat unreadable.
+    const seat: StrandSeat = outcome === 'seated'
+      ? { outcome }
+      : { outcome, reason: reason ?? 'loop-stopped' };
+    const previous = instance.seat;
+    instance.seat = seat;
+    const held = this.membershipPublishHolds.get(strandId);
+    if (held) {
+      log('Strand %s: the membership loop reports this party %s - handing the database to the app',
+        strandId, describeSeat(seat));
+      this.publishToApp(instance, held);
       return;
     }
-    log('Strand %s: the membership loop reports this party\'s seat %s — handing the database to the app',
-      instance.strandId, outcome === 'seated' ? 'seated' : 'unobtainable without outside action');
-    this.publishToApp(instance, held);
+    if (!instance.database || !seatReportIsNews(previous, seat)) {
+      return;
+    }
+    log('Strand %s: the membership loop now reports this party %s, on a database the app already holds',
+      strandId, describeSeat(seat));
+    this.launchConfigs.get(strandId)?.onWritable?.(strandId, seat);
   }
 
   /**
