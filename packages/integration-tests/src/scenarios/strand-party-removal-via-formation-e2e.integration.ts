@@ -101,7 +101,7 @@
 
 import { describe, it, expect } from 'vitest';
 import {
-	MEMBERSHIP_INVITE_UNAVAILABLE_REASON,
+	FormationRejectedError,
 	addMemberByManager,
 	generateStrandMemberKey,
 	revokeMember,
@@ -209,16 +209,32 @@ const MACHINE_SPEC = {
 const SUSPENDED_SPEC = { ...MACHINE_SPEC, revocationSuspended: true } as const;
 
 /**
- * Redeem `invitation`, retrying the whole handshake while the responder rejects it with
- * the retryable {@link MEMBERSHIP_INVITE_UNAVAILABLE_REASON}.
+ * The rejection codes that mean the responder could not issue the joiner's membership
+ * invitation — one per step of the inviting party's own readiness chain, plus the unnamed
+ * fallback a responder on an older build sends for all of them. `host-strand-unknown` is
+ * deliberately NOT here: a founder machine that does not hold its own strand's row would be
+ * a defect this scenario should surface, not retry past.
+ */
+const HOST_CANNOT_ISSUE_CODES: ReadonlySet<string> = new Set([
+	'host-strand-not-running',
+	'host-party-key-missing',
+	'host-strand-invite-refused',
+	'host-strand-unavailable',
+]);
+
+/**
+ * Redeem `invitation`, retrying the whole handshake while the responder refuses it with one
+ * of {@link HOST_CANNOT_ISSUE_CODES}.
  *
  * MEASURED, not defensive: issuing the joiner's membership invitation is a WRITE into the
  * host strand, so a redemption attempted just after a removal hits the same post-cut
  * wobble {@link REMAINING_COHORT_WRITE_BUDGET_MS} documents — the cohort still lists the
  * removed party's unreachable machines and the insert cannot commit until it downsizes.
- * The runtime is built for exactly this: the responder issues BEFORE it records consent,
- * so this rejection leaves the one-time token unspent and the same invitation can be
- * redeemed again. Any OTHER rejection propagates immediately — only this one is a retry.
+ * That arrives as `host-strand-invite-refused`. The runtime is built for exactly this: the
+ * responder issues BEFORE it records consent, so these rejections leave the one-time token
+ * unspent and the same invitation can be redeemed again. Any OTHER rejection propagates
+ * immediately — matching on the CODE rather than on the reason text, which is what the codes
+ * exist for.
  */
 async function formStrandWithRetry(
 	joiner: CadreNode, invitation: OpenInvitation, purpose: string, budgetMs: number
@@ -235,14 +251,14 @@ async function formStrandWithRetry(
 			}
 			return result;
 		} catch (error) {
-			if (!String(error).includes(MEMBERSHIP_INVITE_UNAVAILABLE_REASON)) throw error;
+			if (!(error instanceof FormationRejectedError) || !HOST_CANNOT_ISSUE_CODES.has(error.code)) throw error;
 			if (Date.now() - start > budgetMs) {
 				throw new Error(
 					`[removal-formation] formation '${purpose}' never got past the retryable `
-					+ `"${MEMBERSHIP_INVITE_UNAVAILABLE_REASON}" rejection within ${budgetMs}ms (${attempt} attempt(s))`,
+					+ `"${error.code}" rejection within ${budgetMs}ms (${attempt} attempt(s))`,
 					{ cause: error });
 			}
-			console.warn(`[removal-formation] formation '${purpose}' attempt ${attempt} was told to retry; retrying`);
+			console.warn(`[removal-formation] formation '${purpose}' attempt ${attempt} was told to retry (${error.code}); retrying`);
 			await sleep(1_000);
 		}
 	}

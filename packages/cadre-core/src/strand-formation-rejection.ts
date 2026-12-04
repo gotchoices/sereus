@@ -33,8 +33,32 @@ export type FormationRejectionCode =
   /** The inviter's approval setup is wrong: a malformed answer, an unenrolled key, or a misconfigured hook. */
   | 'approval-invalid'
   /**
-   * The host strand is not running (or not yet replicated) on this responder, or issuing the
-   * joiner's membership invitation into it failed.
+   * The responder holds no `Strand` row for the host strand, so the inviter's own control
+   * row has not replicated to this machine yet. Retryable: another machine of the inviter
+   * may already hold it.
+   */
+  | 'host-strand-unknown'
+  /**
+   * The responder holds the host strand's row and its runtime is not live here — never
+   * launched, still starting, or hibernating and not woken inside the provisioning budget.
+   * Retryable: the strand launching (or finishing its wake) is what resolves it.
+   */
+  | 'host-strand-not-running'
+  /**
+   * The responder holds the host strand's row and no `StrandPartyKey` row for it, so nothing
+   * on this machine can sign the issuance. Retryable: the key replicates from the machine
+   * that published the strand.
+   */
+  | 'host-party-key-missing'
+  /**
+   * The `Strand.Invite` write into the host strand was refused. Retryable: the write needs
+   * the strand's cohort to approve it, which a cohort still settling does not do yet.
+   */
+  | 'host-strand-invite-refused'
+  /**
+   * Issuing the joiner's membership invitation into the host strand failed for a reason none
+   * of the four codes above classifies — including a responder on a build older than those
+   * codes, which answers this for every one of them.
    */
   | 'host-strand-unavailable'
   /** The host strand predates the per-party identity split and can never admit a joiner. */
@@ -62,6 +86,10 @@ export const FORMATION_REJECTION_RETRYABLE: Readonly<Record<FormationRejectionCo
   'approval-refused': false,
   'approval-unavailable': true,
   'approval-invalid': false,
+  'host-strand-unknown': true,
+  'host-strand-not-running': true,
+  'host-party-key-missing': true,
+  'host-strand-invite-refused': true,
   'host-strand-unavailable': true,
   'host-strand-must-be-recreated': false,
   'busy': true,

@@ -10,8 +10,11 @@
  *  - bound + wired hook → the approval carries the hook's well-formed invitation,
  *    the hook is asked for the RESOLVED strand, and the consent row records AFTER
  *    a successful issue,
- *  - bound + hook throws (runtime absent / no party key / strand-DB reject) → clean
- *    retryable rejection with `MEMBERSHIP_INVITE_UNAVAILABLE_REASON`, NO usage
+ *  - bound + hook throws `MembershipInviteUnavailableError` (runtime not running / no party
+ *    key / strand-DB refused the invite write) → that step's OWN rejection code, NO usage
+ *    recorded,
+ *  - bound + hook throws anything else (an embedder's own issuer) → the unnamed
+ *    `host-strand-unavailable` + `MEMBERSHIP_INVITE_UNAVAILABLE_REASON`, NO usage
  *    recorded (the formation token stays unspent), NO responder disclosure,
  *  - bound + approval refused (recorder's `authorizeUsage` throws) → rejected with the
  *    approval reason BEFORE the hook is consulted: a refused join writes nothing into the
@@ -31,6 +34,8 @@ import {
   StrandFormationManager,
   MEMBERSHIP_INVITE_UNAVAILABLE_REASON,
   HOST_STRAND_MUST_BE_RECREATED_REASON,
+  MembershipInviteUnavailableError,
+  type MembershipInviteFailure,
   type MembershipInviteIssuer
 } from '../src/strand-formation-manager.js';
 import { PreSplitStrandIdentityError } from '../src/strand-membership-writer.js';
@@ -179,7 +184,39 @@ describe('formation membership invitation (bound closed path)', () => {
     expect(setup.recorder.usageRecorded).toHaveLength(1);
   });
 
-  it('hook throws → clean retryable rejection, token unspent, nothing disclosed', async () => {
+  it('hook names the incomplete step → the code for that step, token unspent', async () => {
+    // One code per readiness step, which is what these codes are for: the joining app can say
+    // what the inviting side is still waiting on instead of retrying one undifferentiated
+    // "unavailable". Every step is still retryable and still refuses before consent.
+    const failures: MembershipInviteFailure[] = [
+      'host-strand-not-running',
+      'host-party-key-missing',
+      'host-strand-invite-refused'
+    ];
+    for (const failure of failures) {
+      const recorder = fakeRecorder(BOUND);
+      const manager = new StrandFormationManager({
+        formationUsageRecorder: recorder,
+        partyId: HOST_PARTY,
+        cadrePeerAddrs: HOST_CADRE,
+        issueMembershipInvite: async ({ strandId }) => {
+          throw new MembershipInviteUnavailableError(failure, `cannot issue for ${strandId}`);
+        }
+      });
+
+      const reply = await respondOnce(manager, `invite-${failure}`);
+
+      expect(reply.approved, failure).toBe(false);
+      expect(reply.code, failure).toBe(failure);
+      // Its own wording, not the unnamed fallback's.
+      expect(reply.reason, failure).not.toBe(MEMBERSHIP_INVITE_UNAVAILABLE_REASON);
+      // Rejected BEFORE recordUsage: the one-time formation token must stay unspent.
+      expect(recorder.usageRecorded, failure).toHaveLength(0);
+      expect(reply.provisionResult, failure).toBeUndefined();
+    }
+  });
+
+  it('hook throws something else (an embedder issuer) → unnamed retryable rejection, nothing disclosed', async () => {
     const recorder = fakeRecorder(BOUND);
     const hookCalls: string[] = [];
     const manager = new StrandFormationManager({
@@ -188,13 +225,14 @@ describe('formation membership invitation (bound closed path)', () => {
       cadrePeerAddrs: HOST_CADRE,
       issueMembershipInvite: async ({ strandId }) => {
         hookCalls.push(strandId);
-        throw new Error('strand runtime is not live on this responder');
+        throw new Error('an embedder issuer failed its own way');
       }
     });
 
     const reply = await respondOnce(manager, 'invite-hook-throws');
 
     expect(reply.approved).toBe(false);
+    expect(reply.code).toBe('host-strand-unavailable');
     expect(reply.reason).toBe(MEMBERSHIP_INVITE_UNAVAILABLE_REASON);
     // Rejected BEFORE recordUsage: the one-time formation token must stay unspent.
     expect(recorder.usageRecorded).toHaveLength(0);

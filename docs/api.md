@@ -117,7 +117,7 @@ A formation invitation has two parts: the `OpenInvitation` the app hands to the 
 - `encodeInvitation(invitation)`, `decodeInvitation(text)`: Convert an `OpenInvitation` to and from text for a QR code or a link.
 - `initializeStrandSolicitation(options?)`: Optional. Replaces the formation responder that `start()` installed, to add a disclosure validator, an approver or deadlines.
 
-Every machine of the inviting party answers redemptions without the app calling anything ([Who answers formation](strands/formation.md#who-answers-formation)). A machine that is not running the closed strand an invitation is bound to answers `host-strand-unavailable`, which is retryable and leaves the invitation unspent.
+Every machine of the inviting party answers redemptions without the app calling anything ([Who answers formation](strands/formation.md#who-answers-formation)). A machine that is not yet able to issue the joiner's membership invitation into the closed strand an invitation is bound to answers the code for the step it is on, such as `host-strand-not-running`; each is retryable and leaves the invitation unspent ([Formation rejection codes](strands/formation.md#formation-rejection-codes)).
 
 ### Joining
 

@@ -994,7 +994,10 @@ describe('dialFormation failure classification', () => {
 
   /** The specified retryable set, written out so a change to the table has to change this too. */
   const RETRYABLE: FormationRejectionCode[] = [
-    'token-unknown', 'approval-unavailable', 'host-strand-unavailable', 'busy', 'provisioning-timeout', 'conflict', 'internal'
+    'token-unknown', 'approval-unavailable',
+    'host-strand-unknown', 'host-strand-not-running', 'host-party-key-missing', 'host-strand-invite-refused',
+    'host-strand-unavailable',
+    'busy', 'provisioning-timeout', 'conflict', 'internal'
   ];
 
   it('throws FormationRejectedError carrying each code, retryable exactly for the retryable set', async () => {

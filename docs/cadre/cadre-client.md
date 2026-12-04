@@ -123,7 +123,7 @@ list is not signed: the responder checks only the token.
 ### Ready to hand out
 
 A cadron can answer a join for a new strand only once its own copy of the strand is live; until
-then it refuses with the retryable `host-strand-unavailable`. A new strand's first sync comes from
+then it refuses with the retryable `host-strand-not-running`. A new strand's first sync comes from
 the founder, so a phone that mints an invitation and goes to the background at once can leave its
 cadron unable ever to answer.
 

@@ -94,7 +94,7 @@ import {
 } from './storage-scope.js';
 import { generateStrandMemberKey, strandMemberKeyPair } from './strand-member-key.js';
 import { assertNotPreSplitStrand, isStrandManager, isStrandMember, isStrandSealed, issueInvite, PreSplitStrandIdentityError, readStrandHeaderSAppId } from './strand-membership-writer.js';
-import { MEMBERSHIP_INVITE_TTL_MS } from './strand-formation-manager.js';
+import { MEMBERSHIP_INVITE_TTL_MS, MembershipInviteUnavailableError } from './strand-formation-manager.js';
 import { DEFAULT_IDENTITY_KEY_ID } from './key-store.js';
 import { loadOrCreateIdentityKey } from './identity-key.js';
 import { MemoryTrustedOwnerStore, type TrustedOwnerStore, type TrustSource } from './trusted-owner-store.js';
@@ -7221,7 +7221,7 @@ export class CadreNode implements SAppIdLookup {
    * {@link FoundStrandBackgroundResult.ready}, for a caller that needs only the row (an
    * invitation reads just its id and membership key). Publish errors still reject the call
    * itself. A joiner that redeems an invitation to a closed strand before its start finishes
-   * is refused with the retryable `host-strand-unavailable` and the token stays unspent:
+   * is refused with the retryable `host-strand-not-running` and the token stays unspent:
    * {@link requestJoin} retries that on its backoff, while {@link formStrand} throws it to its
    * caller once every machine the invitation names has refused.
    *
@@ -12432,28 +12432,40 @@ export class CadreNode implements SAppIdLookup {
    * once there; this method reads no `Strand` row of its own. A row removed in between is
    * refused when the consent row is written (the `StrandExists` CHECK).
    *
+   * A refusal that reflects a state of THIS party names which step of its readiness chain is
+   * incomplete, as a `MembershipInviteUnavailableError` whose `failure` the manager sends as
+   * the joiner's rejection code: the joining app can then say what it is waiting on rather
+   * than retrying a single undifferentiated "unavailable". The two refusals that reflect no
+   * such state name no step — see below.
+   *
    * - Open host strand → `null` (no members, nothing to invite into).
    * - Closed host strand whose founder launch was refused as pre-split
    *   ({@link strandLaunchRefusals}) → rethrow the recorded `PreSplitStrandIdentityError`;
    *   the manager maps it to the NON-retryable `HOST_STRAND_MUST_BE_RECREATED_REASON`.
-   * - Closed host strand with no `StrandPartyKey` row → throw: this party's identity is
-   *   the invite's issuing manager, and without it nothing can sign the issuance. (The
-   *   founder's publish/launch paths mint it, so this is a not-yet-converged sibling.)
-   *   The manager maps the throw to a clean retryable rejection BEFORE the formation
-   *   token is spent.
+   * - Closed host strand with no `StrandPartyKey` row → `'host-party-key-missing'`: this
+   *   party's identity is the invite's issuing manager, and without it nothing can sign the
+   *   issuance. (The founder's publish/launch paths mint it, so this is a not-yet-converged
+   *   sibling.) Rejected BEFORE the formation token is spent, as every throw here is.
    * - Closed host strand whose runtime is HIBERNATING or being quiesced → woken first
    *   ({@link wakeHostStrandForFormation}, bounded by `signal`), then issued as below. In
    *   every state the redemption counts as activity, so the host stays up for the
    *   joiner's first sync.
    * - Closed host strand with no running local instance/database (never launched, still
    *   starting, or a hibernating one whose wake failed or outran `signal`) →
-   *   throw, same mapping: a joiner admitted without an invitation would look joined and
-   *   never become a member, and a responder not running the strand cannot serve its sync
-   *   anyway.
+   *   `'host-strand-not-running'`: a joiner admitted without an invitation would look joined
+   *   and never become a member, and a responder not running the strand cannot serve its
+   *   sync anyway.
    * - Closed host strand whose LIVE rows carry the pre-split fingerprint
    *   (`assertNotPreSplitStrand`) → throw `PreSplitStrandIdentityError`, same mapping as
    *   the recorded refusal. Covers the responders that never ran a refused founder launch:
    *   a sibling machine of the founding party, or a node restarted since the refusal.
+   * - A refused `Strand.Invite` write → `'host-strand-invite-refused'`, the one cause only a
+   *   catch around the write can tell apart.
+   *
+   * An abort of `signal` before issuance, and a missing control database, name no step: both
+   * fall to the manager's unnamed `MEMBERSHIP_INVITE_UNAVAILABLE_REASON`. The first is the
+   * joiner's own budget expiring rather than a state of this party, and the second is a
+   * wiring fault no joiner can act on.
    *
    * The recorded refusal is checked first: it is an in-memory read and the only
    * permanent diagnosis. Identity is checked BEFORE the runtime: it is the cheaper read
@@ -12475,9 +12487,8 @@ export class CadreNode implements SAppIdLookup {
    * strand's control `Strand` row, so `resolveStrand` reports `missing` on it — so this
    * never bites. If a joined party is ever able to host formations into a strand it
    * joined (re-invite / multi-hop join), issuance here fails the manager gate and every
-   * such redemption rejects with the retryable-sounding
-   * `MEMBERSHIP_INVITE_UNAVAILABLE_REASON` forever; that flow needs manager delegation,
-   * not a retry.
+   * such redemption rejects with the retryable-sounding `'host-strand-invite-refused'`
+   * forever; that flow needs manager delegation, not a retry.
    */
   private async issueStrandMembershipInvite(
     host: BoundHostStrand,
@@ -12496,7 +12507,8 @@ export class CadreNode implements SAppIdLookup {
     }
     const partyKey = await this.controlDatabase.queryStrandPartyKey(strandId);
     if (partyKey === null) {
-      throw new Error(
+      throw new MembershipInviteUnavailableError(
+        'host-party-key-missing',
         `Cannot issue a membership invitation for closed strand ${strandId}: this party holds ` +
         'no StrandPartyKey row for it (identity not yet converged from the machine that published it)'
       );
@@ -12504,7 +12516,8 @@ export class CadreNode implements SAppIdLookup {
     await this.wakeHostStrandForFormation(strandId, signal);
     const db = this.strandManager.getInstance(strandId)?.database?.getDatabase();
     if (!db) {
-      throw new Error(
+      throw new MembershipInviteUnavailableError(
+        'host-strand-not-running',
         `Cannot issue a membership invitation for closed strand ${strandId}: its runtime is ` +
         'not live on this responder (not launched, or still starting)'
       );
@@ -12518,10 +12531,21 @@ export class CadreNode implements SAppIdLookup {
         'provisioning budget expired before issuance'
       );
     }
-    return await issueInvite(db, {
-      managerKeyPair: strandMemberKeyPair(partyKey),
-      expiration: Date.now() + MEMBERSHIP_INVITE_TTL_MS
-    });
+    try {
+      return await issueInvite(db, {
+        managerKeyPair: strandMemberKeyPair(partyKey),
+        expiration: Date.now() + MEMBERSHIP_INVITE_TTL_MS
+      });
+    } catch (error) {
+      // The one cause that cannot be pre-checked: every branch above reads state, this one
+      // needs the write to be attempted. Keeps the refusal as `cause` for the operator's log.
+      throw new MembershipInviteUnavailableError(
+        'host-strand-invite-refused',
+        `Cannot issue a membership invitation for closed strand ${strandId}: the host strand ` +
+        'refused the Strand.Invite write',
+        { cause: error }
+      );
+    }
   }
 
   /**
@@ -12563,7 +12587,10 @@ export class CadreNode implements SAppIdLookup {
     }
     void wake.catch((error: unknown) =>
       log('wakeHostStrandForFormation: background wake of host strand %s failed: %o', strandId, error));
-    throw new Error(
+    // Not reported as a timeout: from the joiner's side the strand is simply not running yet,
+    // and the wake left running means its retry is the one that finds it live.
+    throw new MembershipInviteUnavailableError(
+      'host-strand-not-running',
       `Cannot issue a membership invitation for closed strand ${strandId}: its hibernating ` +
       'runtime did not wake within the formation provisioning budget (still waking)'
     );

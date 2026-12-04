@@ -983,7 +983,9 @@ export {
   MEMBERSHIP_INVITE_TTL_MS,
   MEMBERSHIP_INVITE_UNAVAILABLE_REASON,
   HOST_STRAND_MUST_BE_RECREATED_REASON,
+  MembershipInviteUnavailableError,
   type CadrePeerAddrsSource,
+  type MembershipInviteFailure,
   type MembershipInviteIssuer,
   type StrandFormationManagerConfig,
   type StrandFormationManagerOptions

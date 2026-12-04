@@ -1685,7 +1685,7 @@ export interface FoundStrandResult {
  * row: minting an invitation reads just its id and membership key.
  *
  * An invitation redeemed before the start finishes is refused, retryably: a closed host
- * strand answers `host-strand-unavailable` and leaves the token unspent. For an open host
+ * strand answers `host-strand-not-running` and leaves the token unspent. For an open host
  * strand the approval is sent, but carries no strand addresses, because the strand node does
  * not exist yet.
  */

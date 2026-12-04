@@ -28,6 +28,7 @@ import type {
   FormationResponseValidator
 } from './strand-solicitation.js';
 import { classifyTokenRead, type FormationTokenCheck, type FormationTokenRead } from './formation-token.js';
+import type { FormationRejectionCode } from './strand-formation-rejection.js';
 import type { StrandAddrAudience } from './strand-addr-audience.js';
 import {
   FormationListener,
@@ -65,15 +66,17 @@ const MAX_DISCLOSURE_BYTES = 8 * 1024;
 export const MEMBERSHIP_INVITE_TTL_MS = 7 * 24 * 3600_000;
 
 /**
- * Rejection reason for a bound CLOSED-strand redemption whose responder could not issue
- * the joiner's membership invitation — the host strand runtime not live on this
- * responder (never launched, mid-start, or a hibernating one that did not wake within the
- * provisioning budget; a hibernating runtime is woken, not refused), no party identity key
- * yet, or the strand DB refusing the `Strand.Invite` write. Retryable on purpose, and
- * rejected BEFORE the consent row is recorded, so the formation token stays unspent:
- * approving without an invitation would admit a joiner that looks joined but can never
- * become a member, and a responder not running the strand cannot serve the joiner's sync
- * anyway. The one permanent failure, a pre-split host strand, gets
+ * Rejection reason for a bound CLOSED-strand redemption whose responder could not issue the
+ * joiner's membership invitation AND did not say which step stopped it: an issuer that threw
+ * something other than {@link MembershipInviteUnavailableError}, which is any embedder's own
+ * hook plus any fault `CadreNode`'s issuer does not classify. An issuer that does name the
+ * step is answered with that step's own code and reason
+ * ({@link MEMBERSHIP_INVITE_FAILURE_REASONS}) instead.
+ *
+ * Retryable on purpose, and rejected BEFORE the consent row is recorded, so the formation
+ * token stays unspent: approving without an invitation would admit a joiner that looks joined
+ * but can never become a member, and a responder not running the strand cannot serve the
+ * joiner's sync anyway. The one permanent failure, a pre-split host strand, gets
  * {@link HOST_STRAND_MUST_BE_RECREATED_REASON} instead.
  */
 export const MEMBERSHIP_INVITE_UNAVAILABLE_REASON = 'Strand membership invitation unavailable, retry';
@@ -87,6 +90,50 @@ export const MEMBERSHIP_INVITE_UNAVAILABLE_REASON = 'Strand membership invitatio
  * the formation token stays unspent.
  */
 export const HOST_STRAND_MUST_BE_RECREATED_REASON = 'Host strand must be recreated';
+
+/**
+ * Which step of the inviting party's own readiness chain — claimed, party key replicated,
+ * `Strand` row replicated, launched, invitation issued — stopped a bound CLOSED-strand
+ * redemption from getting its membership invitation. Each value IS the
+ * `FormationRejectionCode` the joiner is told, so an issuer's throw site and the code an app
+ * branches on are one greppable string.
+ */
+export type MembershipInviteFailure = Extract<
+  FormationRejectionCode,
+  'host-strand-not-running' | 'host-party-key-missing' | 'host-strand-invite-refused'
+>;
+
+/**
+ * The reason a joiner is told for each {@link MembershipInviteFailure}: the step that is
+ * incomplete and what resolves it. All three are retryable
+ * (`FORMATION_REJECTION_RETRYABLE`) and deliberately so — each resolves without the joiner
+ * doing anything differently, two of them by the inviter's own control replication reaching
+ * the answering machine and one by the host strand's cohort settling — so what these codes
+ * add over the single {@link MEMBERSHIP_INVITE_UNAVAILABLE_REASON} is the name of the step,
+ * not a shorter retry.
+ */
+const MEMBERSHIP_INVITE_FAILURE_REASONS: Readonly<Record<MembershipInviteFailure, string>> = {
+  'host-strand-not-running': 'Host strand is not running on this machine of the inviting party, retry',
+  'host-party-key-missing': 'Host strand membership key has not reached this machine of the inviting party, retry',
+  'host-strand-invite-refused': 'Host strand refused the membership invitation write, retry'
+};
+
+/**
+ * The membership-invite issuer could not issue, and names which step of its own party's
+ * readiness chain is incomplete ({@link MembershipInviteFailure}). Declared here, beside the
+ * seam's contract, so the manager and every issuer share one definition instead of the
+ * manager matching on an issuer's message text.
+ *
+ * `CadreNode`'s issuer throws this; an embedder's own
+ * {@link StrandFormationManagerOptions.issueMembershipInvite} need not, and whatever it
+ * throws still gets the clean retryable {@link MEMBERSHIP_INVITE_UNAVAILABLE_REASON}.
+ */
+export class MembershipInviteUnavailableError extends Error {
+  constructor(readonly failure: MembershipInviteFailure, message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'MembershipInviteUnavailableError';
+  }
+}
 
 /**
  * The rejection a would-be joiner is told for each approval-failure category
@@ -188,11 +235,12 @@ export interface StrandFormationManagerOptions {
    *
    * Contract: return the issued invitation for a CLOSED host strand; return `null`
    * for an open one (no members, nothing to invite into), told apart by the resolved
-   * host's `strandType`; THROW when a closed strand's
-   * invitation cannot be issued (runtime not live, no party key, strand DB write
-   * rejected) — the manager then rejects the whole redemption with
-   * {@link MEMBERSHIP_INVITE_UNAVAILABLE_REASON} BEFORE recording consent, so the
-   * formation token stays unspent and the joiner can retry. Throw a
+   * host's `strandType`; THROW when a closed strand's invitation cannot be issued — the
+   * manager then rejects the whole redemption BEFORE recording consent, so the formation
+   * token stays unspent and the joiner can retry. Throw a
+   * {@link MembershipInviteUnavailableError} to tell the joiner WHICH step is incomplete
+   * (runtime not live, no party key, strand DB write rejected); anything else is answered
+   * with the unnamed {@link MEMBERSHIP_INVITE_UNAVAILABLE_REASON}. Throw a
    * `PreSplitStrandIdentityError` for a host strand that can never issue one; that maps
    * to the non-retryable {@link HOST_STRAND_MUST_BE_RECREATED_REASON}.
    *
@@ -450,8 +498,9 @@ export class StrandFormationManager {
    *   read-gating secrets disclosed only here, behind the token + disclosure validation
    *   `runSession` already enforced).
    * - **missing** (invite names a host strand absent on this responder, e.g. unconverged):
-   *   reject cleanly + retryably, writing NO usage row — recording usage here would fail the
-   *   deferred `StrandExists` CHECK at commit and drop the frame.
+   *   reject cleanly + retryably with `'host-strand-unknown'`, writing NO usage row —
+   *   recording usage here would fail the deferred `StrandExists` CHECK at commit and drop
+   *   the frame.
    * - **unbound** (no binding): the responder-provisions fallback — see {@link provisionUnbound}.
    *
    * Defense-in-depth: known provisioning/redeem failures are caught and mapped to a logged
@@ -526,7 +575,7 @@ export class StrandFormationManager {
         }
         case 'missing': {
           log('Host strand %s not yet available on this responder; rejecting token tag=%s', resolved.strandId, secretTag(token));
-          return { approved: false, code: 'host-strand-unavailable', reason: 'Host strand not yet available on this responder' };
+          return { approved: false, code: 'host-strand-unknown', reason: 'Host strand not yet available on this responder' };
         }
         case 'unbound':
           return await this.provisionUnbound(contact, disclosureText, signal, read);
@@ -601,10 +650,14 @@ export class StrandFormationManager {
    *   as an unwired `resolveStrandAddrs`.
    * - Hook returns an invitation (closed host strand): carry it on the approval.
    * - Hook returns `null` (open host strand): approve with no invitation.
-   * - Hook throws (runtime not live — including a hibernating one whose wake outran
-   *   `signal` — no party key, strand-DB write rejected): report
-   *   `ok: false` with {@link MEMBERSHIP_INVITE_UNAVAILABLE_REASON} — the caller rejects
-   *   BEFORE any consent row is written, so the formation token stays unspent.
+   * - Hook throws {@link MembershipInviteUnavailableError} (runtime not live — including a
+   *   hibernating one whose wake outran `signal` — no party key, strand-DB write rejected):
+   *   report `ok: false` with that step's own code and reason
+   *   ({@link MEMBERSHIP_INVITE_FAILURE_REASONS}), so the joining app can say what the
+   *   inviting side is still waiting on. The caller rejects BEFORE any consent row is
+   *   written, so the formation token stays unspent.
+   * - Hook throws anything else (an embedder's own issuer): same, with the unnamed
+   *   {@link MEMBERSHIP_INVITE_UNAVAILABLE_REASON}.
    * - Hook throws `PreSplitStrandIdentityError` (the host strand was founded before the
    *   per-party identity split and can never issue one): same, but with the
    *   non-retryable {@link HOST_STRAND_MUST_BE_RECREATED_REASON}.
@@ -632,7 +685,18 @@ export class StrandFormationManager {
           rejection: { approved: false, code: 'host-strand-must-be-recreated', reason: HOST_STRAND_MUST_BE_RECREATED_REASON }
         };
       }
-      log('membership-invite issue for strand %s failed (token tag=%s); rejecting retryably: %o', strandId, secretTag(token), err);
+      if (err instanceof MembershipInviteUnavailableError) {
+        log('membership-invite issue for strand %s failed (%s, token tag=%s); rejecting retryably: %o',
+          strandId, err.failure, secretTag(token), err);
+        return {
+          ok: false,
+          rejection: { approved: false, code: err.failure, reason: MEMBERSHIP_INVITE_FAILURE_REASONS[err.failure] }
+        };
+      }
+      // An issuer that named no step — an embedder's own hook, or a fault `CadreNode`'s issuer
+      // does not classify. Answered retryably all the same, so naming the step stays optional.
+      log('membership-invite issue for strand %s failed, step unnamed (token tag=%s); rejecting retryably: %o',
+        strandId, secretTag(token), err);
       return {
         ok: false,
         rejection: { approved: false, code: 'host-strand-unavailable', reason: MEMBERSHIP_INVITE_UNAVAILABLE_REASON }

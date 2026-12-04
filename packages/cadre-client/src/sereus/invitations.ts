@@ -13,7 +13,7 @@
  * (`strand:commit-held`, or a commit reported `heldElsewhere`). The cadron may still be starting
  * then, but it holds the strand's data and finishes starting on its own. Its `StrandPeer` row is
  * not enough: it is written before the cadron's copy is live, and a join answered by a cadron
- * whose copy is not live is refused `host-strand-unavailable`.
+ * whose copy is not live is refused `host-strand-not-running`.
  * WORKAROUND(sereus: a readiness signal for an invitation): read from commit durability.
  */
 import { multiaddr } from '@multiformats/multiaddr';

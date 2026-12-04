@@ -94,6 +94,8 @@ In that order, a refused approval writes nothing into the host strand, a members
 
 A refusal carries a fixed code and a human-readable reason, and nothing else. Only an approving result reveals the responder's party id, its cadre addresses, a closed strand's read secret, the membership invitation and its live strand-network addresses.
 
+The `host-strand-*` codes tell the holder of the invitation which part of the inviting party's own state is incomplete, and that is accepted: they are reached only after the consent, the token and the disclosure have all passed, they name no member, no key and no data, and whoever holds the invitation already learns the party's machines and their addresses from its bootstrap list before any check runs.
+
 The joiner validates an approval before accepting it. The built-in validator refuses a result that omits the responder's identity or cadre addresses, or that names no strand. An empty list of strand-network addresses passes: the responder's strand may not be running yet, and the list it does hold is narrowed to what this joiner could dial, which can leave nothing ([what crosses a party boundary](../network/strand-addressing.md#what-crosses-a-party-boundary)).
 
 ### What the joiner does with an approval
@@ -136,7 +138,7 @@ The joiner's nonce, `UsageStampId`, is the primary key of `FormationUsage`. Conc
 Every `CadreNode` answers formation for its party from `start()` on, whatever kind of machine it runs on. Every machine of a party holds the replicated `FormationInvite` and `FormationUsage` rows, so an always-on machine can admit a joiner while the phone that minted the invitation is offline.
 
 - **A node with no owner key can answer**, such as a cadre-host node or a provider container. The responder writes only the `FormationUsage` row and, for an unbound invitation, the `Strand` row, and the joiner's consent authorizes both.
-- **A machine that does not run the host strand refuses retryably.** Issuing a closed strand's membership invitation needs the strand running on the answering machine, which wakes it if it hibernates. A machine that does not run it answers `host-strand-unavailable`, and the joiner tries the next machine.
+- **A machine that is not ready to issue the membership invitation refuses retryably, and says which step it is on.** Issuing a closed strand's membership invitation needs the strand's row, this party's membership key for it and the strand running on the answering machine, which wakes it if it hibernates. A machine missing one of those answers the matching code from [the rejection codes](#formation-rejection-codes), and the joiner tries the next machine.
 - **Addresses are read per formation**, because a relay-only node has no address until its relay reservation completes, which is after the responder is installed.
 - **Strangers are admitted only while an invitation is outstanding.** [The connection gate](../cadre/control-security.md#the-connection-gate) keeps an exemption open for formation only while the node holds an unexpired invitation with uses left. A token this node minted counts from the moment it is minted, before its row is published.
 
@@ -205,7 +207,7 @@ The joiner groups the list by the peer id each address ends in and runs one form
 - **All machines failed.** If any machine answered, the joiner throws the last retryable refusal, because "reachable but not ready" tells the caller more than "unreachable". Otherwise it throws one `FormationUnreachableError` that names each machine's failure.
 - **One redemption across machines.** Every session sends the same contact message with the same nonce, so at most one machine can record the redemption.
 
-An invitation minted with `foundStrand`'s background form can reach the joiner before the closed host strand is running. The responder then answers `host-strand-unavailable`, which leaves the token unspent; `formStrand` throws it and `requestJoin` retries it.
+An invitation minted with `foundStrand`'s background form can reach the joiner before the closed host strand is running. The responder then answers `host-strand-not-running`, which leaves the token unspent; `formStrand` throws it and `requestJoin` retries it.
 
 ## Formation rejection codes
 
@@ -221,7 +223,11 @@ Every refusal carries a code from `FormationRejectionCode` (`strand-formation-re
 | `approval-refused` | no | The approval hook answered no. |
 | `approval-unavailable` | yes | The approval hook could not be reached or did not answer in time. |
 | `approval-invalid` | no | The approval was malformed, its key is not enrolled, or the hook is misconfigured. |
-| `host-strand-unavailable` | yes | The host strand's row is absent on this machine, the strand is not running here, or issuing the membership invitation failed. |
+| `host-strand-unknown` | yes | The host strand's row has not replicated to this machine. |
+| `host-strand-not-running` | yes | The host strand is not running here: never launched, still starting, or hibernating and not woken in time. |
+| `host-party-key-missing` | yes | This machine holds no membership key for the host strand, so it cannot sign the issuance. |
+| `host-strand-invite-refused` | yes | The host strand refused the membership invitation write, which a cohort still settling does. |
+| `host-strand-unavailable` | yes | Issuing the membership invitation failed for a reason none of the four above names, including a responder on an older build. |
 | `host-strand-must-be-recreated` | no | The host strand's founder is the read-secret key ([keys.md](keys.md#a-strand-whose-founder-is-the-read-secret-key-is-refused)). |
 | `busy` | yes | The responder is at its limit of concurrent sessions. |
 | `provisioning-timeout` | yes | Provisioning exceeded its work budget. The invitation is unspent. |
