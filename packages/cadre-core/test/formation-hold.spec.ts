@@ -39,6 +39,33 @@ describe('FormationHold', () => {
     expect(farEnded).toEqual([T0 + ALLOWANCE_MS]);
   });
 
+  it('re-walks on a wake, so one allowance covers a second gap and lifts the token clamp', async () => {
+    // The walk ADVANCES: a session that held for the invitation's own row and whose host-strand
+    // row is then still missing is one session on one allowance, not two refusals. And the
+    // token clamp has to lift with it — once the invitation's row is here the connection was
+    // admitted outright and carries no provisional deadline, so a bound still pinned to the
+    // horizon would cut short a hold that nothing is about to cut.
+    const records = { ...allRecordsHeld(), invite: false, strand: false };
+    const { hold, clock, walks, landRecord } = holdHarness(records);
+    const ended = trackHold(hold, { token: 'early', connectionOpenedAtMs: T0 - (HORIZON_MS - 1_000) }, clock.now);
+    await settle();
+    expect(walks()).toBe(1);
+
+    await clock.advance(500);
+    records.invite = true;
+    landRecord();
+    // Past the feed's 250 ms debounce: the wake re-reads rather than waiting out the bound.
+    await clock.advance(250);
+    expect(walks()).toBe(2);
+
+    // The bound the first walk computed, now lifted along with the gap it belonged to.
+    await clock.advance(250);
+    expect(ended).toEqual([]);
+
+    await clock.advance(ALLOWANCE_MS - 1_000);
+    expect(ended).toEqual([T0 + ALLOWANCE_MS]);
+  });
+
   it('holds nothing over its cap, with no readiness walk and no slot taken', async () => {
     // The whole denial-of-service argument for the hold: an unknown token is indistinguishable
     // from a guessed one, so a flood of guesses must not fill the session pool with holds while

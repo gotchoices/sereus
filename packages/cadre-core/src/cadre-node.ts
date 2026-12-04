@@ -220,7 +220,7 @@ import {
   type HostStrandRuntimeKind,
   type MachineFormationReadiness
 } from './formation-readiness-protocol.js';
-import { FormationHold } from './formation-hold.js';
+import { FormationHold, type FormationHoldRequest } from './formation-hold.js';
 import type { StrandDatabase } from './strand-database.js';
 import {
   cadreInvitationReach,
@@ -6415,9 +6415,11 @@ export class CadreNode implements SAppIdLookup {
     this.registeredSolicitation = null;
     this.strandSolicitationService = null;
 
-    // After the handler is gone, so no session can open a hold behind this: ends every held
-    // redemption and drops the store subscription that would wake one. A hold left waiting on a
-    // feed nobody feeds would sit out its whole allowance and hold the stream with it.
+    // After the service above is dropped, which is what stops a session still inside the
+    // unregistered handler from arming a second hold ({@link holdRedemptionForRecords}): ends
+    // every held redemption and drops the store subscription that would wake one. A hold left
+    // waiting on a feed nobody feeds would sit out its whole allowance and hold the stream
+    // with it.
     this.formationHold?.stop();
     this.formationHold = null;
 
@@ -12158,7 +12160,7 @@ export class CadreNode implements SAppIdLookup {
       resolveStrandAddrs: (strandId: string, audience: StrandAddrAudience) => this.getStrandMultiaddrs(strandId, audience),
       // Overridden on the same grounds, and reused across responder swaps so one node holds
       // one subscription on its control store's change feed ({@link armFormationHold}).
-      holdForRecordArrival: (request) => (this.formationHold ?? this.armFormationHold()).hold(request),
+      holdForRecordArrival: (request) => this.holdRedemptionForRecords(request),
       // Overridden on the same grounds: only this node holds the running strand
       // instance's database and this party's `StrandPartyKey` identity, and a wrong
       // issuer here would admit joiners under someone else's authority.
@@ -12892,6 +12894,24 @@ export class CadreNode implements SAppIdLookup {
   }
 
   /**
+   * The responder's hold hook, arming {@link armFormationHold} on the first redemption that
+   * reaches it — so the hold is built over a control node that exists, rather than at the start
+   * that installs the responder.
+   *
+   * Nothing is held once {@link cleanup} has dropped the solicitation service. libp2p's
+   * `unhandle` stops new streams but lets an invocation already inside the handler run on, and
+   * such a session can still be waiting out `awaitContactMs` when the node stops; without this
+   * it would ARM a second hold after teardown already stopped the first, taking a subscription
+   * on the control store that nothing is left to drop.
+   */
+  private holdRedemptionForRecords(request: FormationHoldRequest): Promise<void> {
+    if (this.strandSolicitationService === null) {
+      return Promise.resolve();
+    }
+    return (this.formationHold ?? this.armFormationHold()).hold(request);
+  }
+
+  /**
    * Build this node's record-arrival hold, once, over the reads above and the control store's
    * own change feed.
    *
@@ -12904,6 +12924,13 @@ export class CadreNode implements SAppIdLookup {
    *
    * A node whose control node exposes no storage repo gets a hold that never holds, which it
    * says once itself.
+   *
+   * NOTE: the allowance comes from this node's own `network.linkRoundTripMs`, while the
+   * listener's `holdMs` rung comes from the responder's `formationConfig.linkRoundTripMs`, which
+   * {@link initializeStrandSolicitation} lets a caller override. The two agree unless a caller
+   * overrides it; if one ever declares a faster link than the node does, the real hold outlasts
+   * the rung budgeted for it and eats into the responder's provisioning room. Pass the hold's
+   * declaration in from the responder's config rather than shortening the allowance.
    */
   private armFormationHold(): FormationHold {
     const storageRepo = (this.controlNode as Libp2pNodeWithRepo | null)?.storageRepo;
