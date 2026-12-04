@@ -86,14 +86,47 @@ function proofStream(peerId: string, key: Ed25519KeyPair): CapturingStream {
 }
 
 /**
- * Let a parked request reach its hold: the handler reads its frame first, which takes a few
- * turns of the microtask queue, so "is it holding yet" cannot be asserted synchronously.
+ * Let `count` parked requests reach their holds: the handler reads each frame first, which
+ * takes a few turns of the microtask queue, so "is it holding yet" cannot be asserted
+ * synchronously.
  */
-async function awaitHold(service: StrandAdmissionService): Promise<void> {
-  for (let turns = 0; turns < 100 && service.heldCount === 0; turns++) {
+async function awaitHolds(service: StrandAdmissionService, count = 1): Promise<void> {
+  for (let turns = 0; turns < 100 && service.heldCount < count; turns++) {
     await flushTail();
   }
-  expect(service.heldCount, 'the request never reached its hold').toBeGreaterThan(0);
+  expect(service.heldCount, 'the requests never reached their holds').toBeGreaterThanOrEqual(count);
+}
+
+/**
+ * The real enforcer with the refresh a hold asks for under the test's control: `refresh()`
+ * parks until `settleRead()` runs one, which is what makes "how many membership reads did
+ * these holds cost" assertable at all.
+ */
+function gatedRefresh(enforcer: StrandRevocationEnforcer): {
+  judge: StrandAdmissionJudge;
+  reads(): number;
+  settleRead(): Promise<void>;
+} {
+  const parked: Array<() => void> = [];
+  let reads = 0;
+  return {
+    reads: () => reads,
+    settleRead: async () => {
+      const release = parked.shift();
+      expect(release, 'no read had been asked for').toBeDefined();
+      // The real read first, so the listeners a hold subscribes with fire exactly where they
+      // do in production — inside the refresh, before the caller's await resolves.
+      await enforcer.refresh();
+      release?.();
+      await flushTail();
+    },
+    judge: {
+      get ready(): boolean { return enforcer.ready; },
+      placeAdmissionProof: (proof, strandId) => enforcer.placeAdmissionProof(proof, strandId),
+      refresh: () => { reads++; return new Promise<void>((resolve) => { parked.push(resolve); }); },
+      onSnapshotRefreshed: (listener) => enforcer.onSnapshotRefreshed(listener)
+    }
+  };
 }
 
 function serviceOver(judge: StrandAdmissionJudge, maxConcurrent?: number): StrandAdmissionService {
@@ -378,7 +411,7 @@ describe('StrandAdmissionService — a request held until its record arrives', (
     const over = proofStream(second, stranger);
 
     void runHandleStream(service, held, first);
-    await awaitHold(service);
+    await awaitHolds(service);
     await runHandleStream(service, over, second);
 
     expect(decodeFrames<StrandAdmitResponse>(over.sent)).toEqual({ status: 'refused' });
@@ -390,6 +423,39 @@ describe('StrandAdmissionService — a request held until its record arrives', (
 
     expect(decodeFrames<StrandAdmitResponse>(held.sent)).toEqual({ status: 'refused' });
     expect(service.heldCount).toBe(0);
+  });
+
+  it('costs three holds arriving together two membership reads, the second starting after the last of them', async () => {
+    // The refresh a hold asks for is the one database read an unplaced peer can cause on this
+    // machine, so what bounds it is load-bearing rather than an optimization: one read in
+    // flight, and ONE more behind it however many holds arrived while it ran. Three holds
+    // must therefore cost two reads — not three (a read per hold) and not one (a hold that
+    // arrived mid-read answered off a snapshot read before it got here).
+    const stranger = freshKeyPair();
+    const { enforcer } = judgeOverArrivingKeys([freshKeyPair().publicKeyB64]);
+    await enforcer.refresh();
+    const gated = gatedRefresh(enforcer);
+    const service = new StrandAdmissionService({
+      strandId: STRAND, judge: gated.judge, maxHolds: 3, scheduler: fakeScheduler()
+    });
+    const peers = await Promise.all([freshPeerId(), freshPeerId(), freshPeerId()]);
+
+    void runHandleStream(service, proofStream(peers[0]!, stranger), peers[0]!);
+    await awaitHolds(service);
+    expect(gated.reads()).toBe(1);
+
+    void runHandleStream(service, proofStream(peers[1]!, stranger), peers[1]!);
+    void runHandleStream(service, proofStream(peers[2]!, stranger), peers[2]!);
+    await awaitHolds(service, 3);
+    expect(gated.reads(), 'a hold stacked another read on the one in flight').toBe(1);
+
+    await gated.settleRead();
+    expect(gated.reads(), 'the two holds that arrived mid-read got no read of their own').toBe(2);
+
+    await gated.settleRead();
+    expect(gated.reads(), 'the chain kept reading with nothing asking').toBe(2);
+
+    await service.shutdown();
   });
 });
 

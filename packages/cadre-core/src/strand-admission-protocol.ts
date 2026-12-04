@@ -298,6 +298,12 @@ export class StrandAdmissionService {
    * Both the live-hold count the hold cap is judged on and what {@link shutdown} releases.
    */
   private readonly holds = new Set<() => void>();
+  /**
+   * Latched by {@link shutdown}, so a request already past its frame read when teardown ran
+   * answers at once instead of opening a hold behind {@link releaseHolds} — a timer and a
+   * subscription on a judge this runtime has stopped.
+   */
+  private stopped = false;
   /** A hold-driven refresh is in flight — see {@link requestRefresh}. */
   private refreshing = false;
   /** A hold has asked for a refresh since the in-flight one started. */
@@ -348,6 +354,7 @@ export class StrandAdmissionService {
     // Before the node check, and before the unhandle: a hold is a promise awaiting a
     // refresh this service is about to stop asking for, and teardown runs inside
     // `releaseRuntime`, which must not wait on one.
+    this.stopped = true;
     this.releaseHolds();
     const node = this.node;
     if (!node) {
@@ -497,15 +504,20 @@ export class StrandAdmissionService {
    * Hold one request open until a membership refresh decides it or {@link holdMs} expires,
    * answering `fallback` — the answer it would have got unheld — in the second case.
    *
-   * Over {@link maxHolds} the request is answered at once with `fallback`, with nothing
-   * subscribed and no refresh asked for ({@link DEFAULT_MAX_CONCURRENT_HOLDS} says why that is
-   * the right overflow).
+   * Over {@link maxHolds}, and once {@link shutdown} has run, the request is answered at once
+   * with `fallback`, with nothing subscribed and no refresh asked for
+   * ({@link DEFAULT_MAX_CONCURRENT_HOLDS} says why that is the right overflow).
    */
   private async holdForRecord(
     proof: StrandAdmitRequest,
     remotePeerId: string,
     fallback: StrandAdmitStatus
   ): Promise<StrandAdmitStatus> {
+    if (this.stopped) {
+      log('[%s] admission from %s arrived as this service shut down — answering %s at once',
+        this.options.strandId, remotePeerId, fallback);
+      return fallback;
+    }
     if (this.holds.size >= this.maxHolds) {
       log('[%s] admission from %s over the hold cap (%d) — answering %s at once',
         this.options.strandId, remotePeerId, this.maxHolds, fallback);
@@ -522,15 +534,19 @@ export class StrandAdmissionService {
    * One hold: subscribe to the snapshot, re-judge on every refresh that settles, and answer
    * the first decided verdict — or, at the bound, whatever the ladder says then.
    *
-   * The order matters. Subscribing comes FIRST, before the re-judge, because the record can
-   * land between the judgement that decided to hold and the subscription, and a hold that
-   * missed that refresh would wait out its whole bound for a record this machine already has.
-   * The re-judge then covers a record that landed before the subscription.
+   * Nothing is re-judged on entry. {@link settle} judged this proof in the same synchronous
+   * run — the snapshot changes only inside a refresh, which cannot interleave with it — so a
+   * second pass here could not reach a different verdict, and would only repeat its signature
+   * check and the log line that diagnoses a stuck join. Subscribing is still the first thing
+   * done, so no refresh can settle unseen between that judgement and this subscription.
    *
-   * The re-judge runs the WHOLE ladder rather than the placement alone, so a refresh that put
-   * the proving peer in the deny set refuses it rather than granting. A refresh that FAILED
-   * fires this too (`StrandRevocationEnforcer.onSnapshotRefreshed`), and re-judging against the
-   * snapshot it kept finds nothing changed and waits on — a failed read is not a decision.
+   * A refresh re-judges the WHOLE ladder rather than the placement alone, which keeps one
+   * description of what an answer is. It does NOT consult the deny set — no rung ever has — so
+   * a refresh that revokes the proving peer can still answer `granted`. That grant is inert:
+   * `isAdmitted` checks the deny set first, and a revoked party's member key has left the keys
+   * the proof would place against. A refresh that FAILED fires this too
+   * (`StrandRevocationEnforcer.onSnapshotRefreshed`), and re-judging against the snapshot it
+   * kept finds nothing changed and waits on — a failed read is not a decision.
    */
   private awaitRecord(
     proof: StrandAdmitRequest,
@@ -562,11 +578,6 @@ export class StrandAdmissionService {
             answerWith(refreshed.status);
           }
         });
-        const verdict = this.judgeProof(proof, remotePeerId);
-        if (!verdict.notYet) {
-          answerWith(verdict.status);
-          return;
-        }
         timer = this.scheduler.setTimeout(() => {
           // Guarded rather than relying on the clear: a re-judge here can RECORD a grant, and
           // one recorded for a hold already answered would never be reported to the prover.
