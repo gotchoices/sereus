@@ -63,6 +63,7 @@ The allowance is flat. It is local decision time, so it does not grow with the d
 | Relay reservation drive | 4L + 4,000 | 18,000 ms | The dial, the reservation request and the wait, together | `relayReservationBudgetMs` |
 | Request on an open connection, with payload | 2L + 30,000 + 40/KiB | 37,160 ms for a 4 KB chunk | The response to one block catch-up push. The allowance is per chunk and does not scale with `L` | `circuitRequestBudgetMs` |
 | Per-peer cluster read | 2L | 7,000 ms | Optimystic's `clusterPolicy.cohortQueryTimeoutMs` | `cohortReadDeadlineMs` |
+| Record arrival hold | 2L | 7,000 ms | How long a machine holds an early request open while the record that would admit it crosses the link | `recordArrivalHoldMs` |
 | One commit | 20L | 70,000 ms | A term in the formation deadlines | `commitBudgetMs` |
 | WebRTC upgrade dial | 9L + 4,000 + 25,000 | 60,500 ms | One background attempt to replace a relayed connection with a direct one. The 25,000 ms is ICE's own, longer than the stack's give-up time on purpose: nothing waits on this dial | `webrtcUpgradeDialBudgetMs` |
 

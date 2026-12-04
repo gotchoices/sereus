@@ -71,6 +71,14 @@
  * and reason. The live read fails closed: a false result, a throw and a read slower than
  * {@link ControlProtocolGuardOptions.liveDecisionTimeoutMs} all refuse.
  *
+ * NOTE: accepted tradeoff — a refusal here is IMMEDIATE, where elsewhere a request that is only
+ * early is held until the record that admits it arrives (`docs/architecture.md` → "Trust and
+ * admission"). This guard is a synchronous fail-closed predicate inside libp2p's stream path,
+ * where a wait against the database deadlocks; its askers are Optimystic's transactor and FRET's
+ * ring maintenance, which retry on their own schedules; and the connection under those streams is
+ * already on the provisional deadline, which a longer hold would outlive. The three reasons and
+ * the revisit condition are `docs/cadre/control-security.md` → "Limits and accepted tradeoffs".
+ *
  * ## Unclassified protocols
  *
  * A protocol missing from the table is guarded as `members-snapshot`, with one `console.warn` per

@@ -607,6 +607,8 @@ export class StrandRevocationEnforcer {
   private stopped = false;
   /** Latch for the one-shot self-revocation signal — see {@link StrandRevocationEnforcerDeps.onSelfRevoked}. */
   private selfRevokedSignaled = false;
+  /** Who to tell when a refresh settles — see {@link onSnapshotRefreshed}. */
+  private readonly snapshotListeners = new Set<() => void>();
 
   constructor(
     private readonly deps: StrandRevocationEnforcerDeps,
@@ -688,6 +690,24 @@ export class StrandRevocationEnforcer {
     const run = this.refreshTail.then(() => this.doRefresh());
     this.refreshTail = run;
     return run;
+  }
+
+  /**
+   * Be told each time a refresh settles, whatever it found; returns an unsubscribe.
+   *
+   * It exists for a request this machine holds open while it waits for a record that another
+   * machine has already committed (`StrandAdmissionJudge` in `strand-admission-protocol.ts`):
+   * the event that can make such a request's answer change is a new snapshot, so the holder is
+   * woken by one rather than re-reading on a timer (`docs/architecture.md` → "Trust and
+   * admission").
+   *
+   * Fires on a FAILED read too, which keeps the previous snapshot: a listener that re-judges
+   * against it finds nothing changed and waits on, which is the honest outcome — treating a
+   * failed read as a decision would answer a request on evidence this machine does not hold.
+   */
+  onSnapshotRefreshed(listener: () => void): () => void {
+    this.snapshotListeners.add(listener);
+    return () => this.snapshotListeners.delete(listener);
   }
 
   /**
@@ -902,6 +922,31 @@ export class StrandRevocationEnforcer {
     } catch (error) {
       log('[%s] snapshot refresh failed — keeping previous snapshot: %o', this.deps.label, error);
       this.scheduleFollowUp(REVOCATION_REFRESH_RETRY_MS, 'refresh failed');
+    } finally {
+      this.notifySnapshotRefreshed();
+    }
+  }
+
+  /**
+   * Tell every {@link onSnapshotRefreshed} listener that a refresh settled, containing each
+   * one's throw: a listener is another subsystem's re-judge, and one that fails must not break
+   * the refresh chain that the deny set depends on.
+   *
+   * Over a COPY of the set, because a listener unsubscribes itself from inside this call — a
+   * held request whose verdict this refresh decided does exactly that.
+   *
+   * Last in `doRefresh`, so it follows the revoked-session teardown as well as the snapshot
+   * itself. A listener woken by a refresh that cut sessions therefore waits on `hangUp` too,
+   * which is what makes "the refresh settled" mean the same thing here as it does to
+   * {@link refresh}'s own caller.
+   */
+  private notifySnapshotRefreshed(): void {
+    for (const listener of [...this.snapshotListeners]) {
+      try {
+        listener();
+      } catch (error) {
+        log('[%s] a snapshot-refresh listener threw: %o', this.deps.label, error);
+      }
     }
   }
 

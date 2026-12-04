@@ -70,7 +70,7 @@ import { superviseRelayReservation, type RelayReservationSupervisor } from './re
 import { strandRedialTimings, superviseStrandPeerRedial, type StrandPeerRedial } from './strand-peer-redial.js';
 import { groupAddrsByPeerId } from './peer-addr-book.js';
 import { isCohortUnreachableRead, isNoCoordinatorResolved } from './control-read-retry.js';
-import { declaredCohortReadDeadlineMs, optimysticDialLimits, peerJoinPushBudget, relayReservationBudgetMs, resolveLinkRoundTripMs, webrtcUpgradeDialBudgetMs } from './link-budget.js';
+import { declaredCohortReadDeadlineMs, optimysticDialLimits, peerJoinPushBudget, recordArrivalHoldMs, relayReservationBudgetMs, resolveLinkRoundTripMs, webrtcUpgradeDialBudgetMs } from './link-budget.js';
 import { describeThrown } from './describe-thrown.js';
 
 const log = debug('sereus:cadre:strand-manager');
@@ -2292,6 +2292,10 @@ export class StrandInstanceManager {
     const service = new StrandAdmissionService({
       strandId,
       judge: revocationEnforcer,
+      // How long a proof this machine cannot place YET is held open before it is refused,
+      // at this node's own declared link (`strand-admission-protocol.ts` → "Holding a proof
+      // that is only early").
+      holdMs: recordArrivalHoldMs(config.network?.linkRoundTripMs),
       // Re-offer the store the moment a grant places: the same "the verdict changed, re-offer to
       // everyone connected" path the control network drives on a membership change, with the
       // backfill's own debounce, caught-up and backoff rules applying unchanged. Why a grant has

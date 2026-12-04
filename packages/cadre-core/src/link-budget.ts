@@ -731,6 +731,33 @@ export function declaredCohortReadDeadlineMs(network?: DeclaredReadDeadline): nu
 		?? (network?.linkRoundTripMs === undefined ? undefined : cohortReadDeadlineMs(network.linkRoundTripMs));
 }
 
+/**
+ * How long a machine holds a request open while it waits for a record another machine has
+ * already committed to reach it, instead of refusing the request as early
+ * (`docs/architecture.md` → "Trust and admission").
+ *
+ * {@link CIRCUIT_REQUEST_ROUND_TRIPS} at the declared link round trip: 2 x 3 500 = 7 000 ms at
+ * the default declaration. What the hold waits for is one record crossing this link once and
+ * landing here, and one request with its answer on an open connection is the unit for one
+ * crossing — the record was written on a machine that is already connected to the one holding,
+ * either directly or through the relay both reach.
+ *
+ * Why not longer: a hold that outlives the asker's own budget is a timeout on the asker's side,
+ * which is worse than a named refusal it can retry. Why not shorter: a shorter hold would not
+ * contain one crossing of the supported link. In the measured cases
+ * ([#72](https://github.com/gotchoices/sereus/issues/72) and the scenario behind
+ * [PR #74](https://github.com/gotchoices/sereus/pull/74)) the record arrived seconds after the
+ * refusal, and an asker's retry ladder starts at a second, so the hold has only to cover the
+ * first few pointless round trips.
+ *
+ * Deliberately NOT {@link cohortReadDeadlineMs}, which is the same arithmetic today: what this
+ * bounds is a record arriving, not a peer answering a read, and the two must be free to move
+ * apart.
+ */
+export function recordArrivalHoldMs(linkRoundTripMs?: number): number {
+	return CIRCUIT_REQUEST_ROUND_TRIPS * resolveLinkRoundTripMs(linkRoundTripMs);
+}
+
 /** The two deadlines one peer-join catch-up push needs, each derived from the declared link. */
 export interface PeerJoinPushBudget {
 	/** Opening the connection to the peer being caught up — a relayed dial, in the worst case. */

@@ -15,6 +15,7 @@ import {
 } from '../src/strand-admission-protocol.js';
 import { signAdmissionProof } from '../src/strand-admission-proof.js';
 import { StrandRevocationEnforcer, type StrandRevocationRows } from '../src/strand-revocation-enforcer.js';
+import { recordArrivalHoldMs } from '../src/link-budget.js';
 import type { TimeoutScheduler } from '../src/timeout-scheduler.js';
 import type { Ed25519KeyPair } from '../src/ed25519-key.js';
 import { frameMessage, decodeFrames, duplexPair, CapturingStream, PausableStream } from './wake-stream-helpers.js';
@@ -22,7 +23,8 @@ import { freshKeyPair } from './strand-spec-helpers.js';
 
 /**
  * Coverage for the closed-strand admission exchange: what the receiver grants,
- * what it refuses, what it does with a request it cannot read, and the presenter
+ * what it refuses, what it does with a request it cannot read, which requests it holds
+ * open rather than refusing while it waits for a record, and the presenter
  * behaviours whose breakage is silent — a peer presented to once per sweep and again
  * on the next, and the connection each presentation is recorded against, which is
  * what gets a machine that granted and then restarted presented to again.
@@ -57,8 +59,55 @@ async function judgeOver(memberKeys: string[], read = true): Promise<StrandRevoc
   return enforcer;
 }
 
+/**
+ * An enforcer whose every read sees whatever has ARRIVED by then, and the handle that makes a
+ * key arrive — a membership row replicating to this machine between two refreshes, which is
+ * what a hold waits for. Never refreshed here: each test says when the first read happens.
+ */
+function judgeOverArrivingKeys(initial: string[] = []): {
+  enforcer: StrandRevocationEnforcer;
+  arrive(memberKey: string): void;
+} {
+  const memberKeys = new Set(initial);
+  const enforcer = new StrandRevocationEnforcer({
+    label: STRAND,
+    readRows: async (): Promise<StrandRevocationRows> => ({
+      memberKeys: new Set(memberKeys),
+      bindings: [],
+      redeemableInviteKeys: new Set()
+    })
+  });
+  return { enforcer, arrive: (memberKey) => { memberKeys.add(memberKey); } };
+}
+
+/** One framed proof, ready to drive {@link runHandleStream} with. */
+function proofStream(peerId: string, key: Ed25519KeyPair): CapturingStream {
+  return new CapturingStream([frameMessage(signAdmissionProof(STRAND, peerId, key))]);
+}
+
+/**
+ * Let a parked request reach its hold: the handler reads its frame first, which takes a few
+ * turns of the microtask queue, so "is it holding yet" cannot be asserted synchronously.
+ */
+async function awaitHold(service: StrandAdmissionService): Promise<void> {
+  for (let turns = 0; turns < 100 && service.heldCount === 0; turns++) {
+    await flushTail();
+  }
+  expect(service.heldCount, 'the request never reached its hold').toBeGreaterThan(0);
+}
+
 function serviceOver(judge: StrandAdmissionJudge, maxConcurrent?: number): StrandAdmissionService {
   return new StrandAdmissionService({ strandId: STRAND, judge, ...(maxConcurrent !== undefined && { maxConcurrent }) });
+}
+
+/**
+ * A receiver that answers every request at once, holding none. The presenter tests are about
+ * what the PRESENTER does with an answer, and a receiver holding each unplaceable proof for
+ * {@link recordArrivalHoldMs} would make every one of them wait that out. A hold cap of zero
+ * is the documented overflow: the answer is the one the ladder reaches with no hold behind it.
+ */
+function answeringAtOnce(judge: StrandAdmissionJudge): StrandAdmissionService {
+  return new StrandAdmissionService({ strandId: STRAND, judge, maxHolds: 0 });
 }
 
 /** Invoke the private read→decide→reply stream handler, as the strand-addr spec does. */
@@ -248,7 +297,9 @@ describe('StrandAdmissionService.handleStream — unreadable requests and the st
       placeAdmissionProof: (proof, strandId) => {
         placements++;
         return enforcer.placeAdmissionProof(proof, strandId);
-      }
+      },
+      refresh: () => enforcer.refresh(),
+      onSnapshotRefreshed: (listener) => enforcer.onSnapshotRefreshed(listener)
     };
     const service = serviceOver(counted, 2);
 
@@ -270,6 +321,75 @@ describe('StrandAdmissionService.handleStream — unreadable requests and the st
 
     // Release the parked reads so their read-timeout timers clear before teardown.
     for (const stream of held) stream.release();
+  });
+});
+
+describe('StrandAdmissionService — a request held until its record arrives', () => {
+  it('holds a proof it cannot place and grants it once the member row reaches this machine', async () => {
+    // The behaviour the hold exists for. The key is in this machine's storage before the
+    // request arrives and behind its snapshot, which is exactly the shape of a join: the
+    // joiner's party wrote the row seconds ago and this machine has not re-read since. Today
+    // that is an immediate `refused` and a retry a second later; now the one refresh the hold
+    // asks for finds the row and the first request is answered `granted`.
+    const member = freshKeyPair();
+    const { enforcer, arrive } = judgeOverArrivingKeys();
+    await enforcer.refresh();
+    const service = serviceOver(enforcer);
+    const prover = await freshPeerId();
+    const stream = proofStream(prover, member);
+    arrive(member.publicKeyB64);
+
+    await runHandleStream(service, stream, prover);
+
+    expect(decodeFrames<StrandAdmitResponse>(stream.sent)).toEqual({ status: 'granted' });
+    expect(enforcer.isAdmitted(prover)).toBe(true);
+    expect(service.heldCount).toBe(0);
+  });
+
+  it('holds a proof that arrives before the first membership read, and grants it once that read succeeds', async () => {
+    // The other "not yet": the key sets are empty because nothing has been read, so every
+    // proof would refuse. The hold's refresh IS the first read here, which is what turns a
+    // launch-window `unavailable` into an answer on the first request.
+    const member = freshKeyPair();
+    const { enforcer } = judgeOverArrivingKeys([member.publicKeyB64]);
+    expect(enforcer.ready).toBe(false);
+    const service = serviceOver(enforcer);
+    const prover = await freshPeerId();
+    const stream = proofStream(prover, member);
+
+    await runHandleStream(service, stream, prover);
+
+    expect(decodeFrames<StrandAdmitResponse>(stream.sent)).toEqual({ status: 'granted' });
+    expect(enforcer.isAdmitted(prover)).toBe(true);
+  });
+
+  it('answers at once over the hold cap, with the status it would have given unheld', async () => {
+    // The cap is what keeps a flood of proofs nothing can place from holding streams open, and
+    // over it the answer is today's — no hold, no timer, nothing subscribed. The scheduler
+    // fires nothing, so the first request stays held for the whole test and `shutdown()` is
+    // what ends it: a hold left awaiting a refresh that will never come would stall teardown.
+    const stranger = freshKeyPair();
+    const { enforcer } = judgeOverArrivingKeys([freshKeyPair().publicKeyB64]);
+    await enforcer.refresh();
+    const scheduler = fakeScheduler();
+    const service = new StrandAdmissionService({ strandId: STRAND, judge: enforcer, maxHolds: 1, scheduler });
+    const [first, second] = await Promise.all([freshPeerId(), freshPeerId()]);
+    const held = proofStream(first, stranger);
+    const over = proofStream(second, stranger);
+
+    void runHandleStream(service, held, first);
+    await awaitHold(service);
+    await runHandleStream(service, over, second);
+
+    expect(decodeFrames<StrandAdmitResponse>(over.sent)).toEqual({ status: 'refused' });
+    expect(held.sent).toEqual([]);
+    expect(scheduler.delays()).toEqual([recordArrivalHoldMs()]);
+
+    await service.shutdown();
+    await flushTail();
+
+    expect(decodeFrames<StrandAdmitResponse>(held.sent)).toEqual({ status: 'refused' });
+    expect(service.heldCount).toBe(0);
   });
 });
 
@@ -315,7 +435,7 @@ describe('StrandAdmissionPresenter — one presentation per peer per sweep', () 
     // target below overlaps `getConnections`, so both halves are under assertion.
     const member = freshKeyPair();
     const judge = await judgeOver([member.publicKeyB64]);
-    const service = serviceOver(judge);
+    const service = answeringAtOnce(judge);
     const own = await receiverPeerId();
     const peers = await Promise.all([receiverPeerId(), receiverPeerId()]);
     const dialed: string[] = [];
@@ -364,7 +484,7 @@ describe('StrandAdmissionPresenter — the retry ladder', () => {
     // grant TTL, fifteen minutes) with no database, long past the first-sync gate.
     const member = freshKeyPair();
     const judge = await judgeOver([member.publicKeyB64], false);
-    const service = serviceOver(judge);
+    const service = answeringAtOnce(judge);
     const own = await receiverPeerId();
     const peer = await receiverPeerId();
     const node = {
@@ -411,7 +531,7 @@ describe('StrandAdmissionPresenter — the retry ladder', () => {
     // different connection is the strongest evidence available and goes back to the
     // bottom rung.
     const judge = await judgeOver([freshKeyPair().publicKeyB64], false);
-    const service = serviceOver(judge);
+    const service = answeringAtOnce(judge);
     const own = await receiverPeerId();
     const peer = await receiverPeerId();
     let dials = 0;
@@ -470,7 +590,7 @@ describe('StrandAdmissionPresenter — what a presentation is recorded against',
     // already presented over must present nothing.
     const member = freshKeyPair();
     const judge = await judgeOver([member.publicKeyB64]);
-    const service = serviceOver(judge);
+    const service = answeringAtOnce(judge);
     const own = await receiverPeerId();
     const peer = await receiverPeerId();
     let connectionId = 'conn-1';
@@ -525,7 +645,7 @@ describe('StrandAdmissionPresenter — what a presentation is recorded against',
     // the ordering is pinned here.
     const member = freshKeyPair();
     const judge = await judgeOver([member.publicKeyB64]);
-    const service = serviceOver(judge);
+    const service = answeringAtOnce(judge);
     const own = await receiverPeerId();
     const peer = await receiverPeerId();
     let dials = 0;
@@ -578,7 +698,7 @@ describe('StrandAdmissionPresenter — a key this machine acquires after it star
     // to present nothing until the next launch.
     const member = freshKeyPair();
     const judge = await judgeOver([member.publicKeyB64]);
-    const service = serviceOver(judge);
+    const service = answeringAtOnce(judge);
     const own = await receiverPeerId();
     const peer = await receiverPeerId();
     const keys: Ed25519KeyPair[] = [];
@@ -640,7 +760,7 @@ describe('StrandAdmissionPresenter — a key this machine acquires after it star
     // The invitation's key is placeable nowhere, so the first presentation is refused and
     // the party's key is what finally places.
     const judge = await judgeOver([member.publicKeyB64]);
-    const service = serviceOver(judge);
+    const service = answeringAtOnce(judge);
     const own = await receiverPeerId();
     const peer = await receiverPeerId();
     let keys: Ed25519KeyPair[] = [invite];
@@ -693,7 +813,7 @@ describe('StrandAdmissionPresenter — reporting a peer that is not admitting th
     // climbing all the way to its cap is the evidence that tells the two apart, and the
     // cap is the threshold the doubling sizes: the launch pass and six rungs.
     const judge = await judgeOver([], false);
-    const service = serviceOver(judge);
+    const service = answeringAtOnce(judge);
     const own = await receiverPeerId();
     const peer = await receiverPeerId();
     let dials = 0;

@@ -129,6 +129,12 @@ Owned by [How a party's machines converge](cadre/control-convergence.md).
 
 A control node decides five things about the outside world: which owner keys it believes, whether it accepts a seed, how long it keeps an inbound connection, whether it grants a relay reservation, and which protocols a peer may open. The first decision rests on the trusted-owner anchor, a record on the machine itself, because the replicated owner table is data a stranger might write. The connection gate admits when in doubt, so that a database error cannot split a legitimate cadre; that is safe because the per-stream protocol guard refuses every non-member on every protocol not declared open to strangers.
 
+A request that is only EARLY is held rather than refused. A machine that would say no because a record it needs has not arrived yet keeps the request open for a bounded time, counted in link round trips like every other deadline, and answers as soon as the record arrives — the asker does not have to come back. Only "not yet" is held: a request the machine can already answer no to is refused at once.
+
+Two further rules make the hold safe. What ends a hold early is the event that would change the answer, never a timer that re-reads. And held requests are capped, because the machine cannot tell a request naming a record on its way from one naming a record that will never exist, and must answer both identically.
+
+Two places hold today: the connection gate keeps a peer it cannot place until a deadline and then asks again ([Provisional admission](cadre/control-security.md#provisional-admission)), and a closed strand's machines hold an admission proof naming a key their membership rows do not yet carry ([Closed-strand admission and refusal](strands/admission.md)). The per-stream protocol guard deliberately does not: it is a synchronous fail-closed predicate consulted inside libp2p's own stream path, where waiting on the database would deadlock.
+
 Owned by [Who a node trusts and admits](cadre/control-security.md) and [Owner keys](cadre/owner-keys.md).
 
 ## A node

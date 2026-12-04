@@ -46,6 +46,28 @@
  * machine with no binding yet served on the strand's database protocols — for the
  * grant's life (`STRAND_ADMISSION_GRANT_TTL_MS`), after which a durable binding
  * has to have replaced it.
+ *
+ * ## Holding a proof that is only early
+ *
+ * Two of the receiver's three answers are "not yet" rather than "no": `unavailable`
+ * before this machine's first membership read, and `refused` for a proof that verifies
+ * and names a key the snapshot does not hold — the joiner's `Strand.Invite` row, or its
+ * party's `Strand.Member` row, still on its way here. Both are held open for
+ * {@link recordArrivalHoldMs} instead of answered at once, and answered the moment a
+ * membership refresh changes the verdict. A proof that names another peer or another
+ * strand is a real "no" and stays immediate, as does every answer over the hold cap.
+ *
+ * The principle this is one half of is `docs/architecture.md` → "Trust and admission";
+ * the mechanism is `docs/strands/admission.md` → "Who the strand's machines will talk
+ * to". The asker needs no change: `presentAdmissionProof` gives one attempt
+ * {@link relayedRequestBudgetMs}, and the receiver's clock starts only once the stream
+ * is open, so a hold of two round trips stays inside any correctly declared asker's
+ * budget with the whole relayed-dial allowance to spare.
+ *
+ * Every unplaceable proof is held the same way, a key that will never place included: an
+ * absent key looks identical either way, and answering the two differently would be an
+ * oracle a guesser could read. The cost is bounded twice over — by the hold's own length
+ * and by {@link DEFAULT_MAX_CONCURRENT_HOLDS}.
  */
 
 import debug from 'debug';
@@ -60,7 +82,7 @@ import {
 import { readJsonFrame } from './seed-bootstrap.js';
 import { groupAddrsByPeerId } from './peer-addr-book.js';
 import { type ControlStream, withDeadline, exchangeFrame, replyAndClose } from './control-stream.js';
-import { relayedRequestBudgetMs } from './link-budget.js';
+import { recordArrivalHoldMs, relayedRequestBudgetMs } from './link-budget.js';
 import { defaultTimeoutScheduler, type TimeoutScheduler } from './timeout-scheduler.js';
 import { describeThrown, toError } from './describe-thrown.js';
 
@@ -115,6 +137,26 @@ const DEFAULT_ADMIT_READ_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_CONCURRENT_ADMITS = 32;
 
 /**
+ * Default cap on admission requests HELD open at once (see the module doc's "Holding a
+ * proof that is only early"). Half {@link DEFAULT_MAX_CONCURRENT_ADMITS}, and clamped
+ * never to exceed it: a held request still occupies a stream, so the stream cap already
+ * bounds the total, and a separate smaller counter is what keeps a flood of unplaceable
+ * proofs from filling the whole stream pool with holds while proofs that can be answered
+ * at once still need slots.
+ *
+ * It also bounds how often an unplaced peer can make this machine read its membership
+ * tables: a hold asks for at most one refresh, holds coalesce onto one read at a time
+ * ({@link StrandAdmissionService.requestRefresh}), and an undecided hold lasts its whole
+ * bound — so a flood costs at most this many reads per hold bound, about two a second at
+ * the default declaration.
+ *
+ * Over the cap the answer is the immediate one, with no hold, no subscription and no
+ * refresh. That is the only timing a peer can observe that the hold introduces, and what
+ * it reports is this node's load rather than anything about the key the proof names.
+ */
+const DEFAULT_MAX_CONCURRENT_HOLDS = DEFAULT_MAX_CONCURRENT_ADMITS / 2;
+
+/**
  * One frame of this protocol, read through the shared {@link readJsonFrame} guard: capped at
  * {@link MAX_ADMIT_SIZE} and bounded by `timeoutMs`.
  */
@@ -139,17 +181,33 @@ function isStrandAdmitRequest(value: unknown): value is StrandAdmitRequest {
 
 /**
  * What the receiver needs from the membership snapshot: whether any read of it
- * has succeeded, and the placement itself. `StrandRevocationEnforcer` satisfies
- * it structurally, which is what `StrandInstanceManager` passes — narrow, so the
- * handler unit-tests against a two-member stub and takes no dependency on the
- * strand database. The placement reads nothing but memory, so an unproven peer
- * cannot make this machine do a database read.
+ * has succeeded, the placement itself, and the two members a hold needs — one
+ * refresh, and the signal that a refresh settled.
+ * `StrandRevocationEnforcer` satisfies it structurally, which is what
+ * `StrandInstanceManager` passes — narrow, so the handler unit-tests against a
+ * two-member stub and takes no dependency on the strand database.
+ *
+ * The placement reads nothing but memory. The refresh a hold asks for is the one
+ * database read an unplaced peer can cause here, which is what
+ * {@link DEFAULT_MAX_CONCURRENT_HOLDS} and the coalescing in
+ * {@link StrandAdmissionService} bound.
  */
 export interface StrandAdmissionJudge {
   /** False until the first successful membership read; a proof cannot place before it. */
   readonly ready: boolean;
   /** Verify `proof` against the current snapshot and record a grant when it holds. */
   placeAdmissionProof(proof: StrandAdmissionProof, strandId: string): StrandAdmissionProofKind | false;
+  /**
+   * Refresh the snapshot now; resolves once that read has settled, and never rejects. What a
+   * hold asks for once, so a record already in this machine's storage but behind the snapshot
+   * is picked up rather than waited out.
+   */
+  refresh(): Promise<void>;
+  /**
+   * Be told after each refresh settles, whatever it found; returns an unsubscribe. The event
+   * that ends a hold early — a hold waits for a new snapshot, never for a timer that re-reads.
+   */
+  onSnapshotRefreshed(listener: () => void): () => void;
 }
 
 /** Dependencies the {@link StrandAdmissionService} receiver needs from its host. */
@@ -170,6 +228,20 @@ export interface StrandAdmissionServiceOptions {
    */
   maxConcurrent?: number;
   /**
+   * How long one request is held open while this machine waits for the record that would
+   * make its answer `granted` (ms). Defaults to {@link recordArrivalHoldMs} at the default
+   * link declaration; `StrandInstanceManager` derives it from the node's own declaration.
+   */
+  holdMs?: number;
+  /**
+   * Cap on requests held at once; defaults to {@link DEFAULT_MAX_CONCURRENT_HOLDS} and is
+   * clamped to {@link StrandAdmissionServiceOptions.maxConcurrent}, since a held request
+   * occupies a stream of that cap.
+   */
+  maxHolds?: number;
+  /** Timer seam for a hold's bound; omit for real (unref'd) timeouts. */
+  scheduler?: TimeoutScheduler;
+  /**
    * Called with the proving peer's id each time a proof PLACES a grant — the one moment a
    * closed strand's admission verdict for a peer changes from no to yes.
    *
@@ -188,6 +260,26 @@ export interface StrandAdmissionServiceOptions {
 }
 
 /**
+ * One pass of the decision ladder: the status, and whether that status is a "not yet" —
+ * reached because this machine does not hold a record, rather than because of anything the
+ * proof itself says. Only a "not yet" is held open (see the module doc's "Holding a proof
+ * that is only early"); everything else is sent as it is.
+ */
+interface AdmitVerdict {
+  status: StrandAdmitStatus;
+  notYet: boolean;
+}
+
+/** The proof placed; a grant stands. */
+const GRANTED: AdmitVerdict = { status: 'granted', notYet: false };
+/** A real "no": the proof names another peer or another strand. No snapshot can change it. */
+const SETTLED_REFUSAL: AdmitVerdict = { status: 'refused', notYet: false };
+/** "Not yet": no membership read has succeeded, so this machine holds no evidence about anyone. */
+const NOT_READ_YET: AdmitVerdict = { status: 'unavailable', notYet: true };
+/** "Not yet": a snapshot has been read and does not hold the key the proof names. */
+const RECORD_NOT_HERE_YET: AdmitVerdict = { status: 'refused', notYet: true };
+
+/**
  * Receiver side: registers a {@link STRAND_ADMIT_PROTOCOL} handler on the
  * strand's libp2p node and records a grant for each proof it can place.
  * Constructed for closed strands only.
@@ -195,18 +287,38 @@ export interface StrandAdmissionServiceOptions {
 export class StrandAdmissionService {
   private readonly readTimeoutMs: number;
   private readonly maxConcurrent: number;
+  private readonly holdMs: number;
+  private readonly maxHolds: number;
+  private readonly scheduler: TimeoutScheduler;
   private node: Libp2p | null = null;
   /** In-flight inbound streams, used to enforce {@link maxConcurrent}. */
   private activeStreams = 0;
+  /**
+   * One entry per held request: how to end it with the answer it would have got unheld.
+   * Both the live-hold count the hold cap is judged on and what {@link shutdown} releases.
+   */
+  private readonly holds = new Set<() => void>();
+  /** A hold-driven refresh is in flight — see {@link requestRefresh}. */
+  private refreshing = false;
+  /** A hold has asked for a refresh since the in-flight one started. */
+  private refreshQueued = false;
 
   constructor(private readonly options: StrandAdmissionServiceOptions) {
     this.readTimeoutMs = options.readTimeoutMs ?? DEFAULT_ADMIT_READ_TIMEOUT_MS;
     this.maxConcurrent = options.maxConcurrent ?? DEFAULT_MAX_CONCURRENT_ADMITS;
+    this.holdMs = options.holdMs ?? recordArrivalHoldMs();
+    this.maxHolds = Math.min(options.maxHolds ?? DEFAULT_MAX_CONCURRENT_HOLDS, this.maxConcurrent);
+    this.scheduler = options.scheduler ?? defaultTimeoutScheduler;
   }
 
   /** Number of in-flight inbound admission streams. */
   get activeCount(): number {
     return this.activeStreams;
+  }
+
+  /** Number of requests held open waiting for a record — test/diagnostic surface. */
+  get heldCount(): number {
+    return this.holds.size;
   }
 
   /**
@@ -233,6 +345,10 @@ export class StrandAdmissionService {
    * rest of a runtime's teardown — the database close and the node stop.
    */
   async shutdown(): Promise<void> {
+    // Before the node check, and before the unhandle: a hold is a promise awaiting a
+    // refresh this service is about to stop asking for, and teardown runs inside
+    // `releaseRuntime`, which must not wait on one.
+    this.releaseHolds();
     const node = this.node;
     if (!node) {
       return;
@@ -258,6 +374,18 @@ export class StrandAdmissionService {
    * A throw out of {@link decide} lands here too and resets the stream the same
    * way. That is a bug rather than a peer's doing — the judge contains the
    * crypto plugin's own throws — so it is logged and never escapes the handler.
+   *
+   * A request whose answer is only "not yet" is held open by {@link settle} before it is
+   * answered, so this method's own lifetime — and with it the stream slot its `finally`
+   * releases — spans the hold. That is deliberate: a held request IS an open stream, so
+   * {@link maxConcurrent} bounds held and unheld requests together.
+   *
+   * NOTE: nothing shortens a hold when the asker gives up and drops the stream — this interface
+   * carries no close signal, and the reply to a stream that has gone away is already
+   * best-effort ({@link replyAndClose}), so the hold runs to its bound and releases both slots
+   * then. Harmless while the bound is seconds and both caps hold. If abandoned holds are ever
+   * seen crowding the stream cap, give {@link ControlStream} a closed signal and end the hold on
+   * it, rather than shortening the bound.
    */
   private async handleStream(stream: ControlStream, remotePeerId: string): Promise<void> {
     if (this.activeStreams >= this.maxConcurrent) {
@@ -273,7 +401,8 @@ export class StrandAdmissionService {
       if (!isStrandAdmitRequest(request)) {
         throw new Error('Strand-admit request is not a proof');
       }
-      await replyAndClose(stream, { status: this.decide(request, remotePeerId) } satisfies StrandAdmitResponse, 'Strand-admit');
+      const status = await this.settle(request, remotePeerId);
+      await replyAndClose(stream, { status } satisfies StrandAdmitResponse, 'Strand-admit');
     } catch (error) {
       log('[%s] admission stream from %s reset: %s', this.options.strandId, remotePeerId, describeThrown(error));
       abortQuietly(stream, toError(error));
@@ -283,9 +412,20 @@ export class StrandAdmissionService {
   }
 
   /**
-   * Decide one well-formed request, recording a grant when it places. Exposed
-   * (not private) so the decision matrix unit-tests directly, as strand-addr's
-   * `processAddrRequest` is.
+   * Decide one well-formed request against the CURRENT snapshot, recording a grant when it
+   * places. Exposed (not private) so the decision matrix unit-tests directly, as
+   * strand-addr's `processAddrRequest` is.
+   *
+   * This is the answer with no hold behind it: what a request gets over the hold cap, and
+   * what a held one is answered with when its bound expires. {@link settle} is the answer
+   * the protocol actually sends.
+   */
+  decide(proof: StrandAdmitRequest, remotePeerId: string): StrandAdmitStatus {
+    return this.judgeProof(proof, remotePeerId).status;
+  }
+
+  /**
+   * One pass of the decision ladder, carrying whether its verdict is a "not yet".
    *
    * In order:
    *
@@ -301,22 +441,26 @@ export class StrandAdmissionService {
    *    the prover should come back, not give up.
    *  - **The proof places.** A grant is recorded, {@link StrandAdmissionServiceOptions.onGranted}
    *    is told, and the reply is `granted`.
+   *
+   * The middle two verdicts are "not yet" — this machine has read no snapshot, or has read
+   * one that does not hold the key the proof names — and are what {@link settle} holds open
+   * rather than sends. The first two are a real "no", whatever any later snapshot says.
    */
-  decide(proof: StrandAdmitRequest, remotePeerId: string): StrandAdmitStatus {
+  private judgeProof(proof: StrandAdmitRequest, remotePeerId: string): AdmitVerdict {
     if (proof.peerId !== remotePeerId) {
       log('[%s] admission proof from %s names peer %s — refusing',
         this.options.strandId, remotePeerId, proof.peerId);
-      return 'refused';
+      return SETTLED_REFUSAL;
     }
     if (proof.strandId !== this.options.strandId) {
       log('[%s] admission proof from %s names strand %s — refusing',
         this.options.strandId, remotePeerId, proof.strandId);
-      return 'refused';
+      return SETTLED_REFUSAL;
     }
     if (!this.options.judge.ready) {
       log('[%s] admission proof from %s cannot be judged yet (no membership read has succeeded) — unavailable',
         this.options.strandId, remotePeerId);
-      return 'unavailable';
+      return NOT_READ_YET;
     }
     const kind = this.options.judge.placeAdmissionProof(proof, this.options.strandId);
     if (!kind) {
@@ -334,10 +478,175 @@ export class StrandAdmissionService {
       // needs the responder's view in an app rather than in the log.
       log('[%s] admission proof from %s names a key this machine cannot place — refusing',
         this.options.strandId, remotePeerId);
-      return 'refused';
+      return RECORD_NOT_HERE_YET;
     }
     this.notifyGranted(remotePeerId);
-    return 'granted';
+    return GRANTED;
+  }
+
+  /**
+   * The answer this machine actually sends for one well-formed request: today's verdict when
+   * it is decided, and otherwise the verdict a bounded hold reaches.
+   */
+  private async settle(proof: StrandAdmitRequest, remotePeerId: string): Promise<StrandAdmitStatus> {
+    const verdict = this.judgeProof(proof, remotePeerId);
+    return verdict.notYet ? await this.holdForRecord(proof, remotePeerId, verdict.status) : verdict.status;
+  }
+
+  /**
+   * Hold one request open until a membership refresh decides it or {@link holdMs} expires,
+   * answering `fallback` — the answer it would have got unheld — in the second case.
+   *
+   * Over {@link maxHolds} the request is answered at once with `fallback`, with nothing
+   * subscribed and no refresh asked for ({@link DEFAULT_MAX_CONCURRENT_HOLDS} says why that is
+   * the right overflow).
+   */
+  private async holdForRecord(
+    proof: StrandAdmitRequest,
+    remotePeerId: string,
+    fallback: StrandAdmitStatus
+  ): Promise<StrandAdmitStatus> {
+    if (this.holds.size >= this.maxHolds) {
+      log('[%s] admission from %s over the hold cap (%d) — answering %s at once',
+        this.options.strandId, remotePeerId, this.maxHolds, fallback);
+      return fallback;
+    }
+    log('[%s] holding admission from %s for up to %dms (would answer %s now)',
+      this.options.strandId, remotePeerId, this.holdMs, fallback);
+    const status = await this.awaitRecord(proof, remotePeerId, fallback);
+    log('[%s] held admission from %s answered %s', this.options.strandId, remotePeerId, status);
+    return status;
+  }
+
+  /**
+   * One hold: subscribe to the snapshot, re-judge on every refresh that settles, and answer
+   * the first decided verdict — or, at the bound, whatever the ladder says then.
+   *
+   * The order matters. Subscribing comes FIRST, before the re-judge, because the record can
+   * land between the judgement that decided to hold and the subscription, and a hold that
+   * missed that refresh would wait out its whole bound for a record this machine already has.
+   * The re-judge then covers a record that landed before the subscription.
+   *
+   * The re-judge runs the WHOLE ladder rather than the placement alone, so a refresh that put
+   * the proving peer in the deny set refuses it rather than granting. A refresh that FAILED
+   * fires this too (`StrandRevocationEnforcer.onSnapshotRefreshed`), and re-judging against the
+   * snapshot it kept finds nothing changed and waits on — a failed read is not a decision.
+   */
+  private awaitRecord(
+    proof: StrandAdmitRequest,
+    remotePeerId: string,
+    fallback: StrandAdmitStatus
+  ): Promise<StrandAdmitStatus> {
+    return new Promise<StrandAdmitStatus>((resolve) => {
+      let answered = false;
+      let timer: unknown;
+      let unsubscribe: (() => void) | undefined;
+      const answerWith = (status: StrandAdmitStatus): void => {
+        if (answered) {
+          return;
+        }
+        answered = true;
+        this.scheduler.clearTimeout(timer);
+        unsubscribe?.();
+        this.holds.delete(release);
+        resolve(status);
+      };
+      // This hold's entry in `holds`, which is both the live-hold count and what `shutdown()`
+      // calls. Declared after `answerWith` and referenced by it: neither runs before both exist.
+      const release = (): void => answerWith(fallback);
+      this.holds.add(release);
+      try {
+        unsubscribe = this.options.judge.onSnapshotRefreshed(() => {
+          const refreshed = this.judgeProof(proof, remotePeerId);
+          if (!refreshed.notYet) {
+            answerWith(refreshed.status);
+          }
+        });
+        const verdict = this.judgeProof(proof, remotePeerId);
+        if (!verdict.notYet) {
+          answerWith(verdict.status);
+          return;
+        }
+        timer = this.scheduler.setTimeout(() => {
+          // Guarded rather than relying on the clear: a re-judge here can RECORD a grant, and
+          // one recorded for a hold already answered would never be reported to the prover.
+          if (!answered) {
+            answerWith(this.judgeProof(proof, remotePeerId).status);
+          }
+        }, this.holdMs);
+        this.requestRefresh();
+      } catch (error) {
+        // A judge that throws out of its subscription or its ladder is a bug here, not a peer's
+        // doing; the prover still gets today's answer rather than a reset stream.
+        log('[%s] holding admission from %s failed — answering %s: %s',
+          this.options.strandId, remotePeerId, fallback, describeThrown(error));
+        answerWith(fallback);
+      }
+    });
+  }
+
+  /**
+   * Ask the judge for one refresh on a hold's behalf, so a record already in this machine's
+   * storage but behind the snapshot is picked up rather than waited out.
+   *
+   * Coalesced: one read at a time, and one more after it for every hold that arrived while it
+   * ran. So a hold costs at most one read, concurrent holds collapse onto far fewer, and no
+   * hold ever waits on a read that started before it did.
+   *
+   * NOTE: this is the one read an UNPLACED peer can cause on this machine. Bounded two ways —
+   * one read in flight, and at most {@link maxHolds} reads per hold bound, which is about two a
+   * second at the default declaration. If a strand is ever seen reading its membership tables
+   * continuously, gate a hold's refresh on how recently the snapshot was read rather than
+   * lowering the cap, which would cost legitimate joiners their holds.
+   */
+  private requestRefresh(): void {
+    if (this.refreshQueued) {
+      return;
+    }
+    if (this.refreshing) {
+      this.refreshQueued = true;
+      return;
+    }
+    void this.driveRefreshes();
+  }
+
+  /** Refresh until no hold has asked for one since the last read started; never rejects. */
+  private async driveRefreshes(): Promise<void> {
+    this.refreshing = true;
+    try {
+      do {
+        this.refreshQueued = false;
+        await this.refreshSnapshot();
+      } while (this.refreshQueued);
+    } finally {
+      this.refreshing = false;
+      this.refreshQueued = false;
+    }
+  }
+
+  /** One refresh, containing a judge that rejects despite its contract not to. */
+  private async refreshSnapshot(): Promise<void> {
+    try {
+      await this.options.judge.refresh();
+    } catch (error) {
+      log('[%s] refreshing the membership snapshot for a held request failed: %s',
+        this.options.strandId, describeThrown(error));
+    }
+  }
+
+  /**
+   * End every held request with the answer it would have got unheld. Called by
+   * {@link shutdown}: nothing may be left awaiting a refresh that will never come, or a
+   * runtime's teardown waits on a stream this service has stopped answering.
+   */
+  private releaseHolds(): void {
+    if (this.holds.size === 0) {
+      return;
+    }
+    const held = [...this.holds];
+    this.holds.clear();
+    log('[%s] releasing %d held admission request(s)', this.options.strandId, held.length);
+    held.forEach((release) => release());
   }
 
   /** Report a placed grant to the host, containing a listener's throw (see {@link StrandAdmissionServiceOptions.onGranted}). */
