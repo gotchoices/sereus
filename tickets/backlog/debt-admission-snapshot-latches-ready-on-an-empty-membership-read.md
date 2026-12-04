@@ -33,3 +33,9 @@ Worth deciding at the same time: whether "no member keys" should also be surface
 ## Relation to the launch-window ticket
 
 `debt-strand-admission-snapshot-survives-a-restart` would have a machine start from the set it last derived instead of from nothing. That makes this finding worse rather than better: its stated rule is that the remembered set is *replaced*, not merged, by the first successful read, so an empty read would discard a good remembered set. Whichever lands first, the other has to agree with it about what counts as a successful read.
+
+## The same latch for a PARTIAL read — observed, and release-blocking
+
+`implement/a-woken-closed-strand-machine-refuses-on-evidence-it-does-not-have` is this defect's sibling at the same site, with the read returning *some* member keys rather than none: a strand woken from hibernation takes its snapshot 90 ms later, sees its own member key and binding and not the sibling's, latches `ready` on that, and then refuses the sibling — whose blocks are the only thing that would raise the change that refreshes the snapshot. Verified on `joiner-first-commit-over-slow-relay.integration.ts`.
+
+So the guard this ticket proposes — "no member keys means a failed read" — would not catch that one, because one member key was there. Whichever lands first, the two have to agree on the same question from opposite ends: this ticket says which reads may be *accepted*, that one says what re-opens the question once one has been. Its own first arm (refresh after a refusal) is the recovery path this ticket's guard also needs, since a read kept as "not ready" still has to be retried by something.
