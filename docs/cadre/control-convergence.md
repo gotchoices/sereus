@@ -188,6 +188,7 @@ It does not hear:
 
 - a change that never reaches this node's storage. That is the case for a machine outside the block's cluster (a cadre larger than `CONTROL_REPLICATION_BREADTH`, a strand with more machines than its cluster size) until it next reads the block.
 - a replicated change to a table this `Database` has not yet read. The plugin starts reporting storage changes for a table on the table's first full initialization. A consumer's first run reads its tables, and that is what turns the reporting on.
+- a replicated change to a table whose collection did not yet exist anywhere in the party when this `Database` first read it. A read of a table nobody has written cannot initialize its collection, so it arms no reporting either, and the first row the table ever receives therefore raises no event here. A consumer that must hear such a row wakes on the node's storage-wide change feed as well, which fires for every block that lands in this node's store whatever brought it.
 
 ### Scheduling
 
@@ -209,7 +210,7 @@ The watch handler runs inside the committing call, possibly with the control wri
 | Membership rows view | the seven membership tables | none; a maximum age instead | Drops cached rows, through `onInvalidate` only. |
 | Membership gate watch | the seven membership tables | none | Rebuilds the set of authorized members, closes this node's connections to removed peers, then triggers the reconcile schedule. |
 | Reconcile schedule | none; triggered by the gate watch, connection events and its own wakes | `network.controlCohort.reconcileMs`, 2 minutes by default | Runs `reconcileControlCohort`. |
-| `StrandWatcher` | `Strand`, `JoinedStrand` | 5 minutes | Starts and stops strands ([Reactive strand management](../strands/lifecycle.md#reactive-strand-management)). |
+| `StrandWatcher` | `Strand`, `JoinedStrand`, and the control node's storage-wide change feed, debounced 250 ms | 5 minutes | Starts and stops strands ([Reactive strand management](../strands/lifecycle.md#reactive-strand-management)). |
 | Pending-join runner | `JoinRequest`, `JoinSuccess`, `JoinFailure`, `OwnerKey`, `Revocation` | 10 minutes | Picks up joins that other machines changed; attempts run on their own timers. |
 | First-sync gate | the strand node's storage-wide change feed, not a table watch | 2 s | Probes whether a joining machine has its first copy of the strand. |
 | Revoked-peer enforcer | `Strand.Member`, `Strand.MemberPeer` | 5 minutes | Disconnects machines removed from a closed strand ([Removing members](../strands/membership.md#removing-members)). |

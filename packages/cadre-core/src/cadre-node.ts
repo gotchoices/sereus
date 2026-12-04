@@ -317,6 +317,19 @@ const OWNER_ROW_SYNC_TIMEOUT_MS = 60_000;
 /** Default lifetime of a cadre invitation ({@link CadreNode.createCadreInvitation}): it admits a machine and grants nothing else, so it need not be short. */
 export const CADRE_INVITATION_DEFAULT_TTL_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * How long a burst on the control store's change feed is collapsed before it wakes the strand
+ * watcher (`CadreNode.noteControlStorageChanged`). The feed is unfiltered — every block of every
+ * control collection raises its own event, and a store catch-up pushes many — and each wake costs
+ * one `queryStrands()`, so a window keeps a push to one read instead of one per block.
+ *
+ * The same 250 ms the control catch-up debounces the same feed with (`CadreNode.startControlBackfill`),
+ * for the same reason: the control store is a party's membership, dozens of blocks, so a quarter
+ * second is long enough to collapse a push and short enough that a strand founded elsewhere starts
+ * as soon as its row lands. Reasoned, not swept.
+ */
+const STRAND_WATCH_STORAGE_DEBOUNCE_MS = 250;
+
 type EventHandler<T> = (data: T) => void;
 
 /**
@@ -601,6 +614,14 @@ export class CadreNode implements SAppIdLookup {
    */
   private readonly admittingDevices = new Map<string, number>();
   private strandWatcher: StrandWatcher | null = null;
+  /**
+   * Unsubscribes the strand watcher's storage trigger ({@link armStrandWatchStorageTrigger}).
+   * Dropped beside the watcher it wakes, so a stop()→start() cycle holds one listener, not one
+   * per session.
+   */
+  private unsubscribeStrandWatchStorage: (() => void) | null = null;
+  /** The {@link STRAND_WATCH_STORAGE_DEBOUNCE_MS} window a burst of control-store events shares. */
+  private strandWatchStorageTimer: ReturnType<typeof setTimeout> | null = null;
   private strandManager: StrandInstanceManager;
   private hibernationManager: HibernationManager;
   private enrollmentService: EnrollmentService;
@@ -1709,6 +1730,11 @@ export class CadreNode implements SAppIdLookup {
       t0 = performance.now();
       await this.strandWatcher.start();
       timing('[start] strandWatcher.start: %dms', Math.round(performance.now() - t0));
+      // The watcher's second trigger. After start(), not before: the trigger wakes the watcher
+      // through `refresh()`, which needs one to exist. Nothing is missed in between — start()
+      // arms its own first read rather than performing it, and that read is what would see a
+      // block that landed in this window.
+      this.armStrandWatchStorageTrigger();
 
       // Start hibernation manager
       this.hibernationManager.start();
@@ -3510,6 +3536,72 @@ export class CadreNode implements SAppIdLookup {
       },
       lastReadPartial: () => this.joinedStrands?.lastReadPartial() ?? false
     };
+  }
+
+  /**
+   * The strand watcher's second trigger, beside its `Strand`/`JoinedStrand` table watch and its
+   * backstop: every block that lands in this node's control store wakes a re-read, debounced over
+   * {@link STRAND_WATCH_STORAGE_DEBOUNCE_MS}.
+   *
+   * The table watch does not hear a replicated row of a table this `Database` has not yet read —
+   * the Optimystic plugin arms a table's storage reporting on that table's first full
+   * initialization (`docs/cadre/control-convergence.md` → "What it hears and does not hear"). A
+   * machine that hosts its party's strands meets that case routinely: it starts before the phone
+   * founds anything, so its first read touches a `Strand` collection that does not exist yet, and
+   * the row that arrives later lands below the watch. The backstop was then the only path to it,
+   * five minutes.
+   *
+   * The store's change feed covers that arrival because the blocks must land in this store before
+   * the row can be read at all, and the feed fires for each one however it came — a commit this
+   * node took part in, or a catch-up push. Same seam, and the same reason, as the first-sync gate
+   * (`strand-first-sync-gate.ts`).
+   *
+   * The backstop stays as it was: it is the path for a machine whose store never receives the
+   * blocks (one outside the block's cluster, on a party larger than `CONTROL_REPLICATION_BREADTH`),
+   * which is the one case no store event can cover.
+   *
+   * NOTE: the feed is storage-wide — every block of every control collection, not only the two
+   * tables the watcher reads. Each event does carry the `collectionId` it belongs to, so filtering
+   * to the `Strand` and `JoinedStrand` collections is the next step if the re-read ever shows up
+   * as cost. It is not possible today: that id is derived inside the Optimystic plugin from the
+   * collection's name, and nothing in cadre-core can compute the id of a named table's collection.
+   */
+  private armStrandWatchStorageTrigger(): void {
+    const storageRepo = (this.controlNode as Libp2pNodeWithRepo | null)?.storageRepo;
+    if (!storageRepo) {
+      // A node that stores no blocks has no feed to offer. The first-sync gate logs the same
+      // of itself and probes on its backstop alone.
+      log('Strand watcher storage trigger is inert: the control node exposes no storage repo; '
+        + 'runs come from the Strand/JoinedStrand table watch and the backstop only');
+      return;
+    }
+    this.unsubscribeStrandWatchStorage = storageRepo.onAnyCollectionChange(() => this.noteControlStorageChanged());
+  }
+
+  /**
+   * Called synchronously by the store as each block lands, so it arms a timer and nothing more.
+   * Only the first event of a window arms one; the rest join it, and the run itself goes through
+   * the watcher's existing single-flight and coalescing rule.
+   */
+  private noteControlStorageChanged(): void {
+    if (this.strandWatchStorageTimer !== null) {
+      return;
+    }
+    this.strandWatchStorageTimer = setTimeout(() => {
+      this.strandWatchStorageTimer = null;
+      this.strandWatcher?.refresh();
+    }, STRAND_WATCH_STORAGE_DEBOUNCE_MS);
+    (this.strandWatchStorageTimer as { unref?: () => void }).unref?.();
+  }
+
+  /** Drop the storage trigger: the subscription, and the window still open behind it. */
+  private disarmStrandWatchStorageTrigger(): void {
+    this.unsubscribeStrandWatchStorage?.();
+    this.unsubscribeStrandWatchStorage = null;
+    if (this.strandWatchStorageTimer !== null) {
+      clearTimeout(this.strandWatchStorageTimer);
+      this.strandWatchStorageTimer = null;
+    }
   }
 
   /**
@@ -6236,7 +6328,10 @@ export class CadreNode implements SAppIdLookup {
     this.registeredSolicitation = null;
     this.strandSolicitationService = null;
 
-    // Stop strand watcher
+    // Stop strand watcher, and the storage trigger that wakes it first — a listener left
+    // registered would hold a closure over a disposed watch for the life of the node object,
+    // and `refresh()` is a no-op once stopped, so the leak would never show as a fault.
+    this.disarmStrandWatchStorageTrigger();
     if (this.strandWatcher) {
       await this.strandWatcher.stop();
       this.strandWatcher = null;

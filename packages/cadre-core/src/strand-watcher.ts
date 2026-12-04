@@ -96,7 +96,8 @@ export interface SAppIdLookup {
  * strand instance start/stop via callbacks.
  *
  * Every read is one run on a {@link TableChangeWatch}: once at start, on a change to the
- * tables the queryable reads, on the watcher's own retries, and on the backstop.
+ * tables the queryable reads, on a {@link StrandWatcher.refresh} from its host, on the
+ * watcher's own retries, and on the backstop.
  */
 export class StrandWatcher {
   private readonly filter: StrandFilter;
@@ -438,8 +439,12 @@ export class StrandWatcher {
   }
 
   /**
-   * Re-read soon: something the queryable merges in beside the watched tables changed
-   * (`CadreNode`'s machine-local joined-strand records). A no-op once stopped.
+   * Re-read soon, through the same single-flight and coalescing rule as every other run.
+   * For a change the table watch cannot report: one the queryable merges in beside the
+   * watched tables (`CadreNode`'s machine-local joined-strand records), and a row that
+   * replicated into a control collection this database had not yet read, which the node
+   * hears on its store's change feed instead (`CadreNode.armStrandWatchStorageTrigger`).
+   * A no-op once stopped.
    */
   refresh(): void {
     this.watch?.trigger();

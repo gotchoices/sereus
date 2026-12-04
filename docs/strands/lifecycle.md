@@ -121,6 +121,8 @@ When a row disappears, the node stops that strand's instance and emits `strand:s
 
 The watcher runs 100 ms after it starts and then whenever `CadreControl.Strand` or `CadreControl.JoinedStrand` changes, through a [table change subscription](../cadre/control-convergence.md#table-change-subscriptions). When it hears no change it re-reads after a backstop interval, `CadreNodeConfig.strandWatchInterval`, 5 minutes by default. A change to this machine's unpublished joins also starts a run.
 
+A run also starts when a block lands in the node's control storage, debounced over a quarter second. That is the path for a strand row the table subscription cannot report: a row replicated into a collection that did not exist on this machine when the watcher first read it, which is the ordinary case for a machine that was already running when another machine of its party founded the strand ([what a table subscription does not hear](../cadre/control-convergence.md#what-it-hears-and-does-not-hear)). Without it such a machine waited for the backstop, and until it runs the strand it cannot answer a closed-strand join through it.
+
 ### Retries
 
 - **A failed launch** is retried after a delay that starts at 5 seconds, doubles per failure, and stops growing at 5 minutes. Each failed attempt emits `strand:error`. Attempts never stop, because the usual cause is a network or storage fault that can last a long time.
