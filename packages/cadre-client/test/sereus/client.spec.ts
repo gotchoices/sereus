@@ -11,6 +11,21 @@ import type { CadreHost } from '../../src/sereus/host.js';
 
 type Machine = { peerId: string; isSelf: boolean; trusted: boolean; alwaysOn: boolean | null; lastPublishedAt: number | null };
 
+/** A stand-in for `CadreNodeHost.on`, so a test can fire a node event the client listens for. */
+function nodeEvents() {
+	const handlers = new Map<string, Set<(data: never) => void>>();
+	return {
+		on(event: string, handler: (data: never) => void) {
+			const set = handlers.get(event) ?? new Set<(data: never) => void>();
+			handlers.set(event, set);
+			set.add(handler);
+			return () => { set.delete(handler); };
+		},
+		/** Only events carrying no data (`control:connected`) are useful: nothing is passed. */
+		fire(event: string) { for (const handler of [...handlers.get(event) ?? []]) handler(undefined as never); },
+	};
+}
+
 function fakeHost(opts: {
 	ownAddrs?: string[];
 	reach?: 'anywhere' | 'local-network' | 'issuer-only';
@@ -21,6 +36,8 @@ function fakeHost(opts: {
 	connectedTo?: string[];
 	/** Receives the control node's libp2p event listeners. */
 	control?: EventTarget;
+	/** Node-level events the host delivers (`control:connected`), for a test that fires one. */
+	nodeEvents?: ReturnType<typeof nodeEvents>;
 	/** Stand-ins for the node's own calls, merged over the defaults. */
 	extra?: Record<string, unknown>;
 	host?: Partial<CadreHost>;
@@ -45,7 +62,7 @@ function fakeHost(opts: {
 	return {
 		node: {
 			node,
-			on: () => () => {},
+			on: opts.nodeEvents ? opts.nodeEvents.on : () => () => {},
 			getRelayAddrs: async () => opts.relays ?? [],
 			applyRelays: async () => {},
 			partyId: () => 'party',
@@ -373,5 +390,24 @@ describe('whether an invitation is ready to hand out', () => {
 		const client = createCadreClient(fakeHost({ extra }));
 		expect(await readAfterProbe(client, 'dead')).toEqual({ state: 'spent', missing: [] });
 		expect(await readAfterProbe(client, 'live')).toEqual({ state: 'waiting', missing: ['strand-record'] });
+	});
+
+	it('keeps a settled answer when a cadron connects, and asks again for one still waiting', async () => {
+		const events = nodeEvents();
+		const { asks, extra } = probing({
+			done: { answerable: true, machines: [machine({ outcome: 'answerable' })] },
+			slow: { answerable: false, machines: [machine({ gaps: ['strand-runtime'] })] },
+		});
+		const client = createCadreClient(fakeHost({ extra, nodeEvents: events }));
+		expect(await readAfterProbe(client, 'done')).toEqual({ state: 'ready', missing: [] });
+		expect(await readAfterProbe(client, 'slow')).toEqual({ state: 'waiting', missing: ['strand-runtime'] });
+
+		events.fire('control:connected');
+		// `ready` must not read `waiting` again while a re-probe runs: a screen already telling the
+		// person they may close the app would take it back.
+		expect(client.invitations.readiness('done')).toEqual({ state: 'ready', missing: [] });
+		client.invitations.readiness('slow'); // back at the foot of the ladder, so this asks at once
+		expect(asks.filter(t => t === 'done')).toEqual(['done']);
+		expect(asks.filter(t => t === 'slow')).toEqual(['slow', 'slow']);
 	});
 });

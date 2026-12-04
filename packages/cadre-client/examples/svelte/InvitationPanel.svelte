@@ -38,24 +38,25 @@
 
 	const READINESS: Record<InvitationReadiness['state'], string> = {
 		ready: 'Ready to hand out: your machine can answer even while this device sleeps.',
-		waiting: 'Not ready to hand out yet: your machine cannot let them in on its own.',
+		waiting: 'Not ready to hand out yet: no other machine of yours can let them in on its own.',
 		'no-cadron': 'Only this device can answer it: keep the app open until they join, or add a machine that stays on.',
 		spent: 'This invitation can no longer be used: it has expired, or it has been used up. Make a new one.',
 	};
 
-	// Each thing a machine can still be missing, as what the person is waiting for it to do.
+	// Each thing a machine can still be missing, as the step the person is waiting for. Phrased
+	// without a subject: `missing` is the union over every machine the invitation names.
 	const MISSING: Record<FormationReadinessGap, string> = {
-		'invitation-record': 'it has not been told about this invitation yet',
-		'strand-record': 'it has not been told about the conversation yet',
-		'membership-key': 'it has no key for the conversation, so it cannot sign them in',
-		'strand-runtime': 'it is not running the conversation yet',
-		'strand-database': 'it is still taking a copy of the conversation',
+		'invitation-record': 'being told about this invitation',
+		'strand-record': 'being told about the conversation',
+		'membership-key': 'a key for the conversation, to sign your guest in',
+		'strand-runtime': 'running the conversation',
+		'strand-database': 'its own copy of the conversation',
 	};
 
 	// Why it is not ready, when the machines said: a person waiting wants the reason, not a spinner.
 	const detail = $derived($readiness.state !== 'waiting' ? null
 		: $readiness.missing.length === 0 ? 'None of the machines it names has answered: one may be offline, or still starting.'
-		: `Waiting for your machine: ${$readiness.missing.map(gap => MISSING[gap]).join('; ')}.`);
+		: `Still needed on the machines it names: ${$readiness.missing.map(gap => MISSING[gap]).join('; ')}.`);
 </script>
 
 {#if qr}

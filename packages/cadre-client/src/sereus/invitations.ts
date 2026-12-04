@@ -72,8 +72,10 @@ interface ReadinessProbe {
 	answer: InvitationReadiness | null;
 	/** Probes taken, which sets the ladder's next gap (`nextFormationReadyPoll`). */
 	asks: number;
-	/** A probe is in flight, or the ladder's next ask is scheduled. */
-	pending: boolean;
+	/** A probe is in flight. */
+	asking: boolean;
+	/** The ladder's next ask, scheduled; null when none is. */
+	timer: ReturnType<typeof setTimeout> | null;
 	/** When the last probe landed (epoch ms); 0 before the first. */
 	at: number;
 }
@@ -123,18 +125,28 @@ export function createInvitations({ host, machines, controlReadMs, log }: Invita
 	// one small control request per machine the invitation names, at most four a minute once the
 	// ladder tops out. Fine for an invitation screen, which shows one. If an app ever shows a list
 	// of pending invitations, share one ladder across them.
+	// NOTE: an entry is never evicted, so a session holds one small object per token it has read.
+	// A token is only ever re-minted by `rebootstrap`, so that is one per address the person
+	// toggled. If an app ever reads readiness for tokens it mints in a loop, evict by last read.
 	const probes = new Map<string, ReadinessProbe>();
 	/** `waiting` is the only answer a further probe can change. */
 	const settled = (probe: ReadinessProbe) => probe.answer !== null && probe.answer.state !== 'waiting';
 
-	/** cadre-core's probe for an encoded invitation, as a promise even for a token that will not decode. */
+	/**
+	 * cadre-core's probe for an encoded invitation, as a promise even for a token that will not decode.
+	 *
+	 * NOTE: no `withTimeout` here, unlike the control reads below. cadre-core bounds each dial it
+	 * makes, and a probe that outran a bound of ours would still be in flight behind it; the one
+	 * unbounded leg is its read of this machine's own control database. A probe that never settles
+	 * leaves the token reading `waiting` with its ladder stopped. Bound it here if that is ever seen.
+	 */
 	async function askReadiness(node: CadreNode, token: string): Promise<FormationReadinessReport> {
 		return await node.readInvitationReadiness(node.decodeInvitation(token));
 	}
 
 	/** The cached probe for `token`, carrying its ladder on before the answer is read. */
 	function probeFor(node: CadreNode, token: string): ReadinessProbe {
-		const probe = probes.get(token) ?? { answer: null, asks: 0, pending: false, at: 0 };
+		const probe = probes.get(token) ?? { answer: null, asks: 0, asking: false, timer: null, at: 0 };
 		probes.set(token, probe);
 		ladder(node, token, probe);
 		return probe;
@@ -149,27 +161,37 @@ export function createInvitations({ host, machines, controlReadMs, log }: Invita
 	 * read, or the next listener, picks the ladder up where it stopped.
 	 */
 	function ladder(node: CadreNode, token: string, probe: ReadinessProbe): void {
-		if (probe.pending || settled(probe)) return;
+		if (probe.asking || probe.timer !== null || settled(probe)) return;
 		const waitMs = Math.max(0, probe.at + nextFormationReadyPoll(probe.asks) - Date.now());
 		if (waitMs === 0) {
 			ask(node, token, probe);
 			return;
 		}
 		if (listeners.size === 0) return;
-		probe.pending = true;
-		setTimeout(() => {
-			probe.pending = false;
+		probe.timer = setTimeout(() => {
+			probe.timer = null;
 			if (probes.get(token) === probe && listeners.size > 0) ladder(node, token, probe);
 		}, waitMs);
 	}
 
+	/** Cancel a scheduled re-ask, so no timer outlives what wanted its answer. */
+	function unschedule(probe: ReadinessProbe): void {
+		if (probe.timer === null) return;
+		clearTimeout(probe.timer);
+		probe.timer = null;
+	}
+
 	function ask(node: CadreNode, token: string, probe: ReadinessProbe): void {
-		probe.pending = true;
+		probe.asking = true;
 		void askReadiness(node, token).then(
 			report => keep(node, token, probe, readinessOf(report)),
 			err => {
 				// A failed read forgets its entry: the next read asks again, and a failure is never
 				// reported as an answer. Never log the token itself.
+				// NOTE: forgetting also drops the ladder's backoff, so a probe that keeps throwing is
+				// re-asked — and warns — once per read rather than on a climbing gap. Reads are driven
+				// by the change signal, so that is bounded in practice. If a persistent failure ever
+				// shows up as a run of warnings, keep the entry and carry `asks` on instead of deleting.
 				if (probes.get(token) === probe) probes.delete(token);
 				log.warn('[cadre-client] an invitation\'s readiness could not be read:', describeThrown(err));
 			},
@@ -184,7 +206,7 @@ export function createInvitations({ host, machines, controlReadMs, log }: Invita
 	function keep(node: CadreNode, token: string, probe: ReadinessProbe, answer: InvitationReadiness): void {
 		if (probes.get(token) !== probe) return; // forgotten while the probe was in flight
 		const differs = !sameReadiness(probe.answer, answer);
-		probe.pending = false;
+		probe.asking = false;
 		probe.asks += 1;
 		probe.at = Date.now();
 		if (differs) {
@@ -201,9 +223,23 @@ export function createInvitations({ host, machines, controlReadMs, log }: Invita
 		for (const [token, probe] of probes) ladder(node, token, probe);
 	}
 
-	// A cadron coming or going may make a machine an invitation names reachable for the probe, or
-	// stop it being: forget the cached answers so the next read asks again.
-	host.node.on('control:connected', () => { probes.clear(); changed(); });
+	/** Put every token still waiting back at the foot of the ladder, so the next read asks at once. */
+	function restartLadders(): void {
+		for (const probe of probes.values()) {
+			if (settled(probe)) continue;
+			unschedule(probe);
+			probe.asks = 0;
+			probe.at = 0;
+		}
+	}
+
+	// A cadron coming or going may make a machine an invitation names reachable for the probe: ask
+	// again at once for the tokens still waiting. A settled answer is KEPT, where the serving counts
+	// this replaced were cleared wholesale: `ready` would otherwise read `waiting` again until the
+	// re-probe landed, so a screen already telling the person they may close the app would take it
+	// back for a second or two. Nor can a connection change the other two — `spent` is permanent,
+	// and `no-cadron` is the invitation's own bootstrap list, which does not grow after minting.
+	host.node.on('control:connected', () => { restartLadders(); changed(); });
 
 	async function candidates(node: CadreNode): Promise<CadronCandidate[]> {
 		const machines = await withTimeout(node.listMachines(), controlReadMs, 'listMachines').catch(() => []);
@@ -274,6 +310,10 @@ export function createInvitations({ host, machines, controlReadMs, log }: Invita
 
 		readiness(token): InvitationReadiness {
 			const node = host.node.node;
+			// NOTE: with no node the question is dropped rather than remembered, so a store built
+			// while the node is stopped reads `waiting` until something else fires the change signal.
+			// Harmless as apps use it — a token exists only because a running node minted it. If an
+			// app ever reads readiness for a token it kept across a restart, queue the token here.
 			if (!node) return NOT_YET;
 			return probeFor(node, token).answer ?? NOT_YET;
 		},
@@ -306,7 +346,13 @@ export function createInvitations({ host, machines, controlReadMs, log }: Invita
 		onChange(listener) {
 			listeners.add(listener);
 			if (listeners.size === 1) resumeLadders();
-			return () => { listeners.delete(listener); };
+			return () => {
+				listeners.delete(listener);
+				// Nothing is watching: stop the ladders here rather than leave timers to fire into an
+				// empty listener set — under Node one would hold the process open for up to fifteen
+				// seconds. The next read, or the next listener, picks each one up where it stopped.
+				if (listeners.size === 0) for (const probe of probes.values()) unschedule(probe);
+			};
 		},
 	};
 }

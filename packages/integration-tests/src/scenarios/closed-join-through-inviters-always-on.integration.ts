@@ -25,10 +25,11 @@
  * 1. The phone founds a CLOSED strand, publishes a formation invitation bound to it, and makes
  *    one app write.
  * 2. It waits until a commit of the strand is held by another machine (`strand:commit-held`, or
- *    a commit reported `heldElsewhere`). There is no readiness signal for an invitation in
- *    cadre-core, so this is what an app shows as "ready to hand out" today
- *    (`@serfab/cadre-client`'s `invitationReadinessStore`). `INVITER_LINGER_MS` keeps the phone
- *    on longer, for comparison.
+ *    a commit reported `heldElsewhere`) — the inference an app used to show as "ready to hand
+ *    out", kept here because measuring it wrong in both directions is what this file is for.
+ *    An app no longer reads it: cadre-core's `readInvitationReadiness` probes the machines the
+ *    invitation names, and `@serfab/cadre-client`'s `invitationReadinessStore` reports that.
+ *    `INVITER_LINGER_MS` keeps the phone on longer, for comparison.
  * 3. The phone stops, as an app goes to the background.
  * 4. The joiner redeems the invitation (retrying a retryable refusal for
  *    {@link FORMATION_PATIENCE_MS}, as an app does), launches the strand, and must become
@@ -189,6 +190,11 @@ async function runClosedJoinThroughAlwaysOn(arm: Arm): Promise<void> {
 		log(`founded, invited and wrote after ${since(t0)}; the invitation names the always-on machine's ${alwaysOn.getMultiaddrs().length} address(es)`);
 
 		// ── 2. "Ready to hand out" ──
+		// NOTE: this is deliberately the OLD commit-durability inference, which is what the arms
+		// below measure wrong; nothing here exercises `readInvitationReadiness`, so the probe an app
+		// now reads has no end-to-end measurement. If this scenario is ever retimed, take both on the
+		// same run — the inference as the baseline and `whenInvitationAnswerable` as the signal under
+		// test — rather than swapping one for the other and losing the comparison.
 		try {
 			await waitUntil(() => held.has(strandId), {
 				timeoutMs: readyMs, intervalMs: 100, description: 'a commit of the strand held by another machine',

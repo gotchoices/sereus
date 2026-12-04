@@ -144,7 +144,9 @@ that would answer it. Four answers:
 The read is synchronous over a cache per token: the first read for a token starts the probe and
 answers `waiting`, and the invitations change signal fires when an answer differs from the one
 before. While an answer stays `waiting` the probe repeats on cadre-core's own ladder — this package
-adds no cadence of its own — and only while something is watching.
+adds no cadence of its own — and only while something is watching. Any other answer is final for
+the session: it is not probed again, and a cadron connecting does not reset it, so a screen that
+has told the person they may close the app never takes it back.
 
 ### Preferences
 
