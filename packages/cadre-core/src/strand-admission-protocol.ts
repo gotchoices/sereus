@@ -20,7 +20,7 @@
  * Modeled on `strand-addr-protocol.ts` and deliberately not a second framing: a
  * dedicated protocol id, 4-byte big-endian length-prefixed JSON frames,
  * `node.handle` on the receiver, the shared `ControlStream` primitives from
- * `control-stream.ts`, and {@link decodeLengthPrefixedFrame} for the prefix and
+ * `control-stream.ts`, and {@link readJsonFrame} for the prefix and
  * length guards. One request, one response, each side reading to EOF under a read
  * timeout. It diverges from strand-addr in one place, the client's dial: two steps
  * rather than one `dialProtocol`, for the connection id ({@link sendAdmitRequest}).
@@ -57,9 +57,9 @@ import {
   type StrandAdmissionProof,
   type StrandAdmissionProofKind
 } from './strand-admission-proof.js';
-import { decodeLengthPrefixedFrame } from './seed-bootstrap.js';
+import { readJsonFrame } from './seed-bootstrap.js';
 import { groupAddrsByPeerId } from './peer-addr-book.js';
-import { type ControlStream, withDeadline, exchangeFrame, readStreamToEnd, replyAndClose } from './control-stream.js';
+import { type ControlStream, withDeadline, exchangeFrame, replyAndClose } from './control-stream.js';
 import { relayedRequestBudgetMs } from './link-budget.js';
 import { defaultTimeoutScheduler, type TimeoutScheduler } from './timeout-scheduler.js';
 import { describeThrown, toError } from './describe-thrown.js';
@@ -115,14 +115,11 @@ const DEFAULT_ADMIT_READ_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_CONCURRENT_ADMITS = 32;
 
 /**
- * Read a libp2p stream to EOF and decode the single length-prefixed JSON frame
- * it carries. Bounded by `timeoutMs` (a never-half-closing peer is aborted, not
- * awaited forever) and capped at {@link MAX_ADMIT_SIZE}.
+ * One frame of this protocol, read through the shared {@link readJsonFrame} guard: capped at
+ * {@link MAX_ADMIT_SIZE} and bounded by `timeoutMs`.
  */
-async function readFrame<T>(stream: ControlStream, timeoutMs: number): Promise<T> {
-  const data = await readStreamToEnd(stream, { maxBytes: MAX_ADMIT_SIZE, timeoutMs, label: 'Strand-admit' });
-  const body = decodeLengthPrefixedFrame(data, MAX_ADMIT_SIZE);
-  return JSON.parse(new TextDecoder().decode(body)) as T;
+function readFrame<T>(stream: ControlStream, timeoutMs: number): Promise<T> {
+  return readJsonFrame<T>(stream, { maxBytes: MAX_ADMIT_SIZE, timeoutMs, label: 'Strand-admit' });
 }
 
 /**

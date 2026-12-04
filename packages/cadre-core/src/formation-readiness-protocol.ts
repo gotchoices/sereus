@@ -14,10 +14,9 @@
  *
  * Modeled on `strand-addr-protocol.ts` and deliberately not a second framing: a dedicated
  * protocol id, 4-byte big-endian length-prefixed JSON frames, `node.handle` on the receiver,
- * the shared `ControlStream` primitives from `control-stream.ts`, and
- * {@link decodeLengthPrefixedFrame} for the prefix and length guards. One request, one
- * response, each side reading to EOF under a read timeout, a tight frame cap and a cap on
- * concurrent inbound streams.
+ * the shared `ControlStream` primitives from `control-stream.ts`, and {@link readJsonFrame}
+ * for the prefix and length guards. One request, one response, each side reading to EOF under
+ * a read timeout, a tight frame cap and a cap on concurrent inbound streams.
  *
  * ## Authorization
  *
@@ -50,9 +49,9 @@ import type {
 } from './types.js';
 import type { ResolvedHostStrand } from './strand-solicitation.js';
 import { classifyTokenRead, type FormationTokenRead } from './formation-token.js';
-import { decodeLengthPrefixedFrame } from './seed-bootstrap.js';
+import { readJsonFrame } from './seed-bootstrap.js';
 import { dialTargetsFor, describeDialTarget } from './peer-addr-book.js';
-import { type ControlStream, withDeadline, exchangeFrame, readStreamToEnd, replyAndClose } from './control-stream.js';
+import { type ControlStream, withDeadline, exchangeFrame, replyAndClose } from './control-stream.js';
 import { relayedRequestBudgetMs } from './link-budget.js';
 import { defaultTimeoutScheduler } from './timeout-scheduler.js';
 import { secretTag } from './secret-tag.js';
@@ -175,15 +174,11 @@ export async function decideFormationReadiness(
 }
 
 /**
- * Read a libp2p stream to EOF and decode the single length-prefixed JSON frame it carries.
- * Bounded by `timeoutMs` (a never-half-closing peer is aborted, not awaited forever) and
- * capped at {@link MAX_READY_SIZE}, reusing the shared {@link decodeLengthPrefixedFrame}
- * guard for the prefix/length checks.
+ * One frame of this protocol, read through the shared {@link readJsonFrame} guard: capped at
+ * {@link MAX_READY_SIZE} and bounded by `timeoutMs`.
  */
-async function readFrame<T>(stream: ControlStream, timeoutMs: number): Promise<T> {
-  const data = await readStreamToEnd(stream, { maxBytes: MAX_READY_SIZE, timeoutMs, label: 'Formation-ready' });
-  const body = decodeLengthPrefixedFrame(data, MAX_READY_SIZE);
-  return JSON.parse(new TextDecoder().decode(body)) as T;
+function readFrame<T>(stream: ControlStream, timeoutMs: number): Promise<T> {
+  return readJsonFrame<T>(stream, { maxBytes: MAX_READY_SIZE, timeoutMs, label: 'Formation-ready' });
 }
 
 /**
@@ -405,14 +400,40 @@ export function describeFormationReadiness(report: FormationReadinessReport): st
 }
 
 /**
- * No other machine of the party became able to answer the invitation within the caller's
- * budget. Carries the last {@link FormationReadinessReport} taken, so an app can show which
- * machines it asked and which gaps stood rather than a bare timeout.
+ * Whether a report says the invitation itself is dead: some machine holds its row and read it
+ * as expired or used up. One machine saying so is enough — an expiry is the same everywhere,
+ * and a machine that has seen a use is ahead of one that has not, never wrong about it — and
+ * no amount of further waiting revives it.
+ */
+function reportsSpent(report: FormationReadinessReport): boolean {
+  return report.machines.some((machine) => machine.outcome === 'spent');
+}
+
+/** Why {@link awaitFormationReadiness} gave up: a dead invitation, or the caller's budget. */
+function describeNotAnswerable(report: FormationReadinessReport, budgetMs: number): string {
+  const machines = describeFormationReadiness(report);
+  return reportsSpent(report)
+    ? `The invitation is spent or expired, so no machine of this party will answer it: ${machines}`
+    : `No other machine of this party could answer the invitation within ${budgetMs}ms: ${machines}`;
+}
+
+/**
+ * No other machine of the party became able to answer the invitation. Carries the last
+ * {@link FormationReadinessReport} taken, so an app can show which machines it asked and which
+ * gaps stood rather than a bare timeout.
  */
 export class InvitationNotAnswerableError extends Error {
   constructor(readonly report: FormationReadinessReport, readonly budgetMs: number) {
-    super(`No other machine of this party could answer the invitation within ${budgetMs}ms: ${describeFormationReadiness(report)}`);
+    super(describeNotAnswerable(report, budgetMs));
     this.name = 'InvitationNotAnswerableError';
+  }
+
+  /**
+   * True when the wait ended because the invitation is spent or expired rather than because
+   * `budgetMs` ran out. The remedy differs: a new invitation, not a longer wait.
+   */
+  get spent(): boolean {
+    return reportsSpent(this.report);
   }
 }
 
@@ -451,7 +472,10 @@ function delay(ms: number): Promise<void> {
  * cutting it off mid-flight would discard the answer the caller is waiting for.
  *
  * Rejects with {@link InvitationNotAnswerableError}, carrying the last report taken; a probe
- * that itself throws propagates, since a caller cannot act on readiness it could not read.
+ * that itself throws propagates, since a caller cannot act on readiness it could not read. A
+ * report that says the invitation is spent ends the wait at once rather than at the budget:
+ * telling that apart from a replication gap is the point of the status, and burning the whole
+ * budget on it would leave an app waiting out a replication that has already happened.
  *
  * NOTE: cost is one small request per machine the invitation names per step of the ladder, at
  * most four steps a minute once the ladder tops out, and nothing coalesces two waits on the
@@ -466,6 +490,9 @@ export async function awaitFormationReadiness(
   const deadlineAt = Date.now() + options.budgetMs;
   let report = await probe();
   for (let asks = 1; !report.answerable; asks++) {
+    if (reportsSpent(report)) {
+      throw new InvitationNotAnswerableError(report, options.budgetMs);
+    }
     const waitMs = Math.min(nextFormationReadyPoll(asks - 1), deadlineAt - Date.now());
     if (waitMs <= 0) {
       throw new InvitationNotAnswerableError(report, options.budgetMs);
@@ -488,7 +515,9 @@ export async function awaitFormationReadiness(
  * protocol, which is how an older build answers — is `'unreachable'`, so one dead machine
  * never aborts a report over the rest. The failure logs ONE line naming every target and its
  * cause, because per-target lines scattered through a concurrent fan-out do not reassemble
- * into "this machine was unreachable".
+ * into "this machine was unreachable". A refused protocol negotiation is the one failure that
+ * ends the loop early: the machine was reached, and every other target reaches the same
+ * machine, which refuses the same way.
  *
  * NOTE: an offline machine costs (targets × `timeoutMs`, 28.5 s each at the declared link)
  * with no whole-machine budget, the same shape `collectStrandAddrs` carries, and an
@@ -526,6 +555,12 @@ export async function askFormationReadiness(
       return { outcome: response.status, gaps: response.status === 'gaps' ? response.gaps : [] };
     } catch (err) {
       const error = toError(err);
+      // Matched by name, as libp2p's own error classes are compared across package copies.
+      if (error.name === 'UnsupportedProtocolError') {
+        log('Formation-ready refused by %s via %s (tag=%s): it does not serve %s',
+          peer.peerId, describeDialTarget(target), tag, protocolId);
+        return { outcome: 'unreachable', gaps: [] };
+      }
       failures.push(`${describeDialTarget(target)} — ${error.message}`);
       log('Formation-ready dial to %s via %s failed (tag=%s): %o', peer.peerId, describeDialTarget(target), tag, err);
     }

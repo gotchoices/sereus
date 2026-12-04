@@ -221,7 +221,7 @@ A machine that cannot answer names which of five things it is missing. Each is t
 | `strand-runtime` | The strand is not running there, and is not hibernating either. |
 | `strand-database` | The strand is running there with its database still being built. |
 
-A spent or expired invitation is reported as its own answer rather than as a gap, so an app does not wait out replication that has already happened. A hibernating strand counts as answerable: a redemption wakes it ([Hibernation](hibernation.md)), and waking one to answer a probe would make a diagnostic cause work.
+A spent or expired invitation is reported as its own answer rather than as a gap, and `whenInvitationAnswerable` ends its wait on one at once rather than at the end of its budget: nothing it could wait for makes such an invitation redeemable, so the remedy is a new invitation. A hibernating strand counts as answerable: a redemption wakes it ([Hibernation](hibernation.md)), and waking one to answer a probe would make a diagnostic cause work.
 
 - **This machine does not count toward the answer.** It is probed locally and reported with the rest, but the summary is over the OTHER machines, because the question is what happens once this one closes. A party whose list names no other machine therefore reports not answerable; the remedy is to stay online, or to add an always-on machine.
 - **Unreachable is not the same as not ready.** A machine that gave no answer at all is reported unreachable with no gaps, which means something different to a person deciding whether to close the app. A machine that serves no handler for the probe — an older build, a dedicated relay — reads the same way.

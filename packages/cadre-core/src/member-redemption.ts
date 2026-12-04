@@ -23,8 +23,8 @@
 import debug from 'debug';
 import { multiaddr, type Multiaddr } from '@multiformats/multiaddr';
 import type { Connection, Libp2p } from '@libp2p/interface';
-import { type ControlStream, withDeadline, exchangeFrame, readStreamToEnd, replyAndClose } from './control-stream.js';
-import { decodeLengthPrefixedFrame } from './seed-bootstrap.js';
+import { type ControlStream, withDeadline, exchangeFrame, replyAndClose } from './control-stream.js';
+import { readJsonFrame } from './seed-bootstrap.js';
 import { relayedRequestBudgetMs } from './link-budget.js';
 import { IssuedRowNotHereYetError, parseNullableStoredDatetimeMs } from './control-database.js';
 import { requireEd25519PublicKeyB64 } from './ed25519-key.js';
@@ -272,8 +272,7 @@ export abstract class MemberRedemptionHandler<Request, Reply extends { accepted:
    * try the next address.
    */
   private async readRequest(stream: ControlStream): Promise<unknown> {
-    const data = await readStreamToEnd(stream, { maxBytes: MAX_REDEMPTION_FRAME_BYTES, timeoutMs: this.readTimeoutMs, label: this.label });
-    return JSON.parse(new TextDecoder().decode(decodeLengthPrefixedFrame(data, MAX_REDEMPTION_FRAME_BYTES)));
+    return await readJsonFrame<unknown>(stream, { maxBytes: MAX_REDEMPTION_FRAME_BYTES, timeoutMs: this.readTimeoutMs, label: this.label });
   }
 
   private async decide(stream: ControlStream, remotePeerId: string): Promise<Reply> {
@@ -398,10 +397,10 @@ async function exchangeRedemption<Accepted>(
     rawStream as unknown as ControlStream,
     signal,
     options.request,
-    async (stream) => {
-      const data = await readStreamToEnd(stream, { maxBytes: MAX_REDEMPTION_FRAME_BYTES, timeoutMs: budgetMs, label: `${options.label} reply` });
-      return decodeReply(JSON.parse(new TextDecoder().decode(decodeLengthPrefixedFrame(data, MAX_REDEMPTION_FRAME_BYTES))), options);
-    },
+    async (stream) => decodeReply(await readJsonFrame<unknown>(
+      stream,
+      { maxBytes: MAX_REDEMPTION_FRAME_BYTES, timeoutMs: budgetMs, label: `${options.label} reply` }
+    ), options),
     `${options.label} redemption aborted by its deadline`
   );
 }

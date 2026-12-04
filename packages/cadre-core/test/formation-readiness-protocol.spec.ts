@@ -4,12 +4,15 @@ import { peerIdFromPrivateKey } from '@libp2p/peer-id';
 import { UnsupportedProtocolError, type Libp2p } from '@libp2p/interface';
 import {
   FormationReadinessService,
+  InvitationNotAnswerableError,
   askFormationReadiness,
+  awaitFormationReadiness,
   decideFormationReadiness,
   formationReadinessReport,
   type FormationReadinessReads,
   type HostStrandRuntimeKind
 } from '../src/formation-readiness-protocol.js';
+import type { FormationReadyResponse } from '../src/types.js';
 import type { FormationInviteFacts, FormationTokenRead } from '../src/formation-token.js';
 import type { ResolvedHostStrand } from '../src/strand-solicitation.js';
 import { duplexPair } from './wake-stream-helpers.js';
@@ -25,6 +28,15 @@ const BOUND_CLOSED_STRAND: ResolvedHostStrand = {
   strandType: 'c',
   strandStampId: 'stamp-1',
   memberPrivateKey: 'key'
+};
+
+/** The same strand, open: it issues no membership invitation, so nothing else is needed. */
+const BOUND_OPEN_STRAND: ResolvedHostStrand = {
+  kind: 'bound',
+  strandId: 'strand-1',
+  strandType: 'o',
+  strandStampId: 'stamp-1',
+  memberPrivateKey: null
 };
 
 /** A live, unmetered invitation bound to `strand-1`. */
@@ -123,5 +135,53 @@ describe('askFormationReadiness', () => {
 
     expect(await askFormationReadiness(node, { peerId: machine }, 'invite-x'))
       .toEqual({ outcome: 'spent', gaps: [] });
+  });
+});
+
+describe('decideFormationReadiness', () => {
+  it('names the one step a redemption would fail on, in a redemption\'s order', async () => {
+    // The gap table in docs/strands/formation.md → "Whether a named machine can answer yet".
+    // Each row is a step the real pre-checks reach, and the walk stops at the first thing
+    // missing, so a machine without the strand's row is never reported against its runtime.
+    // The two gaps of a closed strand are the exception: a redemption meets both at once.
+    const cases: Array<[string, Parameters<typeof reads>[0], FormationReadyResponse]> = [
+      ['no invitation row here', { invite: null }, { status: 'gaps', gaps: ['invitation-record'] }],
+      ['an unbound invitation', { invite: liveInvite({ strandId: null }), host: { kind: 'unbound' } },
+        { status: 'answerable', gaps: [] }],
+      ['a bound invitation whose strand row is elsewhere', { invite: liveInvite(), host: { kind: 'missing', strandId: 'strand-1' } },
+        { status: 'gaps', gaps: ['strand-record'] }],
+      ['an open host strand', { invite: liveInvite(), host: BOUND_OPEN_STRAND },
+        { status: 'answerable', gaps: [] }],
+      ['a closed host strand with no membership key here', { invite: liveInvite(), membershipKey: false },
+        { status: 'gaps', gaps: ['membership-key'] }],
+      ['a closed host strand that is not running here', { invite: liveInvite(), runtime: 'absent' },
+        { status: 'gaps', gaps: ['strand-runtime'] }],
+      ['a closed host strand whose database is still building', { invite: liveInvite(), runtime: 'building' },
+        { status: 'gaps', gaps: ['strand-database'] }],
+      ['a hibernating closed host strand', { invite: liveInvite(), runtime: 'waking' },
+        { status: 'answerable', gaps: [] }],
+      ['a closed host strand missing both the key and the runtime', { invite: liveInvite(), membershipKey: false, runtime: 'absent' },
+        { status: 'gaps', gaps: ['membership-key', 'strand-runtime'] }],
+      ['a closed host strand with everything here', { invite: liveInvite() }, { status: 'answerable', gaps: [] }]
+    ];
+
+    for (const [what, options, expected] of cases) {
+      expect(await decideFormationReadiness(reads(options), 'invite-x', Date.now()), what).toEqual(expected);
+    }
+  });
+});
+
+describe('awaitFormationReadiness', () => {
+  it('gives up at once on an invitation a machine reports spent', async () => {
+    // Telling spent apart from a replication gap is what the status is for: waiting out the
+    // caller's whole budget would leave an app watching a replication that already happened.
+    const report = formationReadinessReport([{ peerId: 'other', self: false, outcome: 'spent', gaps: [] }]);
+    let probes = 0;
+    const thrown = await awaitFormationReadiness(async () => { probes++; return report; }, { budgetMs: 60_000 })
+      .then(() => null, (error: unknown) => error);
+
+    expect(probes).toBe(1);
+    expect(thrown).toBeInstanceOf(InvitationNotAnswerableError);
+    expect((thrown as InvitationNotAnswerableError).spent).toBe(true);
   });
 });

@@ -94,6 +94,29 @@ export function decodeLengthPrefixedFrame(data: Uint8Array, maxLength = MAX_SEED
 }
 
 /**
+ * Read a libp2p stream to EOF and decode the single length-prefixed JSON frame it carries:
+ * the read every one-request/one-response control protocol makes
+ * (`strand-wake-protocol.ts`, `strand-addr-protocol.ts`, `strand-admission-protocol.ts`,
+ * `formation-readiness-protocol.ts`, `member-redemption.ts`, and the seed exchange here).
+ *
+ * Bounded by `timeoutMs` (a peer that never half-closes its write end is aborted, not awaited
+ * forever), capped at `maxBytes`, and decoded through {@link decodeLengthPrefixedFrame}'s
+ * prefix and length guards. Here rather than beside `readStreamToEnd` in `control-stream.ts`,
+ * which deliberately imports no decoder so the import graph stays acyclic (see its header);
+ * every caller already imports this module for the guard.
+ *
+ * The body is `JSON.parse`'s output cast to `T`. It is untrusted wire input, so a caller whose
+ * handler reads more than one field checks the shape itself.
+ */
+export async function readJsonFrame<T>(
+  stream: ControlStream,
+  opts: { maxBytes: number; timeoutMs: number; label: string }
+): Promise<T> {
+  const data = await readStreamToEnd(stream, opts);
+  return JSON.parse(new TextDecoder().decode(decodeLengthPrefixedFrame(data, opts.maxBytes))) as T;
+}
+
+/**
  * Canonical byte representation of the authenticated seed fields.
  *
  * Routes both the creator (`createSeed`) and the verifier
@@ -1254,13 +1277,11 @@ export class SeedBootstrapService {
    * non-JSON ack resets the stream rather than leaking it.
    */
   private async readSeedAck(stream: ControlStream): Promise<SeedAckMessage> {
-    const data = await readStreamToEnd(stream, {
+    return await readJsonFrame<SeedAckMessage>(stream, {
       maxBytes: MAX_SEED_SIZE,
       timeoutMs: this.seedDeliverTimeoutMs,
       label: 'Seed ack',
     });
-    const body = decodeLengthPrefixedFrame(data, MAX_SEED_SIZE);
-    return JSON.parse(new TextDecoder().decode(body)) as SeedAckMessage;
   }
 
   /**
@@ -1401,12 +1422,11 @@ export class SeedBootstrapService {
    * `ControlNetworkSeed` does not carry it.
    */
   private async readSeedFrame(stream: ControlStream): Promise<{ seed: ControlNetworkSeed; claimProof?: string }> {
-    const data = await readStreamToEnd(stream, {
+    const message = await readJsonFrame<SeedMessage>(stream, {
       maxBytes: MAX_SEED_SIZE,
       timeoutMs: this.seedReadTimeoutMs,
       label: 'Seed',
     });
-    const message = JSON.parse(new TextDecoder().decode(decodeLengthPrefixedFrame(data))) as SeedMessage;
     return {
       seed: {
         partyId: message.partyId,

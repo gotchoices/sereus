@@ -16,7 +16,7 @@
  * `node.dialProtocol` for the client, and the shared `ControlStream` primitives
  * from `control-stream.ts`. The exchange is a single request → single response on
  * one stream, so each side reads to EOF (under a read timeout) and decodes one
- * frame via the shared {@link decodeLengthPrefixedFrame} guard.
+ * frame via the shared {@link readJsonFrame} guard.
  *
  * **Authorization (v1):** like wake, the request carries no signature. Membership
  * is checked before this handler runs, by the control node's protocol guard
@@ -33,11 +33,11 @@ import type { Libp2p, Connection, PeerId } from '@libp2p/interface';
 import type { Multiaddr } from '@multiformats/multiaddr';
 import { peerIdFromString } from '@libp2p/peer-id';
 import type { StrandAddrRequest, StrandAddrResponse, StrandAddrStatus } from './types.js';
-import { decodeLengthPrefixedFrame } from './seed-bootstrap.js';
+import { readJsonFrame } from './seed-bootstrap.js';
 import { orderRelayedFirst } from './peer-record.js';
 import { dialTargetsFor, describeDialTarget } from './peer-addr-book.js';
 import { OWN_PARTY_AUDIENCE, type StrandAddrAudience } from './strand-addr-audience.js';
-import { type ControlStream, withDeadline, exchangeFrame, readStreamToEnd, replyAndClose } from './control-stream.js';
+import { type ControlStream, withDeadline, exchangeFrame, replyAndClose } from './control-stream.js';
 import { relayedRequestBudgetMs } from './link-budget.js';
 import { toError } from './describe-thrown.js';
 
@@ -61,15 +61,11 @@ const DEFAULT_ADDR_READ_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_CONCURRENT_ADDRS = 100;
 
 /**
- * Read a libp2p stream to EOF and decode the single length-prefixed JSON frame
- * it carries. Bounded by `timeoutMs` (a never-half-closing peer is aborted, not
- * awaited forever) and capped at {@link MAX_ADDR_SIZE}, reusing the shared
- * {@link decodeLengthPrefixedFrame} guard for the prefix/length checks.
+ * One frame of this protocol, read through the shared {@link readJsonFrame} guard: capped at
+ * {@link MAX_ADDR_SIZE} and bounded by `timeoutMs`.
  */
-async function readFrame<T>(stream: ControlStream, timeoutMs: number): Promise<T> {
-  const data = await readStreamToEnd(stream, { maxBytes: MAX_ADDR_SIZE, timeoutMs, label: 'Strand-addr' });
-  const body = decodeLengthPrefixedFrame(data, MAX_ADDR_SIZE);
-  return JSON.parse(new TextDecoder().decode(body)) as T;
+function readFrame<T>(stream: ControlStream, timeoutMs: number): Promise<T> {
+  return readJsonFrame<T>(stream, { maxBytes: MAX_ADDR_SIZE, timeoutMs, label: 'Strand-addr' });
 }
 
 /** An address-free reply, for every path but a lookup: over the cap, an unreadable request, a lookup that threw. */

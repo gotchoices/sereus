@@ -12817,6 +12817,12 @@ export class CadreNode implements SAppIdLookup {
    *
    * A launch this node refused leaves no instance or a stopped one, so it reads `'absent'`;
    * the issuer names that refusal separately, from `strandLaunchRefusals`, and earlier.
+   *
+   * NOTE: the probe therefore reports a recorded launch refusal as the `strand-runtime` gap,
+   * which reads transient for a refusal that is permanent on this machine. The gap is true
+   * either way and the refusal is rare (a pre-split strand identity); if an app is ever seen
+   * waiting out a readiness screen on a refused launch, give the probe its own answer for it,
+   * as `spent` is to an expired invitation.
    */
   private hostStrandRuntime(strandId: string): HostStrandRuntime {
     const instance = this.strandManager.getInstance(strandId);
@@ -12882,7 +12888,7 @@ export class CadreNode implements SAppIdLookup {
     const selfId = controlNode.peerId.toString();
     const linkRoundTripMs = this.config.network?.linkRoundTripMs;
     const machines = await Promise.all(
-      [...groupAddrsByPeerId([...invitation.bootstrap])].map(
+      [...groupAddrsByPeerId(invitation.bootstrap)].map(
         async ([peerId, addrs]): Promise<MachineFormationReadiness> => peerId === selfId
           ? { peerId, self: true, ...await this.localFormationReadiness(invitation.token) }
           : { peerId, self: false, ...await askFormationReadiness(controlNode, { peerId, addrs }, invitation.token, { linkRoundTripMs }) }

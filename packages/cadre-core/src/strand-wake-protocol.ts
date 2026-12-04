@@ -12,7 +12,7 @@
  * `node.dialProtocol` for the sender, and the shared `ControlStream` primitives
  * from `control-stream.ts`. The exchange is a single request → single ack on one
  * stream (like seed delivery), so each side reads to EOF (under a read timeout)
- * and decodes one frame via the shared {@link decodeLengthPrefixedFrame} guard.
+ * and decodes one frame via the shared {@link readJsonFrame} guard.
  *
  * **Authorization (v1):** a wake is low-risk — it only causes the receiver to
  * spend resources coming online for a strand it already participates in — so the
@@ -28,8 +28,8 @@ import debug from 'debug';
 import type { Libp2p, Connection } from '@libp2p/interface';
 import type { Multiaddr } from '@multiformats/multiaddr';
 import type { StrandInstance, WakeRequest, WakeAck } from './types.js';
-import { decodeLengthPrefixedFrame } from './seed-bootstrap.js';
-import { type ControlStream, exchangeFrame, readStreamToEnd, replyAndClose } from './control-stream.js';
+import { readJsonFrame } from './seed-bootstrap.js';
+import { type ControlStream, exchangeFrame, replyAndClose } from './control-stream.js';
 import { dialAddr, tryAddrsInTurn, webrtcLast } from './peer-dial.js';
 import { relayedRequestBudgetMs } from './link-budget.js';
 
@@ -111,15 +111,11 @@ const DEFAULT_WAKE_READ_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_CONCURRENT_WAKES = 100;
 
 /**
- * Read a libp2p stream to EOF and decode the single length-prefixed JSON frame
- * it carries. Bounded by `timeoutMs` (a never-half-closing peer is aborted, not
- * awaited forever) and capped at {@link MAX_WAKE_SIZE}, reusing the shared
- * {@link decodeLengthPrefixedFrame} guard for the prefix/length checks.
+ * One frame of this protocol, read through the shared {@link readJsonFrame} guard: capped at
+ * {@link MAX_WAKE_SIZE} and bounded by `timeoutMs`.
  */
-async function readFrame<T>(stream: ControlStream, timeoutMs: number): Promise<T> {
-  const data = await readStreamToEnd(stream, { maxBytes: MAX_WAKE_SIZE, timeoutMs, label: 'Wake' });
-  const body = decodeLengthPrefixedFrame(data, MAX_WAKE_SIZE);
-  return JSON.parse(new TextDecoder().decode(body)) as T;
+function readFrame<T>(stream: ControlStream, timeoutMs: number): Promise<T> {
+  return readJsonFrame<T>(stream, { maxBytes: MAX_WAKE_SIZE, timeoutMs, label: 'Wake' });
 }
 
 /**
