@@ -53,3 +53,12 @@ So a second scenario, or a closed arm of the first:
 - An arm where the always-on machine's own database build is still deferred when the joiner first presents would cover the second shape in #72; it needs a way to hold that build, so treat it as optional.
 
 `implement/closed-strand-admission-proof-retried-on-a-short-ladder` carries a presenter unit test for the retry ladder itself, so this arm is about the path, not the ladder.
+
+## Added 2026-12-03 by the plan of `1-join-path-failures-reach-the-app-as-named-outcomes`: an outside pull request already carries the closed arm
+
+[gotchoices/sereus#74](https://github.com/gotchoices/sereus/pull/74) adds `packages/integration-tests/src/scenarios/closed-join-through-inviters-always-on.integration.ts`, which is the third arm above: an inviting party of a phone and an always-on machine, both running a closed host strand, the phone founding it and publishing a bound invitation, the phone stopping, and another party's phone joining through the always-on machine. It runs on loopback and over the injected link, and logs each step's time with the always-on machine's state at the moment the phone goes.
+
+Merging an outside pull request is the maintainer's call. Two things to know when deciding:
+
+- Its 150 ms arm is marked `it.fails` and is the reproduction `implement/an-always-on-machine-starts-a-new-shared-workspace-when-its-record-arrives` is written against. That ticket's verification step is the arm turning green; without the pull request, that ticket writes the arm itself, and whoever works it should start from the fixture here rather than a third copy.
+- The scenario asserts the time to writable, which the third arm above says is the point of it. It does **not** cover this ticket's second arm — asserting that the addresses the always-on machine discloses are not all loopback — so that arm stays open whether or not the pull request lands.

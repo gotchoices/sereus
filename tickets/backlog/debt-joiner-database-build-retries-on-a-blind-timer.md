@@ -34,3 +34,9 @@ A deferred build is retried when a strand peer this launch can read from has con
 ## Where this came from
 
 The plan pass that broke down a closed-strand join on the phone-shaped link into phases (`closed-strand-join-writable-in-three-minutes-on-a-slow-link`, now split and gone). It is deliberately parked rather than planned: the two larger phases — `plan/2-joiner-pulls-every-table-because-the-catch-up-push-fails` at 261.1 s and `implement/1-seat-decision-publishes-the-database-before-the-bindings` at 72.2 s — should reach the roughly 180 s target without it, and this is the reserve if they do not. Promote it if that measurement falls short, or if the connection moment turns out to be what the 47.2 s is waiting for.
+
+## Added 2026-12-03 by the plan of `1-join-path-failures-reach-the-app-as-named-outcomes`: the missing report is a separate ticket
+
+[gotchoices/sereus#75](https://github.com/gotchoices/sereus/issues/75) names the same deferral as endpoint E5, from the other side: while the build is being retried there is no event and no status, so the app shows a spinner and cannot say "waiting for the other side to come online".
+
+That half is `implement/a-strand-that-is-not-writable-says-which-step-it-is-waiting-on`, which adds a named phase for a launch whose database could not be built, reported as it is entered and left, and names the same phase in the timeout error. It deliberately changes nothing about the timer: this ticket still owns `UNREACHABLE_JOIN_RETRY_MS` and whether the retry should wait on a connection instead. The two must not both touch it.
