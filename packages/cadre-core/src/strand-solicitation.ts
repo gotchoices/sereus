@@ -554,7 +554,7 @@ export class StrandSolicitationService {
         strandId,
         disclosure
       });
-      log('Recorded formation usage: tag=%s strand=%s', secretTag(token), strandId);
+      log('Recorded formation usage: token tag=%s strand=%s', secretTag(token), strandId);
     }
   }
 }

@@ -5,7 +5,7 @@ import type { VTablePluginInfo, FunctionPluginInfo, SqlParameters, SqlValue } fr
 import cryptoPlugin from '@optimystic/quereus-plugin-crypto/plugin';
 import optimysticPlugin from '@optimystic/quereus-plugin-optimystic/plugin';
 import { digest, randomBytes } from '@optimystic/quereus-plugin-crypto';
-import { secretDigest, secretTag } from './secret-tag.js';
+import { BearerTokenError, secretDigest, secretTag } from './secret-tag.js';
 import type { Libp2p } from '@libp2p/interface';
 import type { IRepo } from '@optimystic/db-core';
 import { createEmptyCollections } from '@serfab/quereus-plugin-sereus';
@@ -75,10 +75,9 @@ export function generateStampId(peerId: string): string {
  * responder hands the stamp over from `ControlFormationUsageRecorder.resolveStrand`, which
  * reports an absent row as `missing`; a row removed after that read fails the CHECK instead.
  */
-export class MissingHostStrandError extends Error {
-  constructor(readonly strandId: string, readonly token: string) {
-    // `token` is the bearer credential and is kept off the message — see secret-tag.ts.
-    super(`Cannot record formation usage for token tag=${secretTag(token)}: host strand ${strandId} is not present`);
+export class MissingHostStrandError extends BearerTokenError {
+  constructor(readonly strandId: string, token: string) {
+    super(`Cannot record formation usage for token tag=${secretTag(token)}: host strand ${strandId} is not present`, token);
     this.name = 'MissingHostStrandError';
   }
 }
@@ -96,14 +95,13 @@ export class MissingHostStrandError extends Error {
  * manager rethrows this error instead of mapping it to a retryable conflict — the
  * listener's timeout path owns the reply.
  */
-export class FormationAbortedError extends Error {
+export class FormationAbortedError extends BearerTokenError {
   constructor(
-    readonly token: string,
+    token: string,
     operation: string,
     options?: { cause?: unknown }
   ) {
-    // `token` is the bearer credential and is kept off the message — see secret-tag.ts.
-    super(`Formation ${operation} for token tag=${secretTag(token)} was aborted before its write was issued`, options);
+    super(`Formation ${operation} for token tag=${secretTag(token)} was aborted before its write was issued`, token, options);
     this.name = 'FormationAbortedError';
   }
 }
@@ -129,19 +127,19 @@ export class FormationAbortedError extends Error {
  * use count `StrandFormationManager.validateToken` reads cannot catch that, since it was
  * read before either redemption wrote anything.
  */
-export class InvitationExhaustedError extends Error {
+export class InvitationExhaustedError extends BearerTokenError {
   constructor(
-    readonly token: string,
+    token: string,
     readonly usesRecorded: number,
     readonly totalUses: number,
   ) {
-    // One tagging rule for every table this error serves. A `FormationInvite.Token` is a
-    // bearer credential and must not reach a message (see secret-tag.ts); a `CadreInvite.Key`
-    // or an `OwnerGrant.Key` is a public key that could be printed, and is tagged anyway so
-    // the rule lives in one place — the redemption protocols log those keys in full on their
-    // own adjacent lines, so nothing becomes harder to correlate.
+    // One tagging rule for every table this error serves. A `CadreInvite.Key` or an
+    // `OwnerGrant.Key` is a public key that could have been printed in full, and is tagged
+    // anyway so the rule lives in one place — the redemption protocols log those keys in full
+    // on their own adjacent lines, so nothing becomes harder to correlate.
     super(
-      `Invitation tag=${secretTag(token)} is exhausted: ${usesRecorded} of ${totalUses} use(s) already recorded`
+      `Invitation tag=${secretTag(token)} is exhausted: ${usesRecorded} of ${totalUses} use(s) already recorded`,
+      token
     );
     this.name = 'InvitationExhaustedError';
   }

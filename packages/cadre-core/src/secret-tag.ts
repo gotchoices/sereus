@@ -36,3 +36,35 @@ export function secretDigest(value: string): string {
 export function secretTag(value: string): string {
 	return secretDigest(value).slice(0, 8);
 }
+
+/**
+ * An error raised with a bearer secret in hand, which keeps that secret out of every rendering
+ * of itself while leaving it reachable to code.
+ *
+ * A `readonly token` constructor parameter makes the secret an own property of the error, and
+ * both ways an error reaches a log read own properties: `debug`'s `%o` is `util.inspect` with
+ * `showHidden`, which prints the non-enumerable ones too, and `JSON.stringify` prints the
+ * enumerable ones — an `Error`'s `message` and `stack` are non-enumerable, so such an error
+ * serializes to its token and little else. A getter over a private field is the one shape
+ * neither reaches: `%o` renders it `[token]: [Getter]` without calling it, and
+ * `JSON.stringify` omits it. This is not hypothetical: the formation listener logs a caught
+ * provisioning failure with `%o` on its ordinary abort path, which is where these errors go.
+ *
+ * Subclasses pass a message that already names the secret by its {@link secretTag}.
+ */
+export abstract class BearerTokenError extends Error {
+	readonly #token: string;
+
+	constructor(message: string, token: string, options?: { cause?: unknown }) {
+		super(message, options);
+		this.#token = token;
+	}
+
+	/**
+	 * The secret this error was raised over, for a caller that has to act on it. Never put it in
+	 * a message or a log line — {@link secretTag} of it is what goes there.
+	 */
+	get token(): string {
+		return this.#token;
+	}
+}
