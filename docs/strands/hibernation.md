@@ -35,7 +35,7 @@ stateDiagram-v2
     hibernating --> active : wake (rebuild node and database)
 ```
 
-`CadreNode` emits `strand:idle`, `strand:hibernating` and `strand:waking` on these transitions, and `strand:writable` when a joiner leaves `syncing`.
+`CadreNode` emits `strand:idle`, `strand:hibernating` and `strand:waking` on these transitions, and `strand:writable` when a joiner leaves `syncing` — or `strand:seat-unobtainable` in its place when a closed strand's database is handed over with no seat for this party ([what the app sees](first-sync.md#what-the-app-sees)).
 
 A joiner that never reaches another member takes the same path from `syncing` to `hibernating`, because nothing records activity on it. Each later wake resumes the first-sync probe over the same store.
 

@@ -152,7 +152,7 @@ A node starts a strand only when the app has given it an sApp config for that st
 - `strand:discovered` event: Fires once per strand per session, for each strand of the party, or joined from another party, that no sApp config claims. Carries the `StrandRow` to pass to `addStrand`.
 - `getDiscoveredStrands()`: The strands offered and not yet claimed. An entry leaves when the strand is claimed or its row is removed.
 - `addStrand({ strandRow, sAppConfig })`: Starts the strand here and resolves with a writable instance. On a joining machine it waits for the first sync — and, on a closed strand, for this party's seat — and rejects with the retryable `StrandAwaitingFirstSyncError` if that outlasts `strandFirstSync.timeoutMs`; the strand stays up and keeps trying. It rejects with `StrandSeatUnobtainableError` instead when the strand's members cannot be made to seat this party at all ([What the app sees](strands/first-sync.md#what-the-app-sees)).
-- `whenStrandWritable(strandId, { timeoutMs })`: Resolves when a started strand becomes writable. The promise form of `strand:writable`. It does not wake a hibernating strand.
+- `whenStrandWritable(strandId, { timeoutMs })`: Resolves when a started strand becomes writable. The promise form of `strand:writable`, and it rejects with the same two errors `addStrand` does. It does not wake a hibernating strand.
 
 `strand:discovered` can fire inside `start()`, before the app's handler is attached. An app that claims discovered strands subscribes first and then reads `getDiscoveredStrands()`. A strand discovered between the two steps reaches the handler twice, so the handler tracks the strand ids it is claiming; `getStrands()` lists a strand only after `addStrand` resolves.
 

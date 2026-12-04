@@ -137,7 +137,7 @@ import {
   isPushPlatform
 } from './device-token.js';
 import { StrandWatcher, DEFAULT_STRAND_WATCH_BACKSTOP_MS, type StrandQueryable, type SAppIdLookup } from './strand-watcher.js';
-import { StrandInstanceManager, liveStrandStatus, unobtainableSeatReason } from './strand-instance-manager.js';
+import { StrandInstanceManager, liveStrandStatus, publishedWithoutSeat } from './strand-instance-manager.js';
 import type { StrandSeat } from './strand-seat-outcome.js';
 import { PeerJoinBackfill } from './peer-join-backfill.js';
 import { WebrtcUpgradeService } from './webrtc-upgrade.js';
@@ -7002,9 +7002,11 @@ export class CadreNode implements SAppIdLookup {
     // for is waited on too, so this call rejects with `StrandSeatUnobtainableError` rather than
     // resolving a strand every write to which is refused: `isAwaitingFirstSync` answers false
     // once the database goes to the app, and the wait's own fast path is what turns the recorded
-    // seat into that rejection.
+    // seat into that rejection. `publishedWithoutSeat` and not the recorded seat alone, so a
+    // HIBERNATING strand carrying the seat its last run established is still returned rather
+    // than waited on — see that predicate.
     if (config.awaitFirstSync !== false
-      && (this.strandManager.isAwaitingFirstSync(strandRow.Id) || unobtainableSeatReason(instance) !== undefined)) {
+      && (this.strandManager.isAwaitingFirstSync(strandRow.Id) || publishedWithoutSeat(instance))) {
       await this.strandManager.whenWritable(strandRow.Id, { timeoutMs: this.config.strandFirstSync?.timeoutMs });
     }
     return instance;

@@ -454,6 +454,27 @@ describe('clearOwnMemberPeerBinding', () => {
     expect(params.peerId).toBe('own-transport-peer');
   });
 
+  it('ignores the parting report of the loop it retired — a teardown is not the party\'s seat', async () => {
+    // `stop()` does not wait out the pass in flight, and a pass cut short that way reports
+    // `'unobtainable'` on its way out with no reason of its own. Recorded as the seat it would
+    // report a strand unseated as it is being torn down, and across a quiesce it would leave the
+    // next resume's publish rejecting its waiters with a reason nothing decided. Every stop of a
+    // registered loop drops it from the registry first, which is what the report seam checks.
+    const onWritable = vi.fn();
+    const manager = new StrandInstanceManager();
+    const instance = await manager.startStrand(createStartConfig('clear-report', 'c', {
+      partyMemberPrivateKey: partyKey,
+      onWritable,
+    }));
+    const decide = lastReconcilerArgs()[0].onMembershipDecided!;
+
+    await manager.clearOwnMemberPeerBinding('clear-report');
+    decide('unobtainable');
+
+    expect(instance.seat).toBeUndefined();
+    expect(onWritable).not.toHaveBeenCalled();
+  });
+
   it('never throws — a rejected removal (strand already unreachable) is logged and swallowed', async () => {
     mocks.removeMemberPeer.mockRejectedValueOnce(new Error('no write quorum'));
     const manager = new StrandInstanceManager();

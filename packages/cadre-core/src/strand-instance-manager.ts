@@ -156,6 +156,22 @@ export function unobtainableSeatReason(instance: StrandInstance): StrandSeatUnob
   return instance.seat?.outcome === 'unobtainable' ? instance.seat.reason : undefined;
 }
 
+/**
+ * Whether `instance` holds a database the app can read with no seat to write with — the one
+ * state in which {@link StrandInstanceManager.whenWritable} rejects AT ONCE instead of
+ * resolving, so a caller that wants a writable strand must still go through it even though
+ * {@link isAwaitingFirstSync} answers false once the database goes out.
+ *
+ * A HIBERNATING instance is excluded by the database test, and that is the point of the
+ * function: it carries the seat its last run established ({@link StrandInstance.seat}) but holds
+ * no database, so a writable wait on one would sit out the whole first-sync budget and then
+ * report a sync timeout for a strand nothing is syncing. A hibernating strand is returned as it
+ * always was; a wake rebuilds the loop, which decides the seat afresh.
+ */
+export function publishedWithoutSeat(instance: StrandInstance): boolean {
+  return instance.database !== undefined && unobtainableSeatReason(instance) !== undefined;
+}
+
 /** A seat as a log line names it. */
 function describeSeat(seat: StrandSeat): string {
   return seat.outcome === 'seated' ? 'seated' : `unseated (${seat.reason})`;
@@ -173,6 +189,15 @@ function describeSeat(seat: StrandSeat): string {
  * turns obtainable after an `'unobtainable'` report — a manager admitted the party's key by hand,
  * or a sibling redeemed under the pending key — because the app was told it could not write and
  * now it can.
+ *
+ * NOTE: a reason can be REPLACED by a vaguer one a poll interval later, which counts as news and
+ * sends a second event. A dropped dead invitation reports `'invitation-dead'`, and the next pass,
+ * finding no member row and nothing staged, reports `'not-admitted'`; a seal met under a pending
+ * key reports `'strand-sealed'` and then `'needs-another-party'`, whose remedy (ask the host to
+ * invite again) a sealed strand cannot grant. Each report is the loop's honest current answer, so
+ * the first event an app receives is the diagnostic one and `instance.seat` holds the latest, not
+ * the most specific. If an app ever needs the specific reason to persist, keep the first
+ * `'unobtainable'` reason of a run beside the current one rather than making the loop re-derive it.
  */
 function seatReportIsNews(previous: StrandSeat | undefined, seat: StrandSeat): boolean {
   if (previous?.outcome === seat.outcome && previous.reason === seat.reason) return false;
@@ -2127,18 +2152,11 @@ export class StrandInstanceManager {
       this.revocationEnforcers.delete(instance.strandId);
     }
     // The membership reconciler likewise: a resume rebuilds it and re-runs the
-    // idempotent ladder, which is what makes resume-after-partial-join heal.
-    //
-    // Dropped from the map BEFORE the stop, and not after it: stop() does not wait out the pass
-    // in flight, and such a pass reports `'unobtainable'` on its way out (it ends with the loop
-    // stopped, naming no reason of its own). Being absent from the map is what tells
-    // `recordSeatDecision` that report is a teardown artefact rather than this party's seat, so
-    // a hibernating strand is not left recorded as unseated for its next resume to answer with.
-    const membershipReconciler = this.membershipReconcilers.get(instance.strandId);
-    if (membershipReconciler) {
-      this.membershipReconcilers.delete(instance.strandId);
-      membershipReconciler.stop();
-    }
+    // idempotent ladder, which is what makes resume-after-partial-join heal. Retired rather
+    // than stopped in place, so the pass this stop cuts short cannot leave a hibernating strand
+    // recorded as unseated for its next resume to answer with
+    // ({@link retireMembershipReconciler}). Not awaited: a quiesce does not wait out the pass.
+    this.retireMembershipReconciler(instance.strandId);
     // A still-gated database (a joiner that never received the Header, or a launch whose
     // initialize() failed) is closed through its gate; one withheld for the party's seat
     // through the hold; a published one through the instance. Never more than one — a publish
@@ -2150,10 +2168,10 @@ export class StrandInstanceManager {
       this.rememberQueue(instance.strandId, gate.database);
       await gate.database.close();
     }
-    // Forgotten BEFORE the first await of a held strand's release — `stop()` above does not
-    // wait out the pass in flight, and that pass reports `'unobtainable'` on its way out (it
-    // ends with the loop stopped), which would otherwise announce a strand being torn down as
-    // writable. A held strand has no gate, so nothing above this awaits.
+    // Forgotten BEFORE the first await of a held strand's release, so a report arriving
+    // mid-teardown finds nothing to publish. Belt to the loop's retirement above, which is what
+    // actually drops that report ({@link retireMembershipReconciler}); the order is kept because
+    // it costs nothing and a held strand has no gate, so nothing above this awaits.
     const held = this.membershipPublishHolds.get(instance.strandId);
     if (held) {
       this.membershipPublishHolds.delete(instance.strandId);
@@ -2383,6 +2401,29 @@ export class StrandInstanceManager {
   }
 
   /**
+   * Drop `strandId`'s membership reconciler from {@link membershipReconcilers} and stop it, in
+   * that order; returns it so a caller that must know the loop can no longer write awaits its
+   * `settle()`, and `undefined` when none is armed.
+   *
+   * The order is the whole point, and the reason every stop of a REGISTERED loop goes through
+   * here rather than calling `stop()` at the site. `stop()` does not wait out the pass in
+   * flight, and a pass cut short that way reports `'unobtainable'` on its way out with no reason
+   * of its own — a teardown artefact, not this party's seat. Being absent from the map is what
+   * makes the report seam in {@link armMembershipReconciler} drop it, so no teardown records a
+   * strand as unseated (or announces {@link StartStrandConfig.onWritable} for one) on its way
+   * down.
+   */
+  private retireMembershipReconciler(strandId: string): StrandMembershipReconciler | undefined {
+    const reconciler = this.membershipReconcilers.get(strandId);
+    if (!reconciler) {
+      return undefined;
+    }
+    this.membershipReconcilers.delete(strandId);
+    reconciler.stop();
+    return reconciler;
+  }
+
+  /**
    * Build and start `instance`'s membership reconciler from `config`, for a closed strand that
    * carries the party's own membership key with the loop enabled; nothing otherwise. Called by
    * {@link buildStrandRuntime} after the database phase, and by {@link rekeyParty} over a
@@ -2398,12 +2439,13 @@ export class StrandInstanceManager {
       return;
     }
     const strandId = instance.strandId;
-    // Late-bound so the seat report below can check it still comes from the loop this manager
-    // holds for the strand. `releaseRuntime` and `rekeyParty` both DROP the loop before stopping
-    // it, and stop() does not wait out the pass in flight: such a pass reports `'unobtainable'`
-    // on its way out, with no reason of its own, and that is a teardown artefact rather than
-    // this party's seat. Identity rather than mere presence, so a straggler outliving a
-    // quiesce-then-resume cannot answer for the runtime that replaced it either.
+    // Declared before the loop it will hold, so the seat report below can check the report comes
+    // from the loop this manager STILL holds for the strand: every teardown retires the loop
+    // before stopping it ({@link retireMembershipReconciler}), and the pass that stop cuts short
+    // is a teardown artefact rather than this party's seat. Identity rather than mere presence,
+    // so a straggler outliving a quiesce-then-resume cannot answer for the runtime that replaced
+    // it either. A holder object rather than a `let`, which `prefer-const` rejects: it cannot see
+    // that the assignment has to wait for the construction the callback is an argument to.
     const armed: { loop?: StrandMembershipReconciler } = {};
     const reconciler = new StrandMembershipReconciler({
       label: strandId,
@@ -2494,14 +2536,13 @@ export class StrandInstanceManager {
     const config = this.launchConfigs.get(strandId)!;
     const rekeyed: StartStrandConfig = { ...config, partyMemberPrivateKey };
     this.launchConfigs.set(strandId, rekeyed);
-    const reconciler = this.membershipReconcilers.get(strandId);
-    if (reconciler) {
-      // Dropped first for the reason `releaseRuntime` drops it first: the pass this stop cuts
-      // short reports `'unobtainable'` with no reason of its own, and a loop signing with the
-      // retired key speaks for nothing once the control record names another.
-      this.membershipReconcilers.delete(strandId);
-      reconciler.stop();
-      await reconciler.settle();
+    // Retired, not stopped in place ({@link retireMembershipReconciler}): a loop signing with
+    // the key being replaced speaks for nothing once the control record names another, and the
+    // pass this stop cuts short must not be recorded as the party's seat. Settled before the
+    // replacement is armed, so no two loops write for this strand at once.
+    const retired = this.retireMembershipReconciler(strandId);
+    if (retired) {
+      await retired.settle();
     }
     if (!instance.libp2pNode || this.isQuiescing(strandId)) {
       log('rekeyParty: strand %s has no live runtime; the re-keyed config waits for its resume', strandId);
@@ -2577,19 +2618,19 @@ export class StrandInstanceManager {
     if (!instance || !config || config.strandRow.Type !== 'c' || !config.partyMemberPrivateKey) {
       return;
     }
-    const reconciler = this.membershipReconcilers.get(strandId);
+    const reconciler = this.retireMembershipReconciler(strandId);
     if (reconciler) {
-      reconciler.stop();
       await reconciler.settle();
     }
     // A database withheld for the party's seat counts: the loop is stopped and settled, and the
     // app holds no handle at all, so nothing competes for it.
     //
     // NOTE: a hold still in place here is deliberately NOT released. `unpublishStrand`, the only
-    // caller, detaches the strand on the next line, and announcing a strand writable as it is
-    // torn down would be worse than the hold its release closes anyway. A future caller that
-    // leaves the strand RUNNING must release the hold itself — the loop it would otherwise wait
-    // on is now permanently stopped.
+    // caller, detaches the strand on the next line, and announcing a strand being torn down
+    // would be worse than the hold its release closes anyway. Retiring the loop rather than
+    // stopping it in place is what makes that true of the pass the stop cuts short as well
+    // ({@link retireMembershipReconciler}). A future caller that leaves the strand RUNNING must
+    // release the hold itself — the loop it would otherwise wait on is now permanently stopped.
     const db = this.loopDatabase(instance)?.getDatabase();
     const peerId = instance.libp2pNode?.peerId.toString();
     if (!db || !peerId) {

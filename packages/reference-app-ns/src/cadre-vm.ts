@@ -195,6 +195,10 @@ export class CadreViewModel extends Observable {
 		edge.on('strand:stopped', refresh);
 		// A `'syncing'` joiner became writable — its instance gained a database in place.
 		edge.on('strand:writable', refresh);
+		// The other way a `'syncing'` joiner gains a database in place: a closed strand this
+		// party has no seat in is handed over readable, with its writes refused. The list has to
+		// refresh on it for the same reason, or such a strand stays shown as syncing for good.
+		edge.on('strand:seat-unobtainable', refresh);
 		edge.on('strand:error', ({ strandId, error }: CadreNodeEvents['strand:error']) => {
 			console.warn(`[cadre-vm] strand ${strandId} error:`, error);
 			refresh();

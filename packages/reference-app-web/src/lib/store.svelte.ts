@@ -181,6 +181,12 @@ edgeNode.on('strand:writable', ({ strandId }) => {
 	record('strand:writable', strandId);
 	syncStrand();
 });
+// The other terminal answer for a `'syncing'` joiner: a closed strand this party has no seat in
+// is handed over readable, with its writes refused. Synced for the same reason as the row above.
+edgeNode.on('strand:seat-unobtainable', ({ strandId, reason }) => {
+	record('strand:seat-unobtainable', `${strandId}: ${reason}`);
+	syncStrand();
+});
 edgeNode.on('strand:commit-held', markDelivered);
 edgeNode.on('strand:offline-status', followOfflineStatus);
 edgeNode.on('strand:queue-state', followQueueState);
