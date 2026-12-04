@@ -51,8 +51,9 @@ import type { StrandFormationDisclosure } from '../src/types.js';
  *      usage row, so a TotalUses:1 unbound invite was infinitely redeemable),
  *  (f) an unbound multi-use invite provisions distinct strands until TotalUses is exhausted,
  *  (g) a bound invite naming a host strand absent on this responder yields a CLEAN
- *      `approved:false` (no hang, no dropped frame, no usage row, no identity disclosed) —
- *      previously the deferred StrandExists CHECK threw and the stream closed with no frame.
+ *      `approved:false` carrying `host-strand-unknown` (no hang, no dropped frame, no usage
+ *      row, no identity disclosed) — previously the deferred StrandExists CHECK threw and the
+ *      stream closed with no frame.
  *
  * Plus the outside-approval path (invite carries a `ValidationUrl`; a fake
  * {@link FormationApprover} is injected so no HTTP leaves the test):
@@ -371,6 +372,9 @@ describe('strand formation consent (provision-then-record, real recorder)', () =
     expect(stream.sent.length).toBeGreaterThan(0);
     const result = decodeFirstFrame<FormationResultMessage>(stream.sent);
     expect(result.approved).toBe(false);
+    // Its own code, not the catch-all `host-strand-unavailable`: the joining app distinguishes
+    // "the row has not replicated here" from an issuance that failed on a machine that has it.
+    expect(result.code).toBe('host-strand-unknown');
     expect(result.reason).toBe('Host strand not yet available on this responder');
     expect(result.partyId).toBeUndefined();
     expect(result.cadrePeerAddrs).toBeUndefined();

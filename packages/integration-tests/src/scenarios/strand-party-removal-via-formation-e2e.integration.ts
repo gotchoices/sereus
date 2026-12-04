@@ -102,6 +102,7 @@
 import { describe, it, expect } from 'vitest';
 import {
 	FormationRejectedError,
+	type FormationRejectionCode,
 	addMemberByManager,
 	generateStrandMemberKey,
 	revokeMember,
@@ -215,7 +216,7 @@ const SUSPENDED_SPEC = { ...MACHINE_SPEC, revocationSuspended: true } as const;
  * deliberately NOT here: a founder machine that does not hold its own strand's row would be
  * a defect this scenario should surface, not retry past.
  */
-const HOST_CANNOT_ISSUE_CODES: ReadonlySet<string> = new Set([
+const HOST_CANNOT_ISSUE_CODES: ReadonlySet<string> = new Set<FormationRejectionCode>([
 	'host-strand-not-running',
 	'host-party-key-missing',
 	'host-strand-invite-refused',

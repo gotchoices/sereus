@@ -247,7 +247,7 @@ describe('FormationListener disclosure timing (no responder cadre on rejection)'
     // strand). The listener must reply with a clean, non-disclosing approved:false.
     const { options, identityDisclosed } = baseOptions({
       provisionStrand: async (): Promise<ResponderProvisionOutcome> =>
-        ({ approved: false, code: 'host-strand-unavailable', reason: 'Host strand not yet available on this responder' })
+        ({ approved: false, code: 'host-strand-unknown', reason: 'Host strand not yet available on this responder' })
     });
     const listener = new FormationListener(options);
     const { node, invoke } = captureHandler();
@@ -435,7 +435,7 @@ describe('FormationListener disclosure timing (no responder cadre on rejection)'
     const { options, identityDisclosed } = baseOptions({
       provisionStrand: async (): Promise<ResponderProvisionOutcome> => {
         await new Promise((resolve) => setTimeout(resolve, 300));
-        return { approved: false, code: 'host-strand-unavailable', reason: 'Host strand not yet available on this responder' };
+        return { approved: false, code: 'host-strand-unknown', reason: 'Host strand not yet available on this responder' };
       }
     });
     const listener = new FormationListener({ ...options, provisionTimeoutMs: 400 });

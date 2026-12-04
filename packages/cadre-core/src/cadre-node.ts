@@ -12539,6 +12539,11 @@ export class CadreNode implements SAppIdLookup {
     } catch (error) {
       // The one cause that cannot be pre-checked: every branch above reads state, this one
       // needs the write to be attempted. Keeps the refusal as `cause` for the operator's log.
+      // NOTE: this names the write even for a failure that is really the runtime going away
+      // between the live-database check and the write (the redemption records activity, so a
+      // hibernation mid-issuance is not expected). Both codes are retryable, so the joiner
+      // acts the same either way; if the operator's log shows this code over closed-database
+      // causes, classify them to 'host-strand-not-running' instead.
       throw new MembershipInviteUnavailableError(
         'host-strand-invite-refused',
         `Cannot issue a membership invitation for closed strand ${strandId}: the host strand ` +
