@@ -298,12 +298,18 @@ describe('E2E per-stream control-DB stream authorization', () => {
 				return protocolClass !== 'stranger-open' && protocolClass !== 'transport';
 			});
 			expect(membersOnly).toEqual(expect.arrayContaining([
-				'/sereus/strand-wake/1.0.0', '/sereus/strand-addr/1.0.0', `${protocolPrefix}/fret/1.0.0/neighbors/announce`
+				'/sereus/strand-wake/1.0.0', '/sereus/strand-addr/1.0.0', '/sereus/formation-ready/1.0.0',
+				`${protocolPrefix}/fret/1.0.0/neighbors/announce`
 			]));
 			// Each frame is one the protocol's handler would act on if it ran: a wake, an
-			// address request announcing a delegate, a FRET announce naming the outsider.
+			// address request announcing a delegate, a readiness probe naming an invitation, a
+			// FRET announce naming the outsider. One object carries every field, since each
+			// handler ignores the fields it does not read.
 			const announcedDelegate = peerIdFromPrivateKey(await generateKeyPair('Ed25519')).toString();
-			const sereusRequest = sereusFrame({ strandId: 'stream-authz-strand', reason: 'probe', delegatePeerId: announcedDelegate });
+			const sereusRequest = sereusFrame({
+				strandId: 'stream-authz-strand', reason: 'probe', delegatePeerId: announcedDelegate,
+				token: 'invite-stream-authz-probe'
+			});
 			const fretAnnounce = varintFrame({ from: oPeerId, timestamp: Date.now(), successors: [], predecessors: [], sample: [] });
 			const aLibp2pId = libp2pPeerIdFromString(aPeerId);
 			const oNode = O.getControlNode()!;

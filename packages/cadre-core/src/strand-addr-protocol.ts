@@ -35,6 +35,7 @@ import { peerIdFromString } from '@libp2p/peer-id';
 import type { StrandAddrRequest, StrandAddrResponse, StrandAddrStatus } from './types.js';
 import { decodeLengthPrefixedFrame } from './seed-bootstrap.js';
 import { orderRelayedFirst } from './peer-record.js';
+import { dialTargetsFor, describeDialTarget } from './peer-addr-book.js';
 import { OWN_PARTY_AUDIENCE, type StrandAddrAudience } from './strand-addr-audience.js';
 import { type ControlStream, withDeadline, exchangeFrame, readStreamToEnd, replyAndClose } from './control-stream.js';
 import { relayedRequestBudgetMs } from './link-budget.js';
@@ -471,7 +472,7 @@ async function dialOneSibling(
 ): Promise<SiblingAnswer> {
   const protocolId = options.protocolId ?? STRAND_ADDR_PROTOCOL;
   const timeoutMs = attemptTimeoutMs(options);
-  const targets = dialTargets(peer);
+  const targets = dialTargetsFor(peer);
 
   if (targets.length === 0) {
     log('No dial target for sibling %s', peer.peerId);
@@ -493,11 +494,11 @@ async function dialOneSibling(
       const error = toError(err);
       // Matched by name, as libp2p's own error classes are compared across package copies.
       if (error.name === 'UnsupportedProtocolError') {
-        log('Strand-addr refused by %s via %s: it does not serve %s', peer.peerId, describeTarget(target), protocolId);
+        log('Strand-addr refused by %s via %s: it does not serve %s', peer.peerId, describeDialTarget(target), protocolId);
         return { outcome: 'unsupported', multiaddrs: [] };
       }
-      failures.push(`${describeTarget(target)} — ${error.message}`);
-      log('Strand-addr dial to %s via %s failed: %o', peer.peerId, describeTarget(target), err);
+      failures.push(`${describeDialTarget(target)} — ${error.message}`);
+      log('Strand-addr dial to %s via %s failed: %o', peer.peerId, describeDialTarget(target), err);
     }
   }
   log('Strand-addr dial to %s failed on all %d target(s), contributing no addrs: %s',
@@ -533,30 +534,6 @@ function siblingAnswer(response: StrandAddrResponse): SiblingAnswer {
     outcome: response.multiaddrs.length > 0 ? 'answered' : 'empty',
     multiaddrs: response.multiaddrs
   };
-}
-
-/**
- * Dial targets for a sibling, peerId first. Dialing by peerId lets libp2p reuse
- * an already-open control connection (the common case — the wiring ticket passes
- * connected siblings); the explicit control addrs are a fallback for when no
- * connection is open. An unparsable peerId is skipped (rely on addrs).
- */
-function dialTargets(peer: StrandAddrPeer): Array<PeerId | Multiaddr> {
-  const targets: Array<PeerId | Multiaddr> = [];
-  try {
-    targets.push(peerIdFromString(peer.peerId));
-  } catch (err) {
-    log('Unparsable peer id %s, falling back to addrs: %o', peer.peerId, err);
-  }
-  if (peer.addrs) {
-    targets.push(...peer.addrs);
-  }
-  return targets;
-}
-
-/** Short label for a dial target (peerId or multiaddr) for logging. */
-function describeTarget(target: PeerId | Multiaddr): string {
-  return target.toString();
 }
 
 /**

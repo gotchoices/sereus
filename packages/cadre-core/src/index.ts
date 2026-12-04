@@ -655,6 +655,31 @@ export {
   type StrandAddrCollection
 } from './strand-addr-protocol.js';
 
+// Whether a machine an invitation names could answer a redemption of it yet (control-network
+// probe) — wire types come via `export * from './types.js'` (FormationReadyRequest /
+// FormationReadyResponse / FormationReadyStatus / FormationReadinessGap).
+export {
+  FormationReadinessService,
+  InvitationNotAnswerableError,
+  askFormationReadiness,
+  awaitFormationReadiness,
+  decideFormationReadiness,
+  formationReadinessReport,
+  describeFormationReadiness,
+  nextFormationReadyPoll,
+  FORMATION_READY_PROTOCOL,
+  FORMATION_READY_POLL_FIRST_MS,
+  FORMATION_READY_POLL_MAX_MS,
+  type FormationReadinessServiceOptions,
+  type FormationReadinessReads,
+  type FormationReadinessPeer,
+  type HostStrandRuntimeKind,
+  type AskFormationReadinessOptions,
+  type FormationReadinessOutcome,
+  type MachineFormationReadiness,
+  type FormationReadinessReport
+} from './formation-readiness-protocol.js';
+
 // Who a strand node's own addresses may be told to: the party's own machines get the whole
 // list, another party only what it could plausibly dial.
 export {

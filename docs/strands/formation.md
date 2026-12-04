@@ -207,6 +207,27 @@ The joiner groups the list by the peer id each address ends in and runs one form
 
 An invitation minted with `foundStrand`'s background form can reach the joiner before the closed host strand is running. The responder then answers `host-strand-not-running`, which leaves the token unspent; `formStrand` throws it and `requestJoin` retries it.
 
+### Whether a named machine can answer yet
+
+An invitation is usually handed out and the inviting app then closed, in the expectation that an always-on machine will let the guest in. `readInvitationReadiness` asks each machine the list names whether it could answer a redemption right now, and `whenInvitationAnswerable` waits until one can. Both are live probes over the party's own control network (`/sereus/formation-ready/1.0.0`, members only), answered by a dry run of the pre-checks a redemption makes: nothing is written, and no strand is woken. The answer is not replicated state — a machine's readiness changes faster than control replication carries it, and whether one particular invitation has reached one particular machine cannot be published at all.
+
+A machine that cannot answer names which of five things it is missing. Each is the step a real redemption would fail on, so they are reported in that order and one at a time:
+
+| Gap | What is missing |
+| --- | --- |
+| `invitation-record` | The invitation's own row has not replicated to that machine. |
+| `strand-record` | A bound invitation's strand row has not replicated there. |
+| `membership-key` | That machine holds no membership key for a members-only strand, so it cannot sign the joiner's membership invitation. |
+| `strand-runtime` | The strand is not running there, and is not hibernating either. |
+| `strand-database` | The strand is running there with its database still being built. |
+
+A spent or expired invitation is reported as its own answer rather than as a gap, so an app does not wait out replication that has already happened. A hibernating strand counts as answerable: a redemption wakes it ([Hibernation](hibernation.md)), and waking one to answer a probe would make a diagnostic cause work.
+
+- **This machine does not count toward the answer.** It is probed locally and reported with the rest, but the summary is over the OTHER machines, because the question is what happens once this one closes. A party whose list names no other machine therefore reports not answerable; the remedy is to stay online, or to add an always-on machine.
+- **Unreachable is not the same as not ready.** A machine that gave no answer at all is reported unreachable with no gaps, which means something different to a person deciding whether to close the app. A machine that serves no handler for the probe — an older build, a dedicated relay — reads the same way.
+- **Machines may disagree, and are not averaged.** One may hold the invitation's row and not the strand's, another the reverse; the per-machine report is the point.
+- **It says nothing about the joiner's network.** Readiness is about this party's own state. Whether the joiner can dial a machine is decided on the joiner's side ([How the joiner uses the list](#how-the-joiner-uses-the-list)).
+
 ## Formation rejection codes
 
 Every refusal carries a code from `FormationRejectionCode` (`strand-formation-rejection.ts`). `FORMATION_REJECTION_RETRYABLE` in the same file says which codes are worth retrying.
@@ -298,6 +319,7 @@ Other writes are deferred. While a machine reaches no other machine of a party t
 - **A commit slower than the settle grace leaves a spent invitation reported as a timeout.** If the consent write outlasts the grace, the joiner is told `provisioning-timeout` and its retry gets `token-spent`. The remedy is to raise the declared link round trip.
 - **A refusal tells the joiner which part of the inviting party's state is incomplete.** The `host-strand-*` codes name the step, which a joiner could read as a report on the inviter's machines rather than on its own join. Kept: they are reached only after the consent, the token and the disclosure have all passed, they name no member, no key and no data, and whoever holds the invitation already learns the party's machines and their addresses from its bootstrap list before any check runs. A permanent decision, not pending a condition.
 - **A membership invitation can be issued and never delivered.** If the consent write fails or is aborted after the responder issued the membership invitation, the `Strand.Invite` row remains with no holder until its 7-day expiry. Nothing can remove a strand-database row and write the control row atomically.
+- **A readiness probe does not consult a replaced formation responder.** It answers from the probed machine's own reads, so an embedder that installed its own responder and usage recorder ([Replacing the responder](#replacing-the-responder)) can have a machine answer a redemption the probe calls a gap, or refuse one the probe called answerable. Kept rather than reaching into the replacement, whose recorder need not expose the reads at all; revisit if a deployment ships a replaced responder whose readiness differs in practice.
 - **Addresses in an invitation go stale.** The bootstrap list is fixed when the invitation is minted; trying the next machine is the only mitigation.
 - **An always-on declaration is not checked.** A machine that declares itself always on but is down still sorts ahead of every device while its record is fresh, up to 15 minutes, so the joiner spends one dial deadline on it. The declaration is self-signed and unchecked, as a seed's preferred peers already accept it; reachability and tenure only order the machines within the always-on group and within the device group. Revisit if redemptions are seen waiting on a down always-on machine.
 - **An address that never answers can use up a machine's dial deadline.** All addresses of one machine share one dial deadline, so an address that neither connects nor fails holds the dial until libp2p's per-address timeout or the whole deadline.

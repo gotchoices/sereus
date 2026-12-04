@@ -14,6 +14,10 @@
  * a flat address list into per-peer groups (the strand path starts from the
  * peer-agnostic union the strand-addr RPC returns), and {@link mergePeerAddrs}
  * writes one peer's group.
+ *
+ * {@link dialTargetsFor} is here for the same reason the grouping is: it is the other place a
+ * flat address list becomes something to dial, and the control protocols that ask a named
+ * sibling something must agree on the order they try a peer id and its addresses in.
  */
 
 import debug from 'debug';
@@ -183,6 +187,46 @@ function lastAddressedPeerId(parsed: Multiaddr): string | null {
     }
   }
   return null;
+}
+
+/**
+ * A peer as the control protocols address it: its id, and optionally the addresses a caller
+ * already resolved for it. Structurally satisfied by each protocol's own peer type.
+ */
+export interface DialablePeer {
+  peerId: string;
+  addrs?: Multiaddr[];
+}
+
+/**
+ * The dial targets for one peer, in the order a control protocol should try them: the peer id
+ * first, then the explicit addresses.
+ *
+ * Dialing by peer id lets libp2p reuse an already-open connection, which is the common case
+ * for a co-cadre machine; the explicit addresses are the fallback for one that is not
+ * connected. An unparsable peer id is skipped rather than throwing, so a caller that holds
+ * addresses for it still reaches it.
+ *
+ * Shared by every one-frame control protocol that asks a named sibling something
+ * (`strand-addr-protocol.ts`, `formation-readiness-protocol.ts`): the "reuse the open
+ * connection, else the resolved addresses" policy is one decision, not one per protocol.
+ */
+export function dialTargetsFor(peer: DialablePeer): Array<PeerId | Multiaddr> {
+  const targets: Array<PeerId | Multiaddr> = [];
+  try {
+    targets.push(peerIdFromString(peer.peerId));
+  } catch (error) {
+    log('dialTargetsFor: unparsable peer id %s, falling back to addrs: %o', peer.peerId, error);
+  }
+  if (peer.addrs) {
+    targets.push(...peer.addrs);
+  }
+  return targets;
+}
+
+/** Short label for a dial target (peer id or multiaddr), for a log line or a failure list. */
+export function describeDialTarget(target: PeerId | Multiaddr): string {
+  return target.toString();
 }
 
 /**

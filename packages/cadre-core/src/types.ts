@@ -3160,6 +3160,68 @@ export interface StrandAddrResponse {
 }
 
 /**
+ * Control-network request from one of a party's own machines to another, asking "could you
+ * answer a redemption of this formation invitation right now?" (`formation-readiness-protocol.ts`).
+ * The receiver gates this on cadre membership before answering.
+ */
+export interface FormationReadyRequest {
+  /**
+   * The invitation's token. Safe to carry only because of who may ask: it is the
+   * `CadreControl.FormationInvite` primary key, stored in the clear and replicated to every
+   * machine of the party, so a machine authorized to answer already holds every token it
+   * could be asked about.
+   */
+  token: string;
+}
+
+/**
+ * One of the five things a machine can be missing before it could answer a redemption. They
+ * are the steps of the inviting side's readiness, in the order a redemption reaches them, and
+ * each corresponds to the rejection code a real redemption would get
+ * (`docs/strands/formation.md` → "Whether a named machine can answer yet").
+ *
+ * - `invitation-record` — the invitation's own `FormationInvite` row has not replicated here.
+ * - `strand-record` — a bound invitation's `Strand` row has not replicated here.
+ * - `membership-key` — this party's `StrandPartyKey` row for a closed host strand is not
+ *   here, so this machine cannot sign the joiner's membership invitation.
+ * - `strand-runtime` — the host strand is not running here and is not hibernating either
+ *   (never launched, stopped, or failed to launch).
+ * - `strand-database` — the host strand is running here but its database is still being
+ *   built, so nothing can be written into the strand yet.
+ */
+export type FormationReadinessGap =
+  | 'invitation-record'
+  | 'strand-record'
+  | 'membership-key'
+  | 'strand-runtime'
+  | 'strand-database';
+
+/**
+ * How a readiness responder answered a {@link FormationReadyRequest}.
+ *
+ * - `answerable` — a redemption could be answered here now; `gaps` is empty. A hibernating
+ *   host strand reads as answerable: a real redemption wakes it.
+ * - `gaps` — reached, and not answerable; `gaps` says what is missing.
+ * - `spent` — the invitation's row is here and the invitation is dead (expired, or no uses
+ *   left). Its own answer rather than a gap, so an app does not show "waiting for
+ *   replication" forever for an invitation that will never be redeemable.
+ * - `unavailable` — the responder could not decide: over its concurrency cap, the request was
+ *   unreadable, or its own reads threw.
+ */
+export type FormationReadyStatus = 'answerable' | 'gaps' | 'spent' | 'unavailable';
+
+/**
+ * Response to a {@link FormationReadyRequest}, returned on the same stream. Carries nothing
+ * but the decision and the gaps behind it — no member, no key material, no address.
+ */
+export interface FormationReadyResponse {
+  /** How the responder decided; a reply without one is malformed. */
+  status: FormationReadyStatus;
+  /** What the responder is missing; empty unless `status` is `gaps`. */
+  gaps: FormationReadinessGap[];
+}
+
+/**
  * Options for authorizing a new peer in the cadre.
  */
 export interface AuthorizePeerOptions {

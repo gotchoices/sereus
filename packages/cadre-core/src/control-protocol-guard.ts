@@ -27,11 +27,13 @@
  *    back only public addresses on the requester's own observed host, and refuses a request made
  *    on another peer's behalf, so it cannot be pointed at a third machine. Relay reservations
  *    are decided separately, at the connection gate's reservation hook.
- *  - `members` — wake and strand-addr. Authorized members by the voucher-anchored LIVE read
- *    (`CadreNode.isAuthorizedMember`), the check those handlers made themselves before this
- *    guard existed, so moving it here changes nobody's admission. That matters most for
- *    strand-addr's delegate grant, which hands out connection and relay admission. The live read
- *    also has no window during `start()` where it admits everyone, which the snapshot does.
+ *  - `members` — wake, strand-addr and the formation-readiness probe. Authorized members by the
+ *    voucher-anchored LIVE read (`CadreNode.isAuthorizedMember`), the check the first two
+ *    handlers made themselves before this guard existed, so moving it here changed nobody's
+ *    admission. That matters most for strand-addr's delegate grant, which hands out connection
+ *    and relay admission, and for the readiness probe, whose request carries an invitation
+ *    token that only a machine of the party already holds. The live read also has no window
+ *    during `start()` where it admits everyone, which the snapshot does.
  *  - `members-snapshot` — the five Optimystic control-database protocols and the five FRET
  *    protocols. Authorized members by the in-memory snapshot
  *    (`CadreNode.authorizeInboundControlStream`). These serve the reads a live membership check
@@ -85,6 +87,7 @@ import { CADRE_INVITE_PROTOCOL } from './cadre-invite-protocol.js';
 import { OWNER_GRANT_PROTOCOL } from './owner-grant-protocol.js';
 import { WAKE_PROTOCOL } from './strand-wake-protocol.js';
 import { STRAND_ADDR_PROTOCOL } from './strand-addr-protocol.js';
+import { FORMATION_READY_PROTOCOL } from './formation-readiness-protocol.js';
 import { WEBRTC_SIGNALING_PROTOCOL } from './webrtc-upgrade.js';
 import { withTimeout } from './control-stream.js';
 import { describeThrown } from './describe-thrown.js';
@@ -168,6 +171,7 @@ export function controlProtocolClasses(partyId: string): ReadonlyMap<string, Con
 
 		[WAKE_PROTOCOL, 'members'],
 		[STRAND_ADDR_PROTOCOL, 'members'],
+		[FORMATION_READY_PROTOCOL, 'members'],
 
 		...controlDatabaseProtocols(partyId).map((protocol): [string, ControlProtocolClass] => [protocol, 'members-snapshot']),
 		[`${prefix}/db-p2p/sync/1.0.0`, 'members-snapshot'],
@@ -301,8 +305,8 @@ class ControlProtocolGuard {
 		if (protocolClass === 'members') {
 			// NOTE: the handler starts reading only once the live read settles, usually after the
 			// asker has half-closed, and a plain `for await` over a libp2p 3.3.11 stream never ends
-			// there (see `collect` in control-stream.ts). Wake and strand-addr read through
-			// `readStreamToEnd`, which handles it; a handler added to this class must too.
+			// there (see `collect` in control-stream.ts). Every handler in this class reads through
+			// `readStreamToEnd`, which handles it; one added here must too.
 			return async (stream: Stream, connection: Connection): Promise<void> => {
 				const remotePeerId = connection.remotePeer.toString();
 				const refusal = await this.liveRefusal(remotePeerId);

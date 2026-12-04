@@ -70,7 +70,10 @@ import type {
   PeerAddressRecord,
   ResolveDeviceTokenOpts,
   PendingJoin,
-  PendingJoinStatus
+  PendingJoinStatus,
+  FormationReadinessGap,
+  FormationReadyResponse,
+  StrandStatus
 } from './types.js';
 import { controlClusterPolicy, CONTROL_REPLICATION_BREADTH, DEFAULT_CHECKIN_WINDOW_MS, DEFAULT_CONNECTION_MONITOR } from './types.js';
 import { generatePrivateKey } from '@optimystic/quereus-plugin-crypto';
@@ -206,6 +209,18 @@ import {
 } from './strand-solicitation.js';
 import { ControlFormationUsageRecorder } from './control-formation-recorder.js';
 import {
+  FormationReadinessService,
+  askFormationReadiness,
+  awaitFormationReadiness,
+  decideFormationReadiness,
+  formationReadinessReport,
+  type FormationReadinessOutcome,
+  type FormationReadinessReport,
+  type HostStrandRuntimeKind,
+  type MachineFormationReadiness
+} from './formation-readiness-protocol.js';
+import type { StrandDatabase } from './strand-database.js';
+import {
   cadreInvitationReach,
   invitationReachability,
   selectCadreInvitationMembers,
@@ -288,6 +303,19 @@ interface ControlCohortPassOutcome extends ControlCohortReconcileResult {
 
 /** How {@link CadreNode.dialControlSibling} ended: connected, a failed dial, or nothing to dial. */
 type SiblingDialOutcome = 'connected' | 'failed' | 'undialable';
+
+/**
+ * What {@link CadreNode.hostStrandRuntime} classified, for both the membership-invitation
+ * issuer and the formation-readiness probe: the shared {@link HostStrandRuntimeKind}, plus the
+ * database handle the issuer needs on the one kind that has one.
+ */
+type HostStrandRuntime =
+  | { kind: 'live'; database: StrandDatabase }
+  | { kind: Exclude<HostStrandRuntimeKind, 'live'> };
+
+/** Statuses of a strand this machine has launched and not finished running. */
+const LAUNCHED_STRAND_STATUSES: ReadonlySet<StrandStatus> =
+  new Set<StrandStatus>(['starting', 'syncing', 'active', 'idle']);
 
 /**
  * Default lifetime of an owner grant ({@link CadreNode.createOwnerGrant}): whoever holds the
@@ -653,6 +681,21 @@ export class CadreNode implements SAppIdLookup {
    * stops conflating control addresses with strand seeding.
    */
   private strandAddrService: StrandAddrService | null = null;
+  /**
+   * Formation-readiness responder (`/sereus/formation-ready/1.0.0`): a machine of this party
+   * asks whether this one could answer a redemption of one of the party's formation
+   * invitations right now, and this handler answers from a dry run of the responder's own
+   * pre-checks ({@link answerFormationReadiness}).
+   */
+  private formationReadinessService: FormationReadinessService | null = null;
+  /**
+   * The reader behind {@link answerFormationReadiness}, built on first use and kept so a probe
+   * costs no allocation. Deliberately this node's OWN recorder rather than the one inside the
+   * installed formation responder: an embedder may have replaced that responder, and the probe
+   * answers for what this node can read (`docs/strands/formation.md` → "Whether a named
+   * machine can answer yet").
+   */
+  private formationReadinessReader: ControlFormationUsageRecorder | null = null;
   /**
    * Cadre invitation redemption handler (`/sereus/cadre-invite/1.0.0`): a device holding an
    * invitation dials this machine and proves possession; the handler seats the row and
@@ -1764,6 +1807,16 @@ export class CadreNode implements SAppIdLookup {
           this.grantDelegateAdmission(announcer, strandId, delegate),
       });
       await this.strandAddrService.initialize(this.controlNode);
+
+      // Answer a sibling asking whether this machine could answer a redemption of one of the
+      // party's formation invitations now. Registered before the formation responder, so a
+      // machine that asks the moment this one is reachable gets a real answer rather than an
+      // unreachable; the probe reads the control database directly and does not need the
+      // responder to be installed.
+      this.formationReadinessService = new FormationReadinessService({
+        answer: (token) => this.answerFormationReadiness(token),
+      });
+      await this.formationReadinessService.initialize(this.controlNode);
 
       // Answer strand formation for this party from now on. Every machine of a party
       // holds the replicated FormationInvite/FormationUsage rows, so an always-on one can
@@ -6319,6 +6372,14 @@ export class CadreNode implements SAppIdLookup {
       await this.strandAddrService.shutdown();
       this.strandAddrService = null;
     }
+
+    // Stop the formation-readiness responder, for the same reason.
+    if (this.formationReadinessService) {
+      await this.formationReadinessService.shutdown();
+      this.formationReadinessService = null;
+    }
+    // Dropped with it: a restarted node reads through a recorder over its new control database.
+    this.formationReadinessReader = null;
 
     // Unregister the two redemption handlers, for the same reason.
     if (this.cadreInviteHandler && this.controlNode) {
@@ -12659,14 +12720,15 @@ export class CadreNode implements SAppIdLookup {
       );
     }
     await this.wakeHostStrandForFormation(strandId, signal);
-    const db = this.strandManager.getInstance(strandId)?.database?.getDatabase();
-    if (!db) {
+    const runtime = this.hostStrandRuntime(strandId);
+    if (runtime.kind !== 'live') {
       throw new MembershipInviteUnavailableError(
         'host-strand-not-running',
         `Cannot issue a membership invitation for closed strand ${strandId}: its runtime is ` +
         'not live on this responder (not launched, or still starting)'
       );
     }
+    const db = runtime.database.getDatabase();
     if (host.memberPrivateKey) {
       await assertNotPreSplitStrand(db, strandId, strandMemberKeyPair(host.memberPrivateKey).publicKeyB64);
     }
@@ -12744,6 +12806,125 @@ export class CadreNode implements SAppIdLookup {
       `Cannot issue a membership invitation for closed strand ${strandId}: its hibernating ` +
       'runtime did not wake within the formation provisioning budget (still waking)'
     );
+  }
+
+  /**
+   * How this machine's runtime for `strandId` stands. ONE classification, read by both
+   * {@link issueStrandMembershipInvite} — which needs the published database or nothing — and
+   * the readiness probe ({@link answerFormationReadiness}), which has to tell apart the three
+   * ways there is no database. Shared so the probe's answer cannot drift from the issuance it
+   * predicts.
+   *
+   * A launch this node refused leaves no instance or a stopped one, so it reads `'absent'`;
+   * the issuer names that refusal separately, from `strandLaunchRefusals`, and earlier.
+   */
+  private hostStrandRuntime(strandId: string): HostStrandRuntime {
+    const instance = this.strandManager.getInstance(strandId);
+    if (!instance) {
+      return { kind: 'absent' };
+    }
+    if (instance.database) {
+      return { kind: 'live', database: instance.database };
+    }
+    if (instance.status === 'hibernating' || this.strandManager.isQuiescing(strandId)) {
+      return { kind: 'waking' };
+    }
+    return LAUNCHED_STRAND_STATUSES.has(instance.status) ? { kind: 'building' } : { kind: 'absent' };
+  }
+
+  /**
+   * Whether this machine could answer a redemption of `token` right now
+   * (`docs/strands/formation.md` → "Whether a named machine can answer yet"). The decision is
+   * {@link decideFormationReadiness}; this supplies the four reads it walks — the same reads a
+   * real redemption makes, from this node's own control database and strand manager rather
+   * than from an installed formation responder, which an embedder may have replaced.
+   *
+   * Answered for this machine by {@link readInvitationReadiness} and for a sibling by the
+   * {@link FormationReadinessService} handler, which turns a throw here into `'unavailable'`.
+   */
+  private async answerFormationReadiness(token: string): Promise<FormationReadyResponse> {
+    const reader = this.formationReadinessReader ?? this.newFormationReadinessReader();
+    const controlDatabase = this.requireControlDatabase('read formation readiness');
+    return await decideFormationReadiness({
+      readToken: (value) => reader.readToken(value),
+      resolveStrand: (read) => reader.resolveStrand(read),
+      holdsMembershipKey: async (strandId) => await controlDatabase.queryStrandPartyKey(strandId) !== null,
+      hostStrandRuntime: (strandId) => this.hostStrandRuntime(strandId).kind,
+    }, token, Date.now());
+  }
+
+  /** The reader {@link answerFormationReadiness} uses, built on first probe. */
+  private newFormationReadinessReader(): ControlFormationUsageRecorder {
+    this.formationReadinessReader = new ControlFormationUsageRecorder(this.requireControlDatabase('read formation readiness'));
+    return this.formationReadinessReader;
+  }
+
+  /**
+   * Whether each machine an `invitation` names could answer a redemption of it right now
+   * (`docs/strands/formation.md` → "Whether a named machine can answer yet"). One probe per
+   * machine, nothing written anywhere.
+   *
+   * The machines are the ones the invitation's bootstrap list names, grouped by the peer id
+   * each address ends in exactly as a joiner's dial groups them, and reported in the order the
+   * list names them. This machine is answered locally, reported as `self`, and left out of the
+   * report's `answerable` summary: the question an inviting app is asking is what happens once
+   * it closes. A party whose list names no other machine therefore reports not answerable,
+   * which is honest — the remedy is to stay online, or to add an always-on machine.
+   *
+   * Says nothing about whether the JOINER's network can reach a machine: a machine this party
+   * can reach over its own control connections may still be undialable from elsewhere.
+   */
+  async readInvitationReadiness(invitation: OpenInvitation): Promise<FormationReadinessReport> {
+    const controlNode = this.controlNode;
+    if (!controlNode) {
+      throw new Error('CadreNode must be started before reading an invitation\'s readiness');
+    }
+    const selfId = controlNode.peerId.toString();
+    const linkRoundTripMs = this.config.network?.linkRoundTripMs;
+    const machines = await Promise.all(
+      [...groupAddrsByPeerId([...invitation.bootstrap])].map(
+        async ([peerId, addrs]): Promise<MachineFormationReadiness> => peerId === selfId
+          ? { peerId, self: true, ...await this.localFormationReadiness(invitation.token) }
+          : { peerId, self: false, ...await askFormationReadiness(controlNode, { peerId, addrs }, invitation.token, { linkRoundTripMs }) }
+      )
+    );
+    return formationReadinessReport(machines);
+  }
+
+  /**
+   * This machine's own readiness, shaped like a probe's answer. A throw is reported as
+   * `'unavailable'` exactly as a sibling's would be, so one unreadable local state never
+   * fails a report over the other machines.
+   */
+  private async localFormationReadiness(
+    token: string
+  ): Promise<{ outcome: FormationReadinessOutcome; gaps: readonly FormationReadinessGap[] }> {
+    try {
+      const answer = await this.answerFormationReadiness(token);
+      return { outcome: answer.status, gaps: answer.gaps };
+    } catch (error) {
+      log('readInvitationReadiness: this machine could not decide its own readiness (tag=%s): %o', secretTag(token), error);
+      return { outcome: 'unavailable', gaps: [] };
+    }
+  }
+
+  /**
+   * Wait until another machine of this party can answer a redemption of `invitation`, for a
+   * flow that hands the invitation out and then lets the app close.
+   *
+   * Probes {@link readInvitationReadiness} at once and then on a climbing ladder (a couple of
+   * seconds doubling to about fifteen), so a party whose always-on machine is already running
+   * resolves in seconds and a slow one costs a handful of requests a minute. Rejects with
+   * `InvitationNotAnswerableError` once `budgetMs` is out, carrying the last report taken so
+   * the app can say which machines it asked and which gaps stood.
+   *
+   * There is no default budget: how long an invitation screen may wait is the app's call.
+   */
+  async whenInvitationAnswerable(
+    invitation: OpenInvitation,
+    options: { budgetMs: number }
+  ): Promise<FormationReadinessReport> {
+    return await awaitFormationReadiness(() => this.readInvitationReadiness(invitation), options);
   }
 
   /**

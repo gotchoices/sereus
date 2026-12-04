@@ -26,7 +26,7 @@ A collection committed by a machine that is alone forks only if another machine 
 
 Cadre creates its libp2p and Optimystic nodes with `@optimystic/db-p2p`, which namespaces every Optimystic protocol by network name. The protocol prefix is `/optimystic/<networkName>`, and the control network's name is `control-<partyId>`. A node therefore speaks the control protocols only with peers that serve the same party's control network.
 
-Sereus's own protocols are separate and live under `/sereus/`: `/sereus/seed/1.0.0` (seed delivery), `/sereus/cadre-invite/1.0.0`, `/sereus/owner-grant/1.0.0`, `/sereus/formation/1.0.0`, `/sereus/strand-wake/1.0.0` (waking a hibernated strand over the control network) and `/sereus/strand-addr/1.0.0` (asking another machine of the party for its strand-network addresses).
+Sereus's own protocols are separate and live under `/sereus/`: `/sereus/seed/1.0.0` (seed delivery), `/sereus/cadre-invite/1.0.0`, `/sereus/owner-grant/1.0.0`, `/sereus/formation/1.0.0`, `/sereus/strand-wake/1.0.0` (waking a hibernated strand over the control network), `/sereus/strand-addr/1.0.0` (asking another machine of the party for its strand-network addresses) and `/sereus/formation-ready/1.0.0` (asking another machine whether it could answer a formation invitation yet).
 
 ### One key network per node
 
