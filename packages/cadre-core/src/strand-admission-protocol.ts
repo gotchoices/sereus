@@ -181,8 +181,7 @@ export interface StrandAdmissionServiceOptions {
    * once, and refused it. Without a signal here, nothing re-judges until the next connection —
    * which for a joiner is the end of its join, not a moment inside it. `StrandInstanceManager`
    * uses it to re-offer the strand's blocks to the newly admitted peer
-   * (`peer-join-backfill.ts`); see `docs/strands/formation.md` -> "Joining: no writes before the
-   * first sync".
+   * (`peer-join-backfill.ts`); see `docs/strands/first-sync.md`.
    *
    * Synchronous and best-effort, and a throw out of it is contained: the grant is already
    * recorded by the time this runs, so a failing listener must not turn a `granted` reply into a

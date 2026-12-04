@@ -19,7 +19,7 @@ Each strand a node runs has a `StrandInstance` with a `status`. Hibernation move
 
 | State | Meaning | Strand-network resources |
 |-------|---------|--------------------------|
-| `syncing` | A joining machine whose database is still withheld: it has not finished its first sync, or a closed strand's membership loop has not yet decided its party's seat ([Joining: no writes before the first sync](formation.md#joining-no-writes-before-the-first-sync)) | The libp2p node and background loops run. The database exists but is withheld from the app (`StrandInstance.database` is unset) |
+| `syncing` | A joining machine whose database is still withheld: it has not finished its first sync, or a closed strand's membership loop has not yet decided its party's seat ([a joining machine's first sync](first-sync.md)) | The libp2p node and background loops run. The database exists but is withheld from the app (`StrandInstance.database` is unset) |
 | `active` | In use | libp2p node and `StrandDatabase` running |
 | `idle` | No activity for the idle timeout | Unchanged. The node and database keep running; `idle` is a status flag only |
 | `hibernating` | No activity for a further hibernate timeout, or hibernated on request | Released. The libp2p node is stopped and the database closed, so the strand holds no connections, transports or database handles. The instance record and its launch configuration are kept |

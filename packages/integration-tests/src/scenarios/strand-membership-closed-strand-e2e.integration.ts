@@ -580,8 +580,7 @@ async function bringUpClosedStrand(label: string): Promise<ClosedStrandFixture> 
 		// No strand-level connection exists yet, so nothing could have synced — and
 		// nothing CAN be written: the joiner's `addStrand({ founder:false })` came up
 		// `'syncing'` with its database withheld until the founder's Header reaches it
-		// (the first-sync gate, docs/strands/formation.md → "Joining: no writes before the
-		// first sync").
+		// (the first-sync gate, docs/strands/first-sync.md).
 		expect(joinerStrand.database).toBeUndefined();
 		expect(joinerNode.isRunning).toBe(true);
 

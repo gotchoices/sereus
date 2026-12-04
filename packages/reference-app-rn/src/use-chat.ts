@@ -127,10 +127,9 @@ export function useChat(opts: UseChatOptions): UseChatResult {
 
   // Gated on `strand.database`: a joiner comes up `'syncing'` with no database until it
   // has received the strand's data from another member, and a write before that would
-  // fork the Participant table (it never merges — see docs/strands/formation.md,
-  // "Joining: no writes before the first sync"). The dep on `strand.database` is what
-  // re-runs this once the strand becomes writable (`use-cadre` re-renders on
-  // `strand:writable`).
+  // fork the Participant table (it never merges — see docs/strands/first-sync.md). The dep
+  // on `strand.database` is what re-runs this once the strand becomes writable (`use-cadre`
+  // re-renders on `strand:writable`).
   useEffect(() => {
     if (!strand?.database || !participantId) return;
     const sid = strand.strandId;

@@ -1,5 +1,5 @@
 description: When an app joins a shared workspace, the first attempt to open it usually fails because the machine it needs has not answered yet, and the retry then waits a fixed five seconds whether or not that machine has arrived. On a slow phone connection that wasted wait is measurable.
-architecture: docs/strands/formation.md#joining-no-writes-before-the-first-sync
+architecture: docs/strands/first-sync.md
 files: packages/cadre-core/src/strand-instance-manager.ts (`UNREACHABLE_JOIN_RETRY_MS`, `deferUnreachableJoin`, `buildStrandDatabase`), packages/cadre-core/src/strand-peer-redial.ts, packages/integration-tests/src/scenarios/joiner-first-commit-over-slow-relay.integration.ts
 difficulty: medium
 tradeoffs: It is the smallest of the three phases a measured slow-link join spends time in, the join should already meet its target without it, and each build attempt composes a fresh database and re-reads the schema catalog over the network — so retrying sooner, or on a connection event that does not mean the peer can answer yet, can cost more than the wait it saves.

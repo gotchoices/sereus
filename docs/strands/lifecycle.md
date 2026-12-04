@@ -73,7 +73,7 @@ Exactly one machine must found, because two machines that each write the strand'
 
 ### What the founder writes into the strand
 
-On its first start the founder writes the strand's `Header` row and, for a closed strand, its own `Member`, `Manager` and `MemberPeer` rows, in one strand transaction. Before that transaction it commits an empty collection for every other table the two schemas declare, so that joiners receive every table from the founder. [Strand membership bootstrap](membership.md#strand-membership-bootstrap) describes the rows, and [Joining: no writes before the first sync](formation.md#joining-no-writes-before-the-first-sync) explains why joiners must receive them before writing.
+On its first start the founder writes the strand's `Header` row and, for a closed strand, its own `Member`, `Manager` and `MemberPeer` rows, in one strand transaction. Before that transaction it commits an empty collection for every other table the two schemas declare, so that joiners receive every table from the founder. [Strand membership bootstrap](membership.md#strand-membership-bootstrap) describes the rows, and [a joining machine's first sync](first-sync.md) explains why joiners must receive them before writing.
 
 ### Returning before the start finishes
 
@@ -134,7 +134,7 @@ A launch whose database cannot be built because no machine that can answer for t
 
 Three launches reach this state, for the same reason in three shapes:
 
-- **A joining machine whose seed peer has not answered.** Optimystic will not rule a block absent while a configured seed peer is unanswered, so such a machine cannot build even the schema catalog ([Joining: no writes before the first sync](formation.md#joining-no-writes-before-the-first-sync)).
+- **A joining machine whose seed peer has not answered.** Optimystic will not rule a block absent while a configured seed peer is unanswered, so such a machine cannot build even the schema catalog ([a joining machine's first sync](first-sync.md)).
 - **A founder whose cluster is unreachable.** Its membership writes run inside the same database open, and fail the same way. Normally a founder has no seed peer and commits alone, so this is a founder that was given one.
 - **A machine that holds no strand blocks, with no serving machine reachable.** Its own cluster is empty, so every block its launch touches resolves no coordinator at all — the schema catalog it opens first, and a founding machine's membership rows ([A node that holds no strand blocks](../cadre/node.md#a-node-that-holds-no-strand-blocks)).
 
@@ -149,7 +149,7 @@ A launch performs these steps in order (`CadreNode.launchStrand`, `StrandInstanc
 1. Derives the strand node's transport key, and resolves the addresses of this party's other machines that run the strand ([strand-address resolution](../network/strand-addressing.md#strand-address-resolution)).
 2. Creates the strand's libp2p node under the network name `strand-<strand id>`: a node that stores the strand's blocks, or a client that stores none of them on a machine whose `strandCohortMember` role is off ([A node that holds no strand blocks](../cadre/node.md#a-node-that-holds-no-strand-blocks)).
 3. Opens the strand database and applies the `Strand` schema, then the app schema if the app supplied one. On a client every one of those writes goes to a serving machine.
-4. Runs the founder bootstrap on the founding machine. On any other machine it withholds the database from the app until the first sync completes ([Joining: no writes before the first sync](formation.md#joining-no-writes-before-the-first-sync)), except on a client, whose database is published as soon as it opens. A closed-strand joiner still holding a membership invitation is then withheld once more, until its seat is decided ([How the runtime completes a join](membership.md#how-the-runtime-completes-a-join)).
+4. Runs the founder bootstrap on the founding machine. On any other machine it withholds the database from the app until the first sync completes ([a joining machine's first sync](first-sync.md)), except on a client, whose database is published as soon as it opens. A closed-strand joiner still holding a membership invitation is then withheld once more, until its seat is decided ([How the runtime completes a join](membership.md#how-the-runtime-completes-a-join)).
 5. Registers the instance for [hibernation](hibernation.md) and emits `strand:started`.
 
 Launch and teardown each emit one event per instance. A launch for a strand that is already running returns the instance without a second `strand:started`, so founding emits one event even though the node's own watcher then finds the row it just published. A teardown for a strand this node never ran emits nothing.
@@ -162,7 +162,7 @@ A machine that is alone needs no second mode, because the storage engine already
 
 The one machine this does not hold for is a [client that holds no strand blocks](../cadre/node.md#a-node-that-holds-no-strand-blocks): it is in no cluster, its own included, so none of those four commit on it until a serving machine is reachable.
 
-Two consequences of writing alone remain. A joining machine must not write before it has received the strand's tables ([Joining: no writes before the first sync](formation.md#joining-no-writes-before-the-first-sync)), and a commit made with no other member connected is held by one machine until it reaches another ([A commit's durability](writes.md#a-commits-durability)).
+Two consequences of writing alone remain. A joining machine must not write before it has received the strand's tables ([a joining machine's first sync](first-sync.md)), and a commit made with no other member connected is held by one machine until it reaches another ([A commit's durability](writes.md#a-commits-durability)).
 
 ## Network isolation
 

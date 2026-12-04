@@ -42,7 +42,7 @@ Errors:
 
 ## A commit's durability
 
-A commit made while no other member is connected succeeds on this machine alone ([Joining: no writes before the first sync](formation.md#joining-no-writes-before-the-first-sync) explains why a writable strand is not necessarily a connected one). Such a commit is lost if the machine then stops for good. cadre-core reports, per commit, whether another machine holds it, so the app can show a change as not yet delivered.
+A commit made while no other member is connected succeeds on this machine alone ([a joining machine's first sync](first-sync.md) explains why a writable strand is not necessarily a connected one). Such a commit is lost if the machine then stops for good. cadre-core reports, per commit, whether another machine holds it, so the app can show a change as not yet delivered.
 
 ### Reading it
 
@@ -235,7 +235,7 @@ Each build applies the mode at the end of `StrandDatabase.initialize`: after the
 
 #### First sync in offline mode
 
-The first-sync gate ([Joining: no writes before the first sync](formation.md#joining-no-writes-before-the-first-sync)) is unchanged. Applying the mode before the gate's probe is what lets a machine pass it offline: in offline mode a read the cluster cannot answer is served from this machine's copy, so a machine that holds every collection passes the probe with its peers unreachable. A machine that never held a table still fails it (`BlockUnavailableError`).
+The first-sync gate ([a joining machine's first sync](first-sync.md)) is unchanged. Applying the mode before the gate's probe is what lets a machine pass it offline: in offline mode a read the cluster cannot answer is served from this machine's copy, so a machine that holds every collection passes the probe with its peers unreachable. A machine that never held a table still fails it (`BlockUnavailableError`).
 
 A restored non-empty queue does not skip the gate. Its transactions may cover only some tables, and the gate's rule concerns what the local store holds.
 

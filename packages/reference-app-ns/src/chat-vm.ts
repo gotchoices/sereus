@@ -221,8 +221,7 @@ export class ChatViewModel extends Observable {
 
 		// Gated on `strand.database`: a joiner comes up `'syncing'` with no database until
 		// it has received the strand's data from another member, and a write before that
-		// would fork the Participant table (it never merges — docs/strands/formation.md,
-		// "Joining: no writes before the first sync").
+		// would fork the Participant table (it never merges — docs/strands/first-sync.md).
 		// `refresh()` re-enters here every poll while unregistered, so the registration
 		// lands on the first poll after the strand becomes writable.
 		if (strand?.database && participantId && !this.registered && this.registeringStrand !== strand) {

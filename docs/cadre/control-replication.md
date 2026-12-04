@@ -127,7 +127,7 @@ On the control network the push is gated on the node's set of authorized members
 
 An open strand applies no gate: its peers are legitimately cross-party and no membership record exists to check. A closed strand applies the same admission judge its per-stream gate answers with, because once an unclaimed peer is refused the database protocols and kept out of every cluster, this push is the one remaining path that would hand it the strand's data ([Closed strands](../strands/membership.md)). A joiner is therefore always denied at identify time, since its admission proof can only arrive on the connection that prompted the push; placing that proof re-drives the push, the way a membership change does on the control network.
 
-`CadreNodeConfig.controlBackfill` and `CadreNodeConfig.strandBackfill` tune the catch-up or switch it off. A store crosses as several pushes rather than one, so a push that times out costs only its own chunk: a whole store in one chunk is discarded entirely when the first push fails. A joining machine's first-sync gate is what the push exists to make cheap, although nothing orders the two ([Joining: no writes before the first sync](../strands/formation.md#joining-no-writes-before-the-first-sync)).
+`CadreNodeConfig.controlBackfill` and `CadreNodeConfig.strandBackfill` tune the catch-up or switch it off. A store crosses as several pushes rather than one, so a push that times out costs only its own chunk: a whole store in one chunk is discarded entirely when the first push fails. A joining machine's first-sync gate is what the push exists to make cheap, although nothing orders the two ([a joining machine's first sync](../strands/first-sync.md)).
 
 ## Local write serialization
 

@@ -156,7 +156,7 @@ A node starts a strand only when the app has given it an sApp config for that st
 
 `strand:discovered` can fire inside `start()`, before the app's handler is attached. An app that claims discovered strands subscribes first and then reads `getDiscoveredStrands()`. A strand discovered between the two steps reaches the handler twice, so the handler tracks the strand ids it is claiming; `getStrands()` lists a strand only after `addStrand` resolves.
 
-A rejected `addStrand` leaves the sApp config registered and the node retries the start itself. The app then sees `strand:error` for each failed retry and `strand:started` on success, not a second `strand:discovered`. A start refused with `AppSchemaRefusedError` is [not retried](strands/app-schema.md#a-schema-that-can-never-apply-here-is-not-retried) until the next `addStrand`. [Joining: no writes before the first sync](strands/formation.md#joining-no-writes-before-the-first-sync) explains why a joining machine waits.
+A rejected `addStrand` leaves the sApp config registered and the node retries the start itself. The app then sees `strand:error` for each failed retry and `strand:started` on success, not a second `strand:discovered`. A start refused with `AppSchemaRefusedError` is [not retried](strands/app-schema.md#a-schema-that-can-never-apply-here-is-not-retried) until the next `addStrand`. [A joining machine's first sync](strands/first-sync.md) explains why a joining machine waits.
 
 ### Stopping and leaving
 

@@ -80,9 +80,9 @@
  *
  * WHERE THE REFUSAL ACTUALLY LANDS, measured: earlier than the report's script got to. The
  * stranger's first-sync probe reads are refused, so a read that fails counts as "not yet"
- * (`docs/strands/formation.md` → "Joining: no writes before the first sync") and its database is
- * never published at all — the closed arm's stranger stays `'syncing'` for the whole budget and
- * its insert finds no write surface to run through. That is strictly more than the ticket asked
+ * (`docs/strands/first-sync.md`) and its database is never published at all — the closed arm's
+ * stranger stays `'syncing'` for the whole budget and its insert finds no write surface to run
+ * through. That is strictly more than the ticket asked
  * for and strictly LESS than the insert arm reads like, so the insert arm is kept as written and
  * asserted where it is branch-independent: on the host's table. If the first-sync gate ever lets
  * such a stranger through to a fork of its own, the logged outcome changes from `no-database` to

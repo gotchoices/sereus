@@ -714,11 +714,11 @@ export class StrandInstanceManager {
    * transaction open at that moment refuses the redemption outright (the reconciler's writes
    * pass `joinOpenTransaction: false`). Withholding the database means the app holds no handle
    * to compete with, so `addStrand` resolving means the party's SEAT is in place rather than
-   * outstanding (docs/strands/formation.md → "Joining: no writes before the first sync"). The
-   * machine bindings that follow the seat are not covered: the loop reports its decision as
-   * soon as the seat is decided and writes them with the app already writing, because an
-   * admission proof signed by the seated key carries the machine until they replicate
-   * (docs/strands/admission.md → "Who the strand's machines will talk to").
+   * outstanding (docs/strands/first-sync.md). The machine bindings that follow the seat are
+   * not covered: the loop reports its decision as soon as the seat is decided and writes them
+   * with the app already writing, because an admission proof signed by the seated key carries
+   * the machine until they replicate (docs/strands/admission.md → "Who the strand's machines
+   * will talk to").
    *
    * An entry, `instance.database` and a {@link firstSyncGates} entry are mutually exclusive:
    * stage 1 moves the handle from the gate to here, stage 2 from here to the instance. Every
@@ -1756,8 +1756,8 @@ export class StrandInstanceManager {
     // feed to wake it), and while the database was withheld the app could neither write nor
     // queue. So on a client `addStrand` resolving means the database is open, not that a member
     // has been reached: the first read or write fails, retryably, until a serving machine is
-    // reachable (docs/strands/formation.md → "Joining: no writes before the first sync"). The
-    // gate object stays as the handle `releaseRuntime` closes the database through.
+    // reachable (docs/strands/first-sync.md). The gate object stays as the handle
+    // `releaseRuntime` closes the database through.
     const client = !config.roles.strandCohortMember;
     const synced = config.founder === true || client || (!awaitPush && await gate.probeOnce());
     timing('[buildStrandRuntime:%s] first-sync probe: %dms', strandId, Math.round(performance.now() - t0));

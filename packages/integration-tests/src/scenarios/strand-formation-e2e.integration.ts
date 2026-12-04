@@ -446,8 +446,7 @@ describe('E2E Strand Formation', () => {
 				// transactor, so the manual dial is all replication needs.
 				// Alice FOUNDS (writes the Header); Bob joins without waiting for his first
 				// sync, because the mesh that carries the Header to him is only dialed below —
-				// a joiner's database is withheld until then (docs/strands/formation.md,
-				// "Joining: no writes before the first sync").
+				// a joiner's database is withheld until then (docs/strands/first-sync.md).
 				const aliceStrand = await aliceNode.addStrand({
 					strandRow,
 					sAppConfig: SAPP_CONFIG_A,

@@ -1,0 +1,44 @@
+# A joining machine's first sync
+
+Why a machine that has just joined a strand may not write to it until it has received the strand's tables from a member, what the node does while it waits, what an app sees, and what the rule does not cover. For app developers whose first write follows a join and for maintainers of the first-sync gate.
+
+Related: [Inviting and joining](formation.md) · [strands: model and lifecycle](lifecycle.md) · [closed-strand membership](membership.md) · [writing to a strand](writes.md) · [the cadre node](../cadre/node.md) · [cadre-core API guide](../api.md)
+
+**Invariant: a machine that has never held this strand's `Strand.Header` row, and has not read every `Strand` and `App` table once, must not commit to the strand.**
+
+## Why
+
+A machine that stores blocks and has no strand peer connected is the whole cluster for every block, so a write to a table it does not hold creates that table's collection, as a founder's does. When the joiner then connects, two independently created histories share one collection id. Optimystic keeps one or never reconciles them, and the joiner's rows are lost although each write reported success.
+
+Optimystic cannot tell a founder from a joiner, but a cadre-core launch knows whether it is founding. The founder writes the `Header`; every other machine can only receive it from a peer, so "no local Header" means "never synced". The `Header` alone is not enough, because it is one collection and reaches a joiner ahead of the others. The rule covers the membership tables too, since the node itself writes membership rows as soon as the database is available.
+
+## What the node does
+
+The first-sync gate (`strand-first-sync-gate.ts`) enforces the rule on every launch that is not founding.
+
+- **The database is withheld.** The strand's network node starts, but `StrandInstance.database` stays unset and the instance reports status `'syncing'`. The node reads one row from every `Strand` and `App` table, and repeats the probe whenever data arrives in the strand's store.
+- **A serving machine pushes its blocks, and that is what keeps the probe cheap.** A probe read of a table the joiner does not hold costs a cluster consult over the link it joined on; a joiner holding the blocks pays almost nothing, for the probe or for building its database. A machine already in the strand offers its whole store on contact ([Catching up a new machine](../cadre/control-replication.md#catching-up-a-new-machine)) — on a closed strand once the joiner's admission proof is placed, since that proof travels on the connection prompting the offer.
+- **The database is published when every read has settled.** The status becomes `'active'` and the node emits `strand:writable`. An empty table counts as settled; a read that fails counts as "not yet".
+- **A machine that already holds the tables is not gated.** A founder, and normally a restart or a wake from hibernation, passes the first probe, so a machine that has synced before keeps writing while offline. A machine that left soon after its first sync can hold less than it read, and is gated again.
+- **The founder supplies every table**, including the ones its founding transaction does not write ([Empty collections for every other table](membership.md#empty-collections-for-every-other-table)). A joiner's first write to a table then appends to the founder's collection.
+- **An unreachable seed defers the database, not the launch.** Optimystic will not rule a block absent while any configured seed peer is unanswered, so a joiner in that state cannot build its database. The launch stays up as `'syncing'` and the database phase alone is retried ([A launch with nobody to answer waits](lifecycle.md#a-launch-with-nobody-to-answer-waits)).
+- **A machine that holds no strand blocks is not gated.** It is in no cluster, so a write with no serving machine reachable fails instead of creating a collection; there is no fork to prevent. Gating it would also be wrong in itself: its probe reads are remote reads, and a withheld database keeps the app from queuing. Its database is published as soon as it opens ([A node that holds no strand blocks](../cadre/node.md#a-node-that-holds-no-strand-blocks)).
+- **A closed-strand joiner is withheld a second time, for its own seat.** Once synced, a machine still holding a membership invitation for the strand keeps the database until its membership loop has decided the party's seat, so the redemption is not competing with the app's first transaction for the strand's single database connection ([How the runtime completes a join](membership.md#how-the-runtime-completes-a-join)). The instance reports `'syncing'` throughout, as it does for the sync itself.
+
+## What the app sees
+
+- **`addStrand` resolves once the strand is writable,** so an app can write as soon as the call returns. The wait is bounded by `CadreNodeConfig.strandFirstSync.timeoutMs`, 6 minutes by default. On a machine that holds no strand blocks it resolves as soon as the database is open, which does not mean a member has been reached: the first read or write fails, retryably, until a serving machine is reachable. With none reachable at launch the database does not open at all and the call waits ([A launch with nobody to answer waits](lifecycle.md#a-launch-with-nobody-to-answer-waits)).
+- **On timeout it rejects with `StrandAwaitingFirstSyncError` and the launch stays up.** Calling `addStrand` again, awaiting `CadreNode.whenStrandWritable(strandId)`, or listening for `strand:writable` continues the wait. One budget covers both reasons the database can be withheld, so a closed-strand joiner whose seat has not landed within it is told the same thing, with the same remedy: the launch stays up, the membership loop keeps trying, and the strand becomes writable once the seat lands. On a congested link the sync and the seat together run to about that budget and can exceed it ([A joiner waits for its seat](membership.md#limits-and-accepted-tradeoffs)), so a joiner there should wait on `strand:writable` rather than read the rejection as a fault.
+- **`addStrand({ …, awaitFirstSync: false })` returns the `'syncing'` instance at once,** for a caller that connects its own peers first.
+- **The gate cannot be disabled.** A machine whose store already holds the tables is never gated, so the gate blocks nothing that would work without it.
+
+## What the gate does not cover
+
+- **A table added by a later app schema version has no collection until its first write.** Every member applies the app schema itself and none is privileged to create the table. Two machines that each write to it before reading the other's rows create two histories, with the same silent loss. The founder's empty-collection step cannot be extended to upgrades: a member that upgrades while cut off would commit an empty collection beside one another member had already written (ticket `feat-strand-tables-added-by-a-later-schema-get-their-collection`).
+- **The schema catalog is written before any sync.** That is safe only because every machine derives identical catalog content from the same schema text.
+- **Writable does not mean connected.** Once past the gate, a machine with no strand peer connected commits alone and reports success, because a machine that has synced must be able to write offline ([A commit's durability](writes.md#a-commits-durability)).
+
+## Limits and accepted tradeoffs
+
+- **The first-sync gate cannot tell "no peer" from "slow peer".** It judges only what the local store holds, so an `addStrand` timeout can mean either.
+- **The pushed blocks and the probe race each other.** Nothing makes the probe wait for the push, so on a slow link the probe reads tables whose blocks are still crossing and pays a cluster consult for each, where a machine that already holds them pays almost nothing. Closing the gap means either ordering the two — which makes the gate wait on a push that may never land — or probing concurrently. Neither is decided.
