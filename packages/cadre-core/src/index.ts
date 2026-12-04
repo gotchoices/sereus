@@ -393,6 +393,7 @@ export {
   type StrandAdmitResponse,
   type StrandAdmitStatus,
   type StrandAdmitOutcome,
+  type StrandAdmitAttempt,
   type StrandAdmissionJudge,
   type StrandAdmissionServiceOptions,
   type StrandAdmissionPresenterDeps,

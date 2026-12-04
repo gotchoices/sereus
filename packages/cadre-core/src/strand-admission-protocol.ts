@@ -19,8 +19,8 @@
  *
  * Modeled on `strand-addr-protocol.ts` and deliberately not a second framing: a
  * dedicated protocol id, 4-byte big-endian length-prefixed JSON frames,
- * `node.handle` on the receiver, `node.dialProtocol` on the client, the shared
- * `ControlStream` primitives from `control-stream.ts`, and
+ * `node.handle` on the receiver, a `node.dial` then `newStream` pair on the client,
+ * the shared `ControlStream` primitives from `control-stream.ts`, and
  * {@link decodeLengthPrefixedFrame} for the prefix and length guards. One
  * request, one response, each side reading to EOF under a read timeout.
  *
@@ -351,6 +351,18 @@ function abortQuietly(stream: ControlStream, error: Error): void {
 /** How presenting one proof to one peer ended; `unreachable` folds every failure. */
 export type StrandAdmitOutcome = StrandAdmitStatus | 'unreachable';
 
+/** How one presentation ended, and the connection it ran over. */
+export interface StrandAdmitAttempt {
+  /** What the peer answered; `'unreachable'` folds every failure, as before. */
+  outcome: StrandAdmitOutcome;
+  /**
+   * The connection the attempt ran over, or undefined when the dial never produced
+   * one. Carried out of the attempt rather than looked up after it, so a peer holding
+   * several connections reports the one the proof actually travelled on.
+   */
+  connectionId: string | undefined;
+}
+
 /** Options for {@link presentAdmissionProof}. */
 export interface PresentAdmissionProofOptions {
   /**
@@ -365,10 +377,11 @@ export interface PresentAdmissionProofOptions {
 }
 
 /**
- * Client side: present `proof` to one peer and report what it answered. Never
- * throws — a failed dial, a peer that serves no admission handler, a timeout or a
- * malformed reply all read as `'unreachable'`, because the presenter's response
- * to each of them is the same (present again at the next sweep).
+ * Client side: present `proof` to one peer and report what it answered and which
+ * connection carried it. Never throws — a failed dial, a peer that serves no
+ * admission handler, a timeout or a malformed reply all read as `'unreachable'`,
+ * because the presenter's response to each of them is the same (present again at the
+ * next sweep).
  *
  * The attempt's deadline is `relayedRequestBudgetMs` at the declared link, the
  * same budget strand-addr gives one small request over a possibly relayed dial.
@@ -378,35 +391,60 @@ export async function presentAdmissionProof(
   target: DialTarget,
   proof: StrandAdmissionProof,
   options: PresentAdmissionProofOptions = {}
-): Promise<StrandAdmitOutcome> {
+): Promise<StrandAdmitAttempt> {
   const timeoutMs = options.timeoutMs ?? relayedRequestBudgetMs(options.linkRoundTripMs);
+  // Set from inside the attempt rather than returned by it, so a failure AFTER the
+  // connection opened still reports which connection it was on.
+  let connectionId: string | undefined;
   try {
     // One deadline for the attempt: its signal aborts an in-flight dial and resets
     // a live stream, so neither the connect nor the response-read leaks.
-    return await withDeadline(
+    const outcome = await withDeadline(
       timeoutMs,
       `Strand-admit present to ${describeTarget(target)}`,
-      (signal) => sendAdmitRequest(node, target, options.protocolId ?? STRAND_ADMIT_PROTOCOL, proof, timeoutMs, signal)
+      (signal) => sendAdmitRequest(node, target, options.protocolId ?? STRAND_ADMIT_PROTOCOL, proof, timeoutMs, signal,
+        (id) => { connectionId = id; })
     );
+    return { outcome, connectionId };
   } catch (error) {
     log('presenting an admission proof to %s failed: %s', describeTarget(target), describeThrown(error));
-    return 'unreachable';
+    return { outcome: 'unreachable', connectionId };
   }
 }
 
-/** Open one stream, send the proof, half-close, and read the status back. */
+/**
+ * Open one stream, send the proof, half-close, and read the status back.
+ *
+ * The dial is in two steps rather than one `dialProtocol`, which is itself an
+ * `openConnection` followed by `connection.newStream`: what the split buys is the
+ * connection's id, reported through `onConnection` the moment it exists so a failure
+ * later in the exchange is still attributed to the right connection.
+ * `strand-wake-protocol.ts` and `member-redemption.ts` already have this shape.
+ *
+ * One behavioural difference goes with it: `Libp2p.dial` stamps the dial-queue
+ * priority 75 that it gives every userland dial, where `dialProtocol` left the
+ * manager's default of 50. It changes nothing but the order a saturated dial queue
+ * starts its pending dials in, and ordering a joiner's proof — one small exchange
+ * that everything it reads afterwards waits on — ahead of ordinary dials is the right
+ * way round. There is no way to ask for the old priority without hardcoding libp2p's
+ * internal default.
+ */
 async function sendAdmitRequest(
   node: Libp2p,
   target: DialTarget,
   protocolId: string,
   proof: StrandAdmissionProof,
   timeoutMs: number,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onConnection: (connectionId: string) => void
 ): Promise<StrandAdmitStatus> {
+  const connection = await node.dial(target, { signal });
+  onConnection(connection.id);
   // `runOnLimitedConnection: true`: the receiver is often reachable only over a
   // circuit-relay connection, and this exchange is one tiny request→response well
-  // within a relay's data and duration cap.
-  const rawStream = await node.dialProtocol(target, protocolId, { runOnLimitedConnection: true, signal });
+  // within a relay's data and duration cap. It belongs on the `newStream` call alone:
+  // nothing in the dial path reads it, only `isDialable` and `Connection.newStream` do.
+  const rawStream = await connection.newStream(protocolId, { runOnLimitedConnection: true, signal });
   const response = await exchangeFrame(
     rawStream as unknown as ControlStream,
     signal,
@@ -471,7 +509,7 @@ export const STRAND_ADMISSION_MAX_RETRY_INTERVAL_MS = 60_000;
 interface AdmitTarget {
   /** The peer's id — a sweep presents at most once per peer id. */
   peerId: string;
-  /** What `dialProtocol` is given: the peer id itself, or the addresses that reach it. */
+  /** What the dial is given: the peer id itself, or the addresses that reach it. */
   dial: DialTarget;
 }
 
@@ -486,11 +524,6 @@ interface AdmitLadder {
   timer: unknown;
   /** How to reach the peer on the retry — the target the last attempt used. */
   dial: DialTarget;
-  /**
-   * The connection the last attempt ran over, or undefined when none was open (a dial
-   * that failed). What tells a reconnect from an identify-push on the same connection.
-   */
-  connectionId: string | undefined;
 }
 
 /** Dependencies the {@link StrandAdmissionPresenter} needs. */
@@ -546,6 +579,17 @@ export interface StrandAdmissionPresenterDeps {
  * per sweep, so stopping it late is a cost rather than a fault — which is why
  * nothing here reads the database to ask whether it is still needed.
  *
+ * ## What a presentation is recorded against
+ *
+ * What a presented proof buys is a grant held in the memory of the machine that took
+ * it, for that machine's current process. So the fact worth remembering is not "this
+ * peer has been presented to" but "this proof went over this connection, and the
+ * machine on the far end still holds the grant" — which is how {@link presentedOver}
+ * is keyed. That is what gets a machine that granted and then RESTARTED presented to
+ * again: its grants went with its process, the connection carrying them ended with
+ * it, and the connection the redial loop puts in its place is one this machine has
+ * presented nothing over.
+ *
  * ## The retry ladder
  *
  * The sweep alone is far too slow to get a joiner admitted: half the grant TTL is
@@ -567,9 +611,9 @@ export interface StrandAdmissionPresenterDeps {
  *    cancels the pending rungs and each of its own non-granted outcomes starts a
  *    fresh ladder at the bottom.
  *  - **A new connection restarts one at the bottom rung** — the strongest evidence
- *    available that whatever made the last attempt fail has changed. An
- *    identify-push on the connection the last attempt already ran over is not a new
- *    connection and leaves the rung alone.
+ *    available that whatever made the last attempt fail has changed. What tells that
+ *    from an identify-push is {@link presentedOver}: an identify naming the connection
+ *    this peer's last presentation ran over is a push, and leaves the rung alone.
  *  - **{@link StrandAdmissionPresenter.stop} drops them all.**
  *
  * ## Which proof goes first
@@ -601,8 +645,11 @@ export interface StrandAdmissionPresenterDeps {
  */
 export class StrandAdmissionPresenter {
   private readonly onIdentify: (evt: CustomEvent<IdentifyResult>) => void;
-  /** Peer ids presented to since the current sweep began — see {@link sweep}. */
-  private readonly presentedTo = new Set<string>();
+  /**
+   * Peers presented to since the current sweep began, each against the connection it
+   * was presented over — see {@link claim} and {@link sweep}.
+   */
+  private readonly presentedOver = new Map<string, string | undefined>();
   /** Retry ladder per peer that has not granted yet, keyed by peer id. */
   private readonly ladders = new Map<string, AdmitLadder>();
   private readonly repeatMs: number;
@@ -619,9 +666,9 @@ export class StrandAdmissionPresenter {
     this.onIdentify = (evt) => this.presentToPeer(evt.detail);
   }
 
-  /** Peer ids presented to in the current sweep — test/diagnostic surface. */
+  /** Peers presented to in the current sweep — test/diagnostic surface. */
   get presentedCount(): number {
-    return this.presentedTo.size;
+    return this.presentedOver.size;
   }
 
   /**
@@ -686,7 +733,7 @@ export class StrandAdmissionPresenter {
    * every open connection — followed by the next pass armed behind it.
    *
    * A sweep FORGETS who it presented to before it: a peer that reconnects between
-   * sweeps must be presented to again, and clearing the set is what lets the
+   * sweeps must be presented to again, and clearing the map is what lets the
    * identify listener do that. A grant for a peer still connected is refreshed by
    * the sweep itself.
    *
@@ -697,7 +744,7 @@ export class StrandAdmissionPresenter {
    */
   private sweep(cause: string): void {
     this.enqueue(async () => {
-      this.presentedTo.clear();
+      this.presentedOver.clear();
       this.clearLadders();
       const proofs = this.mintProofs();
       log('[%s] admission sweep (%s): %d proof(s) to present', this.deps.strandId, cause, proofs.length);
@@ -715,24 +762,40 @@ export class StrandAdmissionPresenter {
   }
 
   /**
-   * Present to one peer this sweep has not reached yet, as its identify arrives.
-   * Dialed by the `PeerId` the event carried, so libp2p reuses the connection
-   * that just identified.
+   * Present to one peer this sweep has not reached over this connection yet, as its
+   * identify arrives. Dialed by the `PeerId` the event carried, so libp2p reuses the
+   * connection that just identified.
    *
    * A peer that is mid-ladder is the other case this handles: when the identify ran
-   * over a connection other than the one that peer's last attempt used, this is a
+   * over a connection other than the one that peer's last presentation used, this is a
    * NEW connection rather than an identify-push on the old one, and the ladder
    * restarts at the bottom rung.
+   *
+   * Both checks run inside the queued work rather than here, because both read state
+   * an attempt in flight is about to write — and the presenter's own dial of a peer
+   * makes libp2p identify the connection it just opened. Read in the event handler,
+   * that identify would arrive before the attempt had recorded its connection and read
+   * as a second, new one: two presentations per sweep to every seed machine, which is
+   * a joiner's normal case, and silent. On the tail, every read and write of
+   * {@link presentedOver} and {@link ladders} happens on one serialized chain, so the
+   * identify observes what the settled attempt wrote.
+   *
+   * It calls {@link presentToTarget} directly: the claim is already made here, and
+   * {@link presentTo} would make it again and drop the presentation.
    */
   private presentToPeer(result: IdentifyResult): void {
-    const id = result.peerId.toString();
-    if (this.stopped || this.deps.excluded?.has(id)) return;
-    if (this.restartLadderOnReconnect(id, result.connection.id)) return;
-    if (this.presentedTo.has(id)) return;
+    const peerId = result.peerId.toString();
+    const connectionId = result.connection.id;
+    if (this.stopped || this.deps.excluded?.has(peerId)) return;
     this.enqueue(async () => {
+      // Re-checked because this runs later than the event that queued it: a `stop` in
+      // between must present nothing.
+      if (this.stopped) return;
+      if (this.restartLadderOnReconnect(peerId, connectionId)) return;
+      if (this.claim(peerId, connectionId)) return;
       const proofs = this.mintProofs();
       if (proofs.length > 0) {
-        await this.presentTo([{ peerId: id, dial: result.peerId }], proofs);
+        await this.presentToTarget({ peerId, dial: result.peerId }, proofs);
       }
     });
   }
@@ -741,8 +804,13 @@ export class StrandAdmissionPresenter {
    * A peer mid-ladder has reconnected: restart its ladder at the bottom rung and
    * report that this identify was handled. False when the peer has no ladder (it
    * granted, or has not been presented to) or when `connectionId` is the connection
-   * its last attempt already ran over — an identify-push, which is no evidence of
+   * its last presentation already ran over — an identify-push, which is no evidence of
    * anything having changed.
+   *
+   * A peer holding a ladder always has a {@link presentedOver} record, so the
+   * comparison needs making only when a ladder exists: {@link sweep} clears both in
+   * one breath, and every path that arms a rung runs through {@link presentToTarget},
+   * which writes one.
    *
    * Arming the bottom rung rather than presenting immediately is what keeps a
    * flapping peer to one small stream per second. The ladder keeps its recorded dial
@@ -755,15 +823,22 @@ export class StrandAdmissionPresenter {
    * attempt pushes a whole store, an admission attempt is one ~1 KiB
    * request→response, so paying it per reconnect to admit a joiner seconds sooner is
    * the right trade here and the wrong one there.
+   *
+   * NOTE: a restart records nothing, so each identify-push arriving on the new
+   * connection before the armed rung comes due restarts that rung again — a peer
+   * pushing identify oftener than once a second would defer its own retry. Accepted:
+   * libp2p pushes identify when a peer's addresses or protocols change, not on a timer,
+   * and the rung being deferred is one second. If a peer is ever seen starving its own
+   * retry, track the connection a restart was armed on alongside the rung.
    */
   private restartLadderOnReconnect(peerId: string, connectionId: string): boolean {
     const ladder = this.ladders.get(peerId);
-    if (ladder === undefined || ladder.connectionId === connectionId) {
+    if (ladder === undefined || this.presentedOver.get(peerId) === connectionId) {
       return false;
     }
     log('[%s] %s reconnected (connection %s) — restarting its admission retry ladder',
       this.deps.strandId, peerId, connectionId);
-    this.armRung(peerId, ladder.dial, connectionId, STRAND_ADMISSION_RETRY_INTERVAL_MS);
+    this.armRung(peerId, ladder.dial, STRAND_ADMISSION_RETRY_INTERVAL_MS);
     return true;
   }
 
@@ -787,18 +862,43 @@ export class StrandAdmissionPresenter {
     }
   }
 
-  /** Present to several peers at once; each peer's own attempts stay sequential. */
+  /**
+   * Present to several peers at once; each peer's own attempts stay sequential. This
+   * is the sweep's path, which holds no connection for any of them, so each claim
+   * reserves the peer with no connection — {@link presentToTarget} then overwrites the
+   * reservation with the connection its attempt ran over.
+   */
   private async presentTo(targets: readonly AdmitTarget[], proofs: readonly StrandAdmissionProof[]): Promise<void> {
-    const fresh = targets.filter((target) => !this.claim(target.peerId));
+    const fresh = targets.filter((target) => !this.claim(target.peerId, undefined));
     await Promise.all(fresh.map((target) => this.presentToTarget(target, proofs)));
   }
 
-  /** Mark `peerId` as presented to in this sweep; true when it already was (or is excluded). */
-  private claim(peerId: string): boolean {
-    if (this.deps.excluded?.has(peerId) || this.presentedTo.has(peerId)) {
+  /**
+   * Record that `peerId` is being presented to over `connectionId` in this sweep;
+   * true when it already was over that same connection, or is excluded, which is the
+   * caller's signal to present nothing.
+   *
+   * `has` as well as `get`, because a sweep's own pass claims with no connection in
+   * hand: a second sweep target naming the same peer — a bootstrap address and an open
+   * connection, a joiner's seed machine every time — must read as claimed rather than
+   * as a different connection, so that one peer still gets one presentation.
+   *
+   * NOTE: a peer holding SEVERAL connections at once is presented to once per
+   * connection an identify arrives on, and ping-pongs between two if pushes alternate,
+   * because the record holds only the connection the last attempt ran over. Accepted:
+   * each costs one ~1 KiB request→response and a strand peer normally holds one
+   * connection, while tracking every connection open to a peer means a set per peer
+   * and a `connection:close` listener to prune it, for a case that does not arise. If
+   * it ever shows up as retry traffic, do that.
+   */
+  private claim(peerId: string, connectionId: string | undefined): boolean {
+    if (this.deps.excluded?.has(peerId)) {
       return true;
     }
-    this.presentedTo.add(peerId);
+    if (this.presentedOver.has(peerId) && this.presentedOver.get(peerId) === connectionId) {
+      return true;
+    }
+    this.presentedOver.set(peerId, connectionId);
     return false;
   }
 
@@ -814,12 +914,16 @@ export class StrandAdmissionPresenter {
   private async presentToTarget(target: AdmitTarget, proofs: readonly StrandAdmissionProof[]): Promise<void> {
     for (const proof of proofs) {
       if (this.stopped) return;
-      const outcome = await presentAdmissionProof(this.deps.node, target.dial, proof, {
+      const attempt = await presentAdmissionProof(this.deps.node, target.dial, proof, {
         linkRoundTripMs: this.deps.linkRoundTripMs
       });
-      log('[%s] admission proof under %s presented to %s: %s',
-        this.deps.strandId, proof.publicKey, target.peerId, outcome);
-      if (outcome === 'granted') {
+      // Recorded after EVERY attempt, whatever it answered. An attempt that opened no
+      // connection records undefined, which makes any later connection to that peer a
+      // new one.
+      this.presentedOver.set(target.peerId, attempt.connectionId);
+      log('[%s] admission proof under %s presented to %s over connection %s: %s',
+        this.deps.strandId, proof.publicKey, target.peerId, attempt.connectionId ?? '-', attempt.outcome);
+      if (attempt.outcome === 'granted') {
         this.clearLadder(target.peerId);
         return;
       }
@@ -830,8 +934,7 @@ export class StrandAdmissionPresenter {
   /**
    * Arm this peer's next rung after an attempt that did not grant: the last rung
    * doubled, capped at {@link STRAND_ADMISSION_MAX_RETRY_INTERVAL_MS}, or the bottom
-   * rung when the peer had no ladder. The connection the attempt ran over is recorded
-   * with it, so a later identify can be told apart from a push.
+   * rung when the peer had no ladder.
    */
   private armNextRung(target: AdmitTarget): void {
     if (this.stopped) return;
@@ -839,14 +942,14 @@ export class StrandAdmissionPresenter {
     const delayMs = lastMs === undefined
       ? STRAND_ADMISSION_RETRY_INTERVAL_MS
       : Math.min(lastMs * 2, STRAND_ADMISSION_MAX_RETRY_INTERVAL_MS);
-    this.armRung(target.peerId, target.dial, this.currentConnectionId(target.peerId), delayMs);
+    this.armRung(target.peerId, target.dial, delayMs);
     log('[%s] %s did not grant — presenting again in %dms', this.deps.strandId, target.peerId, delayMs);
   }
 
   /** Replace whatever rung this peer has armed with one `delayMs` away. */
-  private armRung(peerId: string, dial: DialTarget, connectionId: string | undefined, delayMs: number): void {
+  private armRung(peerId: string, dial: DialTarget, delayMs: number): void {
     this.scheduler.clearTimeout(this.ladders.get(peerId)?.timer);
-    const ladder: AdmitLadder = { delayMs, timer: undefined, dial, connectionId };
+    const ladder: AdmitLadder = { delayMs, timer: undefined, dial };
     this.ladders.set(peerId, ladder);
     ladder.timer = this.scheduler.setTimeout(() => {
       ladder.timer = undefined;
@@ -856,10 +959,10 @@ export class StrandAdmissionPresenter {
 
   /**
    * One ladder rung has come due. Straight to {@link presentToTarget}, deliberately
-   * NOT through {@link presentTo}: that filters on {@link claim}, and this peer is
-   * already in the current sweep's {@link presentedTo} set, so a retry routed through
-   * it would be dropped silently. Still through {@link enqueue}, so a retry and a
-   * sweep cannot present at the same time.
+   * NOT through {@link presentTo}: the rung IS this peer's decision to present again,
+   * so routing it through {@link claim} would make whether it presents at all depend
+   * on whether the attempt that armed it happened to open a connection. Still through
+   * {@link enqueue}, so a retry and a sweep cannot present at the same time.
    */
   private retryLadder(peerId: string): void {
     const ladder = this.ladders.get(peerId);
@@ -893,24 +996,6 @@ export class StrandAdmissionPresenter {
       this.scheduler.clearTimeout(ladder.timer);
     }
     this.ladders.clear();
-  }
-
-  /**
-   * The id of a connection open to `peerId` now, or undefined when none is. Recorded
-   * on the ladder so a later `peer:identify` can be told apart: a different id is a
-   * new connection, the same id is an identify-push on the one already presented over.
-   *
-   * NOTE: a peer holding SEVERAL connections at once has the first of them recorded,
-   * which is not necessarily the one the attempt ran over — so an identify-push on one
-   * of its others reads as a reconnect and costs that peer one bottom-rung retry.
-   * Accepted: a strand peer normally holds one connection, and the cost of being wrong
-   * is a single ~1 KiB exchange. If multi-connection peers ever show up as retry
-   * traffic, carry the connection id out of the attempt itself rather than looking it
-   * up after, which means threading it through `presentAdmissionProof`'s return.
-   */
-  private currentConnectionId(peerId: string): string | undefined {
-    return this.deps.node.getConnections()
-      .find((connection) => connection.remotePeer.toString() === peerId)?.id;
   }
 
   /** The configured seed machines, each dialed by the whole group of addresses that reach it. */

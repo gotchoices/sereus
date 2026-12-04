@@ -19,9 +19,10 @@ import { freshKeyPair } from './strand-spec-helpers.js';
 
 /**
  * Coverage for the closed-strand admission exchange: what the receiver grants,
- * what it refuses, what it does with a request it cannot read, and the one
- * presenter behaviour whose breakage is silent (a peer presented to once per
- * sweep, and again on the next).
+ * what it refuses, what it does with a request it cannot read, and the presenter
+ * behaviours whose breakage is silent — a peer presented to once per sweep and again
+ * on the next, and the connection each presentation is recorded against, which is
+ * what gets a machine that granted and then restarted presented to again.
  *
  * The judge is a REAL `StrandRevocationEnforcer` over an injected row read, so a
  * granted proof is one that actually moved `isAdmitted` — the proof format and
@@ -63,12 +64,51 @@ function runHandleStream(service: StrandAdmissionService, stream: unknown, remot
     .handleStream(stream, remotePeerId);
 }
 
+/**
+ * What a stubbed `node.dial` hands back: a connection whose `newStream` runs the whole
+ * exchange in process, over a loopback pair, against `service` as the peer `prover`.
+ * `id` is what the presenter records as the connection it presented over, so a test
+ * that varies it is varying what a later identify looks like. `gate`, when given,
+ * parks the stream so an identify can be fired mid-attempt.
+ */
+function admitConnection(service: StrandAdmissionService, prover: string, id: string, gate?: Promise<void>) {
+  return {
+    id,
+    newStream: async () => {
+      await gate;
+      const { clientStream, serverStream } = duplexPair();
+      void runHandleStream(service, serverStream, prover);
+      return clientStream;
+    }
+  };
+}
+
+/** Fire `peer:identify` for `peer` on `connectionId`, as libp2p does per new connection and per push. */
+function identifyOn(
+  onIdentify: ((evt: CustomEvent<IdentifyResult>) => void) | undefined,
+  peer: PeerId,
+  connectionId: string
+): void {
+  onIdentify?.({ detail: { peerId: peer, connection: { id: connectionId } } } as unknown as CustomEvent<IdentifyResult>);
+}
+
+/**
+ * Give the presentation tail its turn, so that "presented nothing" is assertable: the
+ * presenter's identify checks run on the tail rather than in the event handler, and a
+ * closure that decides to present nothing awaits nothing first, so one macrotask after
+ * a settled tail is enough for it to have run.
+ */
+function flushTail(): Promise<void> {
+  return new Promise((resolve) => { setTimeout(resolve, 0); });
+}
+
 describe('the admission exchange, client to receiver', () => {
   it('grants a live member key\'s proof and admits the peer that presented it', async () => {
     // The whole round trip over a loopback stream pair: the client's request framing,
-    // the receiver's reply framing, the peer-id binding, and the grant the placement
+    // the receiver's reply framing, the peer-id binding, the grant the placement
     // records — which is the only thing that makes `isAdmitted` say yes for a peer
-    // with no binding.
+    // with no binding — and the connection the attempt reports having run over, which
+    // is what the presenter records a presentation against.
     const member = freshKeyPair();
     const judge = await judgeOver([member.publicKeyB64]);
     const service = serviceOver(judge);
@@ -76,17 +116,13 @@ describe('the admission exchange, client to receiver', () => {
     const prover = peerIdFromPrivateKey(proverKey);
     const node = {
       peerId: prover,
-      dialProtocol: async () => {
-        const { clientStream, serverStream } = duplexPair();
-        void runHandleStream(service, serverStream, prover.toString());
-        return clientStream;
-      }
+      dial: async () => admitConnection(service, prover.toString(), 'conn-1')
     } as unknown as Libp2p;
 
     const proof = signAdmissionProof(STRAND, prover.toString(), member);
-    const outcome = await presentAdmissionProof(node, await receiverPeerId(), proof);
+    const attempt = await presentAdmissionProof(node, await receiverPeerId(), proof);
 
-    expect(outcome).toBe('granted');
+    expect(attempt).toEqual({ outcome: 'granted', connectionId: 'conn-1' });
     expect(judge.isAdmitted(prover.toString())).toBe(true);
     expect(judge.grantCount).toBe(1);
   });
@@ -280,11 +316,9 @@ describe('StrandAdmissionPresenter — one presentation per peer per sweep', () 
       getConnections: () => peers.map((remotePeer) => ({ remotePeer })),
       addEventListener: () => {},
       removeEventListener: () => {},
-      dialProtocol: async (target: PeerId | Multiaddr[]) => {
+      dial: async (target: PeerId | Multiaddr[]) => {
         dialed.push(dialedPeerId(target));
-        const { clientStream, serverStream } = duplexPair();
-        void runHandleStream(service, serverStream, own.toString());
-        return clientStream;
+        return admitConnection(service, own.toString(), `conn-${dialed.length}`);
       }
     } as unknown as Libp2p;
     const scheduler = fakeScheduler();
@@ -330,11 +364,7 @@ describe('StrandAdmissionPresenter — the retry ladder', () => {
       getConnections: () => [{ remotePeer: peer, id: 'conn-1' }],
       addEventListener: () => {},
       removeEventListener: () => {},
-      dialProtocol: async () => {
-        const { clientStream, serverStream } = duplexPair();
-        void runHandleStream(service, serverStream, own.toString());
-        return clientStream;
-      }
+      dial: async () => admitConnection(service, own.toString(), 'conn-1')
     } as unknown as Libp2p;
     const scheduler = fakeScheduler();
     const presenter = new StrandAdmissionPresenter({
@@ -376,16 +406,16 @@ describe('StrandAdmissionPresenter — the retry ladder', () => {
     const service = serviceOver(judge);
     const own = await receiverPeerId();
     const peer = await receiverPeerId();
+    let dials = 0;
     let onIdentify: ((evt: CustomEvent<IdentifyResult>) => void) | undefined;
     const node = {
       peerId: own,
       getConnections: () => [{ remotePeer: peer, id: 'conn-1' }],
       addEventListener: (_type: string, fn: (evt: CustomEvent<IdentifyResult>) => void) => { onIdentify = fn; },
       removeEventListener: () => {},
-      dialProtocol: async () => {
-        const { clientStream, serverStream } = duplexPair();
-        void runHandleStream(service, serverStream, own.toString());
-        return clientStream;
+      dial: async () => {
+        dials++;
+        return admitConnection(service, own.toString(), 'conn-1');
       }
     } as unknown as Libp2p;
     const scheduler = fakeScheduler();
@@ -403,19 +433,130 @@ describe('StrandAdmissionPresenter — the retry ladder', () => {
     // That rung comes due and is refused again, so the next one is twice as far out.
     scheduler.fire();
     await vi.waitFor(() => expect(scheduler.delays()).toEqual([SWEEP_MS, STRAND_ADMISSION_RETRY_INTERVAL_MS * 2]));
+    expect(dials).toBe(2);
 
-    const identify = (connectionId: string) => onIdentify?.(
-      { detail: { peerId: peer, connection: { id: connectionId } } } as unknown as CustomEvent<IdentifyResult>
-    );
-
-    identify('conn-1');
+    // Awaited rather than asserted straight after the event: the comparison runs on the
+    // presentation tail now, not in the identify handler.
+    identifyOn(onIdentify, peer, 'conn-1');
+    await flushTail();
     expect(scheduler.delays()).toEqual([SWEEP_MS, STRAND_ADMISSION_RETRY_INTERVAL_MS * 2]);
+    expect(dials).toBe(2);
 
-    identify('conn-2');
-    expect(scheduler.delays()).toEqual([SWEEP_MS, STRAND_ADMISSION_RETRY_INTERVAL_MS]);
+    identifyOn(onIdentify, peer, 'conn-2');
+    await vi.waitFor(() => expect(scheduler.delays()).toEqual([SWEEP_MS, STRAND_ADMISSION_RETRY_INTERVAL_MS]));
 
     presenter.stop();
     expect(scheduler.armed()).toBe(0);
+  });
+});
+
+describe('StrandAdmissionPresenter — what a presentation is recorded against', () => {
+  it('presents again to a machine that granted and then restarted, and not on the connection it used', async () => {
+    // The reproduction. A grant lives in the memory of the machine that took it, so that
+    // machine's restart drops it — and the restart also ends the connection the proof
+    // travelled over. Recorded against the peer id alone, the presenter believed it had
+    // already introduced itself and presented nothing on the replacement connection, so
+    // the restarted machine refused this one until the next sweep: up to fifteen minutes
+    // with no reads and no commits. The other half is the same comparison's other answer,
+    // and the reason a peer id alone was ever enough: an identify-push on the connection
+    // already presented over must present nothing.
+    const member = freshKeyPair();
+    const judge = await judgeOver([member.publicKeyB64]);
+    const service = serviceOver(judge);
+    const own = await receiverPeerId();
+    const peer = await receiverPeerId();
+    let connectionId = 'conn-1';
+    let dials = 0;
+    let onIdentify: ((evt: CustomEvent<IdentifyResult>) => void) | undefined;
+    const node = {
+      peerId: own,
+      getConnections: () => [{ remotePeer: peer, id: connectionId }],
+      addEventListener: (_type: string, fn: (evt: CustomEvent<IdentifyResult>) => void) => { onIdentify = fn; },
+      removeEventListener: () => {},
+      dial: async () => {
+        dials++;
+        return admitConnection(service, own.toString(), connectionId);
+      }
+    } as unknown as Libp2p;
+    const scheduler = fakeScheduler();
+    const presenter = new StrandAdmissionPresenter({
+      strandId: STRAND,
+      node,
+      provingKeys: () => [member],
+      repeatMs: SWEEP_MS,
+      scheduler
+    });
+
+    presenter.start();
+    // The launch sweep was granted, so this peer holds no ladder — only the sweep is
+    // armed, and nothing but the record can tell a later identify what to do.
+    await vi.waitFor(() => expect(scheduler.delays()).toEqual([SWEEP_MS]));
+    expect(dials).toBe(1);
+    expect(judge.isAdmitted(own.toString())).toBe(true);
+
+    identifyOn(onIdentify, peer, 'conn-1');
+    await flushTail();
+    expect(dials).toBe(1);
+
+    // The serving machine restarted: the grant went with its process, and the connection
+    // the redial loop puts in its place is one nothing has been presented over.
+    connectionId = 'conn-2';
+    identifyOn(onIdentify, peer, 'conn-2');
+    await vi.waitFor(() => expect(dials).toBe(2));
+
+    presenter.stop();
+  });
+
+  it('adds no presentation for the identify its own dial causes, mid-attempt', async () => {
+    // libp2p identifies a connection as soon as it opens one, so the sweep's attempt and
+    // the identify for the connection it just opened race. Both of the identify path's
+    // checks run on the presentation tail for this reason: read in the event handler, the
+    // claim would see a peer recorded with no connection yet — what the sweep reserves
+    // before it dials — and present a second time, doubling every sweep's presentations
+    // to every seed machine, which is a joiner's normal case. The breakage is silent, so
+    // the ordering is pinned here.
+    const member = freshKeyPair();
+    const judge = await judgeOver([member.publicKeyB64]);
+    const service = serviceOver(judge);
+    const own = await receiverPeerId();
+    const peer = await receiverPeerId();
+    let dials = 0;
+    let onIdentify: ((evt: CustomEvent<IdentifyResult>) => void) | undefined;
+    let releaseStream!: () => void;
+    const parked = new Promise<void>((resolve) => { releaseStream = resolve; });
+    const node = {
+      peerId: own,
+      getConnections: () => [{ remotePeer: peer, id: 'conn-1' }],
+      addEventListener: (_type: string, fn: (evt: CustomEvent<IdentifyResult>) => void) => { onIdentify = fn; },
+      removeEventListener: () => {},
+      dial: async () => {
+        dials++;
+        return admitConnection(service, own.toString(), 'conn-1', parked);
+      }
+    } as unknown as Libp2p;
+    const scheduler = fakeScheduler();
+    const presenter = new StrandAdmissionPresenter({
+      strandId: STRAND,
+      node,
+      provingKeys: () => [member],
+      repeatMs: SWEEP_MS,
+      scheduler
+    });
+
+    presenter.start();
+    await vi.waitFor(() => expect(dials).toBe(1));
+
+    // The identify for the connection the dial just opened, while that attempt is still
+    // parked on its stream and has recorded nothing.
+    identifyOn(onIdentify, peer, 'conn-1');
+    releaseStream();
+
+    await vi.waitFor(() => expect(scheduler.delays()).toEqual([SWEEP_MS]));
+    await flushTail();
+    expect(dials).toBe(1);
+    expect(presenter.presentedCount).toBe(1);
+
+    presenter.stop();
   });
 });
 
