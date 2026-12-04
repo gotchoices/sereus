@@ -20,7 +20,8 @@ import {
 import type { StrandPartyMachineRefusalEvent } from './strand-refusal-report.js';
 import {
   StrandAdmissionService,
-  StrandAdmissionPresenter
+  StrandAdmissionPresenter,
+  type StrandAdmissionStalledEvent
 } from './strand-admission-protocol.js';
 import {
   StrandMembershipReconciler,
@@ -457,6 +458,16 @@ export interface StartStrandConfig {
    * {@link partyPeers}. Retained with the launch config.
    */
   onPartyMachineRefused?: (refusal: StrandPartyMachineRefusalEvent) => void;
+
+  /**
+   * Called when one of the strand's other machines has refused this machine's admission
+   * proof until its retry ladder ran out — this machine is not being admitted THERE, the
+   * opposite direction to {@link onPartyMachineRefused}. Once per ladder, and the
+   * presenter goes on retrying: `CadreNode` wires it to its `strand:admission-stalled`
+   * event, and nothing is retried or torn down on its account. Only a closed strand with
+   * enforcement armed presents a proof at all. Retained with the launch config.
+   */
+  onAdmissionStalled?: (stall: StrandAdmissionStalledEvent) => void;
 
   /**
    * Called when the membership reconciler reports a blocked re-join — this node holds a
@@ -2193,7 +2204,8 @@ export class StrandInstanceManager {
       // The strand's relays serve no admission handler, and this node stays connected to each
       // of them — the same exclusion the redial loop makes, by the same peer ids.
       excluded: new Set(groupAddrsByPeerId([...relayDialAddrs]).keys()),
-      linkRoundTripMs: config.network?.linkRoundTripMs
+      linkRoundTripMs: config.network?.linkRoundTripMs,
+      onStalled: (stall) => config.onAdmissionStalled?.({ strandId, ...stall })
     });
     this.admissionPresenters.set(strandId, presenter);
     presenter.start();
@@ -2275,6 +2287,12 @@ export class StrandInstanceManager {
     if (!this.rearmMembershipReconciler(strandId, 'a fresh invitation')) {
       log('notifyMembershipInviteStaged: strand %s has no armed membership reconciler — bring-up will find the invitation', strandId);
     }
+    // An invitation is also a key the admission presenter can prove with, and it reads
+    // the retained config per sweep — so the sweep is what has to happen now. Without
+    // this, a strand joined on one machine of the party and started on another presented
+    // nothing until its next launch. Quiet no-op when no presenter is registered, as
+    // above: an open strand, a node with enforcement disabled, or a strand not yet added.
+    this.admissionPresenters.get(strandId)?.sweepNow('a fresh invitation');
   }
 
   /**
@@ -2419,6 +2437,12 @@ export class StrandInstanceManager {
       return 'retained';
     }
     this.armMembershipReconciler(instance, rekeyed, this.revocationEnforcers.get(strandId));
+    // The key the presenter proves with has just changed under it — the other way a
+    // machine that could prove nothing at launch acquires a credential. Only on a key
+    // that actually changed: `rekeyNeeded` answered `unchanged` above otherwise, and
+    // sweeping on every party-key watch pass would present to every peer of every closed
+    // strand for nothing.
+    this.admissionPresenters.get(strandId)?.sweepNow('the party\'s membership key changed');
     const armed = this.membershipReconcilers.has(strandId);
     log('rekeyParty: strand %s re-keyed (%s)', strandId, armed ? 'membership reconciler rebuilt' : 'membership reconciliation disabled');
     return armed ? 'rekeyed' : 'retained';

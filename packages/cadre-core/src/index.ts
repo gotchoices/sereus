@@ -397,6 +397,8 @@ export {
   type StrandAdmissionJudge,
   type StrandAdmissionServiceOptions,
   type StrandAdmissionPresenterDeps,
+  type StrandAdmissionStall,
+  type StrandAdmissionStalledEvent,
   type PresentAdmissionProofOptions
 } from './strand-admission-protocol.js';
 

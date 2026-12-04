@@ -14,18 +14,19 @@ A closed strand's machines serve only peers they hold a record of. The refusal i
     *The two keys that can sign one.* The party's own membership key, once that key has a `Member` row, covers a machine not yet bound, or whose binding has not replicated to the peer it dialled. The private key of a membership invitation that can still be redeemed covers the first machine of a joining party, that nobody has bound and nobody yet can. A joiner offers its invitation first: during a join its membership key cannot yet be accepted.
 
     *What the accepting machine's restart does to it.* The accepted proof is held in that machine's memory alone, so restarting it drops the grant. The drop is noticed rather than waited out: the connection the proof travelled over ends with the process, and the offering machine offers the proof again over the connection that replaces it, rather than at its next sweep.
+
+    *A credential that arrives after the machine started.* A machine holding neither key offers nothing until it holds one, which is the normal shape when a members-only strand is joined on one machine of a party and started on another. The invitation staged when the join's record replicates here, and the party's membership key arriving the same way, each prompt an offer within seconds rather than at the next restart.
 - **The launch window.** Until a machine has read its own membership rows once, it holds no evidence about anyone and serves everyone.
 
 Removal outranks all three: a peer in the deny set below is refused whatever it presents.
 
 ### What a refusal reports
 
-Every refusal looks like an outage to the rest of the system: a refused stream is a peer that did not answer, so a commit fails for want of approvals exactly as it would if the peer were offline. Two reports separate the two cases.
+Every refusal looks like an outage to the rest of the system: a refused stream is a peer that did not answer, so a commit fails for want of approvals exactly as it would if the peer were offline. Three reports separate the cases.
 
-- **In the log of the machine doing the refusing**: the peer it refused and which of the reasons above refused it, and the peers it admits and the peers it denies whenever it rebuilds its view. So one machine's log answers "do you serve my siblings?", which a count of them cannot.
-- **To the app**, when the refused peer is one that this node's own party names as a machine of this strand ([`strand:refusing-party-machine`](../api.md#closed-strand-membership)). That is the one refusal an app should not report to its user as an outage.
-
-Both are said once per peer per reason, then at most every five minutes while the refusal stands, because a peer that keeps dialling is refused once per request.
+- **In the log of the machine doing the refusing**: the peer it refused and which of the reasons above refused it, and the peers it admits and the peers it denies whenever it rebuilds its view. So one machine's log answers "do you serve my siblings?", which a count of them cannot. An offered proof it cannot place is logged here too — the ordinary state while a joiner's invitation is still replicating to it, and the line that says a stalled join is stuck on this machine.
+- **To the app of the machine doing the refusing**, when the refused peer is one that this node's own party names as a machine of this strand ([`strand:refusing-party-machine`](../api.md#closed-strand-membership)). That is the one refusal an app should not report to its user as an outage. Said once per peer per reason, then at most every five minutes while the refusal stands, because a peer that keeps dialling is refused once per request.
+- **To the app of the machine being refused**, when one machine has turned its offered proof down until the retries for that machine ran out — seven offers inside the first minute ([`strand:admission-stalled`](../api.md#closed-strand-membership)). It points the opposite way to the report above: that one is this node refusing somebody else, this one is somebody else not admitting this node. Said once per run of retries, which an accepted proof, a reconnection or the next sweep each start again.
 
 ## What removal does to the network
 
@@ -58,3 +59,5 @@ An open strand has no member rows, so none of this starts: its machines serve ev
 - **Admission fails open on a read error.** A failed read of the membership tables leaves a machine's previous view in place.
 - **Only a node that tracks its own party's machines can attribute a refusal to one.** That list comes from the party's control database and is kept only on a node offering offline mode (`CadreNodeConfig.strandOffline`), so elsewhere a refusal of a sibling is in the log and reaches no app.
 - **A refusal of a peer that never belonged reaches the log only.** Deliberate: an app has nothing to do about a stranger, and the party's own machine list is the only thing a machine holds locally that separates the two cases.
+- **An offered proof a machine cannot place reaches its log only**, for the same reason and one more: it is the normal state during every join, so an event there would fire on the happy path. The machine being refused is the end that can tell a persistent refusal from a passing one, and it is the end that reports it.
+- **A party removed from the strand reports the refusal honestly and repeatedly.** Its machines offer proofs that every remaining machine turns down for good, so each run of retries reports a stall. The node also reports [`strand:rejoin-blocked`](../api.md#closed-strand-membership) when it holds an invitation it cannot redeem, which is the same situation named from the membership side.

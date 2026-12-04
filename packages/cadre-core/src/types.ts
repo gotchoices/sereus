@@ -6,6 +6,7 @@ import type { PeerJoinBackfillConfig } from './peer-join-backfill.js';
 import type { StrandReactivityConfig } from './strand-reactivity.js';
 import type { StrandRevocationEnforcementConfig } from './strand-revocation-enforcer.js';
 import type { StrandPartyMachineRefusalEvent } from './strand-refusal-report.js';
+import type { StrandAdmissionStalledEvent } from './strand-admission-protocol.js';
 import type { StrandMembershipReconciliationConfig } from './strand-membership-reconciler.js';
 import type { StrandFirstSyncConfig } from './strand-first-sync-gate.js';
 import type { StrandDatabase } from './strand-database.js';
@@ -1984,6 +1985,37 @@ export interface CadreNodeEvents {
    * (`docs/strands/admission.md` → "Limits and accepted tradeoffs").
    */
   'strand:refusing-party-machine': StrandPartyMachineRefusalEvent;
+  /**
+   * Emitted when another machine of a closed strand keeps refusing to admit THIS node.
+   * It is the opposite direction to `strand:refusing-party-machine`, which is this node
+   * refusing somebody else.
+   *
+   * A machine with no membership binding the peer it dialled can see is served only
+   * while it presents an admission proof, offered again on a doubling delay from one
+   * second to a minute. This fires when one peer's retries have run all the way out —
+   * seven offers inside the first minute, all answered `refused` or `unavailable`, or
+   * unanswerable — so what a join stuck behind it looks like, a slow link, can be told
+   * from what it is.
+   *
+   * `outcome` is that peer's last answer: `'refused'` (it holds no record this node
+   * belongs — the ordinary case while an invitation is still replicating to it),
+   * `'unavailable'` (it cannot judge yet, or its stream cap is spent) or
+   * `'unreachable'` (the offer never got an answer). `attempts` counts the offers it
+   * did not grant.
+   *
+   * Nothing is stopped, retried or torn down: the offers go on, and a peer that keeps
+   * refusing is reported again each time its retries run out afresh — a reconnect, a
+   * grant, or the node's own fifteen-minute sweep all start the count again. Most of
+   * these heal themselves, so treat it as "this strand is still settling" rather than a
+   * failure. One case does not: a party REMOVED from the strand is refused by every
+   * machine for good, which the node also reports as
+   * `strand:rejoin-blocked` when it holds an invitation it cannot redeem.
+   *
+   * Only closed strands with admission enforcement armed present proofs at all, so a
+   * node that disabled it (`CadreNodeConfig.strandRevocationEnforcement`) never fires
+   * this. The strand's own relays are never offered a proof and so never reported.
+   */
+  'strand:admission-stalled': StrandAdmissionStalledEvent;
   /**
    * Emitted when this node holds a staged membership invitation for a CLOSED strand
    * that its own writes cannot redeem — the shape a REMOVED party hits when a manager

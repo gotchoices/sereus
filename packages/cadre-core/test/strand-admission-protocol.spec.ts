@@ -8,12 +8,15 @@ import {
   StrandAdmissionPresenter,
   presentAdmissionProof,
   STRAND_ADMISSION_RETRY_INTERVAL_MS,
+  STRAND_ADMISSION_MAX_RETRY_INTERVAL_MS,
   type StrandAdmissionJudge,
+  type StrandAdmissionStall,
   type StrandAdmitResponse
 } from '../src/strand-admission-protocol.js';
 import { signAdmissionProof } from '../src/strand-admission-proof.js';
 import { StrandRevocationEnforcer, type StrandRevocationRows } from '../src/strand-revocation-enforcer.js';
 import type { TimeoutScheduler } from '../src/timeout-scheduler.js';
+import type { Ed25519KeyPair } from '../src/ed25519-key.js';
 import { frameMessage, decodeFrames, duplexPair, CapturingStream, PausableStream } from './wake-stream-helpers.js';
 import { freshKeyPair } from './strand-spec-helpers.js';
 
@@ -271,9 +274,11 @@ describe('StrandAdmissionService.handleStream — unreadable requests and the st
 });
 
 /**
- * A scheduler that fires nothing on its own; `fire()` runs whichever timer was armed
- * first. `armed()` is how a test waits for a pass to SETTLE: the presenter arms its
- * successor only once the pass it is running has finished presenting.
+ * A scheduler that fires nothing on its own; `fire()` runs the pending timer a real
+ * clock would reach first — the shortest delay, ties going to the one armed first — so a
+ * test can take a ladder rung without the far-off sweep behind it coming due. `armed()`
+ * is how a test waits for a pass to SETTLE: the presenter arms its successor only once
+ * the pass it is running has finished presenting.
  *
  * `delays()` reports the delay of every pending timer, in the order they were armed,
  * which is what separates the presenter's two cadences — a retry ladder's rung is
@@ -290,9 +295,12 @@ function fakeScheduler(): TimeoutScheduler & { fire(): void; armed(): number; de
       if (index >= 0) pending.splice(index, 1);
     },
     fire: () => {
-      const entry = pending.shift();
-      expect(entry, 'no timer was armed').toBeDefined();
-      entry!.fn();
+      let soonest = -1;
+      pending.forEach((entry, index) => {
+        if (soonest < 0 || entry.ms < pending[soonest]!.ms) soonest = index;
+      });
+      expect(soonest, 'no timer was armed').toBeGreaterThanOrEqual(0);
+      pending.splice(soonest, 1)[0]!.fn();
     }
   };
 }
@@ -555,6 +563,177 @@ describe('StrandAdmissionPresenter — what a presentation is recorded against',
     await flushTail();
     expect(dials).toBe(1);
     expect(presenter.presentedCount).toBe(1);
+
+    presenter.stop();
+  });
+});
+
+describe('StrandAdmissionPresenter — a key this machine acquires after it started', () => {
+  it('starts quiet with no key to prove with, and presents as soon as one is staged', async () => {
+    // The reproduction for the first half of gotchoices/sereus#75: whether the presenter
+    // ran at all was decided from the keys held at launch, and the machine a joined
+    // closed strand is STARTED on is often not the one the join was performed on. So the
+    // invitation staged when the pending-join row replicates here, and the party's own
+    // membership key arriving the same way, reached a presenter that had already decided
+    // to present nothing until the next launch.
+    const member = freshKeyPair();
+    const judge = await judgeOver([member.publicKeyB64]);
+    const service = serviceOver(judge);
+    const own = await receiverPeerId();
+    const peer = await receiverPeerId();
+    const keys: Ed25519KeyPair[] = [];
+    let dials = 0;
+    let onIdentify: ((evt: CustomEvent<IdentifyResult>) => void) | undefined;
+    const node = {
+      peerId: own,
+      getConnections: () => [{ remotePeer: peer, id: 'conn-1' }],
+      addEventListener: (_type: string, fn: (evt: CustomEvent<IdentifyResult>) => void) => { onIdentify = fn; },
+      removeEventListener: () => {},
+      dial: async () => {
+        dials++;
+        return admitConnection(service, own.toString(), 'conn-1');
+      }
+    } as unknown as Libp2p;
+    const scheduler = fakeScheduler();
+    const presenter = new StrandAdmissionPresenter({
+      strandId: STRAND,
+      node,
+      provingKeys: () => keys,
+      repeatMs: SWEEP_MS,
+      scheduler
+    });
+
+    presenter.start();
+    // Listening and sweeping rather than inert, and quiet with it: an empty key list
+    // mints no proof, so the launch pass opened no stream and armed no rung.
+    await vi.waitFor(() => expect(scheduler.delays()).toEqual([SWEEP_MS]));
+    expect(onIdentify).toBeDefined();
+    expect(dials).toBe(0);
+
+    // A peer identifying is no different while there is nothing to present.
+    identifyOn(onIdentify, peer, 'conn-1');
+    await flushTail();
+    expect(dials).toBe(0);
+
+    // The invitation lands, and the kick `notifyMembershipInviteStaged` makes presents it
+    // now — no sweep has come due, and at this cadence none would for eleven days.
+    keys.push(member);
+    presenter.sweepNow('a fresh invitation');
+    await vi.waitFor(() => {
+      expect(judge.isAdmitted(own.toString())).toBe(true);
+      // One sweep timer, not two: the kick's pass replaced the pending interval rather
+      // than arming a second cadence beside it.
+      expect(scheduler.armed()).toBe(1);
+    });
+    expect(dials).toBe(1);
+
+    presenter.stop();
+  });
+
+  it('advances a ladder whose rung finds no key, and presents on the next rung once one arrives', async () => {
+    // The window between a joiner's invitation being spent and the party's own
+    // membership key replicating here: the key list is empty when the rung comes due.
+    // The rung used to drop the ladder and wait out the sweep — fifteen minutes, where
+    // the next rung is at most one.
+    const invite = freshKeyPair();
+    const member = freshKeyPair();
+    // The invitation's key is placeable nowhere, so the first presentation is refused and
+    // the party's key is what finally places.
+    const judge = await judgeOver([member.publicKeyB64]);
+    const service = serviceOver(judge);
+    const own = await receiverPeerId();
+    const peer = await receiverPeerId();
+    let keys: Ed25519KeyPair[] = [invite];
+    let dials = 0;
+    const node = {
+      peerId: own,
+      getConnections: () => [{ remotePeer: peer, id: 'conn-1' }],
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dial: async () => {
+        dials++;
+        return admitConnection(service, own.toString(), 'conn-1');
+      }
+    } as unknown as Libp2p;
+    const scheduler = fakeScheduler();
+    const presenter = new StrandAdmissionPresenter({
+      strandId: STRAND,
+      node,
+      provingKeys: () => keys,
+      repeatMs: SWEEP_MS,
+      scheduler
+    });
+
+    presenter.start();
+    await vi.waitFor(() => expect(scheduler.delays()).toEqual([STRAND_ADMISSION_RETRY_INTERVAL_MS, SWEEP_MS]));
+    expect(dials).toBe(1);
+
+    // The invitation is spent and nothing has replaced it yet. The rung presents nothing
+    // and arms the next one, where it used to leave the ladder for the sweep to find.
+    keys = [];
+    scheduler.fire();
+    await vi.waitFor(() => expect(scheduler.delays()).toEqual([SWEEP_MS, STRAND_ADMISSION_RETRY_INTERVAL_MS * 2]));
+    expect(dials).toBe(1);
+
+    // The party's key arrives, by replication rather than through either kick, and the
+    // armed rung is what presents it.
+    keys = [member];
+    scheduler.fire();
+    await vi.waitFor(() => expect(judge.isAdmitted(own.toString())).toBe(true));
+    expect(dials).toBe(2);
+
+    presenter.stop();
+  });
+});
+
+describe('StrandAdmissionPresenter — reporting a peer that is not admitting this machine', () => {
+  it('reports a stalled ladder once, at the rung that reaches the cap', async () => {
+    // Every outcome on this side was log-only, so a join stuck because the machines it
+    // must reach all keep refusing its proof looked exactly like a slow link. A ladder
+    // climbing all the way to its cap is the evidence that tells the two apart, and the
+    // cap is the threshold the doubling sizes: the launch pass and six rungs.
+    const judge = await judgeOver([], false);
+    const service = serviceOver(judge);
+    const own = await receiverPeerId();
+    const peer = await receiverPeerId();
+    let dials = 0;
+    const stalls: StrandAdmissionStall[] = [];
+    const node = {
+      peerId: own,
+      getConnections: () => [{ remotePeer: peer, id: 'conn-1' }],
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dial: async () => {
+        dials++;
+        return admitConnection(service, own.toString(), 'conn-1');
+      }
+    } as unknown as Libp2p;
+    const scheduler = fakeScheduler();
+    const presenter = new StrandAdmissionPresenter({
+      strandId: STRAND,
+      node,
+      provingKeys: () => [freshKeyPair()],
+      repeatMs: SWEEP_MS,
+      scheduler,
+      onStalled: (stall) => stalls.push(stall)
+    });
+
+    presenter.start();
+    for (const rungMs of [0, 1, 2, 3, 4, 5].map((rung) => STRAND_ADMISSION_RETRY_INTERVAL_MS * 2 ** rung)) {
+      await vi.waitFor(() => expect(scheduler.delays()).toContain(rungMs));
+      scheduler.fire();
+    }
+
+    // Seven presentations, none granted, and the eighth is a minute out: that is the
+    // report, carrying the peer that is refusing and its last answer.
+    await vi.waitFor(() => expect(scheduler.delays()).toContain(STRAND_ADMISSION_MAX_RETRY_INTERVAL_MS));
+    expect(dials).toBe(7);
+    expect(stalls).toEqual([{ peerId: peer.toString(), outcome: 'unavailable', attempts: 7 }]);
+
+    // Once per ladder: the capped rung keeps presenting, and says nothing further.
+    scheduler.fire();
+    await vi.waitFor(() => expect(dials).toBe(8));
+    expect(stalls.length).toBe(1);
 
     presenter.stop();
   });

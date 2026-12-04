@@ -323,6 +323,20 @@ export class StrandAdmissionService {
     }
     const kind = this.options.judge.placeAdmissionProof(proof, this.options.strandId);
     if (!kind) {
+      // The one refusal that used to be silent, and the common one: a joiner whose
+      // invitation row has not replicated to this machine yet presents a proof that
+      // verifies and cannot be placed. It is the line that diagnoses a join stuck on
+      // this side (issue #75).
+      //
+      // NOTE: accepted tradeoff — this stays a log line and gets no event, against the
+      // reporter's suggestion. A refused foreign proof is the normal state during every
+      // join, so an event here would fire on the happy path, and suppressing that would
+      // need the same report-once latch `strand-refusal-report.ts` holds for the
+      // party-machine case. The joiner's own `strand:admission-stalled` reports the
+      // refusal that persists, from the end that can tell. Revisit only if an operator
+      // needs the responder's view in an app rather than in the log.
+      log('[%s] admission proof from %s names a key this machine cannot place — refusing',
+        this.options.strandId, remotePeerId);
       return 'refused';
     }
     this.notifyGranted(remotePeerId);
@@ -517,16 +531,47 @@ interface AdmitTarget {
 }
 
 /**
+ * What one ladder has learned about the peer it retries, which is what a stall report
+ * names. Carried from rung to rung rather than held per peer, so every way a ladder is
+ * REPLACED — a grant, a sweep, a reconnect — starts the count again.
+ */
+interface AdmitLadderProgress {
+  /** Presentations made on this ladder that did not grant. */
+  attempts: number;
+  /** What the last of them answered; undefined on a ladder that has presented nothing yet. */
+  outcome: StrandAdmitOutcome | undefined;
+}
+
+/**
  * One peer's retry ladder — see {@link StrandAdmissionPresenter}'s "The retry ladder".
  * Per peer, so one peer refusing never slows another's retries.
  */
-interface AdmitLadder {
+interface AdmitLadder extends AdmitLadderProgress {
   /** The delay the armed rung used, ms; the next rung is this doubled, capped. */
   delayMs: number;
   /** The armed retry timer, or undefined while its retry is in flight. */
   timer: unknown;
   /** How to reach the peer on the retry — the target the last attempt used. */
   dial: DialTarget;
+}
+
+/**
+ * A peer that is not admitting this machine: its retry ladder has climbed to its cap
+ * with the proof still not granted. What {@link StrandAdmissionPresenterDeps.onStalled}
+ * reports.
+ */
+export interface StrandAdmissionStall {
+  /** The peer that has not granted — the machine refusing, not the one refused. */
+  peerId: string;
+  /** What its last answer to this machine's proof was. */
+  outcome: StrandAdmitOutcome;
+  /** How many presentations on this ladder it did not grant. */
+  attempts: number;
+}
+
+/** {@link StrandAdmissionStall} with the strand it happened on, as `CadreNode` emits it. */
+export interface StrandAdmissionStalledEvent extends StrandAdmissionStall {
+  strandId: string;
 }
 
 /** Dependencies the {@link StrandAdmissionPresenter} needs. */
@@ -561,6 +606,17 @@ export interface StrandAdmissionPresenterDeps {
   linkRoundTripMs?: number;
   /** Wait between sweeps; defaults to {@link STRAND_ADMISSION_PRESENT_INTERVAL_MS}. */
   repeatMs?: number;
+  /**
+   * Called when one peer's retry ladder reaches its cap with the proof still not
+   * granted — this machine is not being admitted by that peer, which looks like a slow
+   * link from every other vantage point. Once per ladder, and the ladder goes on
+   * retrying afterwards: `CadreNode` emits it as `strand:admission-stalled` and nothing
+   * is retried or torn down on its account.
+   *
+   * Synchronous and best-effort; a throw is contained, since this runs inside the
+   * presentation chain where an escape would abandon the pass arming the rung.
+   */
+  onStalled?: (stall: StrandAdmissionStall) => void;
   /** Timer seam; omit for real (unref'd) timeouts. */
   scheduler?: TimeoutScheduler;
 }
@@ -568,8 +624,8 @@ export interface StrandAdmissionPresenterDeps {
 /**
  * Presents this machine's admission proof to the strand's other machines, so a
  * machine with no binding they can see yet is still served while its binding
- * replicates. Closed strands only, and only on a machine that holds a provable
- * key.
+ * replicates. Closed strands only. A machine holding no key it can prove with runs
+ * one anyway and presents nothing until it holds one — see {@link start}.
  *
  * Never throws and never delays bring-up: `StrandInstanceManager` starts it right
  * after the strand's libp2p node exists and does not await it, which is the point
@@ -606,18 +662,40 @@ export interface StrandAdmissionPresenterDeps {
  * {@link STRAND_ADMISSION_MAX_RETRY_INTERVAL_MS}. Same vocabulary and same shape as
  * the membership reconciler's unfinished-join ladder.
  *
+ * A rung that finds no key to prove with arms the next one rather than dropping the
+ * ladder: what it is waiting for is a credential arriving HERE, and a rung is at most a
+ * minute where a sweep is fifteen.
+ *
  * Four things move a ladder:
  *
  *  - **A grant clears it.** The sweep is what refreshes a standing grant; the
  *    ladder exists only to reach a peer that has not granted yet.
- *  - **A sweep supersedes every ladder.** It presents to everyone anyway, so it
- *    cancels the pending rungs and each of its own non-granted outcomes starts a
- *    fresh ladder at the bottom.
+ *  - **A sweep supersedes every ladder**, {@link sweepNow}'s included. It presents to
+ *    everyone anyway, so it cancels the pending rungs and each of its own non-granted
+ *    outcomes starts a fresh ladder at the bottom.
  *  - **A new connection restarts one at the bottom rung** — the strongest evidence
  *    available that whatever made the last attempt fail has changed. What tells that
  *    from an identify-push is {@link presentedOver}: an identify naming the connection
  *    this peer's last presentation ran over is a push, and leaves the rung alone.
  *  - **{@link StrandAdmissionPresenter.stop} drops them all.**
+ *
+ * ## What a stalled ladder reports
+ *
+ * A ladder that climbs all the way to its cap is the evidence that this machine is not
+ * being admitted by that peer rather than merely waiting on it, and from every other
+ * vantage point that is indistinguishable from a slow link. So reaching the cap reports
+ * {@link StrandAdmissionPresenterDeps.onStalled} once (`CadreNode`'s
+ * `strand:admission-stalled`). The cap is the threshold the doubling sizes for us: the
+ * rungs from one second to a minute sum to about a minute, so a ladder reaches it on its
+ * seventh refusal and roughly a minute in — well inside the window the first-sync gate
+ * gives a joiner. Because every way a ladder is replaced starts the count again, a
+ * refusal that persists is reported again by the next ladder that runs out, not once per
+ * outage.
+ *
+ * It points the OPPOSITE way to `strand:refusing-party-machine`, which is this machine
+ * refusing someone else. A removed party's machine legitimately reaches the cap on every
+ * peer and reports each once, which is the same situation `strand:rejoin-blocked` reports
+ * from the other end.
  *
  * ## Which proof goes first
  *
@@ -682,34 +760,50 @@ export class StrandAdmissionPresenter {
    * new connection and on every identify-push, and by then the peer is ready to
    * negotiate a protocol. A second call, or one after {@link stop}, is a no-op.
    *
-   * A machine holding neither the party's membership key nor a staged invitation
-   * can prove nothing, so it stays inert — no listener, no timer, no streams. It
-   * is bound by a sibling instead (`docs/strands/membership.md` → "Binding the
-   * party's machines"), which is the fallback the design names for exactly this
-   * machine. The proofs minted to answer the question are discarded, which costs
-   * less than a second key-reading path beside {@link mintProofs}.
+   * Started whatever this machine holds, a machine holding no provable key included.
+   * Every sweep and every ladder rung reads
+   * {@link StrandAdmissionPresenterDeps.provingKeys} again and an empty list opens no
+   * stream, so such a machine is quiet rather than inert — and the moment a key does
+   * arrive, whether the invitation staged by a join another machine of the party
+   * performed or the party's own membership key replicating here, {@link sweepNow}
+   * presents it. Deciding inertness from the keys held at launch instead is what left
+   * exactly that machine presenting nothing until its next launch (issue #75): the
+   * normal shape when a closed strand is joined on one machine of a party and started
+   * on another.
    *
-   * NOTE: inertness is decided once, from the keys held at launch, while
-   * {@link StrandAdmissionPresenterDeps.provingKeys} is read per sweep everywhere
-   * else. A machine that launches with neither key and acquires one afterwards
-   * therefore presents nothing until its next launch or wake — a closed strand
-   * joined on another machine of the party stages its invitation here as soon as
-   * the pending-join row replicates (`CadreNode.stageMembershipInvitesFromPendingJoins`),
-   * on a machine whose `StrandPartyKey` row may not have arrived yet. Harmless
-   * while a sibling binds it. If a joiner is ever seen waiting on that, start
-   * unconditionally and let each sweep's empty key list keep the presenter quiet;
-   * the cost is one listener and one timer per closed strand that can never prove.
+   * NOTE: starting a presenter that can never prove — a storage replica, a machine
+   * holding no membership key — costs one `peer:identify` listener and one sweep timer
+   * per such closed strand, both idle: each sweep mints an empty list and returns.
+   * Accepted over deciding it once, and a sweep that presented an empty proof list to
+   * every peer would be the regression rather than the fix. The listener is the part to
+   * share if a node ever hosts closed strands by the hundred (see the class's own NOTE).
    */
   start(): void {
     if (this.listening || this.stopped) return;
-    if (this.mintProofs().length === 0) {
-      log('[%s] admission presenter inert: this machine holds no key to prove a claim with', this.deps.strandId);
-      return;
-    }
     this.listening = true;
     this.deps.node.addEventListener('peer:identify', this.onIdentify);
     this.sweep('launch');
     log('[%s] admission presenter started (sweeping every %dms)', this.deps.strandId, this.repeatMs);
+  }
+
+  /**
+   * Present to every peer NOW, as the interval sweep does: this machine has just
+   * acquired a key it can prove with, and the peers worth presenting the new proof to
+   * are all of them, not only the ones holding a retry ladder. `cause` names the
+   * caller in the log.
+   *
+   * It is the interval sweep's own path, so it supersedes every pending rung exactly as
+   * that sweep does and runs on the presentation chain rather than beside it — a kick
+   * arriving while a sweep is in flight queues behind that sweep instead of racing it.
+   *
+   * A no-op after {@link stop}, which is reachable: the presenter is stopped when the
+   * membership reconciler latches done, and a party already seated can still have a
+   * stale invitation staged for it. A no-op before {@link start} too, which arms the
+   * listener the sweep's own dials depend on being there.
+   */
+  sweepNow(cause: string): void {
+    if (this.stopped || !this.listening) return;
+    this.sweep(cause);
   }
 
   /**
@@ -758,9 +852,15 @@ export class StrandAdmissionPresenter {
     });
   }
 
-  /** Arm the next sweep, unless stopped. A sweep is armed only once the previous one settles, so passes cannot stack. */
+  /**
+   * Arm the next sweep, unless stopped. A sweep is armed only once the previous one
+   * settles, so passes cannot stack — and whatever sweep timer is already pending is
+   * dropped first, because {@link sweepNow} runs a sweep with the interval's timer still
+   * armed and two live timers would double the cadence from then on.
+   */
   private armNextSweep(): void {
     if (this.stopped) return;
+    this.scheduler.clearTimeout(this.timer);
     this.timer = this.scheduler.setTimeout(() => this.sweep('interval'), this.repeatMs);
   }
 
@@ -841,7 +941,7 @@ export class StrandAdmissionPresenter {
     }
     log('[%s] %s reconnected (connection %s) — restarting its admission retry ladder',
       this.deps.strandId, peerId, connectionId);
-    this.armRung(peerId, ladder.dial, STRAND_ADMISSION_RETRY_INTERVAL_MS);
+    this.armRung(peerId, ladder.dial, STRAND_ADMISSION_RETRY_INTERVAL_MS, { attempts: 0, outcome: undefined });
     return true;
   }
 
@@ -918,6 +1018,7 @@ export class StrandAdmissionPresenter {
    * peer's ladder, and every other way the loop can end arms its next rung.
    */
   private async presentToTarget(target: AdmitTarget, proofs: readonly StrandAdmissionProof[]): Promise<void> {
+    let outcome: StrandAdmitOutcome | undefined;
     for (const proof of proofs) {
       if (this.stopped) return;
       const attempt = await presentAdmissionProof(this.deps.node, target.dial, proof, {
@@ -927,6 +1028,7 @@ export class StrandAdmissionPresenter {
       // connection records undefined, which makes any later connection to that peer a
       // new one.
       this.presentedOver.set(target.peerId, attempt.connectionId);
+      outcome = attempt.outcome;
       log('[%s] admission proof under %s presented to %s over connection %s: %s',
         this.deps.strandId, proof.publicKey, target.peerId, attempt.connectionId ?? '-', attempt.outcome);
       if (attempt.outcome === 'granted') {
@@ -934,28 +1036,69 @@ export class StrandAdmissionPresenter {
         return;
       }
     }
-    this.armNextRung(target);
+    this.armNextRung(target, outcome);
   }
 
   /**
-   * Arm this peer's next rung after an attempt that did not grant: the last rung
+   * Arm this peer's next rung after a presentation that did not grant: the last rung
    * doubled, capped at {@link STRAND_ADMISSION_MAX_RETRY_INTERVAL_MS}, or the bottom
    * rung when the peer had no ladder.
+   *
+   * `outcome` is what that presentation answered, or undefined when there was no
+   * presentation to answer — the rung that found no key to prove with
+   * ({@link retryLadder}), which advances the ladder without counting as an attempt.
    */
-  private armNextRung(target: AdmitTarget): void {
+  private armNextRung(target: AdmitTarget, outcome: StrandAdmitOutcome | undefined): void {
     if (this.stopped) return;
-    const lastMs = this.ladders.get(target.peerId)?.delayMs;
-    const delayMs = lastMs === undefined
+    const previous = this.ladders.get(target.peerId);
+    const delayMs = previous === undefined
       ? STRAND_ADMISSION_RETRY_INTERVAL_MS
-      : Math.min(lastMs * 2, STRAND_ADMISSION_MAX_RETRY_INTERVAL_MS);
-    this.armRung(target.peerId, target.dial, delayMs);
-    log('[%s] %s did not grant — presenting again in %dms', this.deps.strandId, target.peerId, delayMs);
+      : Math.min(previous.delayMs * 2, STRAND_ADMISSION_MAX_RETRY_INTERVAL_MS);
+    const progress: AdmitLadderProgress = {
+      attempts: (previous?.attempts ?? 0) + (outcome === undefined ? 0 : 1),
+      outcome: outcome ?? previous?.outcome
+    };
+    this.armRung(target.peerId, target.dial, delayMs, progress);
+    log('[%s] %s has not granted (%s) — presenting again in %dms',
+      this.deps.strandId, target.peerId, outcome ?? 'no key to prove with yet', delayMs);
+    this.reportStallAtCap(target.peerId, previous?.delayMs, delayMs, progress);
   }
 
-  /** Replace whatever rung this peer has armed with one `delayMs` away. */
-  private armRung(peerId: string, dial: DialTarget, delayMs: number): void {
+  /**
+   * Report that this machine's proof is not getting past `peerId`, ONCE per ladder: at
+   * the rung that first reaches the cap, which from the bottom rung is the seventh
+   * refusal and about a minute's worth of rungs (see "What a stalled ladder reports").
+   * Nothing changes here; the ladder goes on retrying at the cap, and the next ladder
+   * reports again if it too runs out.
+   *
+   * Silent on a ladder that has presented nothing, which a rung finding no key can walk
+   * to the cap on its own: there is no outcome to name and no peer has refused anything.
+   * A listener's throw is contained for the reason on
+   * {@link StrandAdmissionPresenterDeps.onStalled}.
+   */
+  private reportStallAtCap(
+    peerId: string,
+    previousMs: number | undefined,
+    delayMs: number,
+    progress: AdmitLadderProgress
+  ): void {
+    const { attempts, outcome } = progress;
+    if (delayMs !== STRAND_ADMISSION_MAX_RETRY_INTERVAL_MS || previousMs === delayMs || outcome === undefined) {
+      return;
+    }
+    log('[%s] %s has not admitted this machine after %d attempt(s), last %s — reporting the stall',
+      this.deps.strandId, peerId, attempts, outcome);
+    try {
+      this.deps.onStalled?.({ peerId, outcome, attempts });
+    } catch (error) {
+      log('[%s] onStalled listener for %s threw: %s', this.deps.strandId, peerId, describeThrown(error));
+    }
+  }
+
+  /** Replace whatever rung this peer has armed with one `delayMs` away, carrying `progress`. */
+  private armRung(peerId: string, dial: DialTarget, delayMs: number, progress: AdmitLadderProgress): void {
     this.scheduler.clearTimeout(this.ladders.get(peerId)?.timer);
-    const ladder: AdmitLadder = { delayMs, timer: undefined, dial };
+    const ladder: AdmitLadder = { delayMs, timer: undefined, dial, ...progress };
     this.ladders.set(peerId, ladder);
     ladder.timer = this.scheduler.setTimeout(() => {
       ladder.timer = undefined;
@@ -982,8 +1125,11 @@ export class StrandAdmissionPresenter {
       if (this.stopped || this.ladders.get(peerId) !== ladder) return;
       const proofs = this.mintProofs();
       if (proofs.length === 0) {
-        log('[%s] admission retry for %s has no key to prove with — ladder stalled until the next sweep',
-          this.deps.strandId, peerId);
+        // The next rung rather than a return: what this rung waits for is a key
+        // appearing HERE, and while `sweepNow` reports the two ways one normally does,
+        // neither is guaranteed to be the way it arrives. A rung is at most a minute,
+        // where the sweep this used to wait for is fifteen.
+        this.armNextRung({ peerId, dial: ladder.dial }, undefined);
         return;
       }
       await this.presentToTarget({ peerId, dial: ladder.dial }, proofs);
