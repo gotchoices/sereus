@@ -125,7 +125,7 @@ await cadre.addStrand({
 
 `result.memberPrivateKey` is the closed strand's read secret; the result carries no type field, so its presence is how the joiner knows the strand is closed. `result.invitePrivateKey` is the key the joiner generated for this formation. It is neither the read secret nor the party's membership key.
 
-The strand is not writable the moment `addStrand` is called: a joining machine commits nothing until it has received the strand's tables from a member ([a joining machine's first sync](first-sync.md)).
+That `addStrand` does not resolve as soon as the strand starts: a joining machine commits nothing until it has received the strand's tables from a member, so the call waits for that first sync ([a joining machine's first sync](first-sync.md)).
 
 ### One redemption, one row
 

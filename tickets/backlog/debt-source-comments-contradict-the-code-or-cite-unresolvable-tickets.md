@@ -1,6 +1,6 @@
-description: Many comments in the source say the software does something it no longer does, or point the reader to a ticket that cannot be found anywhere. Add an automatic check for the ticket references, and correct the misleading comments once, since nothing can check those automatically.
+description: Many comments in the source say the software does something it no longer does, or point the reader to a ticket or a section of a document that cannot be found anywhere. Add an automatic check for those pointers, and correct the misleading comments once, since nothing can check those automatically.
 architecture: docs/contributing/gates.md#documentation
-files: scripts/ (a new check beside check-docs.mjs), package.json (`lint` script), tickets/.pruned-tickets.jsonl, docs/contributing/gates.md, ops/docker/libp2p-infra/src/main.ts, ops/docker/relay/env.example, packages/cadre-core/src/relay-server.ts, packages/cadre-core/src/strand-transport-key.ts, packages/cadre-core/src/cadre-node.ts, packages/cadre-core/src/strand-instance-manager.ts, packages/cadre-core/src/relay-reservation.ts, packages/cadre-core/src/strand-membership-writer.ts, packages/cadre-core/src/strand-peer-redial.ts, packages/cadre-core/src/types.ts, packages/cadre-core/src/strand-solicitation.ts, packages/cadre-rn/src/node-local.ts, packages/quereus-plugin-sereus/scripts/build-browser.mjs, packages/quereus-plugin-sereus/src/connect-browser.ts, packages/quereus-plugin-sereus/src/plugin-browser.ts, schemas/control.qsql, packages/cadre-core/src/control-schema.ts
+files: scripts/ (a new check beside check-docs.mjs), scripts/check-docs.mjs (its heading collection, which the new check can reuse), package.json (`lint` script), tickets/.pruned-tickets.jsonl, docs/contributing/gates.md, ops/docker/libp2p-infra/src/main.ts, ops/docker/relay/env.example, packages/cadre-core/src/relay-server.ts, packages/cadre-core/src/strand-transport-key.ts, packages/cadre-core/src/cadre-node.ts, packages/cadre-core/src/strand-instance-manager.ts, packages/cadre-core/src/relay-reservation.ts, packages/cadre-core/src/strand-membership-writer.ts, packages/cadre-core/src/strand-peer-redial.ts, packages/cadre-core/src/types.ts, packages/cadre-core/src/strand-solicitation.ts, packages/cadre-rn/src/node-local.ts, packages/quereus-plugin-sereus/scripts/build-browser.mjs, packages/quereus-plugin-sereus/src/connect-browser.ts, packages/quereus-plugin-sereus/src/plugin-browser.ts, schemas/control.qsql, packages/cadre-core/src/control-schema.ts
 difficulty: medium
 tradeoffs: The comment sweep is a one-time correction that nothing keeps correct afterwards, and the ticket-reference check needs a rule for references to the sibling repositories' boards, which are not present in every checkout; a maintainer may take only the check, or only the sweep.
 ----
@@ -65,6 +65,14 @@ A check in the style of `scripts/check-*.mjs`, run by `yarn lint` beside `check:
 
 Test fixtures are out of scope: `packages/cadre-core/test/fixtures/control-schema/v3.qsql` and `v4.qsql` are frozen copies of old schema versions and keep whatever they cited.
 
+## Class C: document sections cited in source, after the section has moved
+
+`AGENTS.md` asks source comments to cite a document as `docs/<path>.md → "Heading"`, and asks whoever renames or moves a heading to grep for its title and fix the citations in the same change. Nothing checks that a citation resolves: `scripts/check-docs.mjs` reads Markdown files only, so a comment pointing at a section that no longer exists passes every gate.
+
+Evidence, from the change that split `docs/strands/formation.md` and moved one of its sections into `docs/strands/first-sync.md` (ticket `first-sync-rule-gets-its-own-document`): the planning pass counted three citations of the moved heading in source, and there were sixteen, across fourteen files. The thirteen it missed are the ones whose quoted title wraps onto a second comment line, which a grep for the title does not match. All sixteen were repointed in that change, so none is stale now; the gap is that nothing would have reported it either way.
+
+One check can resolve both citation kinds from one scan, since the two differ only in what a citation is looked up against: a slug against the board and the ledger, a `docs/<path>.md → "Heading"` citation against the headings of that file, which `check-docs.mjs` already collects for its fragment check. Two points the work has to settle: a citation can wrap across comment lines, so the scan reads a comment block and not a line; and a citation that names a file with no heading is the established form for a single-topic document, so it needs the file to exist and nothing more.
+
 ## Class A: comments that state behaviour the code does not have
 
 No gate catches these. Each arm is a comment to correct once. "Checked" means this ticket's author read both the comment and the code it describes; the others were reported by one or two readers during the rewrite and are listed so the sweep covers them.
@@ -109,3 +117,4 @@ Already owned elsewhere and left out: the `EdgeNodeStorage.offlineJournal` comme
 - `yarn lint` fails on a ticket citation that resolves nowhere, with the file and the slug named, and `docs/contributing/gates.md` gains a section for the check that states what it cannot catch.
 - The B1 and B2 citations are corrected or removed. Where a B1 comment says a gap is "owned by" a ticket that does not exist, the sweep has to find out whether the gap is still open, and file it if so, before deleting the reference.
 - Each class A comment says what the code does, or is deleted.
+- `yarn lint` fails on a source comment that cites a document heading which is not in that document, and reports the file and the heading.

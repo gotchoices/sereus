@@ -279,6 +279,8 @@ The index check runs whenever its document is among the files checked: on a full
 - **Meaning.** A link that resolves to the wrong section, a claim that no longer matches the code, and a document that is under budget and still badly organised.
 - **Links it does not read.** It does not fetch external URLs, including a GitHub URL of this repository on a branch other than `master`. It does not read reference-style links (`[text][label]`), and does not check a path written in code font without a link.
 - **What an index entry says.** The index check compares file names only. A scenario named in a sentence instead of a table row passes, as does one named in two rows, and nothing checks that a row describes its scenario correctly.
+- **Citations from outside Markdown.** The gate reads Markdown files only, so a source comment that cites a document as `docs/<path>.md → "Heading"` is invisible to it. Moving or renaming a heading leaves every such citation stale, and the change that moves it has to find them by grep.
+- **A document no index lists.** Only the directories named in `INDEXES` are compared both ways. [The documentation index](../README.md) and [architecture.md](../architecture.md) name every document by hand, so a document added without an entry there is reachable only by its links.
 
 **Where exemptions live.** There is no allowlist of documents that may exceed a limit, carry a dead link, link into a submodule or omit an index entry. The excluded directories are `EXCLUDED_ROOTS` in the script, the excluded file is in `EXCLUDED_FILES`, the limits are `BUDGET`, and the indexed directories are `INDEXES`.
 

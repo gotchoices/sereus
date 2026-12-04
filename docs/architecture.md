@@ -174,7 +174,7 @@ A strand's database holds two schemas: `Strand`, the header and membership table
 6. **Idling.** A node can hibernate a strand nobody is using and rebuild it on a wake. An always-on node can wake a suspended phone through the platform push service.
 7. **Removal.** A manager removes a member from a closed strand, after which the other members' machines refuse the removed party's machines. A party leaves by unpublishing its own strand row or forgetting a joined strand; every node of the party then stops the strand.
 
-Start with [Strands: model and lifecycle](strands/lifecycle.md). Then: [Inviting and joining](strands/formation.md), [Closed-strand membership](strands/membership.md), [Closed-strand admission and refusal](strands/admission.md), [Closed-strand keys](strands/keys.md), [Writing to a strand](strands/writes.md), [App schemas](strands/app-schema.md), [Strand hibernation and wake](strands/hibernation.md). Writing the schema itself is covered by [Writing an app schema](schema-guide.md).
+Start with [Strands: model and lifecycle](strands/lifecycle.md). Then: [Inviting and joining](strands/formation.md), [A joining machine's first sync](strands/first-sync.md), [Closed-strand membership](strands/membership.md), [Closed-strand admission and refusal](strands/admission.md), [Closed-strand keys](strands/keys.md), [Writing to a strand](strands/writes.md), [Large values in a strand](strands/blobs.md), [App schemas](strands/app-schema.md), [Strand hibernation and wake](strands/hibernation.md). Writing the schema itself is covered by [Writing an app schema](schema-guide.md).
 
 ## Networking
 
