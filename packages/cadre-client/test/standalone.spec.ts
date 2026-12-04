@@ -2,8 +2,9 @@
  * The package stays self-contained: its sources import cadre-core, the multiaddr parser,
  * `uint8arrays` and their own files, nothing else (no UI framework, no platform module, no app).
  * The stack-free entry point (the files directly in `src/`; the subpaths `sereus/`, `app-link/` and
- * `lifecycle/` use cadre-core) does not import cadre-core at all, so a screen or a mock can load it
- * without the stack.
+ * `lifecycle/` use cadre-core) loads no cadre-core, so a screen or a mock can load it without the
+ * stack. A type-only import is erased when the package is built and so loads nothing: the entry
+ * point names cadre-core's types rather than copying them.
  */
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -31,10 +32,13 @@ describe('standalone', () => {
 		expect(offenders).toEqual([]);
 	});
 
-	it('keeps cadre-core out of the stack-free entry point', () => {
+	it('loads no cadre-core in the stack-free entry point', () => {
+		// Anything but `import type` / `export type` is in the built JavaScript, so it pulls the
+		// stack in. `[^;]*` spans newlines on purpose: a multi-line import counts too.
+		const loads = /(?:^|\n)\s*(?:import|export)\s+(?!type\s)[^;]*'(@serfab\/[^']+)'/g;
 		const offenders = files(SRC)
 			.filter(file => dirname(file) === SRC)
-			.flatMap(file => imports(file).filter(spec => spec.startsWith('@serfab/')).map(spec => `${relative(SRC, file)}: ${spec}`));
+			.flatMap(file => [...readFileSync(file, 'utf8').matchAll(loads)].map(m => `${relative(SRC, file)}: ${m[1]}`));
 		expect(offenders).toEqual([]);
 	});
 });

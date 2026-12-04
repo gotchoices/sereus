@@ -47,11 +47,14 @@ export function reachabilityStore(view: ReachabilityView, opts: StoreOptions = {
 }
 
 /**
- * Whether a new invitation to `strandId` is ready to hand out (`InvitationReadiness`), live: it
- * turns `ready` when a cadron comes to hold the strand.
+ * Whether the invitation `token` is ready to hand out (`InvitationReadiness`), live: it turns
+ * `ready` once one of the machines the invitation names can answer a join through it, and until
+ * then says what those machines are missing. The answer comes from cadre-core's probe of those
+ * machines, which the model asks in the background and asks again on its own ladder while the
+ * answer is still `waiting`; this store re-reads each time one lands.
  */
-export function invitationReadinessStore(view: InvitationsView, strandId: string, opts: { newStrand?: boolean } = {}): Readable<InvitationReadiness> {
-	const read = () => view.invitations.readiness(strandId, opts);
+export function invitationReadinessStore(view: InvitationsView, token: string): Readable<InvitationReadiness> {
+	const read = () => view.invitations.readiness(token);
 	return writable<InvitationReadiness>(read(), set => {
 		set(read());
 		return view.changes.invitations(() => set(read()));

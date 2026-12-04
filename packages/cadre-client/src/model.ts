@@ -10,6 +10,7 @@
  * These are interfaces. `@serfab/cadre-client/sereus` implements them over a running
  * cadre-core node; an app's mock implements them over sample data.
  */
+import type { FormationReadinessGap } from '@serfab/cadre-core';
 import type { CadreResult } from './result.js';
 import type { BootstrapPlan, CadronPreferences } from './bootstrap.js';
 import type { InvitationText } from './invitation-text.js';
@@ -200,14 +201,36 @@ export interface RelaysModel {
 }
 
 /**
- * Whether a new invitation can be handed out with this device about to go quiet:
- * - `ready`: another cadron holds the invitation's strand (one of its commits is held
- *   elsewhere), so it can answer a join without this device;
- * - `waiting`: not yet (a new strand's copy reaches a cadron a second or two after the
- *   invitation is made);
- * - `no-cadron`: no other cadron serves the party's strands; only this device answers.
+ * What a machine of the party is missing before it could answer a join through an invitation,
+ * as cadre-core's probe names it (`docs/strands/formation.md` → "Whether a named machine can
+ * answer yet"). Re-exported so a screen can label the gaps without importing cadre-core.
  */
-export type InvitationReadiness = 'ready' | 'waiting' | 'no-cadron';
+export type { FormationReadinessGap };
+
+/**
+ * Whether a new invitation can be handed out with this device about to go quiet. cadre-core
+ * asks each machine the invitation names whether it could answer a redemption of it right now
+ * (`CadreNode.readInvitationReadiness`); this is that report as one answer about the invitation.
+ */
+export interface InvitationReadiness {
+	/**
+	 * - `ready`: another of the party's machines can answer a join through this invitation now,
+	 *   so this device may go quiet;
+	 * - `waiting`: none of them can yet, and `missing` says what they lack;
+	 * - `no-cadron`: the invitation names no machine but this one, so only this device can ever
+	 *   answer it. Waiting changes nothing: stay open until the guest joins, or add a machine
+	 *   that stays on and make a new invitation;
+	 * - `spent`: the invitation is expired or used up, so no machine will answer it; the remedy
+	 *   is a new invitation.
+	 */
+	state: 'ready' | 'waiting' | 'no-cadron' | 'spent';
+	/**
+	 * What the other machines are missing, each gap once, in the order they reported it. Empty
+	 * unless `state` is `waiting` — and empty there too when no machine answered the probe at
+	 * all (unreachable, or too busy to decide), which a later probe may change.
+	 */
+	missing: readonly FormationReadinessGap[];
+}
 
 /**
  * What goes into an invitation, and whether it is ready to hand out. The app mints the
@@ -226,11 +249,16 @@ export interface InvitationsModel {
 	 */
 	withBootstrap<T extends { bootstrap: string[] }>(invitation: T): Promise<T>;
 	/**
-	 * `newStrand`: the invitation founded this strand just now. Its copy reaches a cadron only once
-	 * a commit of it is held there (the signal waited for). An established strand counts as ready
-	 * when another cadron serves it.
+	 * Whether another machine can answer a join through this invitation now. The encoded
+	 * invitation, not a strand id: half the question is whether that invitation's own record has
+	 * reached the machine that would answer.
+	 *
+	 * Synchronous, over a cache per token: the first read for a token starts cadre-core's probe
+	 * and answers `waiting`, and `changes.invitations` fires when an answer differs from the one
+	 * before. While an answer stays `waiting` the probe repeats on cadre-core's own ladder, and
+	 * only while something is watching, so a subscribed store sees `waiting` turn `ready`.
 	 */
-	readiness(strandId: string, opts?: { newStrand?: boolean }): InvitationReadiness;
+	readiness(token: string): InvitationReadiness;
 	/**
 	 * An invitation in words, from its encoded form. `link`: the text actually shared (the URL the
 	 * QR code carries), for its length; the token's length otherwise. Its addresses grouped by

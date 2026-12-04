@@ -59,7 +59,7 @@ export interface CadreClient extends CadreView, ReachabilityView, InvitationsVie
 	/** What an invitation names, whether it is ready to hand out, and what it says in words. */
 	invitations: InvitationsModel;
 	changes: {
-		/** Cadron preferences changed, or a cadron came to hold a strand (readiness). */
+		/** Cadron preferences changed, or an invitation's readiness did (a probe answered differently). */
 		invitations(onChange: () => void): () => void;
 		/**
 		 * A cadron left the cadre: removed through this client, or found gone when the machine list is

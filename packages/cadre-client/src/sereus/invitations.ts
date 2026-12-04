@@ -9,15 +9,14 @@
  *   which is all there is in the minute before the cadron's first record arrives. cadre-core's
  *   own invitation leaves such a cadron out altogether.
  *
- * READINESS. A new strand's copy is on a cadron once a commit of the strand is held elsewhere
- * (`strand:commit-held`, or a commit reported `heldElsewhere`). The cadron may still be starting
- * then, but it holds the strand's data and finishes starting on its own. Its `StrandPeer` row is
- * not enough: it is written before the cadron's copy is live, and a join answered by a cadron
- * whose copy is not live is refused `host-strand-not-running`.
- * WORKAROUND(sereus: a readiness signal for an invitation): read from commit durability.
+ * READINESS comes from cadre-core's probe of the machines an invitation names
+ * (`CadreNode.readInvitationReadiness`), which asks each of them whether it could answer a
+ * redemption of that invitation right now. Nothing here infers it from replication: this module
+ * keeps the probe's answer per token, asks again on cadre-core's ladder while the answer is
+ * still `waiting`, and reports which of the five things the machines said they are missing.
  */
 import { multiaddr } from '@multiformats/multiaddr';
-import type { CadreNode } from '@serfab/cadre-core';
+import { nextFormationReadyPoll, type CadreNode, type FormationReadinessGap, type FormationReadinessReport, type MachineFormationReadiness } from '@serfab/cadre-core';
 import { CADRON_PREFERENCES_FORMAT, normalizePreferences, planBootstrap, type CadronCandidate, type CadronPreferences } from '../bootstrap.js';
 import { describeInvitation, destinationPeerId } from '../invitation-text.js';
 import type { CadreMachine, InvitationReadiness, InvitationsModel } from '../model.js';
@@ -32,6 +31,51 @@ function withPeer(addr: string, peerId: string): string {
 	} catch {
 		return addr;
 	}
+}
+
+/** The answer before a probe has landed, and when there is no node to probe with. */
+const NOT_YET: InvitationReadiness = { state: 'waiting', missing: [] };
+
+/** Each gap the OTHER machines reported, once, in the order they reported it. */
+function missingAcross(machines: readonly MachineFormationReadiness[]): FormationReadinessGap[] {
+	const gaps = new Set<FormationReadinessGap>();
+	for (const machine of machines) {
+		if (!machine.self) for (const gap of machine.gaps) gaps.add(gap);
+	}
+	return [...gaps];
+}
+
+/**
+ * cadre-core's per-machine report as one answer about the invitation.
+ *
+ * `spent` is read first: a machine holding the invitation's record and reading it dead settles
+ * the question, and a gap another machine reports cannot change that. `no-cadron` is the
+ * invitation naming no machine but this one, which is settled too — the machines probed are the
+ * ones its bootstrap list names, and that list cannot grow after minting.
+ */
+function readinessOf(report: FormationReadinessReport): InvitationReadiness {
+	if (report.machines.some(m => m.outcome === 'spent')) return { state: 'spent', missing: [] };
+	if (report.answerable) return { state: 'ready', missing: [] };
+	if (!report.machines.some(m => !m.self)) return { state: 'no-cadron', missing: [] };
+	return { state: 'waiting', missing: missingAcross(report.machines) };
+}
+
+/** Two answers a screen would render identically, so the change signal can stay quiet. */
+function sameReadiness(a: InvitationReadiness | null, b: InvitationReadiness): boolean {
+	return a !== null && a.state === b.state && a.missing.length === b.missing.length
+		&& a.missing.every((gap, i) => gap === b.missing[i]);
+}
+
+/** One token's readiness: the last answer, and where its re-ask ladder stands. */
+interface ReadinessProbe {
+	/** What the last probe answered; null until the first one lands. */
+	answer: InvitationReadiness | null;
+	/** Probes taken, which sets the ladder's next gap (`nextFormationReadyPoll`). */
+	asks: number;
+	/** A probe is in flight, or the ladder's next ask is scheduled. */
+	pending: boolean;
+	/** When the last probe landed (epoch ms); 0 before the first. */
+	at: number;
 }
 
 export interface InvitationsDeps {
@@ -72,31 +116,94 @@ export function createInvitations({ host, machines, controlReadMs, log }: Invita
 	// in quick succession (two stars) both stay.
 	let writing: Promise<unknown> = Promise.resolve();
 
-	// Strands with a commit held elsewhere this session.
-	const held = new Set<string>();
-	const markHeld = (strandId: string) => {
-		if (held.has(strandId)) return;
-		held.add(strandId);
-		changed();
-	};
-	host.node.on('strand:commit-durability', d => { if (d.heldElsewhere) markHeld(d.strandId); });
-	host.node.on('strand:commit-held', d => markHeld(d.strandId));
+	// Readiness per encoded invitation: what cadre-core's probe last answered, read in the
+	// background and cached. Per token, because half of what it answers is whether that
+	// invitation's own record has reached the machine that would answer a join through it.
+	// NOTE: one ladder per token, and nothing coalesces two tokens of the same party — each costs
+	// one small control request per machine the invitation names, at most four a minute once the
+	// ladder tops out. Fine for an invitation screen, which shows one. If an app ever shows a list
+	// of pending invitations, share one ladder across them.
+	const probes = new Map<string, ReadinessProbe>();
+	/** `waiting` is the only answer a further probe can change. */
+	const settled = (probe: ReadinessProbe) => probe.answer !== null && probe.answer.state !== 'waiting';
 
-	// Established strands: how many other cadrons serve each (their `StrandPeer` rows), read in
-	// the background and cached; null while unknown.
-	const serving = new Map<string, number | null>();
-	function servingOthers(node: CadreNode, strandId: string): number | null {
-		if (!serving.has(strandId)) {
-			serving.set(strandId, null);
-			const self = node.peerId?.toString();
-			void withTimeout(node.getControlDatabase()?.queryStrandPeers(strandId) ?? Promise.resolve([]), controlReadMs, 'queryStrandPeers')
-				.then(rows => { serving.set(strandId, rows.filter(r => r.peerId !== self && r.role === null).length); changed(); })
-				.catch(() => { serving.delete(strandId); });
-		}
-		return serving.get(strandId) ?? null;
+	/** cadre-core's probe for an encoded invitation, as a promise even for a token that will not decode. */
+	async function askReadiness(node: CadreNode, token: string): Promise<FormationReadinessReport> {
+		return await node.readInvitationReadiness(node.decodeInvitation(token));
 	}
-	// A cadron coming or going changes who serves: forget the cached counts.
-	host.node.on('control:connected', () => { serving.clear(); changed(); });
+
+	/** The cached probe for `token`, carrying its ladder on before the answer is read. */
+	function probeFor(node: CadreNode, token: string): ReadinessProbe {
+		const probe = probes.get(token) ?? { answer: null, asks: 0, pending: false, at: 0 };
+		probes.set(token, probe);
+		ladder(node, token, probe);
+		return probe;
+	}
+
+	/**
+	 * Ask again while the answer is still `waiting`, each ask no sooner than cadre-core's own
+	 * ladder allows (`nextFormationReadyPoll`: two seconds doubling to fifteen) — the one cadence
+	 * there is, so the client adds none of its own. An ask the ladder allows now is made at once,
+	 * which is what answers the first read for a token. A later one is scheduled only while
+	 * something is watching, because an answer nothing listens for has nowhere to go; the next
+	 * read, or the next listener, picks the ladder up where it stopped.
+	 */
+	function ladder(node: CadreNode, token: string, probe: ReadinessProbe): void {
+		if (probe.pending || settled(probe)) return;
+		const waitMs = Math.max(0, probe.at + nextFormationReadyPoll(probe.asks) - Date.now());
+		if (waitMs === 0) {
+			ask(node, token, probe);
+			return;
+		}
+		if (listeners.size === 0) return;
+		probe.pending = true;
+		setTimeout(() => {
+			probe.pending = false;
+			if (probes.get(token) === probe && listeners.size > 0) ladder(node, token, probe);
+		}, waitMs);
+	}
+
+	function ask(node: CadreNode, token: string, probe: ReadinessProbe): void {
+		probe.pending = true;
+		void askReadiness(node, token).then(
+			report => keep(node, token, probe, readinessOf(report)),
+			err => {
+				// A failed read forgets its entry: the next read asks again, and a failure is never
+				// reported as an answer. Never log the token itself.
+				if (probes.get(token) === probe) probes.delete(token);
+				log.warn('[cadre-client] an invitation\'s readiness could not be read:', describeThrown(err));
+			},
+		);
+	}
+
+	/**
+	 * Keep what a probe answered, and tell the app only when it differs from the answer before:
+	 * the ladder asks every couple of seconds while a machine is still catching up, and a screen
+	 * has nothing to re-render for an unchanged answer.
+	 */
+	function keep(node: CadreNode, token: string, probe: ReadinessProbe, answer: InvitationReadiness): void {
+		if (probes.get(token) !== probe) return; // forgotten while the probe was in flight
+		const differs = !sameReadiness(probe.answer, answer);
+		probe.pending = false;
+		probe.asks += 1;
+		probe.at = Date.now();
+		if (differs) {
+			probe.answer = answer;
+			changed();
+		}
+		ladder(node, token, probe);
+	}
+
+	/** Something is watching again: carry on every ladder that stopped for want of a listener. */
+	function resumeLadders(): void {
+		const node = host.node.node;
+		if (!node) return;
+		for (const [token, probe] of probes) ladder(node, token, probe);
+	}
+
+	// A cadron coming or going may make a machine an invitation names reachable for the probe, or
+	// stop it being: forget the cached answers so the next read asks again.
+	host.node.on('control:connected', () => { probes.clear(); changed(); });
 
 	async function candidates(node: CadreNode): Promise<CadronCandidate[]> {
 		const machines = await withTimeout(node.listMachines(), controlReadMs, 'listMachines').catch(() => []);
@@ -165,14 +272,10 @@ export function createInvitations({ host, machines, controlReadMs, log }: Invita
 			}
 		},
 
-		readiness(strandId, opts = {}): InvitationReadiness {
-			if (held.has(strandId)) return 'ready';
+		readiness(token): InvitationReadiness {
 			const node = host.node.node;
-			if (!node) return 'waiting';
-			const others = servingOthers(node, strandId);
-			if (opts.newStrand) return others === 0 ? 'no-cadron' : 'waiting';
-			if (others === null) return 'waiting';
-			return others > 0 ? 'ready' : 'no-cadron';
+			if (!node) return NOT_YET;
+			return probeFor(node, token).answer ?? NOT_YET;
 		},
 
 		describe: (token, link) => cadreAttempt(async () => {
@@ -200,7 +303,11 @@ export function createInvitations({ host, machines, controlReadMs, log }: Invita
 
 	return {
 		invitations,
-		onChange(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+		onChange(listener) {
+			listeners.add(listener);
+			if (listeners.size === 1) resumeLadders();
+			return () => { listeners.delete(listener); };
+		},
 	};
 }
 

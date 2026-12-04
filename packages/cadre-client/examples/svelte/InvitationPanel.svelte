@@ -4,18 +4,18 @@
 	change re-encoding it through `invitations.rebootstrap`), and its QR code full screen on a click. Copy and adapt; it is not
 	built or published. The QR code here comes from the `qrcode` package (`toDataURL`).
 	Props as in the React Native example: `token` (encoded, after `invitations.withBootstrap`),
-	`link` (the text shared), `strandId`, `newStrand` (the invitation founded the strand just now), `onRebootstrap(token)` (the
-	person changed its addresses: the app rebuilds the link from the new token and keeps it).
+	`link` (the text shared), `onRebootstrap(token)` (the person changed its addresses: the app
+	rebuilds the link from the new token and keeps it).
 -->
 <script lang="ts">
 	import QRCode from 'qrcode';
-	import { invitationReadinessStore, type InvitationText } from '@serfab/cadre-client';
+	import { invitationReadinessStore, type FormationReadinessGap, type InvitationReadiness, type InvitationText } from '@serfab/cadre-client';
 	import type { CadreClient } from '@serfab/cadre-client/sereus';
 
-	const { client, token, link, strandId, newStrand, onRebootstrap }:
-		{ client: CadreClient; token: string; link: string; strandId: string; newStrand: boolean; onRebootstrap(token: string): void } = $props();
+	const { client, token, link, onRebootstrap }:
+		{ client: CadreClient; token: string; link: string; onRebootstrap(token: string): void } = $props();
 
-	const readiness = $derived(invitationReadinessStore(client, strandId, { newStrand }));
+	const readiness = $derived(invitationReadinessStore(client, token));
 	let details = $state<InvitationText | null>(null);
 	let open = $state(false);
 	let full = $state(false);
@@ -36,17 +36,33 @@
 		if (r.ok) onRebootstrap(r.value);
 	}
 
-	const READINESS = {
+	const READINESS: Record<InvitationReadiness['state'], string> = {
 		ready: 'Ready to hand out: your machine can answer even while this device sleeps.',
-		waiting: 'Getting ready to hand out… your machine is taking a copy of the conversation.',
+		waiting: 'Not ready to hand out yet: your machine cannot let them in on its own.',
 		'no-cadron': 'Only this device can answer it: keep the app open until they join, or add a machine that stays on.',
-	} as const;
+		spent: 'This invitation can no longer be used: it has expired, or it has been used up. Make a new one.',
+	};
+
+	// Each thing a machine can still be missing, as what the person is waiting for it to do.
+	const MISSING: Record<FormationReadinessGap, string> = {
+		'invitation-record': 'it has not been told about this invitation yet',
+		'strand-record': 'it has not been told about the conversation yet',
+		'membership-key': 'it has no key for the conversation, so it cannot sign them in',
+		'strand-runtime': 'it is not running the conversation yet',
+		'strand-database': 'it is still taking a copy of the conversation',
+	};
+
+	// Why it is not ready, when the machines said: a person waiting wants the reason, not a spinner.
+	const detail = $derived($readiness.state !== 'waiting' ? null
+		: $readiness.missing.length === 0 ? 'None of the machines it names has answered: one may be offline, or still starting.'
+		: `Waiting for your machine: ${$readiness.missing.map(gap => MISSING[gap]).join('; ')}.`);
 </script>
 
 {#if qr}
 	<button class="qr" onclick={() => { full = true; }} aria-label="Enlarge the QR code"><img src={qr} alt="Invitation QR code" width="180" /></button>
 {/if}
-<p class:ready={$readiness === 'ready'}>{READINESS[$readiness]}</p>
+<p class:ready={$readiness.state === 'ready'} class:spent={$readiness.state === 'spent'}>{READINESS[$readiness.state]}</p>
+{#if detail}<p class="muted">{detail}</p>{/if}
 
 <button class="link" onclick={() => { open = !open; }}>{open ? 'Hide the details' : "What's in this invitation"}</button>
 {#if open && details}
@@ -72,6 +88,7 @@
 	.qr, .link, .full { background: none; border: 0; padding: 0; cursor: pointer; }
 	.link { color: #0066cc; }
 	.ready { color: #2c8a3f; }
+	.spent { color: #b3261e; }
 	.muted { color: #777; }
 	label { display: block; }
 	.full { position: fixed; inset: 0; background: #fff; display: grid; place-items: center; }

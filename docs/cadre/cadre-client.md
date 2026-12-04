@@ -122,16 +122,29 @@ list is not signed: the responder checks only the token.
 
 ### Ready to hand out
 
-A cadron can answer a join for a new strand only once its own copy of the strand is live; until
-then it refuses with the retryable `host-strand-not-running`. A new strand's first sync comes from
-the founder, so a phone that mints an invitation and goes to the background at once can leave its
-cadron unable ever to answer.
+A cadron can answer a join through an invitation only once several things have reached it: the
+invitation's own record, the strand's record, the party's key for a members-only strand, and a
+running copy of the strand. A new strand's first sync comes from the founder, so a phone that mints
+an invitation and goes to the background at once can leave its cadron unable ever to answer.
 
-The client reports an invitation **ready** once a commit of its strand is held by another machine
-(`strand:commit-held`, or a commit reported `heldElsewhere`). The cadron then holds the strand's
-data and finishes starting without the founder. A cadron's `StrandPeer` row is no evidence: it is
-written before the cadron's copy is live. An established strand counts as ready when another
-cadron serves it.
+`readiness` takes the **encoded invitation** and reports cadre-core's answer to exactly that
+question ([Whether a named machine can answer yet](../strands/formation.md#whether-a-named-machine-can-answer-yet)):
+a live probe of each machine the invitation names. The encoded invitation rather than a strand id,
+because half of what it answers is whether that one invitation's record has reached the machine
+that would answer it. Four answers:
+
+- **`ready`** — another machine can answer a join through it now, so the person may close the app.
+- **`waiting`** — none can yet, and `missing` carries which of the five things they lack, so a
+  screen can say what it is waiting for rather than show a bare spinner. Empty there means no
+  machine answered the probe at all: one may be offline.
+- **`no-cadron`** — the invitation names no machine but this device, so only this device can ever
+  answer it. Settled, not a wait: the list cannot grow after minting.
+- **`spent`** — expired or used up, so no machine will answer it; the remedy is a new invitation.
+
+The read is synchronous over a cache per token: the first read for a token starts the probe and
+answers `waiting`, and the invitations change signal fires when an answer differs from the one
+before. While an answer stays `waiting` the probe repeats on cadre-core's own ladder — this package
+adds no cadence of its own — and only while something is watching.
 
 ### Preferences
 
@@ -173,9 +186,6 @@ with `WORKAROUND(sereus: …)` naming the same feature.
   addresses, or published address records leave those addresses out.
 - **A just-claimed cadron is named by its claim's addresses.** cadre-core leaves a sibling with no
   address record out of an invitation altogether. Revisit when a claim publishes the first record.
-- **Readiness is read from commit durability.** cadre-core has no signal for when an invitation can
-  be answered without its minting machine. Revisit when it does, or when a responder waits for its
-  copy instead of refusing.
 - **Preferences are per device.** Each of the person's devices keeps its own preferred cadrons and
   cap. Revisit when the control schema holds a party-level bootstrap policy.
 - **The list is rewritten after minting.** `createOpenInvitation` takes no list or policy. Revisit

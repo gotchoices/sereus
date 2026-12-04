@@ -164,14 +164,20 @@ const invitation = await node.createOpenInvitation(sAppId, validForMs);
 await node.publishFormationInvite(invitation.token, sAppId, { expiresAtMs, strandId, totalUses: 1 });
 const token = node.encodeInvitation(await client.invitations.withBootstrap(invitation));
 // the link the app shares carries `token`
+
+const ready = invitationReadinessStore(client, token);  // bind it beside the QR code
 ```
 
 - **`withBootstrap`** replaces cadre-core's address list with the person's cadrons that reach from
   anywhere (preferred first, at most their `maxAddrs`). It never fails: on any problem it returns
   the invitation as it came.
-- **Readiness:** `invitationReadinessStore(client, strandId, { newStrand })`, with `newStrand: true`
-  when this invitation founded the strand just now. Show "ready to hand out" only on `ready`; on
-  `no-cadron`, say only this device can answer.
+- **Readiness:** `invitationReadinessStore(client, token)` takes the encoded invitation and reports
+  whether another machine of the party can answer a join through it now, from cadre-core's probe of
+  the machines the invitation names. Show "ready to hand out" only on `ready`. On `waiting`, show
+  `missing` as what the machine is still doing ("it has not been told about the conversation yet"),
+  not a bare spinner; an empty `missing` there means no machine answered at all. On `no-cadron` say
+  only this device can answer, and on `spent` that the invitation is expired or used up and the
+  remedy is a new one.
 - **The readable invitation:** `client.invitations.describe(token, link)`, behind a "What's in this
   invitation" control. Show `cadrons`: each machine as the cadre screen shows it (its label, its
   `presence` dot, "your machine" or, when `yours` is false, "not one of your machines"), with its
@@ -230,7 +236,8 @@ catalog; `retryable` says whether trying again can help.
 - [ ] The client created once, with `ownerKeyStore` and `preferences`.
 - [ ] The cadre screen: status dots, add with approval, remove after `planRemoval`, owner key backup, relays.
 - [ ] Incoming node-code links handed to a `nodeCodeInbox`; the screen takes them when it can prompt.
-- [ ] Invitations minted through `withBootstrap`; readiness shown with the right `newStrand`.
+- [ ] Invitations minted through `withBootstrap`; readiness shown from the encoded token, with what
+      the machines are missing while it is `waiting`.
 - [ ] Error kinds in the app's string catalog.
 - [ ] No node code or invitation link in logs.
 

@@ -4,8 +4,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
-import { MachineRemovalRefusedError, type CadreNode } from '@serfab/cadre-core';
-import { createCadreClient } from '../../src/sereus/client.js';
+import { MachineRemovalRefusedError, type CadreNode, type FormationReadinessReport, type MachineFormationReadiness } from '@serfab/cadre-core';
+import type { InvitationReadiness } from '../../src/model.js';
+import { createCadreClient, type CadreClient } from '../../src/sereus/client.js';
 import type { CadreHost } from '../../src/sereus/host.js';
 
 type Machine = { peerId: string; isSelf: boolean; trusted: boolean; alwaysOn: boolean | null; lastPublishedAt: number | null };
@@ -318,5 +319,59 @@ describe('after a claim', () => {
 		client.changes.cadre(() => { changes++; });
 		expect((await client.cadre.claimNode(code)).ok).toBe(true);
 		expect(changes).toBe(1);
+	});
+});
+
+describe('whether an invitation is ready to hand out', () => {
+	/** cadre-core's probe, stubbed: one report per encoded invitation, and a record of the asks. */
+	function probing(reports: Record<string, FormationReadinessReport | 'throws'>) {
+		const asks: string[] = [];
+		return {
+			asks,
+			extra: {
+				decodeInvitation: (token: string) => ({ token, bootstrap: [] }),
+				readInvitationReadiness: async ({ token }: { token: string }) => {
+					asks.push(token);
+					const report = reports[token];
+					if (report === undefined || report === 'throws') throw new Error('the probe could not be made');
+					return report;
+				},
+			},
+		};
+	}
+
+	const machine = (over: Partial<MachineFormationReadiness>): MachineFormationReadiness =>
+		({ peerId: 'server', self: false, outcome: 'gaps', gaps: [], ...over });
+
+	/** The first read starts the probe; the next, once it has landed, carries its answer. */
+	async function readAfterProbe(client: CadreClient, token: string): Promise<InvitationReadiness> {
+		client.invitations.readiness(token);
+		await new Promise(r => setTimeout(r, 0));
+		return client.invitations.readiness(token);
+	}
+
+	it('is settled, not a wait, when the invitation names no machine but this one', async () => {
+		const { extra } = probing({ solo: { answerable: false, machines: [machine({ peerId: 'self', self: true, outcome: 'answerable' })] } });
+		const client = createCadreClient(fakeHost({ extra }));
+		expect(await readAfterProbe(client, 'solo')).toEqual({ state: 'no-cadron', missing: [] });
+	});
+
+	it('never reports a failed probe as ready, and asks again on the next read', async () => {
+		const { asks, extra } = probing({ bad: 'throws' });
+		const client = createCadreClient(fakeHost({ extra }), { log: { info() {}, warn() {} } });
+		expect(client.invitations.readiness('bad')).toEqual({ state: 'waiting', missing: [] });
+		await new Promise(r => setTimeout(r, 0));
+		expect(client.invitations.readiness('bad')).toEqual({ state: 'waiting', missing: [] });
+		expect(asks).toEqual(['bad', 'bad']); // the failure was forgotten, so the second read asked again
+	});
+
+	it('says spent for a spent invitation, and never reads one token\'s answer for another', async () => {
+		const { extra } = probing({
+			dead: { answerable: false, machines: [machine({ outcome: 'spent' })] },
+			live: { answerable: false, machines: [machine({ gaps: ['strand-record'] })] },
+		});
+		const client = createCadreClient(fakeHost({ extra }));
+		expect(await readAfterProbe(client, 'dead')).toEqual({ state: 'spent', missing: [] });
+		expect(await readAfterProbe(client, 'live')).toEqual({ state: 'waiting', missing: ['strand-record'] });
 	});
 });

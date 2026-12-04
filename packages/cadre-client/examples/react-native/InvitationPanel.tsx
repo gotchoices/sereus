@@ -2,23 +2,23 @@
  * Example (React Native): beside an invitation the app has just minted. Copy and adapt; it is not
  * built or published.
  *
- * - Whether it is ready to hand out: a cadron holds the strand, so it can answer a join while
- *   this phone sleeps (`invitationReadinessStore`).
+ * - Whether it is ready to hand out: one of the machines the invitation names can answer a join
+ *   through it while this phone sleeps (`invitationReadinessStore`), and what the machines are
+ *   still missing while it cannot.
  * - "What's in this invitation": the machines it names, as the cadre screen shows them, each
  *   address a checkbox. The other addresses it could name are unchecked; checking or unchecking
  *   one re-encodes this invitation (`invitations.rebootstrap`) and hands the app the new token.
  * - The QR code, which a tap opens full screen (dark on white, the largest the screen allows).
  *
  * Props: `token` is what `node.encodeInvitation(...)` returned (after `invitations.withBootstrap`),
- * `link` the text actually shared (the URL the QR code carries), `strandId` the invitation's strand,
- * `newStrand` true when the invitation founded it just now. `onRebootstrap`: the person changed its
- * addresses; the app rebuilds its link and QR code from the new token, and keeps it with the
+ * `link` the text actually shared (the URL the QR code carries). `onRebootstrap`: the person changed
+ * its addresses; the app rebuilds its link and QR code from the new token, and keeps it with the
  * invitation. A link already handed out still works, with the addresses it had.
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
-import { invitationReadinessStore, type CadronPresence, type InvitationText } from '@serfab/cadre-client';
+import { invitationReadinessStore, type CadronPresence, type FormationReadinessGap, type InvitationReadiness, type InvitationText } from '@serfab/cadre-client';
 import type { CadreClient } from '@serfab/cadre-client/sereus';
 import { useStore } from './useStore';
 
@@ -26,16 +26,26 @@ interface Props {
 	client: CadreClient;
 	token: string;
 	link: string;
-	strandId: string;
-	newStrand: boolean;
 	onRebootstrap(token: string): void;
 }
 
-const READINESS = {
+const READINESS: Record<InvitationReadiness['state'], string> = {
 	ready: 'Ready to hand out: your machine can answer even while this phone sleeps.',
-	waiting: 'Getting ready to hand out… your machine is taking a copy of the conversation.',
+	waiting: 'Not ready to hand out yet: your machine cannot let them in on its own.',
 	'no-cadron': 'Only this phone can answer it: keep the app open until they join, or add a machine that stays on.',
-} as const;
+	spent: 'This invitation can no longer be used: it has expired, or it has been used up. Make a new one.',
+};
+
+// Each thing a machine can still be missing, as what the person is waiting for it to do. Showing
+// these is the point of the record: "taking a copy of the conversation" is progress, where a bare
+// spinner is not.
+const MISSING: Record<FormationReadinessGap, string> = {
+	'invitation-record': 'it has not been told about this invitation yet',
+	'strand-record': 'it has not been told about the conversation yet',
+	'membership-key': 'it has no key for the conversation, so it cannot sign them in',
+	'strand-runtime': 'it is not running the conversation yet',
+	'strand-database': 'it is still taking a copy of the conversation',
+};
 
 const KIND = {
 	public: 'public address', name: 'public name', relay: 'relayed', webrtc: 'relayed, then direct if possible',
@@ -55,14 +65,31 @@ function fromNow(iso: string): string {
 	return hours >= 48 ? `in ${Math.round(hours / 24)} days` : hours >= 1 ? `in ${hours} hours` : 'within the hour';
 }
 
-export function InvitationPanel({ client, token, link, strandId, newStrand, onRebootstrap }: Props) {
-	const store = useMemo(() => invitationReadinessStore(client, strandId, { newStrand }), [client, strandId, newStrand]);
+export function InvitationPanel({ client, token, link, onRebootstrap }: Props) {
+	const store = useMemo(() => invitationReadinessStore(client, token), [client, token]);
 	const readiness = useStore(store);
 	return (
 		<View style={styles.panel}>
 			<InvitationQr value={link} />
-			<Text style={readiness === 'ready' ? styles.ready : styles.muted}>{READINESS[readiness]}</Text>
+			<Readiness readiness={readiness} />
 			<InvitationDetails client={client} token={token} link={link} onRebootstrap={onRebootstrap} />
+		</View>
+	);
+}
+
+/** Why it is not ready, when the machines said: a person waiting wants the reason, not a spinner. */
+function waitingDetail(missing: InvitationReadiness['missing']): string {
+	return missing.length === 0
+		? 'None of the machines it names has answered: one may be offline, or still starting.'
+		: `Waiting for your machine: ${missing.map(gap => MISSING[gap]).join('; ')}.`;
+}
+
+function Readiness({ readiness }: { readiness: InvitationReadiness }) {
+	const tone = readiness.state === 'ready' ? styles.ready : readiness.state === 'spent' ? styles.spent : styles.muted;
+	return (
+		<View>
+			<Text style={tone}>{READINESS[readiness.state]}</Text>
+			{readiness.state === 'waiting' && <Text style={styles.muted}>{waitingDetail(readiness.missing)}</Text>}
 		</View>
 	);
 }
@@ -157,6 +184,7 @@ const styles = StyleSheet.create({
 	dot: { width: 8, height: 8, borderRadius: 4 },
 	title: { fontWeight: '600' },
 	ready: { color: '#2c8a3f' },
+	spent: { color: '#b3261e' },
 	muted: { color: '#777777' },
 	link: { color: '#0066cc' },
 });
