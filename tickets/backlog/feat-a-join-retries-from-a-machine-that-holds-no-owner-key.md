@@ -1,6 +1,6 @@
 description: A device that is not the owner of its own account gets exactly one attempt at joining a shared workspace. If the host's machine is momentarily not ready, the join fails and the person has to try again by hand, so every app ends up writing its own retry loop.
-architecture: docs/strands/formation.md#joining-while-the-inviter-is-offline
-files: packages/cadre-core/src/cadre-node.ts (`formStrand`, `requestJoin`, `requireEnrolledOwnerSigner`), packages/cadre-core/src/pending-join-runner.ts (the backoff ladder worth reusing), packages/cadre-core/src/strand-formation-protocol.ts (`dialFormationByMachine`), docs/strands/formation.md
+architecture: docs/strands/pending-join.md
+files: packages/cadre-core/src/cadre-node.ts (`formStrand`, `requestJoin`, `requireEnrolledOwnerSigner`), packages/cadre-core/src/pending-join-runner.ts (the backoff ladder worth reusing), packages/cadre-core/src/strand-formation-protocol.ts (`dialFormationByMachine`), docs/strands/pending-join.md
 tradeoffs: An app can already write this correctly in a dozen lines — every refusal carries whether it is worth retrying — so this adds public surface for something that is not broken, only inconvenient; and the durable, party-wide version of it is an open decision a maintainer has not made yet.
 ----
 

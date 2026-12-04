@@ -42,7 +42,8 @@ An index of the documentation by task and by folder. Every reader starts with [C
 ### strands/
 
 - [Strands: model and lifecycle](strands/lifecycle.md): the entry document for strands.
-- [Inviting and joining](strands/formation.md): formation invitations, the protocol, retrying a join while the inviter is offline.
+- [Inviting and joining](strands/formation.md): formation invitations, the protocol, which machines answer, the refusal codes.
+- [Retrying a join while the inviter is offline](strands/pending-join.md): the durable join request, which machines retry it and when, outcomes and clean-up.
 - [A joining machine's first sync](strands/first-sync.md): the no-writes-before-sync rule, the gate, what an app sees.
 - [Closed-strand membership](strands/membership.md): members, managers, invitations, removal.
 - [Closed-strand admission and refusal](strands/admission.md): what gets a peer served, the deny set, what a refusal reports.

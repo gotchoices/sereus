@@ -31,7 +31,7 @@ Every table is replicated to every node of the party. The table groups related t
 | `ValidationKey` | Keys allowed to approve a formation disclosure, for invitations that name a validation URL. | `enrollValidationKey` and `removeValidationKey`. | The `FormationUsage` insert check; `listValidationKeys`. |
 | `Revocation` | Tombstones: one row per retired stamp, naming the table and key of the row it retired and carrying the owner signature that filed it. | Every removal and withdrawal, in the same transaction. An owner re-issue rewrites a row's counter. | Every guarded insert check; the read-side filters; the reap sweep; each machine's anchor. |
 
-Mechanisms that use these tables are described where they belong: [owner grants](owner-keys.md#owner-grants), [cadre invitations](membership.md#cadre-invitations), [formation invitations](../strands/formation.md#formation-invitations), [pending joins](../strands/formation.md#joining-while-the-inviter-is-offline), [party key rotation](../strands/keys.md#replacing-the-partys-key), [binding the party's machines](../strands/membership.md#binding-the-partys-machines) and [push wake](../strands/hibernation.md#push-wake).
+Mechanisms that use these tables are described where they belong: [owner grants](owner-keys.md#owner-grants), [cadre invitations](membership.md#cadre-invitations), [formation invitations](../strands/formation.md#formation-invitations), [pending joins](../strands/pending-join.md), [party key rotation](../strands/keys.md#replacing-the-partys-key), [binding the party's machines](../strands/membership.md#binding-the-partys-machines) and [push wake](../strands/hibernation.md#push-wake).
 
 ## How a row proves it belongs
 

@@ -132,7 +132,7 @@ A re-issue repairs a write that only one side made. When two members are alone a
 So a write that no caller waits on does not commit while no sibling is reachable and the party has other authorized members (`CadreNode.controlWriteCouldFork`). It is left to the drain, or to a reconcile pass made while a sibling is reachable. These writes are:
 
 - the node's publish of its own address record at start, on its heartbeat and on an address change;
-- the pending-join runner's background attempts and its bookkeeping writes ([Joining while the inviter is offline](../strands/formation.md#joining-while-the-inviter-is-offline));
+- the pending-join runner's background attempts and its bookkeeping writes ([Retrying a join while the inviter is offline](../strands/pending-join.md));
 - the publish that `cadre start --owner` makes.
 
 A write that a caller awaits commits alone and is queued for re-issue: `registerSelf`, `registerDeviceToken`, a membership write, `requestJoin`. So is the recorded outcome of a join attempt already made, which exists only in memory until it is written. A party with no other members cannot fork, so a founder on its own writes at once.

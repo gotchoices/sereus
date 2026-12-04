@@ -1,8 +1,8 @@
 # Inviting and joining
 
-How one party invites another into a strand and how the invited party joins: invitations, the formation protocol that redeems them, which machines answer and under what deadlines, the refusals a joiner can receive, and how a join is retried while the inviter is offline. For app developers who build invite and join flows and for maintainers of the formation code.
+How one party invites another into a strand and how the invited party joins: invitations, the formation protocol that redeems them, which machines answer and under what deadlines, and the refusals a joiner can receive. For app developers who build invite and join flows and for maintainers of the formation code.
 
-Related: [a joining machine's first sync](first-sync.md) · [strands: model and lifecycle](lifecycle.md) · [closed-strand membership](membership.md) · [closed-strand keys](keys.md) · [how a strand's nodes find each other](../network/strand-addressing.md) · [formation approval hook](../formation-approval-hook.md) · [cadre-core API guide](../api.md)
+Related: [retrying a join while the inviter is offline](pending-join.md) · [a joining machine's first sync](first-sync.md) · [strands: model and lifecycle](lifecycle.md) · [closed-strand membership](membership.md) · [closed-strand keys](keys.md) · [how a strand's nodes find each other](../network/strand-addressing.md) · [formation approval hook](../formation-approval-hook.md) · [cadre-core API guide](../api.md)
 
 ## Formation invitations
 
@@ -259,57 +259,7 @@ A missing code, or one this build does not know, is read as `'unrecognized'` and
 
 After it has tried the invitation's machines in turn, `formStrand` throws one of four errors. `FormationRejectedError` means a responder refused; its `retryable` follows its `code`. `FormationUnreachableError` means no answer was read, and is always retryable. `FormationPostApprovalError` means the responder approved and a step on the joining machine then failed, and is never retryable. A plain `Error` means an approval failed the joiner's validation, which is a misbehaving responder and not a refusal. The [API guide](../api.md) lists the fields of each.
 
-## Joining while the inviter is offline
-
-`formStrand` makes one attempt from one machine and records nothing for the party. `CadreNode.requestJoin(invitation, disclosure)` keeps trying until the join succeeds, the invitation is used up or expires, or the user dismisses the request. The request survives restarts, and any **owner machine** of the party (a machine that holds an enrolled owner key) can complete it. An app uses one of the two calls per invitation: nothing coordinates them, and using both gets one of them `token-spent`.
-
-### The request
-
-`requestJoin` writes a `CadreControl.JoinRequest` row to the joining party's control database: one row per invitation, holding the encoded invitation, the disclosure, and the time at which trying stops. That time is the invitation's expiration or 30 days from the request (`MAX_PENDING_JOIN_MS`), whichever is earlier. The call then runs one attempt and returns the status after it, so a join whose inviter is online is as fast as `formStrand`.
-
-The row is owner-signed, so `requestJoin` throws on a machine that is not an owner machine. It also throws on an invitation past its expiration. Asking again for an invitation whose request is still pending returns that request; asking again after it finished starts a new one.
-
-### Who retries, and when
-
-Every owner machine of the party runs the retry loop (`pending-join-runner.ts`). Each reads the requests at start, whenever one of the join tables changes, and at the latest 10 minutes after its last read (`PENDING_JOIN_BACKSTOP_MS`).
-
-- **Base delay:** twice the formation dial deadline, 50 seconds at the default link declaration.
-- **First attempt on a machine that did not make the request:** after a delay between zero and the base delay, fixed by the machine's peer id and the request id, so that two machines rarely dial at the same moment.
-- **After a retryable failure:** the base delay doubled per failure, up to 10 minutes, moved by up to 20 % either way.
-- **Concurrency:** at most two background attempts run at once on one machine. A `requestJoin` call does not wait for a slot.
-
-Every attempt is a new `formStrand`. The schedule is kept in memory, so a restarted machine starts over from the row.
-
-### How an attempt's result is read
-
-| Result of the attempt | Outcome |
-| --- | --- |
-| Approved | The request becomes `joined`, with the strand id and, for a closed strand, the membership invitation. |
-| `FormationUnreachableError`, a retryable rejection, or an unexpected error | Retry later. |
-| A rejection that is not retryable, other than `token-spent` | The request becomes `failed` with that code. |
-| `FormationPostApprovalError` | `failed` with code `local`. |
-| The attempt falls due at or after the request's expiry | No attempt is made; `failed` with code `expired`. |
-| `token-spent` | `failed` with that code, after the check for the party's own success. |
-
-**A spent token may be this party's own success.** `token-spent` can mean that another owner machine of the same party has just redeemed the invitation. The machine re-reads the request and adopts an outcome it finds. Otherwise it tries once more after twice the formation session deadline, long enough for the other machine's `joined` outcome to replicate, and fails the request only if that attempt is also refused as spent.
-
-**Two machines recording outcomes.** An outcome write is refused if another write changed or removed the request since the writer read it; the writer then decides again. A `joined` outcome always wins over a `failed` one, and a request dismissed while an attempt was running is not recreated.
-
-### Status and clean-up
-
-`listPendingJoins()` returns every request not dismissed, and the `pendingJoin:changed` event reports each change this machine sees. In `PendingJoinStatus.state`, the values `pending`, `joined` and `failed` come from the replicated rows and read the same on every machine. `trying` (an attempt is running here) and `waiting` (this machine's last attempt failed retryably) are the machine's own view of a pending request. A joined strand is offered through `strand:discovered` like any other join, and the app starts it with `addStrand`.
-
-A finished request stays until `dismissPendingJoin(id)`, or until an owner machine removes it 7 days after its outcome, when the membership invitation it carries has expired. Dismissing a pending request cancels it on each machine at its next read.
-
-### The membership invitation on other machines
-
-A closed strand joined in the background on one owner machine may be started first on another, typically the phone. The membership invitation is therefore stored in the `JoinSuccess` row, and each owner machine takes it from there when it holds none for that strand. Whichever machine starts the strand redeems it for the party's `Member` seat.
-
-### While cut off from the party
-
-A machine that reaches none of its party's other machines still writes a request and the outcome of an attempt it already made, because both exist only in its memory until written. It writes them again, unchanged, when another machine of the party becomes reachable ([writes made while alone](../cadre/control-convergence.md#writes-made-while-alone)).
-
-Other writes are deferred. While a machine reaches no other machine of a party that has several, it makes no background attempt, records no `expired` outcome and removes no finished request, because another owner machine writing the same tables then would create a second history of them. A direct `requestJoin` call still attempts at once.
+`formStrand` makes one attempt and leaves the party no record of it; `requestJoin` is the call that keeps trying across restarts and across the party's owner machines, described in [retrying a join while the inviter is offline](pending-join.md).
 
 ## Limits and accepted tradeoffs
 
@@ -325,6 +275,3 @@ Other writes are deferred. While a machine reaches no other machine of a party t
 - **An address that never answers can use up a machine's dial deadline.** All addresses of one machine share one dial deadline, so an address that neither connects nor fails holds the dial until libp2p's per-address timeout or the whole deadline.
 - **Formation invitations are sized for text, not QR codes.** An invitation can name up to twelve addresses of other machines; a QR code would need lower limits, as cadre invitations have.
 - **One invitee can hold many responder sessions.** A session keeps its slot for its whole provisioning budget. Only a caller with a valid token reaches provisioning, so this matters only if tokens are published to untrusted parties; the fix then is a per-token session limit.
-- **Only owner machines complete a pending join.** Every pending-join write is owner-signed, so a cadre-host node or a provider container neither retries nor records outcomes, and `requestJoin` throws there (ticket `decide-non-owner-machine-completes-a-pending-join`).
-- **Stopping the node during an attempt can lose an approved join.** `formStrand` takes no abort signal, so `stop()` does not wait for an attempt in flight. An approval that arrives while the node stops can lose its local records, and the next start's attempt is then refused as `token-spent`.
-- **A large cadre hears of a dismissal late.** In a cadre of more than 16 machines, a machine outside the cluster that holds the join tables learns of a dismissal or another machine's outcome up to 10 minutes late, which costs at most one extra attempt.

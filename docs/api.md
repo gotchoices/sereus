@@ -127,7 +127,7 @@ Every machine of the inviting party answers redemptions without the app calling 
 - `requestJoin(invitation, disclosure?)`: Owner call. Records the request for the whole party, tries once, and returns a `PendingJoinStatus` whose `state` is `joined`, `waiting` or `failed`. Every owner machine then retries, across restarts, until the join succeeds, the invitation is spent or expires, or the request is dismissed.
 - `listPendingJoins()`, `dismissPendingJoin(id)`: Every request not dismissed, as this machine sees it; remove one for the whole party (owner call), which cancels it if pending.
 
-Do not call both `formStrand` and `requestJoin` with one invitation: nothing coordinates them and one receives `token-spent`. See [Joining while the inviter is offline](strands/formation.md#joining-while-the-inviter-is-offline) and [What a joiner's node remembers](strands/keys.md#what-a-joiners-node-remembers).
+Do not call both `formStrand` and `requestJoin` with one invitation: nothing coordinates them and one receives `token-spent`. See [Retrying a join while the inviter is offline](strands/pending-join.md) and [What a joiner's node remembers](strands/keys.md#what-a-joiners-node-remembers).
 
 After `formStrand` returns, the app starts the strand with `addStrand`, building the row from the result. A row for a joined strand has null founder columns:
 
