@@ -10,6 +10,7 @@
  */
 export function uuid(): string {
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    // eslint-disable-next-line no-restricted-syntax -- demo chat-message and strand ids; collision-freedom across concurrent peers is the only requirement, see this module's doc
     const r = (Math.random() * 16) | 0;
     return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
   });

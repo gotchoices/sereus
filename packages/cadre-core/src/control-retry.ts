@@ -394,6 +394,7 @@ function jitteredDelay(delays: readonly number[], attemptNumber: number): number
 		return 0;
 	}
 	const base = delays[Math.min(attemptNumber - 1, delays.length - 1)]!;
+	// eslint-disable-next-line no-restricted-syntax -- retry backoff jitter: it only de-synchronizes concurrent retriers, nothing is derived from it
 	const jittered = base * (0.5 + Math.random());
 	return Math.min(jittered, Math.max(...delays));
 }

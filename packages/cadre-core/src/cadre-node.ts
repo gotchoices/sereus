@@ -167,6 +167,7 @@ import {
 import { ADMISSION_DECISION_TIMEOUT_MS, declaredCohortReadDeadlineMs, optimysticDialLimits, peerJoinPushBudget, relayReservationBudgetMs, relayedDialBudgetMs, relayedRequestBudgetMs, resolveLinkRoundTripMs, webrtcUpgradeDialBudgetMs } from './link-budget.js';
 import { EnrollmentService } from './enrollment.js';
 import { HibernationManager, type HibernationCallbacks } from './hibernation-manager.js';
+import { secretTag } from './secret-tag.js';
 import { ControlDatabase, generateStampId, isPendingJoinConflict, isStrandIdConflict, IssuedRowNotHereYetError, pendingJoinId, type CadrePeerRetouchOutcome, type FoundingInvite, type JoinRequestFields, type PendingPartyKeyEntry, type RevokedRowRef } from './control-database.js';
 import {
   CadreInviteHandler,
@@ -7632,11 +7633,11 @@ export class CadreNode implements SAppIdLookup {
     options: { expiresAtMs?: number; totalUses?: number; validationUrl?: string; strandId?: string } = {},
     sign?: OwnerSign
   ): Promise<void> {
-    const signer = this.requireOwnerSigner(`publish formation invite ${token}`);
+    const signer = this.requireOwnerSigner(`publish formation invite tag=${secretTag(token)}`);
     await withinOwnerApproval(signer, { partyId: this.partyId, action: `Publish an invitation to the app ${sAppId}` }, sign,
       (approved) => this.controlDatabase!.insertFormationInvite(token, sAppId, signer.publicKey, approved, options));
     this.registerPublishedInvitation(token, options.expiresAtMs);
-    log('Published formation invite %s (sApp %s) under owner %s', token, sAppId, signer.publicKey);
+    log('Published formation invite tag=%s (sApp %s) under owner %s', secretTag(token), sAppId, signer.publicKey);
   }
 
   /**

@@ -8,7 +8,7 @@
 import debug from 'debug';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { toString as uint8ArrayToString } from 'uint8arrays';
-import { formationConsentMessage } from '@serfab/cadre-core';
+import { formationConsentMessage, mintFormationToken } from '@serfab/cadre-core';
 import type { ControlDatabase, ControlTable } from '@serfab/cadre-core';
 import { createTestParty, shutdownTestParty } from './test-party.js';
 import { signMessageEd25519 } from './owner-key.js';
@@ -119,7 +119,7 @@ export class TestCadreNetwork {
     strand: TestStrand,
     expirationMs: number = 300_000
   ): Promise<TestOpenInvitation> {
-    const token = `invite-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
+    const token = mintFormationToken();
 
     log('Creating invitation for strand %s from party %s', strand.strandId, party.name);
 

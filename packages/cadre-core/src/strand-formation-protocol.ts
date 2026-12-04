@@ -44,6 +44,7 @@ import {
 import type { FormationTokenCheck, FormationTokenRead } from './formation-token.js';
 import { otherPartyAudience, type StrandAddrAudience } from './strand-addr-audience.js';
 import { describeThrown, toError } from './describe-thrown.js';
+import { secretTag } from './secret-tag.js';
 
 const log = debug('sereus:cadre:formation-proto');
 
@@ -694,7 +695,7 @@ export class FormationListener {
     try {
       const reader = new FrameReader(stream);
       const contact = await withTimeout(this.awaitContactMs, `Formation await-contact#${id}`, () => reader.read<FormationContactMessage>());
-      log('formation session #%d contact: token=%s party=%s', id, contact.token, contact.partyId);
+      log('formation session #%d contact: token tag=%s party=%s', id, secretTag(contact.token), contact.partyId);
 
       if (!this.isJoinerConsentValid(id, contact)) {
         send({ approved: false, code: 'consent-invalid', reason: 'Invalid joiner consent' });

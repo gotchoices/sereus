@@ -17,6 +17,7 @@ import type {
   ResolvedHostStrand
 } from './strand-solicitation.js';
 import { isInviteExpired, type FormationInviteFacts, type FormationTokenRead } from './formation-token.js';
+import { secretTag } from './secret-tag.js';
 
 const log = debug('sereus:cadre:formation-recorder');
 
@@ -127,7 +128,7 @@ export class ControlFormationUsageRecorder implements FormationUsageRecorder {
     if (!verifyFormationApproval(fullRequest, approval)) {
       throw new FormationApprovalError(
         'malformed',
-        `Approval signature does not verify over this redemption (token ${fields.token})`
+        `Approval signature does not verify over this redemption (token tag=${secretTag(fields.token)})`
       );
     }
     if (await this.controlDatabase.queryValidationKeyStampId(approval.validationKey) === null) {
@@ -240,7 +241,7 @@ export class ControlFormationUsageRecorder implements FormationUsageRecorder {
           token, strandId, peerKey, peerSignature, usageStampId, disclosure, signal,
           totalUses, strandStampId, ...approval,
         });
-        log('Recorded formation usage: token=%s strand=%s', token, strandId);
+        log('Recorded formation usage: token tag=%s strand=%s', secretTag(token), strandId);
       }
     };
   }
@@ -353,7 +354,7 @@ export class ControlFormationUsageRecorder implements FormationUsageRecorder {
       token, strandId, peerKey, peerSignature, usageStampId, disclosure, signal,
       totalUses: invite?.totalUses ?? null, ...approval,
     });
-    log('Provisioned + recorded unbound strand: token=%s strand=%s', token, strandId);
+    log('Provisioned + recorded unbound strand: token tag=%s strand=%s', secretTag(token), strandId);
     return { strandId, memberPrivateKey: null };
   }
 }

@@ -13,6 +13,7 @@ import {
 } from './formation-approval.js';
 // control-database does not import this manager, so this import introduces no cycle.
 import { FormationAbortedError, InvitationExhaustedError } from './control-database.js';
+import { secretTag } from './secret-tag.js';
 import { PreSplitStrandIdentityError } from './strand-membership-writer.js';
 import { mintPlaceholderStrandId } from './strand-id.js';
 import { canonicalJson } from './canonical-json.js';
@@ -312,7 +313,7 @@ export class StrandFormationManager {
     consent: { peerKey: string; usageStampId: string; peerSignature: string },
     node: Libp2p
   ): Promise<FormStrandResult> {
-    log('Forming strand with invitation token: %s', invitation.token);
+    log('Forming strand with invitation token tag=%s', secretTag(invitation.token));
 
     const contact: FormationContactMessage = {
       token: invitation.token,
@@ -416,7 +417,7 @@ export class StrandFormationManager {
     }
     const check = classifyTokenRead(await this.formationUsageRecorder.readToken(token), Date.now());
     if (!check.valid) {
-      log('Token refused (%s): %s', check.code, token);
+      log('Token refused (%s): tag=%s', check.code, secretTag(token));
     }
     return check;
   }
@@ -477,7 +478,7 @@ export class StrandFormationManager {
     // signature-over-stored-bytes invariant.
     const disclosureText = canonicalJson(contact.disclosure);
     if (uint8ArrayFromString(disclosureText, 'utf8').byteLength > MAX_DISCLOSURE_BYTES) {
-      log('Disclosure over %d bytes; rejecting token %s', MAX_DISCLOSURE_BYTES, token);
+      log('Disclosure over %d bytes; rejecting token tag=%s', MAX_DISCLOSURE_BYTES, secretTag(token));
       return { approved: false, code: 'disclosure-too-large', reason: 'Disclosure too large' };
     }
 
@@ -524,7 +525,7 @@ export class StrandFormationManager {
           });
         }
         case 'missing': {
-          log('Host strand %s not yet available on this responder; rejecting token %s', resolved.strandId, token);
+          log('Host strand %s not yet available on this responder; rejecting token tag=%s', resolved.strandId, secretTag(token));
           return { approved: false, code: 'host-strand-unavailable', reason: 'Host strand not yet available on this responder' };
         }
         case 'unbound':
@@ -537,7 +538,7 @@ export class StrandFormationManager {
         throw err;
       }
       if (err instanceof FormationApprovalError) {
-        log('approval failed (%s) for token %s: %o', err.failure, token, err);
+        log('approval failed (%s) for token tag=%s: %o', err.failure, secretTag(token), err);
         return APPROVAL_REJECTIONS[err.failure];
       }
       if (err instanceof InvitationExhaustedError) {
@@ -546,8 +547,8 @@ export class StrandFormationManager {
         // non-racing latecomer sees. How many uses were recorded against the total is for the
         // operator, in this log line, not for the joiner.
         log(
-          'invitation exhausted for token %s: %d of %d use(s) already recorded',
-          err.token,
+          'invitation exhausted for token tag=%s: %d of %d use(s) already recorded',
+          secretTag(err.token),
           err.usesRecorded,
           err.totalUses
         );
@@ -557,7 +558,7 @@ export class StrandFormationManager {
       // own `UsageStampId`, so no other writer can take its row key. Reaching this catch-all
       // means the failure was never retryable at the database layer to begin with (or the
       // transient-cluster retry inside `ControlDatabase.lockedWithRetry` ran out).
-      log('provisionAsResponder failed for token %s: %o', token, err);
+      log('provisionAsResponder failed for token tag=%s: %o', secretTag(token), err);
       return { approved: false, code: 'conflict', reason: 'Formation conflict, retry' };
     }
   }
@@ -569,7 +570,7 @@ export class StrandFormationManager {
    */
   private requireRead(token: string, read: FormationTokenRead | undefined): FormationTokenRead {
     if (!read) {
-      throw new Error(`Formation for token ${token} reached provisioning without the session's token read`);
+      throw new Error(`Formation for token tag=${secretTag(token)} reached provisioning without the session's token read`);
     }
     return read;
   }
@@ -625,13 +626,13 @@ export class StrandFormationManager {
       return { ok: true, invite: invite ?? undefined };
     } catch (err) {
       if (err instanceof PreSplitStrandIdentityError) {
-        log('host strand %s is pre-split (token %s); rejecting — it must be recreated: %o', strandId, token, err);
+        log('host strand %s is pre-split (token tag=%s); rejecting — it must be recreated: %o', strandId, secretTag(token), err);
         return {
           ok: false,
           rejection: { approved: false, code: 'host-strand-must-be-recreated', reason: HOST_STRAND_MUST_BE_RECREATED_REASON }
         };
       }
-      log('membership-invite issue for strand %s failed (token %s); rejecting retryably: %o', strandId, token, err);
+      log('membership-invite issue for strand %s failed (token tag=%s); rejecting retryably: %o', strandId, secretTag(token), err);
       return {
         ok: false,
         rejection: { approved: false, code: 'host-strand-unavailable', reason: MEMBERSHIP_INVITE_UNAVAILABLE_REASON }

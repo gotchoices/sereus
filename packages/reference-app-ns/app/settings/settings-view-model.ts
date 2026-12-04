@@ -15,6 +15,7 @@ import { describeJoinFailure } from '../../src/join-failure';
 /** RFC-4122-ish v4 UUID (Math.random — good enough for the demo, matches RN). */
 function uuid(): string {
 	return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+		// eslint-disable-next-line no-restricted-syntax -- demo ids only, matching reference-app-rn/src/uuid.ts; collision-freedom is the only requirement
 		const r = (Math.random() * 16) | 0;
 		return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
 	});

@@ -7,6 +7,7 @@ import {
 import { sign, verify } from '@optimystic/quereus-plugin-crypto';
 import { formationVouchMessage } from './control-database.js';
 import { resolveFetch as resolveFetchImpl } from './fetch-impl.js';
+import { secretTag } from './secret-tag.js';
 
 const log = debug('sereus:cadre:formation-approval');
 
@@ -583,7 +584,7 @@ export function createHttpFormationApprover(options?: {
           budget
         );
         const approval = await readApproval(response, origin, budget);
-        log('approval obtained from %s for token %s', origin, request.token);
+        log('approval obtained from %s for token tag=%s', origin, secretTag(request.token));
         return approval;
       } catch (error) {
         // Includes the budget's own rejection, which already carries the timeout/cancellation

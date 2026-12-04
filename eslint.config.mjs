@@ -20,6 +20,7 @@
 //   - "ES modules"                   -> sourceType:module + no-require-imports (error)
 //   - "no inline import()"           -> consistent-type-imports (error, partial; runtime inline import NOT enforceable)
 //   - "don't eat exceptions"         -> no-empty allowEmptyCatch:false       (error, partial)
+//   - "think cross-platform"         -> no-restricted-syntax PHONE_RUNTIME_GUARD (error, package src)
 //   - "lowercase SQL reserved words" -> NOT machine-enforceable (SQL in template literals) — human review only
 //   - "tabs for code"                -> deferred to .editorconfig, not enforced here (avoid formatter war)
 
@@ -92,6 +93,49 @@ const PHONE_RUNTIME_GUARD = [
 		message: 'DOMException construction is not guaranteed under Hermes/React Native or NativeScript. Throw a plain Error with its `name` set instead.',
 	},
 ];
+
+// `Math.random` in first-party source. It is not a CSPRNG — the language specification does not
+// require its output to be unpredictable — and a value drawn from it that admits its holder by
+// possession is guessable by anyone who has seen others from the same process. The formation
+// invitation token was minted this way until
+// `bug-formation-invitation-token-is-predictable-and-written-to-logs`. Plenty of other uses are
+// fine (retry jitter, a demo id), so this makes the author classify each one rather than
+// banning the call: keep the number and disable the line with the reason.
+//
+// Scope is every first-party source tree PHONE_RUNTIME_SCOPE covers — package `src` and the
+// phone apps' routes — EXCEPT `packages/integration-tests` (MATH_RANDOM_EXEMPT), which ships
+// nothing and whose dozen uses are all test identifiers and sleep jitter; annotating those
+// would bury the signal under noise.
+// `.svelte` component scripts are outside the scope too, as PHONE_RUNTIME_GUARD's note
+// explains; none uses `Math.random` today (searched packages/*/src and cadre-host/ui/src,
+// 2026-12-03).
+const MATH_RANDOM_GUARD = [
+	{
+		// The member access, not the call, so a bare `Math.random` passed on as a function value
+		// (`deps.random ?? Math.random`) is flagged too.
+		selector: "MemberExpression[object.name='Math'][property.name='random']",
+		message: 'Math.random is not a cryptographically secure generator. If the value has to be unguessable — anything that admits its holder by possession, such as a token, a key, an id another party must not be able to name in advance — mint it with randomBytes from @optimystic/quereus-plugin-crypto (inside cadre-core, see mintFormationToken in src/formation-token.ts and mintStrandId in src/strand-id.ts). If unpredictability does not matter here, keep the number and disable this line with the reason: `// eslint-disable-next-line no-restricted-syntax -- <why unpredictability does not matter>`.',
+	},
+];
+
+// A formation token reaching a debug line or a thrown message. The token is the whole credential
+// a redemption presents, and both destinations travel further than it should — a terminal's
+// scrollback, an app's error reporting, a screen. `secretTag` (src/secret-tag.ts) is what goes
+// there instead. Two shapes: an argument handed straight to `log`, and a token interpolated into
+// the message of a `new …Error(…)` or a `super(…)`. A call wrapping it (`secretTag(token)`) is
+// not a direct child of either, so it passes.
+//
+// NOTE: a guard against the two idioms this codebase uses, not a proof. A token under another
+// name, one passed through a local alias, or one spread into an object a log line formats with
+// `%o` passes unflagged. It also matches on the NAME `token` alone, so a value so named that is
+// not a secret (a parser token, say) would be flagged inside cadre-core's source; none exists
+// today, and the answer then is a disable directive saying why that one is not a credential.
+const TOKEN_IN_LOG_MESSAGE = 'A formation token must not reach a log line or a thrown message — it is a bearer credential, and both travel further than it should. Pass secretTag(token) from ./secret-tag.js instead; the full digest (secretDigest) is the `JoinRequest.Id` of the same invitation, so an operator can still line a log up against the row.';
+const TOKEN_REFERENCE = ":matches(Identifier[name='token'], MemberExpression[property.name='token'])";
+const TOKEN_IN_LOG_GUARD = [
+	`CallExpression[callee.name='log'] > ${TOKEN_REFERENCE}`,
+	`:matches(NewExpression[callee.name=/Error$/], CallExpression[callee.type='Super']) TemplateLiteral > ${TOKEN_REFERENCE}`,
+].map((selector) => ({ selector, message: TOKEN_IN_LOG_MESSAGE }));
 
 // Deadlines in cadre-core written as a fixed number of milliseconds. A deadline on an exchange
 // with another machine has to come from the declared link round trip (link-budget.ts), because
@@ -195,6 +239,12 @@ const PHONE_RUNTIME_SCOPE = [
 	FIRST_PARTY_APP_ROUTES,
 	'packages/cadre-host/ui/src/**/*.{ts,tsx,mts,cts}',
 ];
+
+// Every first-party source tree PHONE_RUNTIME_SCOPE covers, minus the integration suite — see
+// MATH_RANDOM_GUARD's comment for why that one is out. The guard is added to each scope entry
+// whose files it should cover and taken back off for the integration suite by an exemption entry
+// below, because a flat-config entry replaces the rule's options rather than adding to them.
+const MATH_RANDOM_EXEMPT = ['packages/integration-tests/src/**/*.{ts,tsx,mts,cts}'];
 
 export default tseslint.config(
 	// ---- Global ignores (generated / vendored / out-of-scope) ----
@@ -304,14 +354,14 @@ export default tseslint.config(
 	{
 		files: PHONE_RUNTIME_SCOPE,
 		rules: {
-			'no-restricted-syntax': ['error', ...CADRE_PEER_WRITE_GUARD, ...PHONE_RUNTIME_GUARD],
+			'no-restricted-syntax': ['error', ...CADRE_PEER_WRITE_GUARD, ...PHONE_RUNTIME_GUARD, ...MATH_RANDOM_GUARD],
 		},
 	},
 	{
 		files: THROWN_DESCRIPTION_SCOPE,
 		ignores: PACKAGES_WITHOUT_CADRE_CORE,
 		rules: {
-			'no-restricted-syntax': ['error', ...CADRE_PEER_WRITE_GUARD, ...PHONE_RUNTIME_GUARD, ...THROWN_DESCRIPTION_GUARD],
+			'no-restricted-syntax': ['error', ...CADRE_PEER_WRITE_GUARD, ...PHONE_RUNTIME_GUARD, ...THROWN_DESCRIPTION_GUARD, ...MATH_RANDOM_GUARD],
 		},
 	},
 	{
@@ -324,7 +374,7 @@ export default tseslint.config(
 	{
 		files: LINK_DEADLINE_SCOPE,
 		rules: {
-			'no-restricted-syntax': ['error', ...CADRE_PEER_WRITE_GUARD, ...PHONE_RUNTIME_GUARD, ...THROWN_DESCRIPTION_GUARD, ...LINK_DEADLINE_GUARD],
+			'no-restricted-syntax': ['error', ...CADRE_PEER_WRITE_GUARD, ...PHONE_RUNTIME_GUARD, ...THROWN_DESCRIPTION_GUARD, ...LINK_DEADLINE_GUARD, ...MATH_RANDOM_GUARD, ...TOKEN_IN_LOG_GUARD],
 		},
 	},
 	{
@@ -333,7 +383,15 @@ export default tseslint.config(
 		// only the CadrePeer selectors come off; the phone-runtime, thrown-value and deadline ones stay.
 		files: ['packages/cadre-core/src/control-database.ts'],
 		rules: {
-			'no-restricted-syntax': ['error', ...PHONE_RUNTIME_GUARD, ...THROWN_DESCRIPTION_GUARD, ...LINK_DEADLINE_GUARD],
+			'no-restricted-syntax': ['error', ...PHONE_RUNTIME_GUARD, ...THROWN_DESCRIPTION_GUARD, ...LINK_DEADLINE_GUARD, ...MATH_RANDOM_GUARD, ...TOKEN_IN_LOG_GUARD],
+		},
+	},
+	{
+		// The integration suite keeps every other guard and loses only MATH_RANDOM_GUARD; this
+		// restates what PHONE_RUNTIME_SCOPE and THROWN_DESCRIPTION_SCOPE give it.
+		files: MATH_RANDOM_EXEMPT,
+		rules: {
+			'no-restricted-syntax': ['error', ...CADRE_PEER_WRITE_GUARD, ...PHONE_RUNTIME_GUARD, ...THROWN_DESCRIPTION_GUARD],
 		},
 	},
 	{

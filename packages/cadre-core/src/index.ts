@@ -868,8 +868,10 @@ export {
   type FormationRejection,
   type ResponderProvisionOutcome
 } from './strand-formation-protocol.js';
-// A responder session's one read of its formation token, and the check made from it
+// A formation invitation's token: how one is minted, and a responder session's one read of
+// it with the check made from that read
 export {
+  mintFormationToken,
   classifyTokenRead,
   isTokenReadSpent,
   type FormationInviteFacts,

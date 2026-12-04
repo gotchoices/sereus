@@ -5,6 +5,7 @@ import type { VTablePluginInfo, FunctionPluginInfo, SqlParameters, SqlValue } fr
 import cryptoPlugin from '@optimystic/quereus-plugin-crypto/plugin';
 import optimysticPlugin from '@optimystic/quereus-plugin-optimystic/plugin';
 import { digest, randomBytes } from '@optimystic/quereus-plugin-crypto';
+import { secretDigest, secretTag } from './secret-tag.js';
 import type { Libp2p } from '@libp2p/interface';
 import type { IRepo } from '@optimystic/db-core';
 import { createEmptyCollections } from '@serfab/quereus-plugin-sereus';
@@ -76,7 +77,8 @@ export function generateStampId(peerId: string): string {
  */
 export class MissingHostStrandError extends Error {
   constructor(readonly strandId: string, readonly token: string) {
-    super(`Cannot record formation usage for token ${token}: host strand ${strandId} is not present`);
+    // `token` is the bearer credential and is kept off the message — see secret-tag.ts.
+    super(`Cannot record formation usage for token tag=${secretTag(token)}: host strand ${strandId} is not present`);
     this.name = 'MissingHostStrandError';
   }
 }
@@ -100,7 +102,8 @@ export class FormationAbortedError extends Error {
     operation: string,
     options?: { cause?: unknown }
   ) {
-    super(`Formation ${operation} for token ${token} was aborted before its write was issued`, options);
+    // `token` is the bearer credential and is kept off the message — see secret-tag.ts.
+    super(`Formation ${operation} for token tag=${secretTag(token)} was aborted before its write was issued`, options);
     this.name = 'FormationAbortedError';
   }
 }
@@ -132,8 +135,13 @@ export class InvitationExhaustedError extends Error {
     readonly usesRecorded: number,
     readonly totalUses: number,
   ) {
+    // One tagging rule for every table this error serves. A `FormationInvite.Token` is a
+    // bearer credential and must not reach a message (see secret-tag.ts); a `CadreInvite.Key`
+    // or an `OwnerGrant.Key` is a public key that could be printed, and is tagged anyway so
+    // the rule lives in one place — the redemption protocols log those keys in full on their
+    // own adjacent lines, so nothing becomes harder to correlate.
     super(
-      `Invitation ${token} is exhausted: ${usesRecorded} of ${totalUses} use(s) already recorded`
+      `Invitation tag=${secretTag(token)} is exhausted: ${usesRecorded} of ${totalUses} use(s) already recorded`
     );
     this.name = 'InvitationExhaustedError';
   }
@@ -846,12 +854,13 @@ export function isPendingJoinConflict(error: unknown): boolean {
 }
 
 /**
- * The `JoinRequest.Id` of an invitation: the base64url sha256 `digest` of its token. One row
- * per invitation, and the `Revocation` tombstone that names a removed row carries this, never
- * the bearer token itself.
+ * The `JoinRequest.Id` of an invitation: {@link secretDigest} of its token. One row per
+ * invitation, and the `Revocation` tombstone that names a removed row carries this, never the
+ * bearer token itself. Shared with the tag a log line and an error message carry, so the two
+ * can never drift apart.
  */
 export function pendingJoinId(token: string): string {
-  return digest([token], 'sha256', 'base64url') as string;
+  return secretDigest(token);
 }
 
 /** A `JoinRequest` row as written: every column but the stamp, which each write mints. */
@@ -4873,10 +4882,10 @@ export class ControlDatabase {
     options: { expiresAtMs?: number; totalUses?: number; validationUrl?: string; strandId?: string } = {}
   ): Promise<void> {
     this.ensureInitialized();
-    log('Inserting formation invite: %s', token);
+    log('Inserting formation invite: tag=%s', secretTag(token));
     const insert = await this.signFormationInviteInsert(token, sAppId, ownerKey, signMessage, options);
     await this.execWrite(insert.sql, insert.params, 'formation-invite-insert');
-    log('Formation invite inserted: %s', token);
+    log('Formation invite inserted: tag=%s', secretTag(token));
   }
 
   /**
@@ -4999,7 +5008,7 @@ export class ControlDatabase {
       peerKey, peerSignature, usageStampId,
       nowMs, validationKey, validationSignature, signal, totalUses,
     } = params;
-    log('Redeeming invitation %s -> strand %s', token, strandId);
+    log('Redeeming invitation tag=%s -> strand %s', secretTag(token), strandId);
 
     const localPeerId = this.config.libp2pNode.peerId.toString();
     // A failed attempt rolls its whole transaction back, so nothing was ever persisted under
@@ -5039,7 +5048,7 @@ export class ControlDatabase {
       });
     }, {}, 'formation-usage');
 
-    log('Redeemed invitation %s -> strand %s (stamp %s)', token, strandId, usageStampId);
+    log('Redeemed invitation tag=%s -> strand %s (stamp %s)', secretTag(token), strandId, usageStampId);
     return { usageStampId };
   }
 
@@ -5131,7 +5140,7 @@ export class ControlDatabase {
       });
     }, {}, 'formation-usage');
 
-    log('Recorded formation usage: token=%s strand=%s (stamp %s)', token, strandId, usageStampId);
+    log('Recorded formation usage: token tag=%s strand=%s (stamp %s)', secretTag(token), strandId, usageStampId);
     return { usageStampId };
   }
 

@@ -959,6 +959,7 @@ export const RELAY_RENEW_JITTER = 0.1;
 
 /** `ms` scaled by a uniform factor in `1 ± jitter`. */
 function jittered(ms: number, jitter: number): number {
+  // eslint-disable-next-line no-restricted-syntax -- reservation refresh jitter: it only keeps the nodes on one relay from renewing in step
   return ms * (1 + (Math.random() * 2 - 1) * jitter);
 }
 

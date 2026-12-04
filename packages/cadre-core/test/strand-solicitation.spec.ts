@@ -86,6 +86,26 @@ describe('StrandSolicitationService', () => {
       expect(invitation.expiration).toBeInstanceOf(Date);
       expect(invitation.expiration.getTime()).toBeGreaterThan(Date.now());
     });
+
+    // The token is the whole credential a redemption presents, so it has to be unguessable.
+    // It was `invite-<ms since epoch>-<9 base36 chars of Math.random>` until
+    // `bug-formation-invitation-token-is-predictable-and-written-to-logs`, which is both
+    // predictable and dated — hence the clock assertion, not just the shape one.
+    it('mints an unguessable token: 128 random bits, no clock value, never repeated', async () => {
+      const service = new StrandSolicitationService();
+
+      const tokens = await Promise.all(
+        Array.from({ length: 16 }, () => service.createOpenInvitation('sapp-123', 3600000, []))
+      ).then((invitations) => invitations.map((invitation) => invitation.token));
+
+      for (const token of tokens) {
+        // `invite-` plus 22 base64url characters: randomBytes(128, 'base64url').
+        expect(token).toMatch(/^invite-[A-Za-z0-9_-]{22}$/);
+        // No run of digits long enough to be an epoch-millisecond reading.
+        expect(token).not.toMatch(/\d{13}/);
+      }
+      expect(new Set(tokens).size).toBe(tokens.length);
+    });
   });
 
   // ── hasOutstandingInvitation: the connection gate's formation exemption ────

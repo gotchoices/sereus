@@ -24,7 +24,8 @@ import {
   isValidResponderCreatesResult,
   type FormationResultMessage
 } from './strand-formation-protocol.js';
-import { classifyTokenRead, type FormationTokenRead } from './formation-token.js';
+import { classifyTokenRead, mintFormationToken, type FormationTokenRead } from './formation-token.js';
+import { secretTag } from './secret-tag.js';
 import type { StrandAddrAudience } from './strand-addr-audience.js';
 
 const log = debug('sereus:cadre:solicitation');
@@ -364,7 +365,7 @@ export class StrandSolicitationService {
     node?: Libp2p
   ): Promise<FormStrandResult> {
     const token = invitation.token;
-    log('Forming strand with token: %s', token);
+    log('Forming strand with token tag=%s', secretTag(token));
 
     // Generate a new keypair for this strand membership
     const privateKey = await generateKeyPair('Ed25519');
@@ -445,12 +446,11 @@ export class StrandSolicitationService {
     expirationMs: number,
     bootstrap: string[]
   ): Promise<OpenInvitation> {
-    // Generate a unique token
-    const token = `invite-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
+    const token = mintFormationToken();
     const expiration = new Date(Date.now() + expirationMs);
     this.registerMintedInvitation(token, expiration.getTime());
 
-    log('Created open invitation: %s (expires %s)', token, expiration.toISOString());
+    log('Created open invitation: tag=%s (expires %s)', secretTag(token), expiration.toISOString());
 
     return {
       token,
@@ -469,7 +469,7 @@ export class StrandSolicitationService {
    */
   registerMintedInvitation(token: string, expiresAtMs: number): void {
     this.mintedInvitations.set(token, expiresAtMs);
-    log('Registered minted invitation %s (expires %d)', token, expiresAtMs);
+    log('Registered minted invitation tag=%s (expires %d)', secretTag(token), expiresAtMs);
   }
 
   /**
@@ -554,7 +554,7 @@ export class StrandSolicitationService {
         strandId,
         disclosure
       });
-      log('Recorded formation usage: token=%s strand=%s', token, strandId);
+      log('Recorded formation usage: tag=%s strand=%s', secretTag(token), strandId);
     }
   }
 }

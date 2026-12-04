@@ -42,6 +42,7 @@ export function mintStrandId(): string {
  * unpredictability is load-bearing.
  */
 export function mintPlaceholderStrandId(): string {
+	// eslint-disable-next-line no-restricted-syntax -- a structural placeholder that names no provisioned strand; unguessability is explicitly not a property of it, see this function's doc
 	const strandId = `strand-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 	assertStrandScopeKey(strandId);
 	return strandId;

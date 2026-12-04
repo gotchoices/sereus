@@ -275,6 +275,7 @@ export class PendingJoinRunner {
   constructor(private readonly deps: PendingJoinRunnerDeps) {
     this.scheduler = deps.scheduler ?? defaultTimeoutScheduler;
     this.now = deps.now ?? Date.now;
+    // eslint-disable-next-line no-restricted-syntax -- the injectable `random`'s only use is retry-attempt jitter; a test substitutes a fixed sequence
     this.random = deps.random ?? Math.random;
     const deadlines = formationDeadlines(deps.linkRoundTripMs);
     this.baseDelayMs = 2 * deadlines.dialMs;

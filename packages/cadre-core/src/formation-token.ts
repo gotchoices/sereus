@@ -1,3 +1,4 @@
+import { randomBytes } from '@optimystic/quereus-plugin-crypto';
 import type { FormationRejectionCode } from './strand-formation-rejection.js';
 
 /** The `FormationInvite` columns a formation session acts on. */
@@ -60,4 +61,22 @@ export function classifyTokenRead(read: FormationTokenRead, nowMs: number): Form
     return { valid: false, code: 'token-spent' };
   }
   return { valid: true, read };
+}
+
+/**
+ * Mint a fresh formation invitation token: `invite-` plus 22 base64url characters (128 bits).
+ *
+ * The token is the whole credential a formation redemption presents — a holder of a live one
+ * is admitted to the strand, and for a closed strand receives its read secret and a single-use
+ * membership invitation (`docs/strands/formation.md` → "Formation invitations"). So it must be
+ * unguessable: {@link randomBytes} is the cross-platform CSPRNG, the same generator
+ * `mintStrandId` and `generateStampId` draw on, and the only one available on Node.js, the
+ * browser and React Native alike. Nothing here may be derived from the clock — a predictable
+ * token lets a third party redeem an invitation meant for someone else.
+ *
+ * The `invite-` prefix is self-describing and is what makes a token recognizable in an encoded
+ * invitation; nothing parses the part after it.
+ */
+export function mintFormationToken(): string {
+  return `invite-${randomBytes(128, 'base64url') as string}`;
 }
