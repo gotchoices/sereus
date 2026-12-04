@@ -3170,7 +3170,8 @@ export class StrandInstanceManager {
       return;
     }
     this.syncPhases.set(strandId, phase);
-    log('Strand %s is waiting on %s before its database can go to the app', strandId, phase);
+    log('Strand %s has entered the %s wait; its database stays withheld from the app until it ends',
+      strandId, phase);
     this.launchConfigs.get(strandId)?.onSyncPhase?.(strandId, phase);
   }
 

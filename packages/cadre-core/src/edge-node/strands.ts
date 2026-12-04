@@ -40,7 +40,7 @@ export async function attachStrandWhenWritable(
 		if (!(err instanceof StrandAwaitingFirstSyncError)) throw err;
 		const patienceMs = options.patienceMs ?? DEFAULT_STRAND_PATIENCE_MS;
 		console.info(
-			`[cadre-core/edge-node] ${config.strandRow.Id} is still waiting on ${err.phase}; ` +
+			`[cadre-core/edge-node] ${config.strandRow.Id} is still in its '${err.phase}' wait; ` +
 			`giving it up to ${patienceMs / 1000} s to become writable`,
 		);
 		return await node.whenStrandWritable(config.strandRow.Id, { timeoutMs: patienceMs });

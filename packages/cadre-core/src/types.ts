@@ -1952,9 +1952,18 @@ export interface CadreNodeEvents {
    * `strand:seat-unobtainable`, and begins again if a hibernation wake's rebuild is withheld.
    *
    * It can arrive BEFORE `strand:started` for that strand, because a launch enters its first
-   * wait during bring-up, while `addStrand` is still in flight. A strand that is writable when
-   * `strand:started` reports it — a founder, a machine that has synced before, a machine holding
-   * no strand blocks — emits none of these at all.
+   * wait during bring-up, while `addStrand` is still in flight. A strand already writable when
+   * `strand:started` reports it emits none of these at all: a machine whose store already holds
+   * the strand's tables, or a founder or a machine holding no strand blocks whose launch reached
+   * a machine that could answer for the blocks it needed — one that reached none waits in
+   * `'awaiting-member'` like any joiner.
+   *
+   * NOTE: this event is the only way an app learns the phase — `CadreNode` exposes no query for
+   * the current one, so a handler attached after a launch has already entered its wait learns it
+   * from the next ENTRY, or from `StrandAwaitingFirstSyncError`. An app that subscribes before
+   * `start()`, as one claiming `strand:discovered` strands already must, misses nothing. If one
+   * ever needs to read the phase on attach, surface `StrandInstanceManager.syncPhase` through the
+   * node rather than adding a second copy of it to {@link StrandInstance}.
    */
   'strand:syncing': { strandId: string; phase: StrandSyncPhase };
   /**

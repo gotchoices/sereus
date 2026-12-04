@@ -249,7 +249,7 @@ Inviting needs an address because the phone runs the strand it invites to, so th
 
 cadre-core sizes its liveness ping, its first-sync wait and its per-peer read deadline for a phone on a relayed link, on every node it builds, and an app sets nothing for them ([Deadlines and the link budget](../network/deadlines.md)). A deployment whose link is slower sets `network.linkRoundTripMs` in the platform's `configure` hook, which moves every link-derived budget.
 
-`addStrand` rejects with `StrandAwaitingFirstSyncError` when a first sync outlasts its budget, and the strand keeps syncing. The kit's `attachStrandWhenWritable` treats that as progress and keeps waiting ([a joining machine's first sync](../strands/first-sync.md)).
+`addStrand` rejects with `StrandAwaitingFirstSyncError` when the wait for the strand's database outlasts its budget, and the strand keeps syncing. The kit's `attachStrandWhenWritable` treats that as progress and keeps waiting, logging which of the three waits it is sitting out ([which of the three waits a strand is in](../strands/first-sync.md#which-of-the-three-waits-a-strand-is-in)).
 
 ### Background and foreground
 

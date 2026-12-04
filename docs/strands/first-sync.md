@@ -44,7 +44,7 @@ A launched strand whose database the app does not hold is waiting on one of thre
 | `first-sync` | The database exists, and is withheld until this machine has read every `Strand` and `App` table once — the rule this document is about. | Time, over a reachable member. |
 | `seat` | The strand has synced, and the database is withheld until the membership loop decides this party's seat ([How the runtime completes a join](membership.md#how-the-runtime-completes-a-join)). | Somebody admitting this party. `strand:seat-unobtainable` fires instead when no pass of the loop can. |
 
-A strand that is writable when `strand:started` reports it — a founder, a machine that has synced before, a machine that holds no strand blocks — enters none of these waits and emits no `strand:syncing`.
+A strand already writable when `strand:started` reports it emits no `strand:syncing` at all: a machine whose store already holds the strand's tables, or — when its launch reached a machine that could answer for the blocks it needed — a founder or a machine that holds no strand blocks. Reaching none is what `awaiting-member` is, and those last two wait in it like any joiner.
 
 ## What the gate does not cover
 

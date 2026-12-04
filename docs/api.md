@@ -251,7 +251,7 @@ A formation invitation may carry a `validationUrl`: an HTTP endpoint run by an a
 | Event | Fires when |
 | --- | --- |
 | `strand:discovered` | The party holds a strand, or the node remembers a join, that no sApp config claims. Once per strand per session. |
-| `strand:started` | A strand started on this machine. Its status is `active`, or `syncing` on a machine still waiting for its first sync. |
+| `strand:started` | A strand started on this machine. Its status is `active`, or `syncing` while its database is still withheld, in any of [three waits](strands/first-sync.md#which-of-the-three-waits-a-strand-is-in). |
 | `strand:writable` | A strand that started in `syncing` has had its `database` set and this machine may write to it: its first sync finished and, on a closed strand, its party is seated. |
 | `strand:seat-unobtainable` | Emitted in place of the row above: a closed strand this party has no seat in, so it is readable and its writes are refused. `reason` names who has to act. One event per distinct answer. |
 | `strand:syncing` | A strand's database is withheld from the app, and it has entered one of the three waits that hold it — `phase` is `awaiting-member`, `first-sync` or `seat`. One event per entry; the two rows above end the stream ([the three waits](strands/first-sync.md#which-of-the-three-waits-a-strand-is-in)). |

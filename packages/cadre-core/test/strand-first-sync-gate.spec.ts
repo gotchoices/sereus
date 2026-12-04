@@ -348,6 +348,10 @@ describe('first-sync gate in StrandInstanceManager', () => {
       expect(manager.syncPhase('phase-recovers')).toBeUndefined();
     } finally {
       await manager.stopAll();
+      // The two queued rejections are consumed by the two failed builds above; a failure before
+      // that leaves one armed for the next test's launch, which `clearAllMocks` does not drain.
+      // `mockReset` restores the `vi.fn` body this file declared, which is the default.
+      mocks.initialize.mockReset();
     }
   });
 });
