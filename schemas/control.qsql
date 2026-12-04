@@ -305,7 +305,7 @@ declare schema CadreControl {
 
     -- A join this party asked for by redeeming another party's invitation, kept party-wide so
     -- the request outlives the device that asked and any owner machine can carry it on
-    -- (docs/strands/formation.md → "Joining while the inviter is offline"). The row is the request alone
+    -- (docs/strands/pending-join.md). The row is the request alone
     -- and never changes; its outcome is a JoinSuccess or JoinFailure row keyed by this row's
     -- stamp, so asking again (a fresh stamp) starts clean and a dismissal's tombstone retires
     -- the outcome with the request. Invitation is a bearer credential, replicated in plaintext
