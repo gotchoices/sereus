@@ -66,3 +66,17 @@ So **treat the third arm as closed.** What this ticket still owns is the first t
 - **Asserting that the addresses the always-on machine discloses are not all loopback or a private interface of the test machine** — the second arm above. The landed scenario asserts success and times, not address content, so this is untouched by it.
 
 Pull request #74 is still open and its branch has diverged from master (it reverts `docs/strands/first-sync.md`, the eslint config and about twenty tickets), so it cannot be merged as it stands; if a maintainer does merge it, its scenario file and the one in the tree are the same path. Closing or re-pointing that pull request is the maintainer's call.
+
+## Third arm: nothing proves that a join is held through a late record
+
+Added while planning `a-redemption-that-arrives-before-its-record-is-held-not-refused`, which makes the always-on machine **wait** a couple of round trips for a record it is missing and then answer, instead of refusing retryably and leaving the joiner to come back.
+
+That behaviour has unit coverage for the wait itself and for the deadlines around it, and no coverage of the thing it was built for: a join that **completes on the first request** where today it takes a retry. The scenario shape is the one this ticket already describes, with the ordering inverted:
+
+- Inviting party: an owner machine standing in for the phone, plus an always-on machine, both enrolled and converged.
+- The owner founds the strand, mints and publishes the invitation, and is stopped **immediately** — without waiting for the `FormationInvite` and `Strand` rows to reach the always-on machine, which is the wait the first arm of this ticket asks for.
+- The second party calls `formStrand` **once**. Assert that it succeeds on that one call, and that the inviting side's log shows the redemption was held rather than answered at once.
+
+The reporter on [gotchoices/sereus#75](https://github.com/gotchoices/sereus/issues/75) offered a fault-injection suite of the form "the inviter leaves after step k", which is the general version: for each k, the machine that answers is missing whatever step k would have produced, and the join should still complete on the first request. That is the stronger proof and the larger scenario; one arm at the cheapest k — the invitation row — would already catch a regression that puts the refusal back.
+
+Same tradeoff as the rest of this ticket: another multi-node real-network scenario costs a minute or more of the integration tier, and a race the harness wins by accident proves nothing — so the stop must be unconditional rather than "stop once the row has not replicated".
