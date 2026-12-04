@@ -391,7 +391,9 @@ describe('Chat participants on a closed cross-party strand', () => {
 			// ── Subject 4a: a named, retryable rejection inside the budget ──
 			expect(rejection).toBeInstanceOf(StrandAwaitingFirstSyncError);
 			expect((rejection as StrandAwaitingFirstSyncError).strandId).toBe(side.strandId);
-			expect((rejection as Error).message).toMatch(/has not yet received the strand's data from another member/);
+			// Nobody that holds the strand answers, so the wait that ran out is the first one.
+			expect((rejection as StrandAwaitingFirstSyncError).phase).toBe('awaiting-member');
+			expect((rejection as Error).message).toMatch(/no machine that can answer for this strand's blocks has been reachable/);
 			// Bounded by the budget, with slack for bring-up (the strand's libp2p node and
 			// database come up before the wait starts).
 			expect(elapsedMs).toBeLessThan(UNREACHABLE_FIRST_SYNC_MS + 20_000);
