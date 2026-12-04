@@ -23,6 +23,7 @@ import { multiaddr, type Multiaddr } from '@multiformats/multiaddr';
 import type { Connection, Libp2p } from '@libp2p/interface';
 import type { StrandFormationDisclosure, StrandMembershipInvite } from './types.js';
 import { type ControlStream, writeFrame, withDeadline, withTimeout } from './control-stream.js';
+import type { FormationHoldRequest } from './formation-hold.js';
 import { canonicalJson } from './canonical-json.js';
 import { requireEd25519PublicKeyB64 } from './ed25519-key.js';
 import { verifyFormationConsent } from './peer-authorization.js';
@@ -254,9 +255,13 @@ export function sanitizeStrandAddrs(addrs: unknown): string[] {
   return out;
 }
 
-/** The slice of a libp2p `Connection` the responder reads: where the joiner dialed in from. */
+/**
+ * The slice of a libp2p `Connection` the responder reads: where the joiner dialed in from, and
+ * when the connection opened.
+ */
 interface FormationConnection {
   readonly remoteAddr?: { toString(): string };
+  readonly timeline?: { readonly open?: number };
 }
 
 /**
@@ -267,6 +272,16 @@ interface FormationConnection {
  */
 function remoteAddrOf(connection: unknown): string | undefined {
   return (connection as FormationConnection | null | undefined)?.remoteAddr?.toString();
+}
+
+/**
+ * When libp2p opened `connection`, or undefined when it reported no timeline. Read for one
+ * purpose: a record-arrival hold waiting for the invitation's own row is on a provisionally
+ * admitted connection, and must end before the gate's deadline for it
+ * ({@link FormationListenerOptions.holdForRecordArrival}).
+ */
+function openedAtOf(connection: unknown): number | undefined {
+  return (connection as FormationConnection | null | undefined)?.timeline?.open;
 }
 
 // ── Stream framing helpers ───────────────────────────────────────────────────
@@ -435,6 +450,23 @@ export interface FormationListenerOptions {
    */
   resolveStrandAddrs?(strandId: string, audience: StrandAddrAudience): string[];
   /**
+   * Hold a redemption whose records have not all replicated to this machine yet, instead of
+   * letting it be refused as early (`formation-hold.ts`, which holds the whole design).
+   *
+   * Called after the consent check and before the token check, and awaited: it resolves when
+   * this machine could answer, when its allowance is out, or at once when it declines to hold.
+   * Then the normal path runs unchanged — this hook decides nothing and no rejection site below
+   * it knows it exists.
+   *
+   * Placed after the consent check deliberately: that is pure local crypto with no database
+   * read, so a request carrying a forged or malformed consent cannot hold a stream at all.
+   *
+   * Left unwired — every mock and transport test — nothing is held and the responder behaves
+   * exactly as it did, the same posture as {@link resolveStrandAddrs}. `CadreNode` wires it;
+   * the listener cannot reach the control database or the strand manager itself.
+   */
+  holdForRecordArrival?(request: FormationHoldRequest): Promise<void>;
+  /**
    * This machine's declared link round trip (`NetworkConfig.linkRoundTripMs`), from which
    * every deadline below takes its default ({@link formationDeadlines}). The default
    * declaration when omitted.
@@ -460,6 +492,10 @@ export interface FormationListenerOptions {
  * drives each inbound stream through token + disclosure validation, provisioning,
  * and result delivery — enforcing the cadre-disclosure timing rule (responder cadre
  * is revealed only after validation; rejections disclose nothing).
+ *
+ * One wait sits inside that sequence, between the consent check and the token check:
+ * {@link FormationListenerOptions.holdForRecordArrival}, which lets a redemption that is only
+ * seconds early wait for the records that would admit it. It changes no branch below it.
  */
 export class FormationListener {
   private readonly options: FormationListenerOptions;
@@ -479,8 +515,12 @@ export class FormationListener {
     this.awaitContactMs = options.stepTimeoutMs ?? deadlines.awaitContactMs;
     const split = splitProvisionBudget(resolveProvisionTimeoutMs(
       options.provisionTimeoutMs, deadlines.provisionWorkMs + deadlines.provisionGraceMs,
-      this.sessionTimeoutMs, this.awaitContactMs + deadlines.validationMs, 'FormationListener',
-      responderClampReserveMs(deadlines, this.awaitContactMs)
+      // The hold allowance PRECEDES provisioning in this role, whether or not this session
+      // spends any of it: both parties derive the ladder from the same declaration, and neither
+      // can see whether the other held. See `responderClampReserveMs` for why the reserve does
+      // not move with it.
+      this.sessionTimeoutMs, this.awaitContactMs + deadlines.holdMs + deadlines.validationMs,
+      'FormationListener', responderClampReserveMs(deadlines, this.awaitContactMs)
     ), deadlines.provisionGraceMs);
     this.provisionWorkMs = split.workMs;
     this.provisionGraceMs = split.graceMs;
@@ -500,8 +540,9 @@ export class FormationListener {
     }
     await node.handle(protocolId, async (rawStream: unknown, connection: unknown) => {
       // The connection's remote address is the ONLY evidence the responder has about where
-      // the joiner is, and the audience rule for its strand addresses turns on it.
-      await this.handleStream(rawStream as ControlStream, remoteAddrOf(connection));
+      // the joiner is, and the audience rule for its strand addresses turns on it. Its open
+      // timestamp is what bounds a record-arrival hold waiting for the invitation's own row.
+      await this.handleStream(rawStream as ControlStream, remoteAddrOf(connection), openedAtOf(connection));
     });
     this.registered.add(node);
     log('formation listener registered (%s)', protocolId);
@@ -514,7 +555,7 @@ export class FormationListener {
     log('formation listener unregistered (%s)', protocolId);
   }
 
-  private async handleStream(stream: ControlStream, remoteAddr: string | undefined): Promise<void> {
+  private async handleStream(stream: ControlStream, remoteAddr: string | undefined, openedAtMs?: number): Promise<void> {
     if (this.activeSessions >= this.maxConcurrentSessions) {
       const rejection: FormationRejection = { approved: false, code: 'busy', reason: 'Too many concurrent formation sessions' };
       try { writeFrame(stream, rejection); } catch { /* best effort */ }
@@ -523,11 +564,25 @@ export class FormationListener {
     }
     const id = ++this.sessionCounter;
     this.activeSessions++;
+    // Aborted when this session ends — normally, or at the session deadline, which `withTimeout`
+    // does NOT stop the session for. It is what keeps a record-arrival hold from outliving the
+    // stream it would answer, which matters most for a caller-configured `sessionTimeoutMs`
+    // shorter than the hold's own allowance.
+    //
+    // NOTE: it does NOT fire when the JOINER drops the stream, because `ControlStream` carries no
+    // close signal — such a hold waits out its allowance (7 s at the default declaration) and the
+    // normal path then writes to a dead stream, which `writeFrame` already tolerates. The same
+    // gap the closed-strand admission hold records at `StrandAdmissionService.handleStream`. If
+    // held sessions are ever seen as load, carry a close signal on `ControlStream` rather than
+    // shortening the allowance.
+    const over = new AbortController();
     try {
-      await withTimeout(this.sessionTimeoutMs, `Formation session#${id}`, () => this.runSession(id, stream, remoteAddr));
+      await withTimeout(this.sessionTimeoutMs, `Formation session#${id}`,
+        () => this.runSession(id, stream, remoteAddr, openedAtMs, over.signal));
     } catch (err) {
       log('formation session #%d failed: %o', id, err);
     } finally {
+      over.abort();
       this.activeSessions--;
       try { await stream.close(); } catch { /* ignore */ }
     }
@@ -682,7 +737,36 @@ export class FormationListener {
     }
   }
 
-  private async runSession(id: number, stream: ControlStream, remoteAddr: string | undefined): Promise<void> {
+  /**
+   * Hold a session whose records may be only seconds away, containing a hook that throws: a
+   * broken hold must cost the joiner nothing more than the refusal it would have had, which is
+   * what the normal path below produces either way.
+   */
+  private async holdForRecords(
+    id: number,
+    contact: FormationContactMessage,
+    openedAtMs: number | undefined,
+    over: AbortSignal | undefined
+  ): Promise<void> {
+    try {
+      await this.options.holdForRecordArrival?.({
+        token: contact.token,
+        label: `formation session #${id}`,
+        ...(openedAtMs === undefined ? {} : { connectionOpenedAtMs: openedAtMs }),
+        ...(over === undefined ? {} : { signal: over })
+      });
+    } catch (err) {
+      log('formation session #%d: holding for a late record failed (continuing): %o', id, err);
+    }
+  }
+
+  private async runSession(
+    id: number,
+    stream: ControlStream,
+    remoteAddr: string | undefined,
+    openedAtMs?: number,
+    over?: AbortSignal
+  ): Promise<void> {
     // Track whether ANY frame has been written so the catch below can convert an
     // unexpected internal error into a non-disclosing rejection ONLY when nothing has
     // gone out yet. This closes the "stream closed with no result frame" class of bug.
@@ -701,6 +785,10 @@ export class FormationListener {
         send({ approved: false, code: 'consent-invalid', reason: 'Invalid joiner consent' });
         return;
       }
+
+      // Only a WAIT, and only here: everything below answers exactly as it would have without
+      // it ({@link FormationListenerOptions.holdForRecordArrival}).
+      await this.holdForRecords(id, contact, openedAtMs, over);
 
       const tokenResult = await this.options.validateToken(contact.token);
       if (!tokenResult.valid) {

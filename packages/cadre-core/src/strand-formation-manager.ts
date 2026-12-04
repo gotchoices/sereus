@@ -30,6 +30,7 @@ import type {
 import { classifyTokenRead, type FormationTokenCheck, type FormationTokenRead } from './formation-token.js';
 import type { FormationRejectionCode } from './strand-formation-rejection.js';
 import type { StrandAddrAudience } from './strand-addr-audience.js';
+import type { FormationHoldRequest } from './formation-hold.js';
 import {
   FormationListener,
   INVALID_TOKEN_REASON,
@@ -227,6 +228,17 @@ export interface StrandFormationManagerOptions {
    */
   resolveStrandAddrs?: (strandId: string, audience: StrandAddrAudience) => string[];
   /**
+   * Hold a redemption whose records have not all replicated to this machine yet, instead of
+   * letting it be refused as early (`formation-hold.ts`; the hook's contract is
+   * `FormationListenerOptions.holdForRecordArrival`).
+   *
+   * A responder-side hook like {@link resolveStrandAddrs}, and forwarded only when wired: the
+   * hold answers from the NODE's own control reads rather than from this manager's recorder, so
+   * `CadreNode` supplies it and an embedder replacing the responder may simply omit it and get
+   * today's immediate refusals.
+   */
+  holdForRecordArrival?: (request: FormationHoldRequest) => Promise<void>;
+  /**
    * Issue a single-use `Strand.Invite` against the live host strand a BOUND redemption
    * resolved to (responder side) — the seam that gets the JOINER its own membership.
    * Like {@link resolveStrandAddrs}, the formation layer cannot reach the strand
@@ -278,6 +290,7 @@ export class StrandFormationManager {
   private readonly partyId: string;
   private readonly cadrePeerAddrs: CadrePeerAddrsSource;
   private readonly resolveStrandAddrs?: (strandId: string, audience: StrandAddrAudience) => string[];
+  private readonly holdForRecordArrival?: (request: FormationHoldRequest) => Promise<void>;
   private readonly issueMembershipInvite?: MembershipInviteIssuer;
   private readonly config: StrandFormationManagerConfig;
   private readonly listener: FormationListener;
@@ -292,6 +305,7 @@ export class StrandFormationManager {
     this.partyId = options.partyId;
     this.cadrePeerAddrs = options.cadrePeerAddrs ?? [];
     this.resolveStrandAddrs = options.resolveStrandAddrs;
+    this.holdForRecordArrival = options.holdForRecordArrival;
     this.issueMembershipInvite = options.issueMembershipInvite;
     this.config = options.config ?? {};
 
@@ -304,6 +318,8 @@ export class StrandFormationManager {
       // Forwarded only when wired, so `FormationListenerOptions.resolveStrandAddrs`
       // stays genuinely absent (and the listener short-circuits) for an unwired manager.
       ...(this.resolveStrandAddrs && { resolveStrandAddrs: this.resolveStrandAddrs }),
+      // Same reason, so an unwired manager holds nothing rather than holding with no reads.
+      ...(this.holdForRecordArrival && { holdForRecordArrival: this.holdForRecordArrival }),
       linkRoundTripMs: this.config.linkRoundTripMs,
       sessionTimeoutMs: this.config.sessionTimeoutMs,
       stepTimeoutMs: this.config.stepTimeoutMs,

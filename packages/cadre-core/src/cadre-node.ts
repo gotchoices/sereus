@@ -216,9 +216,11 @@ import {
   formationReadinessReport,
   type FormationReadinessOutcome,
   type FormationReadinessReport,
+  type FormationReadinessReads,
   type HostStrandRuntimeKind,
   type MachineFormationReadiness
 } from './formation-readiness-protocol.js';
+import { FormationHold } from './formation-hold.js';
 import type { StrandDatabase } from './strand-database.js';
 import {
   cadreInvitationReach,
@@ -696,6 +698,13 @@ export class CadreNode implements SAppIdLookup {
    * machine can answer yet").
    */
   private formationReadinessReader: ControlFormationUsageRecorder | null = null;
+  /**
+   * The responder's record-arrival hold ({@link armFormationHold}), which lets a redemption
+   * arriving seconds before the records that authorize it wait for them instead of being
+   * refused. One per node, shared by every formation responder this node installs, and stopped
+   * with the node.
+   */
+  private formationHold: FormationHold | null = null;
   /**
    * Cadre invitation redemption handler (`/sereus/cadre-invite/1.0.0`): a device holding an
    * invitation dials this machine and proves possession; the handler seats the row and
@@ -6405,6 +6414,12 @@ export class CadreNode implements SAppIdLookup {
     }
     this.registeredSolicitation = null;
     this.strandSolicitationService = null;
+
+    // After the handler is gone, so no session can open a hold behind this: ends every held
+    // redemption and drops the store subscription that would wake one. A hold left waiting on a
+    // feed nobody feeds would sit out its whole allowance and hold the stream with it.
+    this.formationHold?.stop();
+    this.formationHold = null;
 
     // Stop strand watcher, and the storage trigger that wakes it first — a listener left
     // registered would hold a closure over a disposed watch for the life of the node object,
@@ -12141,6 +12156,9 @@ export class CadreNode implements SAppIdLookup {
       // this node can say which strand-network addresses it is actually listening on,
       // and a wrong answer here seeds a joiner's mesh with addresses that reach nobody.
       resolveStrandAddrs: (strandId: string, audience: StrandAddrAudience) => this.getStrandMultiaddrs(strandId, audience),
+      // Overridden on the same grounds, and reused across responder swaps so one node holds
+      // one subscription on its control store's change feed ({@link armFormationHold}).
+      holdForRecordArrival: (request) => (this.formationHold ?? this.armFormationHold()).hold(request),
       // Overridden on the same grounds: only this node holds the running strand
       // instance's database and this party's `StrandPartyKey` identity, and a wrong
       // issuer here would admit joiners under someone else's authority.
@@ -12849,14 +12867,53 @@ export class CadreNode implements SAppIdLookup {
    * {@link FormationReadinessService} handler, which turns a throw here into `'unavailable'`.
    */
   private async answerFormationReadiness(token: string): Promise<FormationReadyResponse> {
-    const reader = this.formationReadinessReader ?? this.newFormationReadinessReader();
-    const controlDatabase = this.requireControlDatabase('read formation readiness');
-    return await decideFormationReadiness({
-      readToken: (value) => reader.readToken(value),
-      resolveStrand: (read) => reader.resolveStrand(read),
-      holdsMembershipKey: async (strandId) => await controlDatabase.queryStrandPartyKey(strandId) !== null,
+    return await decideFormationReadiness(this.formationReadinessReads(), token, Date.now());
+  }
+
+  /**
+   * The four reads the readiness walk takes, from this node's own control database and strand
+   * manager. Shared by the probe above and by the responder's record-arrival hold
+   * ({@link armFormationHold}), which is the point: the hold's idea of "not yet" is then the
+   * same one the probe reports, and both predict the same issuance.
+   *
+   * Every read resolves the database and the reader at CALL time, so one reads object survives
+   * a stop()→start() cycle and throws, rather than reading a closed database, in between.
+   */
+  private formationReadinessReads(): FormationReadinessReads {
+    const reader = (): ControlFormationUsageRecorder =>
+      this.formationReadinessReader ?? this.newFormationReadinessReader();
+    return {
+      readToken: (value) => reader().readToken(value),
+      resolveStrand: (read) => reader().resolveStrand(read),
+      holdsMembershipKey: async (strandId) =>
+        await this.requireControlDatabase('read formation readiness').queryStrandPartyKey(strandId) !== null,
       hostStrandRuntime: (strandId) => this.hostStrandRuntime(strandId).kind,
-    }, token, Date.now());
+    };
+  }
+
+  /**
+   * Build this node's record-arrival hold, once, over the reads above and the control store's
+   * own change feed.
+   *
+   * The feed rather than a control table watch, because `CadreControl.FormationInvite` is
+   * untouched on a machine that has never answered a redemption, so its first replicated row
+   * raises no table event at all — the class `debt-table-watch-misses-a-tables-first-row` owns.
+   * This is the second hand-wired instance of that workaround, beside
+   * {@link armStrandWatchStorageTrigger}; the general fix belongs to that ticket, and
+   * `formation-hold.ts` carries the rest of the reasoning.
+   *
+   * A node whose control node exposes no storage repo gets a hold that never holds, which it
+   * says once itself.
+   */
+  private armFormationHold(): FormationHold {
+    const storageRepo = (this.controlNode as Libp2pNodeWithRepo | null)?.storageRepo;
+    const hold = new FormationHold({
+      reads: this.formationReadinessReads(),
+      ...(storageRepo && { subscribeStorageChanges: (onChange: () => void) => storageRepo.onAnyCollectionChange(onChange) }),
+      linkRoundTripMs: this.config.network?.linkRoundTripMs
+    });
+    this.formationHold = hold;
+    return hold;
   }
 
   /** The reader {@link answerFormationReadiness} uses, built on first probe. */

@@ -21,6 +21,7 @@ import type { StrandFormationDisclosure } from '../src/types.js';
 import { mintContactJoiner, mintContactConsent, invalidConsentContacts } from './formation-consent-helper.js';
 import { MockConnection, MockStream, captureHandler, streamDialer } from './formation-stream-helpers.js';
 import { strandAddrsForAudience } from '../src/strand-addr-audience.js';
+import { allRecordsHeld, holdHarness, settle } from './formation-hold-helpers.js';
 
 // ── Frame helpers (mirror the on-wire 4-byte big-endian length prefix) ─────────
 
@@ -567,6 +568,50 @@ describe('FormationListener disclosure timing (no responder cadre on rejection)'
     expect(result.strandAddrs).toBeUndefined();
     expect(identityDisclosed()).toBe(false);
     expect(stream.closed).toBe(true);
+  });
+});
+
+// ── The record-arrival hold: a redemption that is only early waits for its records ──
+
+describe('FormationListener record-arrival hold', () => {
+  it('holds a redemption whose host-strand row is missing, and approves once it lands', async () => {
+    // The behaviour the hold exists for. The always-on machine that answers a members-only
+    // redemption needs the host strand's control row, written seconds earlier on the inviting
+    // phone; before this it refused `host-strand-unknown` and the joiner's retry landed well
+    // after the row did. So: nothing is validated while the row is missing, the record landing
+    // in the control store wakes the session, and the SAME contact is then approved — on the
+    // first request, with no retry.
+    const records = { ...allRecordsHeld(), strand: false };
+    const harness = holdHarness(records);
+    let tokenChecks = 0;
+    const { options } = baseOptions({
+      validateToken: async () => { tokenChecks++; return { valid: true }; },
+      holdForRecordArrival: (request) => harness.hold.hold(request)
+    });
+    const listener = new FormationListener(options);
+    const { node, invoke } = captureHandler();
+    await listener.register(node);
+
+    const stream = new MockStream([encodeFrame(contact)]);
+    const session = invoke(stream);
+    await settle();
+    // The hold sits AFTER the consent check and BEFORE the token check, so the session is
+    // parked with nothing read from the invitation tables yet.
+    expect(tokenChecks).toBe(0);
+    expect(harness.hold.heldCount).toBe(1);
+
+    records.strand = true;
+    harness.landRecord();
+    // Past the feed's debounce window but far short of the allowance: this proves the wake,
+    // not the bound.
+    await harness.clock.advance(1_000);
+    await session;
+
+    expect(harness.hold.heldCount).toBe(0);
+    expect(tokenChecks).toBe(1);
+    const result = decodeFirstFrame<FormationResultMessage>(stream.sent);
+    expect(result.approved).toBe(true);
+    expect(result.provisionResult?.strand.strandId).toBe('strand-ok');
   });
 });
 

@@ -27,6 +27,7 @@ import {
 import { classifyTokenRead, mintFormationToken, type FormationTokenRead } from './formation-token.js';
 import { secretTag } from './secret-tag.js';
 import type { StrandAddrAudience } from './strand-addr-audience.js';
+import type { FormationHoldRequest } from './formation-hold.js';
 
 const log = debug('sereus:cadre:solicitation');
 
@@ -248,6 +249,13 @@ export interface StrandSolicitationServiceOptions {
    */
   resolveStrandAddrs?: (strandId: string, audience: StrandAddrAudience) => string[];
   /**
+   * Hold a redemption that is only slightly early, instead of letting it be refused at once
+   * (responder side). Wired by `CadreNode` from its own control reads and its control store's
+   * change feed; see `FormationListenerOptions.holdForRecordArrival` for the contract, and
+   * `formation-hold.ts` for the design. Unwired, nothing is held.
+   */
+  holdForRecordArrival?: (request: FormationHoldRequest) => Promise<void>;
+  /**
    * Issue a single-use strand membership invitation against the live host strand a
    * bound closed-strand redemption resolved to (responder side). Wired by `CadreNode`;
    * see `StrandFormationManagerOptions.issueMembershipInvite` for the full contract
@@ -280,6 +288,7 @@ export class StrandSolicitationService {
   private readonly partyId: string;
   private readonly cadrePeerAddrs: CadrePeerAddrsSource;
   private readonly resolveStrandAddrs?: (strandId: string, audience: StrandAddrAudience) => string[];
+  private readonly holdForRecordArrival?: (request: FormationHoldRequest) => Promise<void>;
   private readonly issueMembershipInvite?: MembershipInviteIssuer;
   private formationManager?: StrandFormationManager;
   private readonly formationConfig?: StrandFormationManagerConfig;
@@ -304,6 +313,7 @@ export class StrandSolicitationService {
     this.partyId = options?.partyId ?? `party-${Date.now()}`;
     this.cadrePeerAddrs = options?.cadrePeerAddrs ?? [];
     this.resolveStrandAddrs = options?.resolveStrandAddrs;
+    this.holdForRecordArrival = options?.holdForRecordArrival;
     this.issueMembershipInvite = options?.issueMembershipInvite;
     this.formationConfig = options?.formationConfig;
     log('StrandSolicitationService created for party: %s', this.partyId);
@@ -323,6 +333,7 @@ export class StrandSolicitationService {
         partyId: this.partyId,
         cadrePeerAddrs: this.cadrePeerAddrs,
         resolveStrandAddrs: this.resolveStrandAddrs,
+        holdForRecordArrival: this.holdForRecordArrival,
         issueMembershipInvite: this.issueMembershipInvite,
         config: this.formationConfig
       });

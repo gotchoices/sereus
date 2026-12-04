@@ -15,6 +15,7 @@ import {
   CIRCUIT_REQUEST_ROUND_TRIPS,
   cohortReadDeadlineMs,
   commitBudgetMs,
+  recordArrivalHoldMs,
   relayedStreamOpenBudgetMs,
   resolveLinkRoundTripMs
 } from './link-budget.js';
@@ -44,6 +45,14 @@ export interface FormationDeadlines {
   /** Responder: the settle grace after the abort, which must contain one control commit. */
   provisionGraceMs: number;
   /**
+   * Responder: the allowance one session may spend holding a redemption that is only early —
+   * waiting for a record another machine has already committed to reach this one, rather than
+   * refusing at once (`formation-hold.ts`, `recordArrivalHoldMs`). Budgeted here because the
+   * hold runs INSIDE the session, before provisioning: the joiner's await-response and the
+   * session both have to contain it, and the responder's room for provisioning shrinks by it.
+   */
+  holdMs: number;
+  /**
    * What the initiator's await-response holds over the responder's provisioning: the
    * contact frame's trip out, the result frame's trip back, and the validation reads that
    * run before the responder's provisioning clock starts.
@@ -65,11 +74,12 @@ export interface FormationDeadlines {
  *   dialMs                   = a relayed dial plus one protocol negotiation    (6L + 4 000)
  *   awaitContactMs           = one request over the open stream               (2L)
  *   validationMs             = 2R                                             (4L)
+ *   holdMs                   = recordArrivalHoldMs                            (2L)
  *   provisionWorkMs          = approval hook (10 000, flat) + 2R + K           (10 000 + 24L)
  *   provisionGraceMs         = R + K                                          (22L)
  *   responseTravelMarginMs   = L + validationMs                               (5L)
- *   initiatorAwaitResponseMs = work + grace + margin                          (10 000 + 51L)
- *   sessionMs                = dialMs + initiatorAwaitResponseMs              (14 000 + 57L)
+ *   initiatorAwaitResponseMs = hold + work + grace + margin                   (10 000 + 53L)
+ *   sessionMs                = dialMs + initiatorAwaitResponseMs              (14 000 + 59L)
  *
  * Why each term:
  *
@@ -104,11 +114,19 @@ export interface FormationDeadlines {
  *   the seat read (`assertSeatRemains`) and the transaction, so the grace contains one read
  *   plus one commit. A retry after a failed attempt re-checks the abort, so only one attempt
  *   needs containing.
+ * - **hold**: one record-arrival allowance ({@link recordArrivalHoldMs}), spent between the
+ *   consent check and the token check by a responder whose records for this redemption have
+ *   not all replicated here yet (`formation-hold.ts`). It is a rung of its own rather than
+ *   room taken out of the margin, because the existing margin has none: the joiner's
+ *   await-response is exactly work + grace + margin, so a wait inserted ahead of provisioning
+ *   without this rung would put the responder's reply on the wire after the joiner gave up.
+ *   Charged whether or not a session holds — the two roles derive the ladder from the same
+ *   declaration and neither can see whether the other held.
  * - **responseTravelMargin**: half a round trip out, half back, plus the validation reads,
  *   which run on the initiator's await-response clock but before the responder's
  *   provisioning clock starts.
  * - **session**: the initiator's dial plus its await-response. The responder's whole path
- *   (awaitContact + validation + work + grace = 10 000 + 52L) is inside it at every L.
+ *   (awaitContact + hold + validation + work + grace = 10 000 + 54L) is inside it at every L.
  *
  * Ordering, strict at every L > 0, and pinned by `strand-formation-deadlines.spec.ts`:
  * approval hook < provisionWork < work + grace < initiatorAwaitResponse < session, and the
@@ -118,12 +136,12 @@ export interface FormationDeadlines {
  * provisioning timeout.
  *
  * **What this costs.** At the default declaration (3 500 ms) a joiner whose responder
- * accepts the contact and then hangs waits up to 188.5 s, about three minutes, before it is
- * told, where the fixed ladder this replaced told it after 15 s; the whole session is
- * bounded at 213.5 s. A responder that is unreachable still fails at the dial, 25 s. A host
+ * accepts the contact and then hangs waits up to 195.5 s, a little over three minutes, before
+ * it is told, where the fixed ladder this replaced told it after 15 s; the whole session is
+ * bounded at 220.5 s. A responder that is unreachable still fails at the dial, 25 s. A host
  * that knows its party is on a fast link lowers `linkRoundTripMs` and gets roughly the old
- * numbers back (at L = 100: dial 4.6 s, provisioning 14.6 s, await-response 15.1 s, session
- * 19.7 s). Before this derivation, the fixed 5 s dial could not open a relayed connection
+ * numbers back (at L = 100: dial 4.6 s, provisioning 14.6 s, await-response 15.3 s, session
+ * 19.9 s). Before this derivation, the fixed 5 s dial could not open a relayed connection
  * above a 1.25-second round trip, and the fixed 2 s grace could not contain one commit at the
  * supported link, so a joiner could be told 'timed out' over an invite that was in fact
  * spent.
@@ -137,13 +155,15 @@ export function formationDeadlines(linkRoundTripMs?: number): FormationDeadlines
   const provisionWorkMs = DEFAULT_APPROVAL_TIMEOUT_MS + 2 * readMs + commitMs;
   const provisionGraceMs = readMs + commitMs;
   const responseTravelMarginMs = link + validationMs;
-  const initiatorAwaitResponseMs = provisionWorkMs + provisionGraceMs + responseTravelMarginMs;
+  const holdMs = recordArrivalHoldMs(link);
+  const initiatorAwaitResponseMs = holdMs + provisionWorkMs + provisionGraceMs + responseTravelMarginMs;
   return {
     dialMs,
     awaitContactMs: CIRCUIT_REQUEST_ROUND_TRIPS * link,
     validationMs,
     provisionWorkMs,
     provisionGraceMs,
+    holdMs,
     responseTravelMarginMs,
     initiatorAwaitResponseMs,
     sessionMs: dialMs + initiatorAwaitResponseMs
@@ -154,8 +174,9 @@ export function formationDeadlines(linkRoundTripMs?: number): FormationDeadlines
  * Ceiling for a resolved provisioning budget.
  *
  * The session budget also has to cover what PRECEDES provisioning in the role
- * (`precedingMs`: the initiator's dial; the responder's contact read plus its validation
- * reads), so that whole span is held back rather than triggering only on a literal overrun.
+ * (`precedingMs`: the initiator's dial; the responder's contact read, its record-arrival hold
+ * allowance and its validation reads), so that whole span is held back rather than triggering
+ * only on a literal overrun.
  *
  * `reserveMs` is the EXTRA room only the responder holds back, so its own budget still
  * lands strictly before the initiator's larger await-response budget even when both are
@@ -172,12 +193,22 @@ function provisionCeilingMs(sessionTimeoutMs: number, precedingMs: number, reser
 /**
  * The extra room the responder's clamp holds back ({@link provisionCeilingMs}'s `reserveMs`).
  *
- * The initiator's clamped await-response is `session - dial`, and the responder's reply
- * reaches it `responseTravelMarginMs` after provisioning ends, so provisioning must end by
- * `session - dial - margin`. The responder's own room is `session - awaitContact -
- * validation`; the difference between the two is what it must hold back on top. Computed
- * from the responder's own derivation, since it cannot see the initiator's dial budget: the
- * module doc of `link-budget.ts` says why both parties must declare the same link.
+ * The initiator's clamped await-response is `session - dial`. Measured from the moment the
+ * joiner sends its contact frame, the responder spends its hold allowance and its validation
+ * reads, then provisioning, and the reply travels back — so the reply lands
+ * `holdMs + responseTravelMarginMs` after provisioning ends and provisioning must end by
+ * `session - dial - margin - hold`. The responder's own room is `session - awaitContact -
+ * hold - validation` ({@link resolveProvisionTimeoutMs}'s `precedingMs`); the difference
+ * between the two is what it must hold back on top.
+ *
+ * `holdMs` therefore does NOT appear here: it is inside the room AND inside the required end,
+ * so it cancels, and the reserve is the same expression it was before the hold existed. What
+ * keeps the two in step is that `sessionMs` carries the hold as well — subtracting it here as
+ * well as in `precedingMs` would charge it twice and raise the ceiling by one allowance,
+ * putting a clamped responder's reply exactly one allowance after the joiner gave up.
+ *
+ * Computed from the responder's own derivation, since it cannot see the initiator's dial
+ * budget: the module doc of `link-budget.ts` says why both parties must declare the same link.
  */
 export function responderClampReserveMs(deadlines: FormationDeadlines, awaitContactMs: number): number {
   return Math.max(0, deadlines.dialMs + deadlines.responseTravelMarginMs - awaitContactMs - deadlines.validationMs);

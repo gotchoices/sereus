@@ -1018,6 +1018,15 @@ export {
 // The pending-join retry loop behind CadreNode.requestJoin (PendingJoinStatus is in types.ts)
 export { PENDING_JOIN_BACKSTOP_MS, PENDING_JOIN_MAX_BACKOFF_MS, MAX_PENDING_JOIN_MS } from './pending-join-runner.js';
 
+// The formation responder's record-arrival hold: a redemption that is only early waits for the
+// records that would admit it instead of being refused at once.
+export {
+  FormationHold,
+  tokenHoldHorizonMs,
+  type FormationHoldOptions,
+  type FormationHoldRequest
+} from './formation-hold.js';
+
 // Strand Formation manager (drives the native transport)
 export {
   StrandFormationManager,
