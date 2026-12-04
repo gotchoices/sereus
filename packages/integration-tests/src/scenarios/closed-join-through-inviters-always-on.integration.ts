@@ -42,7 +42,11 @@
  *
  * Loopback; a 150 ms link (`it.fails`: see the arm); and a 20 ms per-frame cap with the event loop
  * 70% busy, where "ready to hand out" fires while the always-on machine's copy is still syncing with
- * no database (the join still completes on master, by its retries). `WS_SEND_DELAY_MS` /
+ * no database (the join still completes on master, by its retries). `READY=all-held` waits instead
+ * until every commit the phone made on the strand (founding included) is held by another machine;
+ * in every arm the always-on machine's copy was then active with its database, and the join
+ * completed with the phone gone, i.e. "the cadre holds all of the strand" is a sound condition for
+ * an inviter to leave (on the 150 ms link it still waits for the discovery backstop). `WS_SEND_DELAY_MS` /
  * `WS_SEND_DELAY_MODE` pin the link for a sweep, as for every scenario using the shim; `READY_MS`
  * stretches the wait for "ready to hand out" (default 180 s).
  */
@@ -78,6 +82,14 @@ const YEAR_MS = 365 * 24 * 3600_000;
 
 /** How long the phone waits for a commit of the strand to be held elsewhere ("ready to hand out"). */
 const READY_MS = Number(process.env.READY_MS ?? 180_000);
+/**
+ * What "ready to hand out" waits for. `one-held` (default): a commit of the strand held by another
+ * machine, as `@serfab/cadre-client` infers it today. `all-held`: every commit the phone made on
+ * the strand, from founding on, reported held by another machine (`heldElsewhere`, or
+ * `strand:commit-held` later) -- a strand-level durability an app could build from per-commit
+ * reports.
+ */
+const READY_MODE = process.env.READY === 'all-held' ? 'all-held' : 'one-held';
 /** How long the joiner keeps retrying a retryable formation refusal, as an app does (chat: 60 s). */
 const FORMATION_PATIENCE_MS = 60_000;
 const FORMATION_RETRY_MS = 3_000;
@@ -151,8 +163,20 @@ async function runClosedJoinThroughAlwaysOn(arm: Arm): Promise<void> {
 		// ── 1. Found, invite, write ──
 		const t0 = Date.now();
 		const held = new Set<string>();
-		phone.on('strand:commit-durability', (d) => { if (d.heldElsewhere) held.add(d.strandId); });
-		phone.on('strand:commit-held', (d) => { held.add(d.strandId); });
+		// Every commit the phone makes on the strand, by transaction id: held elsewhere yet?
+		const commits = new Map<string, boolean>();
+		phone.on('strand:commit-durability', (d) => {
+			if (d.strandId !== strandId) return;
+			if (d.heldElsewhere) held.add(d.strandId);
+			commits.set(d.transactionId, d.heldElsewhere || commits.get(d.transactionId) === true);
+		});
+		phone.on('strand:commit-held', (d) => {
+			if (d.strandId !== strandId) return;
+			held.add(d.strandId);
+			commits.set(d.transactionId, true);
+		});
+		const allHeld = () => commits.size > 0 && [...commits.values()].every(Boolean);
+		const commitTally = () => `${[...commits.values()].filter(Boolean).length} of ${commits.size} commit(s) held elsewhere`;
 		const founded = await phone.foundStrand({ strandId, type: 'c', memberPrivateKey: await generateStrandMemberKey(), sAppConfig: sApp });
 		const invitation = await phone.createOpenInvitation(SAPP_ID, YEAR_MS);
 		await phone.publishFormationInvite(invitation.token, SAPP_ID, { strandId, expiresAtMs: Date.now() + YEAR_MS, totalUses: 1 });
@@ -165,18 +189,19 @@ async function runClosedJoinThroughAlwaysOn(arm: Arm): Promise<void> {
 
 		// ── 2. "Ready to hand out" ──
 		try {
-			await waitUntil(() => held.has(strandId), {
-				timeoutMs: READY_MS, intervalMs: 100, description: 'a commit of the strand held by another machine',
+			await waitUntil(() => (READY_MODE === 'all-held' ? allHeld() : held.has(strandId)), {
+				timeoutMs: READY_MS, intervalMs: 100,
+				description: READY_MODE === 'all-held' ? 'every commit of the strand held by another machine' : 'a commit of the strand held by another machine',
 			});
 		} catch (err) {
 			const copy = alwaysOn.getStrands().get(strandId);
-			log(`never ready to hand out: the always-on machine has ${alwaysOn.getDiscoveredStrands().has(strandId) ? 'discovered' : 'not discovered'} the strand; `
+			log(`never ready to hand out (${READY_MODE}, ${commitTally()}): the always-on machine has ${alwaysOn.getDiscoveredStrands().has(strandId) ? 'discovered' : 'not discovered'} the strand; `
 				+ `its copy: ${copy?.status ?? 'not running'}, database ${!!copy?.database}, peers ${copy?.connectedPeers ?? '-'}`);
 			throw err;
 		}
 		const instance = alwaysOn.getStrands().get(strandId);
-		log(`ready to hand out after ${since(t0)}; the always-on machine's copy: ${instance?.status ?? 'not running'}, `
-			+ `database ${!!instance?.database}`);
+		log(`ready to hand out (${READY_MODE}) after ${since(t0)}: ${commitTally()}; the always-on machine's copy: `
+			+ `${instance?.status ?? 'not running'}, database ${!!instance?.database}`);
 		if (INVITER_LINGER_MS > 0) {
 			log(`the phone stays on ${INVITER_LINGER_MS} ms more`);
 			await new Promise<void>(r => setTimeout(r, INVITER_LINGER_MS));
