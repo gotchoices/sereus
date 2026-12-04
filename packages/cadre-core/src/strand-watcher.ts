@@ -441,10 +441,9 @@ export class StrandWatcher {
   /**
    * Re-read soon, through the same single-flight and coalescing rule as every other run.
    * For a change the table watch cannot report: one the queryable merges in beside the
-   * watched tables (`CadreNode`'s machine-local joined-strand records), and a row that
-   * replicated into a control collection this database had not yet read, which the node
-   * hears on its store's change feed instead (`CadreNode.armStrandWatchStorageTrigger`).
-   * A no-op once stopped.
+   * watched tables (`CadreNode`'s machine-local joined-strand records), and the first row a
+   * watched table ever receives here, which the node hears on its store's change feed
+   * instead (`CadreNode.armStrandWatchStorageTrigger`). A no-op once stopped.
    */
   refresh(): void {
     this.watch?.trigger();

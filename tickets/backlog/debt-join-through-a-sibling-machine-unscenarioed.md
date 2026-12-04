@@ -1,4 +1,4 @@
-description: No test runs the main case multi-machine invitations exist for: the inviting phone is off, and a stranger joins through the party's always-on machine. Add one real-network test for it, so a break anywhere along that path fails a test.
+description: A test now covers a stranger joining a members-only workspace through the inviting person's always-on machine while their phone is off, but not the same join on an open workspace, and no test checks that the addresses that machine hands out would work from another computer.
 architecture: docs/strands/formation.md#which-machines-an-invitation-names
 files: packages/integration-tests/src/scenarios/strand-formation-cross-party-seed.integration.ts (harness to copy: a host that founds a strand and publishes a bound invitation), packages/integration-tests/src/scenarios/strand-always-on-replica-hosts-cross-party-join.integration.ts (a two-machine party with an always-on storage node), packages/cadre-core/src/cadre-node.ts (createOpenInvitation, siblingInvitationAddrs, admitInboundControlConnection check 6), packages/cadre-core/src/strand-formation-protocol.ts (dialFormationByMachine), packages/cadre-core/src/control-formation-recorder.ts
 tradeoffs: another multi-node real-network scenario adds a minute or more to the integration tier, and each part of the path already has its own narrower test.
@@ -40,6 +40,8 @@ So assert the content of the result, not only its success: the `strandAddrs` the
 
 ## Third arm: the same topology on a CLOSED strand, where the joiner must be admitted by proof
 
+**Closed as of 2026-12-04 — see the last section.** Kept here for the reasoning behind what was built.
+
 Added while working `fix/closed-strand-admission-proof-not-retried-before-the-join-gives-up` ([gotchoices/sereus#72](https://github.com/gotchoices/sereus/issues/72)), where this topology failed in the field on a closed strand: the inviting phone offline, the party's always-on machine answering, and the joiner never admitted because its admission proof was presented once and not again for 15 minutes.
 
 The two arms above deliberately use an open (unbound) invitation to keep the scenario off the closed-strand path. That leaves the closed-strand half of the same topology untested, and it is the half with the extra mechanism in it: the joiner has no membership row anywhere, so the always-on machine serves it only on a presented admission proof, and that machine must also be running the host strand to judge one.
@@ -54,11 +56,13 @@ So a second scenario, or a closed arm of the first:
 
 `implement/closed-strand-admission-proof-retried-on-a-short-ladder` carries a presenter unit test for the retry ladder itself, so this arm is about the path, not the ladder.
 
-## Added 2026-12-03 by the plan of `1-join-path-failures-reach-the-app-as-named-outcomes`: an outside pull request already carries the closed arm
+## Updated 2026-12-04: the third arm has landed; the first two are what is left
 
-[gotchoices/sereus#74](https://github.com/gotchoices/sereus/pull/74) adds `packages/integration-tests/src/scenarios/closed-join-through-inviters-always-on.integration.ts`, which is the third arm above: an inviting party of a phone and an always-on machine, both running a closed host strand, the phone founding it and publishing a bound invitation, the phone stopping, and another party's phone joining through the always-on machine. It runs on loopback and over the injected link, and logs each step's time with the always-on machine's state at the moment the phone goes.
+`packages/integration-tests/src/scenarios/closed-join-through-inviters-always-on.integration.ts` is in the tree (commit `ticket(implement): an-always-on-machine-starts-a-new-shared-workspace-when-its-record-arrives`, taken from [gotchoices/sereus#74](https://github.com/gotchoices/sereus/pull/74) rather than copied again). It is the third arm above: an inviting party of a phone and an always-on machine, both running a closed host strand, the phone founding it and publishing a bound invitation, the phone stopping, and another party's phone joining through the always-on machine. Three arms — loopback, a 150 ms link, and a 20 ms per-frame cap with the event loop 70% busy — each logging every step's time with the always-on machine's state at the moment the phone goes. The busy arm also covers the third arm's optional shape, where the always-on machine's own copy is still syncing with no database when the joiner first presents.
 
-Merging an outside pull request is the maintainer's call. Two things to know when deciding:
+So **treat the third arm as closed.** What this ticket still owns is the first two arms:
 
-- Its 150 ms arm is marked `it.fails` and is the reproduction `implement/an-always-on-machine-starts-a-new-shared-workspace-when-its-record-arrives` is written against. That ticket's verification step is the arm turning green; without the pull request, that ticket writes the arm itself, and whoever works it should start from the fixture here rather than a third copy.
-- The scenario asserts the time to writable, which the third arm above says is the point of it. It does **not** cover this ticket's second arm — asserting that the addresses the always-on machine discloses are not all loopback — so that arm stays open whether or not the pull request lands.
+- **The same topology on an open (unbound) strand**, where the always-on machine need not be running the host strand to answer.
+- **Asserting that the addresses the always-on machine discloses are not all loopback or a private interface of the test machine** — the second arm above. The landed scenario asserts success and times, not address content, so this is untouched by it.
+
+Pull request #74 is still open and its branch has diverged from master (it reverts `docs/strands/first-sync.md`, the eslint config and about twenty tickets), so it cannot be merged as it stands; if a maintainer does merge it, its scenario file and the one in the tree are the same path. Closing or re-pointing that pull request is the maintainer's call.

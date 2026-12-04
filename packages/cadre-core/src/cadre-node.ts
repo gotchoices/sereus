@@ -3543,13 +3543,20 @@ export class CadreNode implements SAppIdLookup {
    * backstop: every block that lands in this node's control store wakes a re-read, debounced over
    * {@link STRAND_WATCH_STORAGE_DEBOUNCE_MS}.
    *
-   * The table watch does not hear a replicated row of a table this `Database` has not yet read —
-   * the Optimystic plugin arms a table's storage reporting on that table's first full
-   * initialization (`docs/cadre/control-convergence.md` → "What it hears and does not hear"). A
-   * machine that hosts its party's strands meets that case routinely: it starts before the phone
-   * founds anything, so its first read touches a `Strand` collection that does not exist yet, and
-   * the row that arrives later lands below the watch. The backstop was then the only path to it,
-   * five minutes.
+   * The table watch cannot be relied on for the FIRST `Strand` row a machine ever receives: the
+   * Optimystic plugin arms a table's storage reporting on that table's first FULL initialization,
+   * and a read the committed-read path served or one that failed is not one
+   * (`docs/cadre/control-convergence.md` → "What it hears and does not hear"). A machine that hosts
+   * its party's strands meets that routinely — it starts, and reads `Strand`, before the phone
+   * founds anything — and the row that arrives later then lands below the watch. The backstop was
+   * the only path to it, five minutes.
+   *
+   * Which of those unarmed-reporting paths such a machine meets was NOT established: the
+   * `closed-join-through-inviters-always-on` scenario measures the symptom and the fix, not the
+   * cause. Do not write the cause into a comment or a doc without confirming it; in particular the
+   * `Strand` collection does exist party-wide from genesis on a current build
+   * (`ControlDatabase.commitEmptyControlCollections`), so "the collection does not exist yet" is
+   * not the explanation.
    *
    * The store's change feed covers that arrival because the blocks must land in this store before
    * the row can be read at all, and the feed fires for each one however it came — a commit this
@@ -3565,6 +3572,15 @@ export class CadreNode implements SAppIdLookup {
    * to the `Strand` and `JoinedStrand` collections is the next step if the re-read ever shows up
    * as cost. It is not possible today: that id is derived inside the Optimystic plugin from the
    * collection's name, and nothing in cadre-core can compute the id of a named table's collection.
+   *
+   * NOTE: the shape that cost would take, on a node in a party that has founded no strand yet —
+   * an edge node's steady state, `strandFilter: { mode: 'none' }` — is a network consult per
+   * triggered read, because reading a collection nobody has written consults rather than
+   * answering empty (`table-change-watch.ts`). Such a node went from one such read per backstop
+   * to one per quarter-second of control-store activity, which on an idle party is a self-record
+   * heartbeat (`DEFAULT_PEER_RECORD_HEARTBEAT_MS`, 7.5 min per machine) rather than a burst. The
+   * cheaper filter than the collection id above is the watcher's own: a node whose `strandFilter`
+   * can never admit a strand needs no trigger. Measured only on a party that HAD a strand.
    */
   private armStrandWatchStorageTrigger(): void {
     const storageRepo = (this.controlNode as Libp2pNodeWithRepo | null)?.storageRepo;

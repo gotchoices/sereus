@@ -41,8 +41,8 @@
  * Loopback; a 150 ms link; and a 20 ms per-frame cap with the event loop 70% busy, where "ready to
  * hand out" fires while the always-on machine's copy is still syncing with no database (the join
  * still completes, by its retries). `WS_SEND_DELAY_MS` / `WS_SEND_DELAY_MODE` pin the link for a
- * sweep, as for every scenario using the shim; `READY_MS` stretches the wait for "ready to hand
- * out" (default 180 s).
+ * sweep, as for every scenario using the shim; `READY_MS` pins the wait for "ready to hand out"
+ * over each arm's own budget ({@link READY_MS_DEFAULT}).
  *
  * The 150 ms arm is what measured the five-minute discovery wait this scenario was written for:
  * the always-on machine heard no table change for the newly founded `Strand` row and did not start
@@ -81,8 +81,20 @@ table Message (
 const SAPP_ID = 'sapp-closed-join-through-always-on';
 const YEAR_MS = 365 * 24 * 3600_000;
 
-/** How long the phone waits for a commit of the strand to be held elsewhere ("ready to hand out"). */
-const READY_MS = Number(process.env.READY_MS ?? 180_000);
+/**
+ * How long the phone waits for a commit of the strand to be held elsewhere ("ready to hand out"),
+ * on an arm that does not raise it ({@link Arm.readyMs}). Short on purpose: the regression this
+ * scenario was written for shows up as the always-on machine never discovering the strand at all,
+ * and a short budget is what makes that failure quick on the two fast arms, where the wait is
+ * seconds.
+ *
+ * A load-bearing budget wants more margin than this. `joiner-first-commit-over-slow-relay`'s
+ * `WRITABLE_MS` note records that 1.3x over a frame-capped arm's measured wait is what a loaded
+ * box spends, which is why the busy arm here raises it rather than running at 1.2x.
+ */
+const READY_MS_DEFAULT = 180_000;
+/** `READY_MS` pins every arm's wait over both the default and the arm's own. */
+const READY_MS_PIN = process.env.READY_MS === undefined ? undefined : Number(process.env.READY_MS);
 /** How long the joiner keeps retrying a retryable formation refusal, as an app does (chat: 60 s). */
 const FORMATION_PATIENCE_MS = 60_000;
 const FORMATION_RETRY_MS = 3_000;
@@ -103,12 +115,19 @@ interface Arm {
 	latency?: WsLatencyOptions;
 	/** Keep the event loop this busy (0..1), as a phone or a small VPS mostly occupied. */
 	eventLoopBusy?: number;
+	/** Raise the "ready to hand out" wait above {@link READY_MS_DEFAULT}; see its note. */
+	readyMs?: number;
 }
 
 async function runClosedJoinThroughAlwaysOn(arm: Arm): Promise<void> {
 	const link = arm.latency === undefined ? undefined : installWsLatency(arm.latency);
 	const release = arm.eventLoopBusy ? occupyEventLoop(arm.eventLoopBusy) : undefined;
+	// A test that times out is abandoned before its `finally` runs, so the next arm would meet
+	// this shim still installed (`installWsLatency` refuses a second install) and an event loop it
+	// did not ask to load. Both undos are idempotent; the `finally` still runs them first on a
+	// normal finish.
 	onTestFinished(() => { release?.(); link?.restore(); });
+	const readyMs = READY_MS_PIN ?? arm.readyMs ?? READY_MS_DEFAULT;
 	const label = (link ? `${link.delayMs} ms ${link.mode}` : arm.label) + (arm.eventLoopBusy ? `, event loop ${arm.eventLoopBusy * 100}% busy` : '');
 	const log = (line: string) => console.log(`[closed-join-through-always-on ${label}] ${line}`);
 	const nodes: CadreNode[] = [];
@@ -172,7 +191,7 @@ async function runClosedJoinThroughAlwaysOn(arm: Arm): Promise<void> {
 		// ── 2. "Ready to hand out" ──
 		try {
 			await waitUntil(() => held.has(strandId), {
-				timeoutMs: READY_MS, intervalMs: 100, description: 'a commit of the strand held by another machine',
+				timeoutMs: readyMs, intervalMs: 100, description: 'a commit of the strand held by another machine',
 			});
 		} catch (err) {
 			const copy = alwaysOn.getStrands().get(strandId);
@@ -246,6 +265,8 @@ describe("a closed join answered by the inviter's always-on machine, the inviter
 	}, 600_000);
 
 	it('a 20 ms per-frame cap (serial), event loop 70% busy', async () => {
-		await runClosedJoinThroughAlwaysOn({ label: '20 ms serial', latency: { delayMs: 20, mode: 'serial' }, eventLoopBusy: 0.7 });
+		// readyMs: about 3x the ~150 s this arm measured on an unloaded development machine, for the
+		// reason `READY_MS_DEFAULT` gives.
+		await runClosedJoinThroughAlwaysOn({ label: '20 ms serial', latency: { delayMs: 20, mode: 'serial' }, eventLoopBusy: 0.7, readyMs: 450_000 });
 	}, 1_200_000);
 });
