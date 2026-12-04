@@ -269,6 +269,17 @@ export { AppSchemaRefusedError, AppSchemaOutdatedError, appSchemaRefusalOf } fro
 // above: the apps reach Sereus through this package and declare neither the SQL plugin nor
 // `@optimystic/db-core`, so without this they cannot name the error a failed write carries.
 export { cohortOutOfSpaceOf, type CohortOutOfSpaceError } from '@serfab/quereus-plugin-sereus';
+
+// A strand's large values — what a `blobref` column references (`docs/strands/blobs.md`).
+// `StrandDatabase.blobs` is the handle; the vocabulary below is re-exported for the same reason
+// `cohortOutOfSpaceOf` is, since an app reads a reference out of a row as a plain `string` and needs
+// it as a `BlobRef` to pass back in, and has to be able to name what a failed read threw.
+export type { StrandBlobs } from './strand-blobs.js';
+export { isBlobRef, parseBlobRef, BlobRefError, BlobUnavailableError, BlobCorruptError, BlobImportError } from '@serfab/quereus-plugin-sereus';
+export type {
+  BlobRef, BlobPutResult, BlobStat, BlobDurability, BlobPathAccess, BlobProgressEvent, BlobDurabilityEvent,
+} from '@serfab/quereus-plugin-sereus';
+
 // What `StrandOfflineQueue.discard` throws, so an app need not depend on Optimystic to tell them apart.
 export { EntryNotDiscardableError, UnknownEntryError } from '@optimystic/db-core';
 

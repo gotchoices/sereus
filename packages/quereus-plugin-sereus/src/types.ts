@@ -1,7 +1,7 @@
 import type { Libp2p } from '@libp2p/interface';
 import type { ICohortReachability, IRepo } from '@optimystic/db-core';
 import type { NodeStorage } from '@optimystic/db-p2p';
-import type { SqlCommitDurabilityListener, CommitFullyHeldListener, OfflineConfig, OfflineMode } from '@optimystic/quereus-plugin-optimystic/plugin';
+import type { SqlCommitDurabilityListener, CommitFullyHeldListener, OfflineConfig, OfflineMode, SqlBlobService } from '@optimystic/quereus-plugin-optimystic/plugin';
 import type { AppSchemaOutdatedError } from './app-schema-errors.js';
 import type { VersionedAppSchema } from './app-schema.js';
 
@@ -137,6 +137,32 @@ export type StrandOfflineController = Pick<OfflineMode,
 	'enter' | 'exit' | 'isEntered' | 'whenDrained' | 'onStatus' | 'onQueueState' | 'queueState'
 	| 'entries' | 'status' | 'discard' | 'outcomes' | 'acknowledge'>;
 
+/**
+ * The application's handle on a strand's large values — the part of Optimystic's `SqlBlobService`
+ * an app calls (docs/strands/blobs.md → "The API"). A value a `blobref` column references is put
+ * and read through this.
+ *
+ * The service is the SQL plugin's and not the libp2p node's (`node.blobs`): only this one carries
+ * the pin discipline a SQL app depends on — a put is pinned under the transaction open when it
+ * started, and the reference a commit stages is announced to the blob's cohort when that commit
+ * lands. A put through `node.blobs` would take a pin nothing releases and announce nothing, so the
+ * app would be writing references the rest of the party cannot resolve while leaking bytes here.
+ *
+ * It is the DEFAULT network's service (upstream's `plugin.blobs`), not `plugin.blobsFor(table)`:
+ * that call exists because a host can bind its tables to several networks, and a Sereus strand
+ * connection has exactly one (`strand-<id>`). There is nothing to key on the table here, so do not
+ * add a `blobsFor` for symmetry.
+ *
+ * Three of upstream's methods are deliberately left out:
+ *  - `announce` — the SQL layer announces every reference a commit stages, into the scope that
+ *    table's reference tree names, and awaits the release before the commit returns. An app
+ *    announcing by hand would take a second `owed` hold on a blob the commit already holds.
+ *  - `pinsOf` and `listPins` — how the plugin's own reconciliation finds the pins it owes after a
+ *    restart. They answer raw owner labels of this machine's records, which is not an app's unit.
+ */
+export type StrandBlobService = Pick<SqlBlobService,
+	'put' | 'pathAccess' | 'read' | 'stat' | 'fetch' | 'pin' | 'unpin' | 'onProgress' | 'onDurability'>;
+
 /** What a deferred sApp schema apply waits for (see {@link SereusPluginResult.appSchemaWaitingFor}). */
 export type AppSchemaWait = 'queue' | 'cohort';
 
@@ -203,6 +229,15 @@ export interface SereusPluginResult {
 	createEmptyCollections: (except?: readonly string[]) => Promise<number>;
 	/** The offline queue's controller. Present only when {@link StrandConnectionOptions.offline} was given. */
 	offline?: StrandOfflineController;
+	/**
+	 * This strand's large values: put a stream (or a file) and get a reference a `blobref` column can
+	 * hold, read one back, ask what this machine holds of it. Always present — there is nothing to
+	 * configure behind it, and the backend resolves on first use, so a connection whose app never
+	 * touches it builds no blob store.
+	 *
+	 * Listeners taken through `onProgress` and `onDurability` die with this connection.
+	 */
+	blobs: StrandBlobService;
 	/**
 	 * Present when {@link StrandConnectionOptions.schema} was given; never rejects. Resolves
 	 * `{ state: 'applied' }` at once when the apply succeeded at connect. When queued offline

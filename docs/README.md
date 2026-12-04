@@ -47,6 +47,7 @@ An index of the documentation by task and by folder. Every reader starts with [C
 - [Closed-strand admission and refusal](strands/admission.md): what gets a peer served, the deny set, what a refusal reports.
 - [Closed-strand keys and what a joiner keeps](strands/keys.md): the read secret, membership keys, join records.
 - [Writing to a strand](strands/writes.md): commit durability and offline mode.
+- [Large values in a strand](strands/blobs.md): `blobref` columns, putting and reading the bytes, the two-commit pattern.
 - [App schemas](strands/app-schema.md): versions, upgrades, change notifications.
 - [Strand hibernation and wake](strands/hibernation.md): states, wake paths, push wake.
 

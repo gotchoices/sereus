@@ -15,6 +15,7 @@ import { TableWatchRegistry } from './table-change-watch.js';
 import type { TableChangeWatch, TableChangeWatchOptions } from './table-change-watch.js';
 import { discardQueued, StrandOfflineReport } from './strand-offline.js';
 import type { StrandOfflineListeners, StrandOfflineMode, StrandOfflineQueue } from './strand-offline.js';
+import type { StrandBlobs } from './strand-blobs.js';
 import { StrandAppSchemaReport, type StrandAppSchemaListeners, type StrandAppSchemaState } from './strand-app-schema-report.js';
 
 const log = debug('sereus:cadre:strand-db');
@@ -135,6 +136,7 @@ export class StrandDatabase {
   private readonly commits: StrandCommitRecord;
   private unsubscribeCommits: (() => void) | null = null;
   private offlineQueue: StrandOfflineController | null = null;
+  private strandBlobs: StrandBlobs | null = null;
   private offlineReport: StrandOfflineReport | null = null;
   private appSchemaReport: StrandAppSchemaReport | null = null;
   /** Subscriptions handed out by {@link watchTables}. */
@@ -199,6 +201,7 @@ export class StrandDatabase {
     this.resolvedTransactor = result.transactor;
     this.createEmptyCollections = result.createEmptyCollections;
     this.applyLiveAppSchema = result.applyAppSchema;
+    this.strandBlobs = result.blobs;
     // Before the founder bootstrap, so its commits are reported like any other.
     this.subscribeToCommits(result);
     this.followOffline(result);
@@ -425,6 +428,19 @@ export class StrandDatabase {
   }
 
   /**
+   * This strand's large values — what a `blobref` column references (`docs/strands/blobs.md`). Put
+   * a stream or a file, read one back, ask what this machine holds of it.
+   *
+   * Never `undefined`, unlike {@link offline}: there is nothing to configure behind it, and the
+   * backend resolves on first use, so a strand whose app never touches it builds no blob store and
+   * pays nothing. Listeners taken here die with the database.
+   */
+  get blobs(): StrandBlobs {
+    this.ensureInitialized();
+    return this.strandBlobs!;
+  }
+
+  /**
    * Whether this database runs the `App` schema its launch was given. `'waiting-for-queue'` or
    * `'waiting-for-cohort'` while the apply is held back, so `StrandInstance.sAppInfo` names a version
    * whose new tables or columns may not be usable yet; check this before relying on them.
@@ -510,6 +526,7 @@ export class StrandDatabase {
     this.db = null;
     this.resolvedTransactor = null;
     this.applyLiveAppSchema = null;
+    this.strandBlobs = null;
     this.initialized = false;
     log('StrandDatabase for strand %s closed', this.config.strandId);
   }

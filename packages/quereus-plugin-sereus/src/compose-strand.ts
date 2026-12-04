@@ -1,7 +1,7 @@
 import debug from 'debug';
 import type { Database, VTablePluginInfo, FunctionPluginInfo, CollationPluginInfo, TypePluginInfo } from '@quereus/quereus';
 import optimysticPlugin from '@optimystic/quereus-plugin-optimystic/plugin';
-import type { SqlCommitDurabilityListener, CommitFullyHeldListener, OfflineConfig, OfflineMode } from '@optimystic/quereus-plugin-optimystic/plugin';
+import type { SqlCommitDurabilityListener, CommitFullyHeldListener, OfflineConfig, OfflineMode, SqlBlobService } from '@optimystic/quereus-plugin-optimystic/plugin';
 import type { Libp2p } from '@libp2p/interface';
 import type { ICohortReachability, IRepo } from '@optimystic/db-core';
 import type { IKVStore, NodeOptions, NodeStorage } from '@optimystic/db-p2p';
@@ -107,6 +107,12 @@ interface OptimysticPluginResult {
 	txnBridge: { dispose(): void } & CollectionRegistrySource;
 	/** The offline queue, constructed on every registration; idle until something is queued. */
 	offline: OfflineMode;
+	/**
+	 * The blob service of the plugin's default network — this strand's, since a Sereus connection has
+	 * exactly one. Constructed on every registration and resolves its backend on first use, so a
+	 * connection whose app never puts or reads a blob opens no blob store.
+	 */
+	blobs: SqlBlobService;
 	[key: string]: unknown;
 }
 
@@ -483,6 +489,7 @@ export async function composeStrand(
 		onCommitFullyHeld: listener => pluginResult.onCommitFullyHeld(listener),
 		createEmptyCollections: except => createEmptyCollections(db, pluginResult.txnBridge, FOUNDED_SCHEMAS, except),
 		...(offline && { offline }),
+		blobs: pluginResult.blobs,
 		...appSchemaApply,
 		onAppSchemaSuperseded: listener => versionCheck.onSuperseded(listener),
 		applyAppSchema: app => applyToLiveConnection(db, app, versionCheck),
@@ -557,15 +564,15 @@ async function registerStrandPlugins(
 	await platform.registerCrypto(db);
 	log('Registered crypto plugin');
 
-	// On the local transactor with persistent storage, hand the same stores to the
-	// plugin so DML persists on the host backend (not in-memory).
+	// With persistent storage, hand the same stores to the plugin so DML and blob pieces persist on
+	// the host backend rather than in memory.
 	const pluginConfig: Record<string, unknown> = {
 		default_transactor: strand.resolvedTransactor,
 		default_key_network: 'libp2p',
 		default_network_name: strand.networkName,
 		enable_cache: strand.enableCache,
 	};
-	if (strand.resolvedTransactor === 'local' && strand.storage) {
+	if (strand.storage) {
 		const storage = strand.storage;
 		// NOTE: the key name is load-bearing and nothing in the type system stands behind it.
 		// `pluginConfig` is a `Record<string, unknown>` upstream reads by name, and a name it does not
@@ -573,14 +580,33 @@ async function registerStrandPlugins(
 		// memory store of its own. Pinned by every warm-restart case on the `local` transactor, since
 		// each loses its second session's rows: `plugin.spec.ts` → "keeps its rows apart from the strand
 		// table, and across a warm restart", and the two reopen cases in `local-transactor.e2e.spec.ts`.
-		// NOTE: passed on the `local` transactor only, so a `network` connection over a CLIENT node
-		// (`servesBlocks: false`, which holds no blocks and so carries no blob service) leaves the
-		// plugin to build its blob service over memory piece and key-value stores rather than these.
-		// Unreachable today — no schema in this repository declares a `blobref` column, so no blob
-		// service is ever built; if one does, pass the storage whatever the transactor
-		// (ticket `feat-strand-blobs-persist`).
+		// Passed whatever the transactor, and inert on `network`: upstream's `resolveBlobBackend` takes
+		// a registered node's own `blobs` (serving and client nodes both carry one), and that node got
+		// this same storage through `NodeOptions.storage`, so nothing on that path asks this factory.
+		// It is load-bearing on `test` with an injected node, where a blob store would otherwise be
+		// built over memory beside real storage. One branch fewer, and "which transactors get the real
+		// stores" stops being a question.
+		// NOTE: "nothing on the `network` path asks this factory" holds because the node key upstream
+		// derives from this config (`<default_network_name>:<port ?? 0>`) is the one
+		// `registerLibp2pNode` stores a node under (`${networkName}:0`), and nothing here passes a
+		// port. If a port is ever added to `pluginConfig`, the keys diverge, the factory IS asked, and
+		// upstream builds a SECOND libp2p node over this same storage — two writers over one piece
+		// store. Keep the port out, or key the two the same way.
 		pluginConfig.storageFactory = () => storage;
 	}
+	// Putting and reading a blob BY FILE PATH, so a large value never crosses the JavaScript bridge
+	// (docs/strands/blobs.md → "Putting and reading by file path"). `'verify'` imports natively and
+	// then reads each imported piece back and hashes it here, which keeps the invariant that this
+	// node checked every piece it stores — and that invariant is what makes a local read's unhashed
+	// fast path sound. `'trust'` would trade exactly that for the store's native hash; the cost
+	// `'verify'` avoids is the base64 crossing and the copy out of the host's file library, which is
+	// where the measured time goes. Unconditional because what decides availability is the piece
+	// store, not this setting: a store that cannot reach files answers no path access whatever the
+	// mode says, and says which it got in one `blob:paths` log line. This setting reaches the blob
+	// service of every transactor BUT `network`, whose service is the registered node's own: there the
+	// mode comes from that node's `NodeOptions.blobs.paths`, which `connect.ts` and cadre-core's
+	// `buildStrandRuntime` each set to the same `'verify'`.
+	pluginConfig.blob_paths = 'verify';
 	// NOTE: `cost_profile` is left at upstream's default, `distributed` on the network transactor. A
 	// strand keeps each block on `DEFAULT_STRAND_CLUSTER_SIZE` machines, so in a larger party a read
 	// can leave the machine; a smaller one pays planner overhead, never a wrong result.

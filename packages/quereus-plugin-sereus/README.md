@@ -110,6 +110,7 @@ Resolves to a [connection result](#the-connection-result). The options type is `
 | `applyAppSchema({ schema, schemaVersion })` | Applies an app schema to the live connection and starts the version check for it. |
 | `onCommitDurability(listener)`, `onCommitFullyHeld(listener)` | Report who holds what each commit wrote. |
 | `offline` | The offline queue's controller. Present when `offline` was given. |
+| `blobs` | This strand's large values: put a stream or a file, read one back, `stat` it. Always present. |
 | `createEmptyCollections(except?)` | Commits an empty collection for every declared table that has none. For a strand's founder. |
 
 ## App schema checks and refusals
@@ -131,6 +132,16 @@ The `offline` option is that plugin's `offline` block without `journalLabel`, wh
 `cohortOutOfSpaceOf(error)` finds a `CohortOutOfSpaceError` through wrapping errors: the machines that hold this write's blocks have no room left, so it was refused without being retried. Nothing is wrong with the write, so re-reading and writing again sends the same bytes to the same full machines; the error names them in `peerIds`. Optimystic gives this no SQL error of its own, so without this call an app cannot tell it apart from contention or an unreachable cohort.
 
 What these mean for an app is in [Writing to a strand: durability and offline mode](https://github.com/gotchoices/sereus/blob/master/docs/strands/writes.md).
+
+## Large values
+
+A `blobref` column holds a reference to a value Optimystic keeps outside the row. The result's `blobs` is the service that puts and reads those bytes: `put(source)` resolves `{ ref, size }` for a reference the column can hold, `read(ref)` streams it back, `stat(ref)` says what this machine holds of it, and `pin`/`unpin`, `onProgress` and `onDurability` do what their names say. It is the SQL plugin's service, not the libp2p node's, because only this one pins a put under the open transaction and announces a committed reference to the blob's cohort.
+
+`await blobs.pathAccess()` is the pair of file-path forms — `putFile(path)` and `readToFile(ref, path)` — or `undefined` where the network's piece store cannot reach files, which is every store but the Node.js one. This package registers `blob_paths: 'verify'`, so an import is hashed here after it is read back, keeping the rule that this machine checked every piece it stores.
+
+`isBlobRef` and `parseBlobRef` are re-exported here, with `BlobRef`, `BlobPutResult`, `BlobStat`, `BlobDurability`, `BlobPathAccess`, `BlobProgressEvent`, `BlobDurabilityEvent` and the `BlobRefError`, `BlobUnavailableError`, `BlobCorruptError` and `BlobImportError` classes, so an app can turn a column value back into a reference and name what a failed read threw without depending on `@optimystic/db-core`.
+
+What an app must do about the bytes not being part of the transaction that references them is in [Large values in a strand](https://github.com/gotchoices/sereus/blob/master/docs/strands/blobs.md).
 
 ## Founding a strand: `createEmptyCollections`
 
@@ -230,6 +241,7 @@ The suite refuses to run against a stale build of the linked `@optimystic/*` and
 - [Schema guide](https://github.com/gotchoices/sereus/blob/master/docs/schema-guide.md): writing an app schema.
 - [App schemas: versions, upgrades and change notifications](https://github.com/gotchoices/sereus/blob/master/docs/strands/app-schema.md).
 - [Writing to a strand: durability and offline mode](https://github.com/gotchoices/sereus/blob/master/docs/strands/writes.md).
+- [Large values in a strand](https://github.com/gotchoices/sereus/blob/master/docs/strands/blobs.md): `blobref` columns and the blob service.
 - [Concepts](https://github.com/gotchoices/sereus/blob/master/docs/concepts.md) and [architecture](https://github.com/gotchoices/sereus/blob/master/docs/architecture.md).
 
 ## License

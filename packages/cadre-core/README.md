@@ -193,10 +193,15 @@ The [cadre-core API guide](https://github.com/gotchoices/sereus/blob/master/docs
 | Invite another party | `createOpenInvitation`, `publishFormationInvite`, `encodeInvitation` | [Inviting another party](https://github.com/gotchoices/sereus/blob/master/docs/api.md#inviting-another-party) |
 | Join a strand | `formStrand`, `requestJoin`, `addStrand`, the `strand:discovered` event | [Joining](https://github.com/gotchoices/sereus/blob/master/docs/api.md#joining) |
 | Read and write | `getStrand`, `instance.database.getDatabase()`, `setStrandOfflineMode` | [The strand's database](https://github.com/gotchoices/sereus/blob/master/docs/api.md#the-strands-database) |
+| Store and read a large value | `instance.database.blobs`, `parseBlobRef` | [Large values in a strand](https://github.com/gotchoices/sereus/blob/master/docs/strands/blobs.md) |
 | Stop or leave a strand | `stopStrand`, `unpublishStrand`, `forgetJoinedStrand` | [Stopping and leaving](https://github.com/gotchoices/sereus/blob/master/docs/api.md#stopping-and-leaving) |
 | Administer a closed strand | `revokeMember`, `addMemberByManager`, `leaveStrand` | [Membership of closed strands](https://github.com/gotchoices/sereus/blob/master/docs/api.md#membership-of-closed-strands) |
 | Approve joins from outside the party | `enrollValidationKey`, `signFormationApproval` | [Formation approval hook](https://github.com/gotchoices/sereus/blob/master/docs/formation-approval-hook.md) |
 | React to changes and failures | `node.on(...)`, the error classes | [Events](https://github.com/gotchoices/sereus/blob/master/docs/api.md#events), [Errors](https://github.com/gotchoices/sereus/blob/master/docs/api.md#errors) |
+
+## Large values
+
+A `blobref` column holds a reference to a value kept outside the row. `instance.database.blobs` puts and reads those bytes — `put(source)` for a reference the column can hold, `read(ref)` to stream it back, `stat(ref)` for what this machine holds, and `await blobs.pathAccess()` for the file-path forms where the platform's piece store can reach files, which today is Node.js only. `parseBlobRef` turns a reference read out of a row back into one those calls accept, and the `BlobUnavailableError`, `BlobCorruptError`, `BlobRefError` and `BlobImportError` classes are re-exported here. Committing a row does not move the bytes, so the order an app writes in matters: see [Large values in a strand](https://github.com/gotchoices/sereus/blob/master/docs/strands/blobs.md).
 
 ## Entry points
 
@@ -213,6 +218,7 @@ The [cadre-core API guide](https://github.com/gotchoices/sereus/blob/master/docs
 - [Architecture](https://github.com/gotchoices/sereus/blob/master/docs/architecture.md): how the control network, strands and nodes fit together.
 - [Writing an app schema](https://github.com/gotchoices/sereus/blob/master/docs/schema-guide.md): how to write the Quereus schema an sApp runs.
 - [Writing to a strand](https://github.com/gotchoices/sereus/blob/master/docs/strands/writes.md): commit durability and offline mode.
+- [Large values in a strand](https://github.com/gotchoices/sereus/blob/master/docs/strands/blobs.md): `blobref` columns, putting and reading the bytes.
 - [Running a node in a React Native app](https://github.com/gotchoices/sereus/blob/master/docs/platforms/react-native.md), [in a NativeScript app](https://github.com/gotchoices/sereus/blob/master/docs/platforms/nativescript.md) and [in a browser](https://github.com/gotchoices/sereus/blob/master/docs/platforms/browser.md).
 - [`@serfab/cadre-cli`](https://github.com/gotchoices/sereus/blob/master/packages/cadre-cli/README.md) runs a node from the command line without writing code.
 

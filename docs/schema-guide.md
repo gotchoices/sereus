@@ -108,6 +108,27 @@ table messages (
 
 `check on insert` limits a check to one operation; `check on update` and `check on delete` do the same for the other two.
 
+### Large values
+
+A photo, a document or a recording does not go in a row. Declare a `blobref` column, which holds a reference to a value Optimystic keeps outside the row, and put the bytes through the strand's own handle for them.
+
+```sql schema attachments
+table message (
+  id         text primary key,
+  body       text,
+  sent_at    text
+);
+
+table attachment (
+  id         text primary key,
+  message_id text references message(id),
+  name       text,            -- What to show the user; the reference is not a file name
+  content    blobref null     -- Null until the bytes have been put
+);
+```
+
+How an app puts and reads those bytes, and the order it has to write them in so no member sees a reference before the bytes have moved, is in [Large values in a strand](strands/blobs.md).
+
 ### Foreign keys, composite keys and deferred checks
 
 ```sql schema
@@ -713,4 +734,4 @@ Planning proves that a check or query compiles, not that it succeeds when run.
 - **Strand writes are not protected against a repeated attempt.** The app must hold a stable key across retries, as described under [Client-Generated Keys and Retrying a Write](#client-generated-keys-and-retrying-a-write).
 - **There is no party-private replicated store.** Per-party state kept in strand tables is readable by every member (ticket `feat-party-private-app-state`).
 - **Seed rows are not applied to a strand.** The founding app inserts the rows a strand needs at creation.
-- **`blobref` columns are not supported yet.** Optimystic's plugin accepts a `blobref` column, which references a large value stored outside the row, and every Sereus node keeps those values on disk — but an app has no supported way to put the bytes or read them back (ticket `strand-blobs-app-api`). Keep large values out of strand tables until then. Which machines keep a blob they did not write is the `blobHold` role ([Holding the network's blobs](cadre/node-storage.md#holding-the-networks-blobs)).
+- **A large value still crosses the JavaScript boundary on a phone.** Putting and reading a blob straight from a file, which is several times faster, needs a piece store that can cut and join files in its own code, and only the Node.js store has one — so on React Native, NativeScript and in the browser the bytes pass through JavaScript (ticket `feat-rn-piece-store-puts-and-reads-blobs-by-file-path`). An app branches on `pathAccess()` and keeps the stream path ([Putting and reading by file path](strands/blobs.md#putting-and-reading-by-file-path)).

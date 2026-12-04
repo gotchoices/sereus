@@ -33,6 +33,13 @@ export async function connectToStrand(
 				clusterSize,
 				clusterPolicy,
 				...(storage && { storage }),
+				// The same mode `registerStrandPlugins` declares, and needed here as well as there: on
+				// the `network` transactor the connection's blob service IS this node's, so the
+				// plugin-level `blob_paths` never reaches it and path access would be off on a Node host
+				// with file storage — the one platform that has it (docs/strands/blobs.md → "Putting and
+				// reading by file path"). `hold` is deliberately left at Optimystic's default: a host
+				// that wants a machine's holding policy builds its node itself, as cadre-core does.
+				blobs: { paths: 'verify' },
 			}) as Promise<Libp2p>;
 		},
 	});

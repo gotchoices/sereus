@@ -188,6 +188,7 @@ for await (const row of db.eval('select Id, Content from App.Message')) {
 | --- | --- | --- |
 | `commitDurability(transactionId)` | `StrandDatabase` | Whether another member already holds a commit, by the `StampId()` its statement returned. See [A commit's durability](strands/writes.md#a-commits-durability). |
 | `offline` | `StrandDatabase` | The offline queue: its entries, their statuses, and `whenDrained()`. Undefined on a node without `strandOffline`. |
+| `blobs` | `StrandDatabase` | Put and read the large values a `blobref` column references, by stream or by file path. See [Large values in a strand](strands/blobs.md#the-api). |
 | `setStrandOfflineMode(strandId, mode)`, `getStrandOfflineMode(strandId)` | `CadreNode` | In `'offline'` mode a commit resolves once the transaction is saved on this machine. The mode lasts until the process exits. `getUnreachedStrandMachines(strandId)` names the party's machines a queued transaction may be waiting for. See [Offline mode](strands/writes.md#offline-mode). |
 | `appSchemaState()` | `StrandDatabase` | `applied`, `waiting-for-queue`, `waiting-for-cohort` or `failed`. See [An app schema upgrade waits for the queue or the cohort](strands/app-schema.md#an-app-schema-upgrade-waits-for-the-queue-or-the-cohort). |
 | `watchTables(tables, onChange, options)` | `StrandDatabase` | Calls back when a named table changes, by a local commit or by replication. See [Change notifications](strands/app-schema.md#change-notifications). |

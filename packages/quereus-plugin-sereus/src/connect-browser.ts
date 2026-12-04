@@ -65,6 +65,13 @@ export async function connectToStrandBrowser(
 			return defaulted?.kv;
 		},
 		async createNode({ networkName, bootstrapNodes, fretProfile, clusterSize, clusterPolicy, storage }) {
+			// NOTE: no `blobs` option, so this node holds eagerly (Optimystic's default) and offers no
+			// path access. Neither matters today: no app in this repository takes this route —
+			// `reference-app-web` goes through cadre-core's edge node, which sets both from the
+			// machine's roles — and an IndexedDB piece store cannot reach files, so path access would
+			// be undefined whatever the mode said. An app that does connect this way directly wants
+			// `blobs: { hold: 'on-demand' }` here, as a browser is a device rather than a storage
+			// machine (`docs/cadre/node-storage.md` → "Holding the network's blobs").
 			return createLibp2pNode({
 				transports: [webSockets(), circuitRelayTransport()],
 				listenAddrs: [],

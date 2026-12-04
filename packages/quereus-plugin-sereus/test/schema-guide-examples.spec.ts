@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Database, Parser, createScalarFunction, quoteIdentifier } from '@quereus/quereus';
 import type { TableSchema } from '@quereus/quereus';
+import { BLOBREF_TYPE } from '@optimystic/quereus-plugin-optimystic';
 import { applyAppSchema } from '../src/app-schema.js';
 import { fencedBlocks } from './helpers/fenced-blocks.js';
 import { applyStrandSchema } from './helpers/strand-schema.js';
@@ -94,6 +95,11 @@ async function guideDatabase(): Promise<Database> {
 	for (const fn of APP_SUPPLIED_FUNCTIONS) {
 		db.registerFunction(fn);
 	}
+	// The `blobref` column type, which the guide's Large values example declares. The production path
+	// gets the same type from the Optimystic plugin's `types` registration (`applyRegistrations` in
+	// `compose-strand.ts`); registering the whole plugin here would build a collection factory and a
+	// blob store this harness has no use for and would have to dispose.
+	db.registerType('blobref', BLOBREF_TYPE);
 	// Registers the crypto plugin too, so every example has digest/verify.
 	await applyStrandSchema(db);
 	return db;

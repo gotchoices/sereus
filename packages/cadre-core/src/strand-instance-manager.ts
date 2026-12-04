@@ -1310,7 +1310,14 @@ export class StrandInstanceManager {
         // the network's blobs"). Strand nodes only: the control node is built without a `blobs`
         // option at all, because no Sereus schema declares a `blobref` column on the control
         // network and nothing announces a blob into it, so the setting would read on nothing.
-        blobs: { hold: config.roles.blobHold },
+        // `paths: 'verify'` turns on putting and reading a blob BY FILE PATH, so a large value never
+        // crosses the JavaScript bridge (`docs/strands/blobs.md` → "Putting and reading by file
+        // path"). `'verify'` imports natively and then hashes every imported piece here, keeping the
+        // invariant that this node checked every piece it stores; `'trust'` would trade that for the
+        // store's native hash. Unconditional because what decides availability is the piece store and
+        // not this setting — a store that cannot reach files answers no path access whatever the mode
+        // says, which today is every platform but Node.
+        blobs: { hold: config.roles.blobHold, paths: 'verify' },
         relay: relayServer.enabled,
         // NOTE: unlike the control node, a strand node has no unauthorized-reservation budget,
         // so with the per-connection cap off any peer that reaches this node can hold one of

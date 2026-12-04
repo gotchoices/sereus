@@ -22,8 +22,16 @@ export {
 	strandClusterPolicy
 } from './cluster-size.js';
 export type {
-	StrandConnectionOptions, StrandAppSchemaOptions, SereusPluginResult, StrandTransactor, StrandOfflineOptions, StrandOfflineController, AppSchemaOutcome, AppSchemaWait,
+	StrandConnectionOptions, StrandAppSchemaOptions, SereusPluginResult, StrandTransactor, StrandOfflineOptions, StrandOfflineController, StrandBlobService, AppSchemaOutcome, AppSchemaWait,
 } from './types.js';
+// The vocabulary of a strand's large values (docs/strands/blobs.md). Re-exported for the same reason
+// `CohortOutOfSpaceError` is: an app reads a reference out of a row as a plain `string` and needs it
+// as a `BlobRef` to pass back in, and has to be able to name what a failed read threw — and it
+// depends on this package, not on `@optimystic/db-core`.
+export { isBlobRef, parseBlobRef, BlobRefError, BlobUnavailableError, BlobCorruptError, BlobImportError } from '@optimystic/db-core';
+export type {
+	BlobRef, BlobPutResult, BlobStat, BlobDurability, BlobPathAccess, BlobProgressEvent, BlobDurabilityEvent,
+} from '@optimystic/db-core';
 export type { SqlCommitDurability, CommitFullyHeld } from '@optimystic/quereus-plugin-optimystic/plugin';
 export {
 	OfflineCommitTimeoutError,
