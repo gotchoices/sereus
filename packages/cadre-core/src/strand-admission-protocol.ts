@@ -365,6 +365,14 @@ function abortQuietly(stream: ControlStream, error: Error): void {
 /** How presenting one proof to one peer ended; `unreachable` folds every failure. */
 export type StrandAdmitOutcome = StrandAdmitStatus | 'unreachable';
 
+/**
+ * How a presentation that a retry ladder survives ended — every outcome but `'granted'`,
+ * which clears the ladder instead. The type a stalled ladder reports
+ * ({@link StrandAdmissionStall}), narrowed here rather than widened to
+ * {@link StrandAdmitOutcome} so no caller has to handle a `'granted'` stall.
+ */
+export type StrandAdmitRefusal = Exclude<StrandAdmitOutcome, 'granted'>;
+
 /** How one presentation ended, and the connection it ran over. */
 export interface StrandAdmitAttempt {
   /** What the peer answered; `'unreachable'` folds every failure, as before. */
@@ -539,7 +547,7 @@ interface AdmitLadderProgress {
   /** Presentations made on this ladder that did not grant. */
   attempts: number;
   /** What the last of them answered; undefined on a ladder that has presented nothing yet. */
-  outcome: StrandAdmitOutcome | undefined;
+  outcome: StrandAdmitRefusal | undefined;
 }
 
 /**
@@ -564,7 +572,7 @@ export interface StrandAdmissionStall {
   /** The peer that has not granted — the machine refusing, not the one refused. */
   peerId: string;
   /** What its last answer to this machine's proof was. */
-  outcome: StrandAdmitOutcome;
+  outcome: StrandAdmitRefusal;
   /** How many presentations on this ladder it did not grant. */
   attempts: number;
 }
@@ -686,9 +694,10 @@ export interface StrandAdmissionPresenterDeps {
  * vantage point that is indistinguishable from a slow link. So reaching the cap reports
  * {@link StrandAdmissionPresenterDeps.onStalled} once (`CadreNode`'s
  * `strand:admission-stalled`). The cap is the threshold the doubling sizes for us: the
- * rungs from one second to a minute sum to about a minute, so a ladder reaches it on its
- * seventh refusal and roughly a minute in — well inside the window the first-sync gate
- * gives a joiner. Because every way a ladder is replaced starts the count again, a
+ * rungs from one second to a minute sum to about a minute, so a ladder reaches it
+ * roughly a minute in — on its seventh refusal when every rung found a key to prove
+ * with, on fewer when some did not — well inside the window the first-sync gate gives a
+ * joiner. Because every way a ladder is replaced starts the count again, a
  * refusal that persists is reported again by the next ladder that runs out, not once per
  * outage.
  *
@@ -1018,7 +1027,7 @@ export class StrandAdmissionPresenter {
    * peer's ladder, and every other way the loop can end arms its next rung.
    */
   private async presentToTarget(target: AdmitTarget, proofs: readonly StrandAdmissionProof[]): Promise<void> {
-    let outcome: StrandAdmitOutcome | undefined;
+    let outcome: StrandAdmitRefusal | undefined;
     for (const proof of proofs) {
       if (this.stopped) return;
       const attempt = await presentAdmissionProof(this.deps.node, target.dial, proof, {
@@ -1028,13 +1037,14 @@ export class StrandAdmissionPresenter {
       // connection records undefined, which makes any later connection to that peer a
       // new one.
       this.presentedOver.set(target.peerId, attempt.connectionId);
-      outcome = attempt.outcome;
       log('[%s] admission proof under %s presented to %s over connection %s: %s',
         this.deps.strandId, proof.publicKey, target.peerId, attempt.connectionId ?? '-', attempt.outcome);
       if (attempt.outcome === 'granted') {
         this.clearLadder(target.peerId);
         return;
       }
+      // Recorded AFTER the grant check, so the type carries what the ladder can hold.
+      outcome = attempt.outcome;
     }
     this.armNextRung(target, outcome);
   }
@@ -1048,7 +1058,7 @@ export class StrandAdmissionPresenter {
    * presentation to answer — the rung that found no key to prove with
    * ({@link retryLadder}), which advances the ladder without counting as an attempt.
    */
-  private armNextRung(target: AdmitTarget, outcome: StrandAdmitOutcome | undefined): void {
+  private armNextRung(target: AdmitTarget, outcome: StrandAdmitRefusal | undefined): void {
     if (this.stopped) return;
     const previous = this.ladders.get(target.peerId);
     const delayMs = previous === undefined
@@ -1073,8 +1083,20 @@ export class StrandAdmissionPresenter {
    *
    * Silent on a ladder that has presented nothing, which a rung finding no key can walk
    * to the cap on its own: there is no outcome to name and no peer has refused anything.
+   * A ladder that presented once and then climbed on no-key rungs DOES report, carrying
+   * the attempts it made rather than seven — a minute in and not admitted is the thing
+   * worth reporting however few offers this machine managed in it.
    * A listener's throw is contained for the reason on
    * {@link StrandAdmissionPresenterDeps.onStalled}.
+   *
+   * NOTE: a ladder REPLACED oftener than it can climb never reports at all — a peer
+   * whose connection flaps, or whose identify pushes arrive faster than the rungs come
+   * due, restarts at the bottom with the count reset
+   * ({@link restartLadderOnReconnect}'s own NOTE). Accepted: a flapping peer is visible
+   * as connection churn, which is the more useful signal, and the alternative is a
+   * per-peer "first refused at" clock that no other ladder state keeps. If a stuck join
+   * is ever seen reporting nothing while its peer reconnects, count attempts per peer
+   * rather than per ladder and report on elapsed time instead of on the cap.
    */
   private reportStallAtCap(
     peerId: string,
@@ -1126,7 +1148,7 @@ export class StrandAdmissionPresenter {
       const proofs = this.mintProofs();
       if (proofs.length === 0) {
         // The next rung rather than a return: what this rung waits for is a key
-        // appearing HERE, and while `sweepNow` reports the two ways one normally does,
+        // appearing HERE, and while `sweepNow` covers the two ways one normally does,
         // neither is guaranteed to be the way it arrives. A rung is at most a minute,
         // where the sweep this used to wait for is fifteen.
         this.armNextRung({ peerId, dial: ladder.dial }, undefined);

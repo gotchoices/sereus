@@ -1993,15 +1993,16 @@ export interface CadreNodeEvents {
    * A machine with no membership binding the peer it dialled can see is served only
    * while it presents an admission proof, offered again on a doubling delay from one
    * second to a minute. This fires when one peer's retries have run all the way out —
-   * seven offers inside the first minute, all answered `refused` or `unavailable`, or
-   * unanswerable — so what a join stuck behind it looks like, a slow link, can be told
-   * from what it is.
+   * up to seven offers in about a minute, none of them granted — so what a join stuck
+   * behind it looks like, a slow link, can be told from what it is.
    *
    * `outcome` is that peer's last answer: `'refused'` (it holds no record this node
    * belongs — the ordinary case while an invitation is still replicating to it),
    * `'unavailable'` (it cannot judge yet, or its stream cap is spent) or
    * `'unreachable'` (the offer never got an answer). `attempts` counts the offers it
-   * did not grant.
+   * did not grant, which is fewer than seven when some rungs of the climb found no key
+   * here to offer — the window between a joiner's invitation being spent and the party's
+   * own membership key replicating.
    *
    * Nothing is stopped, retried or torn down: the offers go on, and a peer that keeps
    * refusing is reported again each time its retries run out afresh — a reconnect, a
