@@ -19,10 +19,11 @@
  *
  * Modeled on `strand-addr-protocol.ts` and deliberately not a second framing: a
  * dedicated protocol id, 4-byte big-endian length-prefixed JSON frames,
- * `node.handle` on the receiver, a `node.dial` then `newStream` pair on the client,
- * the shared `ControlStream` primitives from `control-stream.ts`, and
- * {@link decodeLengthPrefixedFrame} for the prefix and length guards. One
- * request, one response, each side reading to EOF under a read timeout.
+ * `node.handle` on the receiver, the shared `ControlStream` primitives from
+ * `control-stream.ts`, and {@link decodeLengthPrefixedFrame} for the prefix and
+ * length guards. One request, one response, each side reading to EOF under a read
+ * timeout. It diverges from strand-addr in one place, the client's dial: two steps
+ * rather than one `dialProtocol`, for the connection id ({@link sendAdmitRequest}).
  *
  * ## Authorization
  *
@@ -419,7 +420,10 @@ export async function presentAdmissionProof(
  * `openConnection` followed by `connection.newStream`: what the split buys is the
  * connection's id, reported through `onConnection` the moment it exists so a failure
  * later in the exchange is still attributed to the right connection.
- * `strand-wake-protocol.ts` and `member-redemption.ts` already have this shape.
+ * `strand-formation-protocol.ts` dials the same way, `node.dial` then `newStream`, and
+ * so at the same priority; `strand-wake-protocol.ts` and `member-redemption.ts` split
+ * the two steps as well but dial through `peer-dial.ts`'s `dialAddr`, which is outside
+ * the dial queue altogether and so has no priority to compare.
  *
  * One behavioural difference goes with it: `Libp2p.dial` stamps the dial-queue
  * priority 75 that it gives every userland dial, where `dialProtocol` left the
@@ -886,10 +890,13 @@ export class StrandAdmissionPresenter {
    * NOTE: a peer holding SEVERAL connections at once is presented to once per
    * connection an identify arrives on, and ping-pongs between two if pushes alternate,
    * because the record holds only the connection the last attempt ran over. Accepted:
-   * each costs one ~1 KiB request→response and a strand peer normally holds one
-   * connection, while tracking every connection open to a peer means a set per peer
-   * and a `connection:close` listener to prune it, for a case that does not arise. If
-   * it ever shows up as retry traffic, do that.
+   * each costs one ~1 KiB request→response, and a strand peer normally holds one
+   * connection because libp2p hands an open one back to the next dial of that peer —
+   * every kind but a LIMITED connection, which only a relay applying a default limit
+   * produces and which `relay-server.ts` turns off for every relay this project runs.
+   * Tracking every connection open to a peer instead means a set per peer and a
+   * `connection:close` listener to prune it. If a peer reached through a FOREIGN relay
+   * ever shows up presenting once per connection, do that.
    */
   private claim(peerId: string, connectionId: string | undefined): boolean {
     if (this.deps.excluded?.has(peerId)) {

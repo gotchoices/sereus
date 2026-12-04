@@ -13,7 +13,7 @@ A closed strand's machines serve only peers they hold a record of. The refusal i
 
     *The two keys that can sign one.* The party's own membership key, once that key has a `Member` row, covers a machine not yet bound, or whose binding has not replicated to the peer it dialled. The private key of a membership invitation that can still be redeemed covers the first machine of a joining party, that nobody has bound and nobody yet can. A joiner offers its invitation first: during a join its membership key cannot yet be accepted.
 
-    *What the accepting machine's restart does to it.* The accepted proof is held in that machine's memory alone, so restarting it drops the grant. The drop is noticed rather than waited out: the connection the proof travelled over ends with the process, and the offering machine offers the proof again over the connection that replaces it, inside the restarted machine's own launch window.
+    *What the accepting machine's restart does to it.* The accepted proof is held in that machine's memory alone, so restarting it drops the grant. The drop is noticed rather than waited out: the connection the proof travelled over ends with the process, and the offering machine offers the proof again over the connection that replaces it, rather than at its next sweep.
 - **The launch window.** Until a machine has read its own membership rows once, it holds no evidence about anyone and serves everyone.
 
 Removal outranks all three: a peer in the deny set below is refused whatever it presents.
