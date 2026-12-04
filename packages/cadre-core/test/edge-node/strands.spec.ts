@@ -33,9 +33,9 @@ describe('attachStrandWhenWritable', () => {
 		expect(whenStrandWritable).not.toHaveBeenCalled();
 	});
 
-	it('treats a first sync that outlasted its budget as progress, and waits for writable', async () => {
+	it('treats a wait that outlasted its budget as progress, and waits for writable', async () => {
 		const { node, whenStrandWritable } = stubNode(async () => {
-			throw new StrandAwaitingFirstSyncError('strand-1', 120_000);
+			throw new StrandAwaitingFirstSyncError('strand-1', 120_000, 'seat');
 		});
 
 		await expect(attachStrandWhenWritable(node, CONFIG, { patienceMs: 5_000 })).resolves.toBe(INSTANCE);

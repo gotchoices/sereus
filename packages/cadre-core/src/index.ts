@@ -319,7 +319,8 @@ export {
   StrandAwaitingFirstSyncError,
   DEFAULT_STRAND_FIRST_SYNC_TIMEOUT_MS,
   DEFAULT_STRAND_FIRST_SYNC_BACKSTOP_MS,
-  type StrandFirstSyncConfig
+  type StrandFirstSyncConfig,
+  type StrandSyncPhase
 } from './strand-first-sync-gate.js';
 
 // Peer-join block catch-up (push this network's own blocks to each newly

@@ -235,11 +235,14 @@ export const DEFAULT_STRAND_FIRST_SYNC_BACKSTOP_MS = 2_000;
  *
  * NOTE: accepted tradeoff — what 360 s costs. This wait is what an app's `addStrand` sits in
  * before it is told "not yet", so a strand none of whose members is reachable at all takes six
- * minutes to report instead of two. The slow report was weighed against refusing attaches that
- * were working, and the refusal is the worse failure. The cost is bounded — the rejection is
- * retryable, the strand stays launched and keeps probing, and `strand:writable` fires the moment
- * the sync lands (on a closed strand, the moment the seat is decided), so an app that listens for
- * the event rather than awaiting the call is unaffected either way. Revisit if the gate ever
+ * minutes to report instead of two — through the CALL, that is: `strand:syncing` names the wait
+ * on entry ({@link StrandSyncPhase}), so an app that listens is told which of the three it is in
+ * at once and only `addStrand`'s rejection waits out the budget. The slow report was weighed
+ * against refusing attaches that were working, and the refusal is the worse failure. The cost is
+ * bounded — the rejection is retryable, the strand stays launched and keeps probing, and
+ * `strand:writable` fires the moment the sync lands (on a closed strand, the moment the seat is
+ * decided), so an app that listens for the event rather than awaiting the call is unaffected
+ * either way. Revisit if the gate ever
  * learns whether ANY other member is connected: "no peer at all" could then be reported at once
  * and this budget would only ever be spent on a sync that is actually in progress — worth more
  * the longer this budget gets.
@@ -263,28 +266,69 @@ export interface StrandFirstSyncConfig {
 }
 
 /**
- * Thrown by `CadreNode.addStrand` / `whenStrandWritable` when a machine has not received the
- * strand's data from another member within the wait budget — because no other member is
- * reachable, or because one is and the sync is still arriving over a slow link; the gate
- * cannot tell the two apart. RETRYABLE: the strand stays launched and keeps probing, so a
- * later `addStrand` (or `whenStrandWritable`) for the same strand completes the attach once
- * the data has arrived; the `strand:writable` event fires at that moment too.
+ * Which of the three different things a launched strand whose database the app does not hold is
+ * waiting on. Named apart because each has its own remedy, and an app that reports one as
+ * another sends the user after the wrong thing. `StrandInstanceManager.syncPhase` answers it for
+ * a tracked strand, {@link StrandAwaitingFirstSyncError} carries the one a wait ran out in, and
+ * `CadreNode` reports entry to each as `strand:syncing`.
+ *
+ * - `'awaiting-member'` — the database could not be BUILT AT ALL: no machine that can answer for
+ *   the strand's blocks was reachable, so even the schema catalog could not be read. Not specific
+ *   to joining a closed strand — a founder whose own cohort is silent and a machine that holds no
+ *   strand blocks reach it too (`docs/strands/lifecycle.md` → "A launch with nobody to answer
+ *   waits"). The remedy is a machine that can answer coming online; the build is retried for as
+ *   long as the strand runs (`StrandInstanceManager.deferUnreachableJoin`).
+ * - `'first-sync'` — the database exists and this gate withholds it until this machine has read
+ *   every `Strand` and `App` table once. The remedy is time, over a reachable member.
+ * - `'seat'` — the strand has synced and the database is withheld until the membership loop
+ *   decides this party's seat (`StrandInstanceManager`'s publish hold). The remedy is somebody
+ *   admitting this party.
+ */
+export type StrandSyncPhase = 'awaiting-member' | 'first-sync' | 'seat';
+
+/** What a wait that ran out in `phase` was waiting on, and what ends it. */
+function awaitedIn(phase: StrandSyncPhase): string {
+  switch (phase) {
+    case 'awaiting-member':
+      return "no machine that can answer for this strand's blocks has been reachable, so this machine " +
+        "could not build the strand's database at all. Another member of the strand coming online is " +
+        'what completes it; the build is retried for as long as the strand runs';
+    case 'first-sync':
+      return "this machine has not yet received the strand's data from another member. Either no other " +
+        'member is reachable, or the link to one is slow and the sync is still in progress';
+    case 'seat':
+      return "the strand's data has arrived and the membership loop has not yet decided this party's " +
+        'seat in it. Somebody has to admit this party — the invitation this machine is redeeming has ' +
+        "to be accepted, or a manager has to admit the party's key";
+  }
+}
+
+/**
+ * Thrown by `CadreNode.addStrand` / `whenStrandWritable` when the strand's database has not
+ * reached the app within the wait budget. {@link phase} says which of the three waits the budget
+ * ran out in, and the message names that wait and its remedy — they differ, and reporting one as
+ * another sends an app's user after the wrong thing.
+ *
+ * RETRYABLE in every phase: nothing is torn down, the deferred build keeps retrying, the gate
+ * keeps probing and the membership loop keeps going, so a later `addStrand` (or
+ * `whenStrandWritable`) for the same strand completes the attach once the wait ends; the
+ * `strand:writable` event fires at that moment too.
  */
 export class StrandAwaitingFirstSyncError extends Error {
   readonly strandId: string;
   readonly waitedMs: number;
+  readonly phase: StrandSyncPhase;
 
-  constructor(strandId: string, waitedMs: number) {
+  constructor(strandId: string, waitedMs: number, phase: StrandSyncPhase) {
     super(
-      `Strand ${strandId} is not writable yet: this machine has not yet received the strand's data ` +
-      `from another member (waited ${waitedMs} ms). Either no other member is reachable, or the ` +
-      'link to one is slow and the sync is still in progress. The strand stays launched and keeps ' +
-      'trying — call addStrand or whenStrandWritable(strandId) again to keep waiting, or listen ' +
-      "for the 'strand:writable' event."
+      `Strand ${strandId} is not writable yet: ${awaitedIn(phase)} (waited ${waitedMs} ms). ` +
+      'The strand stays launched and keeps trying — call addStrand or whenStrandWritable(strandId) ' +
+      "again to keep waiting, or listen for the 'strand:writable' event."
     );
     this.name = 'StrandAwaitingFirstSyncError';
     this.strandId = strandId;
     this.waitedMs = waitedMs;
+    this.phase = phase;
   }
 }
 

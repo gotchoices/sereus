@@ -8053,6 +8053,10 @@ export class CadreNode implements SAppIdLookup {
       // comes up `'syncing'` announces the moment its database is published.
       firstSync: this.config.strandFirstSync,
       onWritable: (writableStrandId, seat) => this.handleStrandWritable(writableStrandId, seat),
+      // Which of the three waits a withheld database is in, each time that changes. Reported
+      // straight through: the manager already announces only a change, and unlike a publish
+      // nothing on this node has to react to a phase — it is a progress report for the app.
+      onSyncPhase: (syncingStrandId, phase) => this.emit('strand:syncing', { strandId: syncingStrandId, phase }),
       onCommitDurability: (commit) => this.emit('strand:commit-durability', commit),
       onCommitHeld: (held) => this.emit('strand:commit-held', held),
       offline: this.config.strandOffline && {

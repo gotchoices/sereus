@@ -8,7 +8,7 @@ import type { StrandRevocationEnforcementConfig } from './strand-revocation-enfo
 import type { StrandPartyMachineRefusalEvent } from './strand-refusal-report.js';
 import type { StrandAdmissionStalledEvent } from './strand-admission-protocol.js';
 import type { StrandMembershipReconciliationConfig } from './strand-membership-reconciler.js';
-import type { StrandFirstSyncConfig } from './strand-first-sync-gate.js';
+import type { StrandFirstSyncConfig, StrandSyncPhase } from './strand-first-sync-gate.js';
 import type { StrandSeat, StrandSeatUnobtainableReason } from './strand-seat-outcome.js';
 import type { StrandDatabase } from './strand-database.js';
 import type { StrandCommitDurability, StrandCommitHeld } from './strand-commit-durability.js';
@@ -1386,6 +1386,9 @@ export interface StrandInstance {
    * strand's `Strand.Header` from another member runs with `libp2pNode` set and this
    * unset (status `'syncing'`); it is published when the Header arrives
    * (`strand:writable`). Unset while hibernating.
+   *
+   * Three different waits leave it unset, with three different remedies, and
+   * {@link CadreNodeEvents['strand:syncing']} says which one a strand is in.
    */
   database?: StrandDatabase;
 
@@ -1934,6 +1937,26 @@ export interface CadreNodeEvents {
    * the strand's host, or one this machine cannot read). Nothing is stopped or torn down.
    */
   'strand:seat-unobtainable': { strandId: string; reason: StrandSeatUnobtainableReason };
+  /**
+   * Emitted on ENTRY to each of the three waits a strand whose database the app does not hold
+   * can be in, so a `'syncing'` strand says what it is waiting on rather than leaving an app to
+   * show one spinner for three different situations with three different remedies. `phase` is
+   * `'awaiting-member'` (no machine that can answer for the strand's blocks has been reachable,
+   * so the database could not be built at all), `'first-sync'` (the database exists and is
+   * withheld until this machine has read the strand's tables once) or `'seat'` (synced, and
+   * withheld until the membership loop decides this party's seat in a closed strand) — see
+   * {@link StrandSyncPhase} for the remedy each one needs.
+   *
+   * One event per entry, not per attempt: a deferred build retrying every 5 s for an hour emits
+   * `'awaiting-member'` once. The stream ends at `strand:writable` or
+   * `strand:seat-unobtainable`, and begins again if a hibernation wake's rebuild is withheld.
+   *
+   * It can arrive BEFORE `strand:started` for that strand, because a launch enters its first
+   * wait during bring-up, while `addStrand` is still in flight. A strand that is writable when
+   * `strand:started` reports it — a founder, a machine that has synced before, a machine holding
+   * no strand blocks — emits none of these at all.
+   */
+  'strand:syncing': { strandId: string; phase: StrandSyncPhase };
   /**
    * Emitted after every commit on a strand's database that wrote something, with whether
    * another member already holds it (`heldElsewhere`) and whether `strand:commit-held` will

@@ -45,7 +45,8 @@ import {
   StrandFirstSyncGate,
   StrandAwaitingFirstSyncError,
   DEFAULT_STRAND_FIRST_SYNC_TIMEOUT_MS,
-  type StrandFirstSyncConfig
+  type StrandFirstSyncConfig,
+  type StrandSyncPhase
 } from './strand-first-sync-gate.js';
 import type {
   StrandInstance,
@@ -120,16 +121,14 @@ interface WritableWaiter {
 
 /**
  * Whether a tracked instance is launched but the database is still withheld from the app: the
- * runtime is up (`libp2pNode` set) while `database` is unset. Two phases read as this, and the
- * predicate deliberately does not tell them apart — in both, the app holds no handle and a
- * {@link StrandInstanceManager.whenWritable} waiter is still waiting:
+ * runtime is up (`libp2pNode` set) while `database` is unset. All three
+ * {@link StrandSyncPhase}s read as this, and the predicate deliberately does not tell them
+ * apart — in every one of them the app holds no handle and a
+ * {@link StrandInstanceManager.whenWritable} waiter is still waiting, which is the only question
+ * this predicate answers. WHICH of the three a strand is in, because the remedies differ, is
+ * {@link StrandInstanceManager.syncPhase}.
  *
- * - **waiting for the first sync**, the first-sync gate's own state; and
- * - **waiting for this party's seat**, a synced joiner whose database
- *   {@link StrandInstanceManager.membershipPublishHolds} withholds until the membership loop
- *   decides (`strand-membership-reconciler.ts`).
- *
- * Either is the state regardless of what `status` says — the hibernation manager's idle timer
+ * It is the state regardless of what `status` says — the hibernation manager's idle timer
  * can flip a long-withheld joiner to `'idle'` without changing it.
  *
  * NOTE: `status` is therefore not the source of truth for "gated": a joiner that reaches
@@ -574,6 +573,23 @@ export interface StartStrandConfig {
   onWritable?: (strandId: string, seat?: StrandSeat) => void;
 
   /**
+   * Called on ENTRY to each wait a launch's database can be withheld in
+   * ({@link StrandSyncPhase}), including the first — so a caller that did not wait for the
+   * launch to become writable (`awaitFirstSync: false`) learns where it stands without polling
+   * {@link StrandInstanceManager.syncPhase}. `CadreNode` wires it to its `strand:syncing` event.
+   * Retained with the launch config, so a hibernation resume that comes up withheld reports too.
+   *
+   * Only a CHANGE is reported ({@link StrandInstanceManager.reportSyncPhase}): a deferred build
+   * that retries every 5 s for an hour reports `'awaiting-member'` once, not seven hundred times.
+   * The stream ends at {@link onWritable} — which `CadreNode` reports as `strand:writable` or
+   * `strand:seat-unobtainable` — and begins again if a hibernation wake's rebuild is withheld.
+   *
+   * Called INSIDE a database build or a publish, so keep handlers short and do not re-enter the
+   * manager from one.
+   */
+  onSyncPhase?: (strandId: string, phase: StrandSyncPhase) => void;
+
+  /**
    * Called synchronously inside every commit on the strand's database that wrote something,
    * with who holds it — the app's commits and cadre-core's own membership writes alike.
    * `CadreNode` wires it to its `strand:commit-durability` event. Retained with the launch
@@ -925,6 +941,14 @@ export class StrandInstanceManager {
    * {@link releaseRuntime}, so a stop or a quiesce cancels it.
    */
   private unreachableJoinRetries: Map<string, unknown> = new Map();
+  /**
+   * The {@link StrandSyncPhase} last REPORTED for a strand, keyed by strand id — the
+   * de-duplication memory of {@link reportSyncPhase} and nothing else; {@link syncPhase} is the
+   * live answer. Dropped when the database reaches the app ({@link publishToApp}) and when a
+   * runtime is released ({@link releaseRuntime}), so a wake that is withheld again reports its
+   * phase afresh instead of comparing against the phase of a run that has ended.
+   */
+  private syncPhases: Map<string, StrandSyncPhase> = new Map();
   /**
    * Per strand id, the sApp claim ({@link attachSApp}) whose schema the retained launch config
    * carries but no apply has landed yet: the claim found no live database, or its live apply failed
@@ -1856,6 +1880,10 @@ export class StrandInstanceManager {
       this.publishDatabase(instance, strandDb);
     } else {
       gate.start();
+      // Both launches that arm the gate: one that never deferred, and a deferred build that has
+      // now read the catalog and is waiting for the tables. The second is a change out of
+      // `'awaiting-member'` — the recovery an app could not see at all.
+      this.reportSyncPhase(strandId, 'first-sync');
     }
     return 'built';
   }
@@ -2004,6 +2032,11 @@ export class StrandInstanceManager {
     }, UNREACHABLE_JOIN_RETRY_MS);
     (timer as { unref?: () => void }).unref?.();
     this.unreachableJoinRetries.set(strandId, timer);
+    // Reported from here rather than from the build that failed, and AFTER the retry is armed:
+    // both callers of `buildStrandDatabase` decide for themselves whether to re-arm, and the
+    // armed retry is the state `syncPhase` reads this phase off, so a handler that asks must not
+    // be called before it is set.
+    this.reportSyncPhase(strandId, 'awaiting-member');
   }
 
   /**
@@ -2113,6 +2146,9 @@ export class StrandInstanceManager {
       clearTimeout(unreachableJoinRetry as ReturnType<typeof setTimeout>);
       this.unreachableJoinRetries.delete(instance.strandId);
     }
+    // A phase belongs to the runtime it was entered in: a resume starts the waits over, and the
+    // first one it enters is a change however this run ended.
+    this.syncPhases.delete(instance.strandId);
     const relaySupervisors = this.relaySupervisors.get(instance.strandId);
     if (relaySupervisors) {
       relaySupervisors.forEach((supervisor) => supervisor.stop());
@@ -3076,7 +3112,7 @@ export class StrandInstanceManager {
    * it), including one whose database build waits for a machine that can answer for the strand
    * to be reachable ({@link deferUnreachableJoin}). `false` for a writable, quiesced, or
    * untracked strand. The predicate {@link whenWritable}'s callers gate on; see
-   * {@link isAwaitingFirstSync} for the two phases it does not tell apart.
+   * {@link syncPhase} for WHICH of the three waits it does not tell apart.
    */
   isAwaitingFirstSync(strandId: string): boolean {
     const instance = this.instances.get(strandId);
@@ -3084,13 +3120,68 @@ export class StrandInstanceManager {
   }
 
   /**
+   * Which of the three waits ({@link StrandSyncPhase}) a strand whose database the app does not
+   * hold is in, or `undefined` for a writable, quiesced or untracked one. Read off the state the
+   * manager already holds for each wait. The precedence settles nothing that can actually happen —
+   * a database is in exactly one of the three places at a time, which is the invariant on
+   * {@link firstSyncGates} — and is stated so the answer is defined if that ever stops holding:
+   *
+   * - a {@link membershipPublishHolds} entry is `'seat'`;
+   * - an armed {@link unreachableJoinRetries} timer is `'awaiting-member'`;
+   * - a registered {@link firstSyncGates} entry is `'first-sync'`.
+   *
+   * No case for "writable" is needed: each of those three is dropped as the database moves on
+   * from it, and {@link releaseRuntime} drops all three, so a published, hibernating or
+   * never-launched strand answers `undefined` by itself.
+   *
+   * NOTE: a deferred build that is retrying answers `'first-sync'` for as long as that attempt
+   * runs — the retry timer has fired and the attempt has registered its gate. That is the honest
+   * answer for the instant (a database is being built and probed), it is reported to nobody
+   * (`reportSyncPhase` compares against the last report, which is still `'awaiting-member'`), and
+   * only a wait that times out inside the attempt can observe it.
+   */
+  syncPhase(strandId: string): StrandSyncPhase | undefined {
+    if (this.membershipPublishHolds.has(strandId)) return 'seat';
+    if (this.unreachableJoinRetries.has(strandId)) return 'awaiting-member';
+    if (this.firstSyncGates.has(strandId)) return 'first-sync';
+    return undefined;
+  }
+
+  /**
+   * The one seam every phase report goes through: record `phase` and announce it through the
+   * retained config's {@link StartStrandConfig.onSyncPhase}, unless it is the phase already
+   * reported. Each of the three waits re-enters its own branch for as long as it lasts — a
+   * deferred build re-arms its retry every 5 s — so without this comparison a launch waiting an
+   * hour for a member would emit hundreds of identical events.
+   *
+   * Not shared with {@link seatReportIsNews}, which de-duplicates the SEAT reports: that
+   * predicate is not an equality test, because a first `'seated'` is deliberately not news and an
+   * `'unobtainable'` is news in both directions. Folding the two together would mean one
+   * predicate with a parameter selecting which rule applies, which is two predicates written
+   * less plainly.
+   *
+   * Synchronous, and called from inside a database build and from
+   * {@link publishDatabase} — which must stay synchronous — so a throwing handler would fail the
+   * launch. That matches {@link StartStrandConfig.onWritable}, whose `publishToApp` call is
+   * unguarded for the same reason, and is why the hook's doc asks handlers to stay short.
+   */
+  private reportSyncPhase(strandId: string, phase: StrandSyncPhase): void {
+    if (this.syncPhases.get(strandId) === phase) {
+      return;
+    }
+    this.syncPhases.set(strandId, phase);
+    log('Strand %s is waiting on %s before its database can go to the app', strandId, phase);
+    this.launchConfigs.get(strandId)?.onSyncPhase?.(strandId, phase);
+  }
+
+  /**
    * Resolve once the strand's database is handed to the app — immediately for a writable
    * strand — or reject with {@link StrandAwaitingFirstSyncError} after `timeoutMs` (default:
    * the retained launch config's `firstSync.timeoutMs`, else
-   * {@link DEFAULT_STRAND_FIRST_SYNC_TIMEOUT_MS}). The budget is shared by the two phases a
-   * database can be withheld in ({@link isAwaitingFirstSync}): waiting for the first sync, and
-   * waiting for the membership loop to decide this party's seat. The rejection is RETRYABLE
-   * whichever phase it lands in: nothing is torn down, the gate keeps probing and the
+   * {@link DEFAULT_STRAND_FIRST_SYNC_TIMEOUT_MS}). The budget is shared by all three waits a
+   * database can be withheld in ({@link StrandSyncPhase}), and the rejection names the one it
+   * ran out in, because their remedies differ. It is RETRYABLE whichever wait it lands in:
+   * nothing is torn down, the deferred build keeps retrying, the gate keeps probing and the
    * membership loop keeps going, and a later call — or `strand:writable` — waits afresh.
    *
    * A strand whose database the app already holds but whose party the membership loop found no
@@ -3133,13 +3224,12 @@ export class StrandInstanceManager {
       };
       const timer = setTimeout(
         () => {
-          // Which phase the budget ran out in: the error is the same retryable one either way,
-          // but the remedies differ (a peer to sync from, versus a member row to be seated).
-          log('Strand %s: a writable wait gave up after %dms, %s', strandId, Date.now() - startedAt,
-            this.membershipPublishHolds.has(strandId)
-              ? 'with the strand synced and the membership loop still deciding this party\'s seat'
-              : 'with the strand still waiting for its first sync');
-          waiter.reject(new StrandAwaitingFirstSyncError(strandId, Date.now() - startedAt));
+          // The phase is read HERE, not when the wait began: a wait that outlives a phase must
+          // report the one it actually gave up in. `'first-sync'` stands in when the strand is in
+          // none of the three — a launch still in bring-up, or a hibernating one — so such a
+          // caller reads the message it read before the phases were told apart.
+          waiter.reject(new StrandAwaitingFirstSyncError(
+            strandId, Date.now() - startedAt, this.syncPhase(strandId) ?? 'first-sync'));
         },
         timeoutMs);
       (timer as { unref?: () => void }).unref?.();
@@ -3196,6 +3286,7 @@ export class StrandInstanceManager {
       this.membershipPublishHolds.set(strandId, database);
       log('Strand %s has synced but holds a staged membership invitation — its database is withheld from the app ' +
         'until the membership loop decides this party\'s seat', strandId);
+      this.reportSyncPhase(strandId, 'seat');
       this.startDatabaseBackedLoops(strandId);
       return;
     }
@@ -3231,6 +3322,11 @@ export class StrandInstanceManager {
     const unseatedReason = unobtainableSeatReason(instance);
     instance.database = database;
     this.membershipPublishHolds.delete(strandId);
+    // The phase stream ends at the terminal report below — `strand:writable`, or
+    // `strand:seat-unobtainable` for a seat the loop could not obtain — so the memory of it goes
+    // too. Otherwise a hibernation wake whose rebuild is withheld in the same phase this run
+    // ended in would compare against it and report no change that did happen.
+    this.syncPhases.delete(strandId);
     const wasGated = instance.status !== 'starting';
     if (wasGated) {
       // A Header delivered by a peer is strand activity; a publish during bring-up is not

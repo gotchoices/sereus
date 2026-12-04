@@ -142,7 +142,7 @@ Three launches reach this state, for the same reason in three shapes:
 
 Founding waits rather than being refused, because [founding is safe to repeat](#founding-is-safe-to-repeat): each attempt opens a fresh database and re-runs the bootstrap, which skips the rows already written. A party whose only machine holds no strand blocks therefore retries for as long as it has no serving machine. That is what the state means — one appearing fixes it — and refusing would be a per-machine rule a party works around by founding from a different machine, which is the better deployment anyway: the always-on machine founds the strand and the phones run it as clients.
 
-What the app sees is the contract a gated joiner gets. `addStrand` waits, because the instance has no database, and rejects with the retryable `StrandAwaitingFirstSyncError` after `CadreNodeConfig.strandFirstSync.timeoutMs`. Nothing is torn down, and the same call made again once a machine is reachable completes the attach.
+What the app sees is the contract a gated joiner gets, with this wait named apart from the sync that follows it. `CadreNode` emits `strand:syncing` with `phase: 'awaiting-member'` on entry, once rather than once per retry. `addStrand` waits, because the instance has no database, and rejects with the retryable `StrandAwaitingFirstSyncError` after `CadreNodeConfig.strandFirstSync.timeoutMs`; the error's `phase` names this wait rather than the first sync, so an app can say that a machine has to come online ([Which of the three waits a strand is in](first-sync.md#which-of-the-three-waits-a-strand-is-in)). Nothing is torn down, and the same call made again once a machine is reachable completes the attach.
 
 ### What a launch does
 

@@ -11,13 +11,18 @@ import { causeChain, reportsUnansweredShortfall } from '../control-retry.js';
 export const DEFAULT_STRAND_PATIENCE_MS = 240_000;
 
 /**
- * `addStrand`, then keep waiting when the first sync outlasts its budget.
+ * `addStrand`, then keep waiting when the join outlasts its budget.
  *
- * `addStrand` rejects with `StrandAwaitingFirstSyncError` when the first sync has not finished,
- * and leaves the strand launched and syncing: the timeout is a progress report, not an outcome.
- * Measured on a link with a 1.8 s round trip, a first sync completed at about 150 s against a
- * 120 s budget. So this waits for the strand to become writable, and rejects only when it has not
- * within `patienceMs`.
+ * `addStrand` rejects with `StrandAwaitingFirstSyncError` when the strand's database has not
+ * reached the app, and leaves the strand launched and syncing: the timeout is a progress report,
+ * not an outcome. Measured on a link with a 1.8 s round trip, a first sync completed at about
+ * 150 s against a 120 s budget. So this waits for the strand to become writable, and rejects only
+ * when it has not within `patienceMs`.
+ *
+ * The error's `phase` says which of the three waits it ran out in — no member reachable, the
+ * first sync, or this party's seat — and is logged rather than guessed at, because an app that
+ * reports one as another points its user at the wrong remedy. Waiting is right in all three: each
+ * is retryable, and nothing on this machine ends any of them.
  *
  * Every OTHER rejection propagates unchanged, and on a closed strand one of them is worth telling
  * apart: `StrandSeatUnobtainableError` means the membership loop found this party no seat in the
@@ -35,8 +40,8 @@ export async function attachStrandWhenWritable(
 		if (!(err instanceof StrandAwaitingFirstSyncError)) throw err;
 		const patienceMs = options.patienceMs ?? DEFAULT_STRAND_PATIENCE_MS;
 		console.info(
-			`[cadre-core/edge-node] first sync of ${config.strandRow.Id} still arriving; ` +
-			`waiting up to ${patienceMs / 1000} s for it to become writable`,
+			`[cadre-core/edge-node] ${config.strandRow.Id} is still waiting on ${err.phase}; ` +
+			`giving it up to ${patienceMs / 1000} s to become writable`,
 		);
 		return await node.whenStrandWritable(config.strandRow.Id, { timeoutMs: patienceMs });
 	}

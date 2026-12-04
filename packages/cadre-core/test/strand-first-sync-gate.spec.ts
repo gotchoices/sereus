@@ -1,7 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { generatePrivateKey, getPublicKey } from '@optimystic/quereus-plugin-crypto';
+import { BlockUnavailableError } from '@optimystic/db-core';
 import type { Database, StatementOptions } from '@quereus/quereus';
-import { StrandInstanceManager, isAwaitingFirstSync, liveStrandStatus } from '../src/strand-instance-manager.js';
+import {
+  StrandInstanceManager,
+  UNREACHABLE_JOIN_RETRY_MS,
+  isAwaitingFirstSync,
+  liveStrandStatus
+} from '../src/strand-instance-manager.js';
 import type { StartStrandConfig } from '../src/strand-instance-manager.js';
 import { StrandFirstSyncGate, StrandAwaitingFirstSyncError } from '../src/strand-first-sync-gate.js';
 import { TABLE_CHANGE_COALESCE_MS } from '../src/table-change-watch.js';
@@ -296,6 +302,86 @@ describe('first-sync gate in StrandInstanceManager', () => {
   it('whenWritable rejects at once for a strand this manager does not track', async () => {
     const manager = new StrandInstanceManager();
     await expect(manager.whenWritable('ghost')).rejects.toThrow(/not tracked/);
+  });
+
+  it('reports awaiting-member once over two failed builds, then first-sync, then writable', async () => {
+    // The three waits a withheld database can be in have three different remedies, so each is
+    // named as it is entered. What this pins is the two halves an app could not see at all: the
+    // FIRST wait (a build that reached no machine that can answer for the strand's blocks, which
+    // reported nothing and left a spinner running), and that the second one is not re-reported
+    // for every retry of it — a launch waiting an hour would otherwise emit hundreds.
+    const onSyncPhase = vi.fn();
+    const onWritable = vi.fn();
+    // The shape `buildStrandDatabase` claims as "nobody who can answer is reachable yet": the
+    // launch's own build and the first retry both fail with it, the second retry succeeds.
+    const unreachable = (): Error => new BlockUnavailableError('PaWaynQLVfuwhcw4tGh0uX', 'cohort-unreachable');
+    mocks.initialize.mockRejectedValueOnce(unreachable()).mockRejectedValueOnce(unreachable());
+    const manager = new StrandInstanceManager();
+    const instance = await manager.startStrand(createStartConfig('phase-recovers', { onSyncPhase, onWritable }));
+
+    try {
+      expect(instance.status).toBe('syncing');
+      expect(instance.database).toBeUndefined();
+      expect(manager.syncPhase('phase-recovers')).toBe('awaiting-member');
+      expect(onSyncPhase.mock.calls).toEqual([['phase-recovers', 'awaiting-member']]);
+      // A wait that gives up in this phase says so, rather than claiming the data has not arrived.
+      const tooSoon = await manager.whenWritable('phase-recovers', { timeoutMs: 20 }).then(() => null, (e: unknown) => e);
+      expect((tooSoon as StrandAwaitingFirstSyncError).phase).toBe('awaiting-member');
+
+      // Two retries, 5 s apart: the first fails the same way and reports nothing new, the second
+      // reads the catalog and arms the gate, which is the phase CHANGE.
+      await vi.waitFor(() => expect(onSyncPhase).toHaveBeenCalledTimes(2),
+        { timeout: 3 * UNREACHABLE_JOIN_RETRY_MS, interval: 100 });
+      expect(mocks.initialize).toHaveBeenCalledTimes(3);
+      expect(onSyncPhase.mock.calls).toEqual([
+        ['phase-recovers', 'awaiting-member'],
+        ['phase-recovers', 'first-sync']
+      ]);
+      expect(manager.syncPhase('phase-recovers')).toBe('first-sync');
+
+      // A peer delivers the Header: the gate's next probe publishes, and the stream ends at the
+      // writable report rather than carrying on.
+      mocks.headerCounts.set('phase-recovers', 1);
+      await expect(manager.whenWritable('phase-recovers', { timeoutMs: 5_000 })).resolves.toBe(instance);
+      expect(onWritable).toHaveBeenCalledTimes(1);
+      expect(onSyncPhase).toHaveBeenCalledTimes(2);
+      expect(manager.syncPhase('phase-recovers')).toBeUndefined();
+    } finally {
+      await manager.stopAll();
+    }
+  });
+});
+
+describe('StrandAwaitingFirstSyncError', () => {
+  it('names the wait it ran out in and that wait\'s own remedy', () => {
+    const waits = (['awaiting-member', 'first-sync', 'seat'] as const).map(
+      (phase) => new StrandAwaitingFirstSyncError('s-1', 1_234, phase));
+    const [awaitingMember, firstSync, seat] = waits;
+
+    // Each message names what it ran out waiting on and what ends that wait. Reporting one of
+    // these as another is what this error used to do, and it sends a user after the wrong thing:
+    // the reporter on #75 was told no data had arrived on a strand that had finished syncing.
+    expect(awaitingMember.phase).toBe('awaiting-member');
+    expect(awaitingMember.message).toMatch(/no machine that can answer for this strand's blocks has been reachable/);
+    expect(awaitingMember.message).toMatch(/Another member of the strand coming online is what completes it/);
+
+    expect(firstSync.phase).toBe('first-sync');
+    expect(firstSync.message).toMatch(/has not yet received the strand's data from another member/);
+
+    expect(seat.phase).toBe('seat');
+    expect(seat.message).toMatch(/has not yet decided this party's seat/);
+    expect(seat.message).toMatch(/a manager has to admit the party's key/);
+    // Nothing claims the data has not arrived on a strand that has synced.
+    expect(seat.message).not.toMatch(/received the strand's data/);
+
+    // Common to all three: the strand, how long was waited, and that waiting again is the answer.
+    for (const error of waits) {
+      expect(error.strandId).toBe('s-1');
+      expect(error.waitedMs).toBe(1_234);
+      expect(error.message).toContain('Strand s-1 is not writable yet');
+      expect(error.message).toContain('waited 1234 ms');
+      expect(error.message).toMatch(/call addStrand or whenStrandWritable\(strandId\) again/);
+    }
   });
 });
 
