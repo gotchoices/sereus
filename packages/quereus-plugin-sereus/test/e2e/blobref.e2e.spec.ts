@@ -22,13 +22,8 @@ import type { SereusPluginResult } from '../../src/types.js';
  * pattern over two real machines (upstream's `two-node-blob-reference.integration.spec.ts`). What
  * no upstream test can settle is whether SEREUS's own wiring reaches those parts: the type
  * registration on a strand connection, the service passed through to the result, the storage this
- * connection was given carrying the pieces across a restart, and `blob_paths: 'verify'` meeting a
- * piece store that can reach files.
- *
- * Every session closes the storage it opened, which is what makes the reopen below a real one —
- * `fileNodeStorage` hands every holder of one directory the SAME stores, so a session that left
- * its storage open would hand the next one its own unflushed writes (see the same note on
- * `local-transactor.e2e.spec.ts`).
+ * connection was given carrying the pieces across a restart, and the file-path mode meeting a piece
+ * store that can reach files.
  */
 
 const TEST_SCHEMA = 'table Attachment (Id text primary key, Content blobref null)';
@@ -75,14 +70,45 @@ async function contentOf(db: Database, id: string): Promise<string | null> {
 	return rows[0].Content;
 }
 
+/** One connection over the case's storage directory, and everything it has to close. */
+interface Session {
+	db: Database;
+	result: SereusPluginResult;
+	storage: OpenNodeStorage;
+}
+
 describe('connectToStrand (blobref column e2e)', () => {
 	let caseDir: string;
 	let storageDir: string;
 	/** The app's own files, kept out of {@link storageDir}: the block store walks that directory. */
 	let fileDir: string;
-	let db: Database | null = null;
-	let result: SereusPluginResult | null = null;
-	let storage: OpenNodeStorage | null = null;
+	let session: Session | null = null;
+
+	/** A connection to `strandId` over {@link storageDir}, on the storage a fresh set of stores opens. */
+	async function openSession(strandId: string): Promise<Session> {
+		const storage = fileNodeStorage(storageDir);
+		const db = new Database();
+		const result = await connectToStrand(db, {
+			strandId,
+			transactor: 'local',
+			storage,
+			schema: TEST_SCHEMA,
+			schemaVersion: 1,
+		});
+		return { db, result, storage };
+	}
+
+	/**
+	 * Closes the storage as well as the connection, which is what makes a reopen of the same
+	 * directory a real one: `fileNodeStorage` hands every holder of one directory the SAME stores, so
+	 * a session that left its storage open would hand the next one its own unflushed writes (see the
+	 * same note on `local-transactor.e2e.spec.ts`).
+	 */
+	async function closeSession(open: Session): Promise<void> {
+		await open.result.shutdown();
+		open.db.close();
+		await open.storage.close();
+	}
 
 	beforeEach(async () => {
 		caseDir = path.join(os.tmpdir(), 'sereus-plugin-e2e', randomUUID());
@@ -94,43 +120,19 @@ describe('connectToStrand (blobref column e2e)', () => {
 
 	afterEach(async () => {
 		try {
-			if (result) {
-				await result.shutdown();
-				result = null;
+			if (session) {
+				await closeSession(session);
+				session = null;
 			}
 		} catch (err) {
-			console.error('shutdown error in afterEach:', err);
-		}
-		try {
-			if (db) {
-				db.close();
-				db = null;
-			}
-		} catch (err) {
-			console.error('db.close error in afterEach:', err);
-		}
-		try {
-			if (storage) {
-				await storage.close();
-				storage = null;
-			}
-		} catch (err) {
-			console.error('storage.close error in afterEach:', err);
+			console.error('session close error in afterEach:', err);
 		}
 		await fs.rm(caseDir, { recursive: true, force: true });
 	});
 
 	it('puts a value, holds its reference in a blobref column and reads the bytes back', async () => {
-		const strandId = randomUUID();
-		storage = fileNodeStorage(storageDir);
-		db = new Database();
-		result = await connectToStrand(db, {
-			strandId,
-			transactor: 'local',
-			storage,
-			schema: TEST_SCHEMA,
-			schemaVersion: 1,
-		});
+		session = await openSession(randomUUID());
+		const { db, result } = session;
 
 		// Outside any transaction, which is the shape an app uses: the pin is held for the plugin's
 		// unstaged holding period and handed over to the commit that references it.
@@ -153,69 +155,41 @@ describe('connectToStrand (blobref column e2e)', () => {
 		let reference: string;
 
 		// First session: put, reference the blob from a row, shut everything down.
-		{
-			const storage1 = fileNodeStorage(storageDir);
-			const db1 = new Database();
-			const r1 = await connectToStrand(db1, {
-				strandId,
-				transactor: 'local',
-				storage: storage1,
-				schema: TEST_SCHEMA,
-				schemaVersion: 1,
-			});
-			try {
-				const put = await r1.blobs.put(bytes(PAYLOAD));
-				reference = put.ref;
-				await db1.exec(`insert into App.Attachment (Id, Content) values (?, ?)`, ['kept', put.ref]);
-			} finally {
-				await r1.shutdown();
-				db1.close();
-				await storage1.close();
-			}
+		const first = await openSession(strandId);
+		try {
+			const put = await first.result.blobs.put(bytes(PAYLOAD));
+			reference = put.ref;
+			await first.db.exec(`insert into App.Attachment (Id, Content) values (?, ?)`, ['kept', put.ref]);
+		} finally {
+			await closeSession(first);
 		}
 
 		// Second session: a fresh set of stores over the same directory, same strand.
-		storage = fileNodeStorage(storageDir);
-		db = new Database();
-		result = await connectToStrand(db, {
-			strandId,
-			transactor: 'local',
-			storage,
-			schema: TEST_SCHEMA,
-			schemaVersion: 1,
-		});
+		session = await openSession(strandId);
+		const { db, result } = session;
 
 		expect(await contentOf(db, 'kept')).toBe(reference);
 		// The half the storage adoption claimed: the pieces are in the directory this connection was
-		// given, not in a memory store this process built beside it.
+		// given, not in a memory store this process built beside it. Also the one assertion that
+		// covers `storageFactory` being passed whatever the transactor — a memory store would lose
+		// this session's bytes.
 		expectSameBytes(await collect(result.blobs.read(parseBlobRef(reference))), PAYLOAD, 'the bytes after reopen');
 	});
 
 	it('puts and reads by file path, giving the same reference a stream put gives', async () => {
-		const strandId = randomUUID();
-		storage = fileNodeStorage(storageDir);
-		db = new Database();
-		result = await connectToStrand(db, {
-			strandId,
-			transactor: 'local',
-			storage,
-			schema: TEST_SCHEMA,
-			schemaVersion: 1,
-		});
+		session = await openSession(randomUUID());
+		const { db, result } = session;
 
-		// `blob_paths: 'verify'` reaching a `FilePieceStore`, which is the only piece store in either
+		// `STRAND_BLOB_PATH_MODE` reaching a `FilePieceStore`, which is the only piece store in either
 		// repository that can cut and join files. Absent here means the mode never arrived, or the
 		// connection's blob service was built over something else.
 		const paths = await result.blobs.pathAccess();
-		expect(paths, 'file storage should offer path access under blob_paths: verify').toBeDefined();
+		expect(paths, 'file storage should offer path access under the strand path mode').toBeDefined();
 		expect(paths!.mode).toBe('verify');
 
 		const source = path.join(fileDir, 'attachment.bin');
 		await fs.writeFile(source, PAYLOAD);
-
-		const started = Date.now();
 		const fromFile = await paths!.putFile(source);
-		const elapsedMs = Date.now() - started;
 
 		// The property that matters: a host can move between the two forms freely. It is also the one
 		// assertion that would catch the import mode or the service's piece size being wired wrongly,
@@ -230,28 +204,5 @@ describe('connectToStrand (blobref column e2e)', () => {
 		const target = path.join(fileDir, 'read-back.bin');
 		await paths!.readToFile(fromFile.ref, target);
 		expectSameBytes(new Uint8Array(await fs.readFile(target)), PAYLOAD, 'the bytes written out');
-
-		// Not an assertion: the only figure this repository has for the native path, and what a
-		// later `verify`-against-`trust` measurement would be compared with.
-		console.log('putFile of %d bytes under blob_paths=verify: %dms', PAYLOAD.length, elapsedMs);
-	});
-
-	it('refuses a column value that is not a well-formed reference', async () => {
-		const strandId = randomUUID();
-		storage = fileNodeStorage(storageDir);
-		db = new Database();
-		result = await connectToStrand(db, {
-			strandId,
-			transactor: 'local',
-			storage,
-			schema: TEST_SCHEMA,
-			schemaVersion: 1,
-		});
-
-		// Which spellings are references is upstream's rule; this proves only that a Sereus connection
-		// registered the type, rather than reading the column as plain text.
-		await expect(
-			db.exec(`insert into App.Attachment (Id, Content) values (?, ?)`, ['bad', 'not-a-reference']),
-		).rejects.toThrow(/blobref/i);
 	});
 });

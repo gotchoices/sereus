@@ -431,9 +431,9 @@ export class StrandDatabase {
    * This strand's large values — what a `blobref` column references (`docs/strands/blobs.md`). Put
    * a stream or a file, read one back, ask what this machine holds of it.
    *
-   * Never `undefined`, unlike {@link offline}: there is nothing to configure behind it, and the
-   * backend resolves on first use, so a strand whose app never touches it builds no blob store and
-   * pays nothing. Listeners taken here die with the database.
+   * Never `undefined`, unlike {@link offline}: there is nothing to configure behind it, and nothing
+   * for an app to opt into — the backend behind it is resolved while the strand's database is built,
+   * whether or not the app ever touches it. Listeners taken here die with the database.
    */
   get blobs(): StrandBlobs {
     this.ensureInitialized();

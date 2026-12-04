@@ -232,8 +232,8 @@ export interface SereusPluginResult {
 	/**
 	 * This strand's large values: put a stream (or a file) and get a reference a `blobref` column can
 	 * hold, read one back, ask what this machine holds of it. Always present — there is nothing to
-	 * configure behind it, and the backend resolves on first use, so a connection whose app never
-	 * touches it builds no blob store.
+	 * configure behind it, and nothing for an app to opt into: the backend behind it is resolved by
+	 * the connect's own hydrate, whether or not the app ever puts or reads a blob.
 	 *
 	 * Listeners taken through `onProgress` and `onDurability` die with this connection.
 	 */

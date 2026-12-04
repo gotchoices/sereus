@@ -10,6 +10,7 @@ import type {
 	StrandOfflineOptions, StrandOfflineController,
 } from './types.js';
 import { applyAppSchema, applyAppSchemaOrDefer, type AppSchemaApply, type VersionedAppSchema } from './app-schema.js';
+import { STRAND_BLOB_PATH_MODE } from './blob-paths.js';
 import { AppSchemaVersionCheck } from './app-schema-version.js';
 import type { PeerConnectEvents } from './app-schema-waits.js';
 import { offlineControllers } from './offline-controllers.js';
@@ -109,8 +110,9 @@ interface OptimysticPluginResult {
 	offline: OfflineMode;
 	/**
 	 * The blob service of the plugin's default network — this strand's, since a Sereus connection has
-	 * exactly one. Constructed on every registration and resolves its backend on first use, so a
-	 * connection whose app never puts or reads a blob opens no blob store.
+	 * exactly one. Constructed on every registration, and nothing about it is optional: the backend
+	 * behind it is resolved by the `hydrate` below, which every connect runs, whether or not the app
+	 * ever puts or reads a blob.
 	 */
 	blobs: SqlBlobService;
 	[key: string]: unknown;
@@ -587,26 +589,18 @@ async function registerStrandPlugins(
 		// built over memory beside real storage. One branch fewer, and "which transactors get the real
 		// stores" stops being a question.
 		// NOTE: "nothing on the `network` path asks this factory" holds because the node key upstream
-		// derives from this config (`<default_network_name>:<port ?? 0>`) is the one
-		// `registerLibp2pNode` stores a node under (`${networkName}:0`), and nothing here passes a
-		// port. If a port is ever added to `pluginConfig`, the keys diverge, the factory IS asked, and
-		// upstream builds a SECOND libp2p node over this same storage — two writers over one piece
-		// store. Keep the port out, or key the two the same way.
+		// derives from this config (`<default_network_name>:<default_port ?? 0>`) is the one
+		// `registerLibp2pNode` stores a node under (`${networkName}:0`), and nothing here sets
+		// `default_port` (nor a per-table `port` in the default vtab args). If either ever carries a
+		// port, the keys diverge, the factory IS asked, and upstream builds a SECOND libp2p node over
+		// this same storage — two writers over one piece store. Keep the port out of both, or key the
+		// two the same way.
 		pluginConfig.storageFactory = () => storage;
 	}
-	// Putting and reading a blob BY FILE PATH, so a large value never crosses the JavaScript bridge
-	// (docs/strands/blobs.md → "Putting and reading by file path"). `'verify'` imports natively and
-	// then reads each imported piece back and hashes it here, which keeps the invariant that this
-	// node checked every piece it stores — and that invariant is what makes a local read's unhashed
-	// fast path sound. `'trust'` would trade exactly that for the store's native hash; the cost
-	// `'verify'` avoids is the base64 crossing and the copy out of the host's file library, which is
-	// where the measured time goes. Unconditional because what decides availability is the piece
-	// store, not this setting: a store that cannot reach files answers no path access whatever the
-	// mode says, and says which it got in one `blob:paths` log line. This setting reaches the blob
-	// service of every transactor BUT `network`, whose service is the registered node's own: there the
-	// mode comes from that node's `NodeOptions.blobs.paths`, which `connect.ts` and cadre-core's
-	// `buildStrandRuntime` each set to the same `'verify'`.
-	pluginConfig.blob_paths = 'verify';
+	// The blob service of every transactor but `network`, whose service is the registered node's own
+	// and takes the same mode from `NodeOptions.blobs.paths` instead (`connect.ts`, and cadre-core's
+	// `buildStrandRuntime`). Why this mode, and why one constant, is on {@link STRAND_BLOB_PATH_MODE}.
+	pluginConfig.blob_paths = STRAND_BLOB_PATH_MODE;
 	// NOTE: `cost_profile` is left at upstream's default, `distributed` on the network transactor. A
 	// strand keeps each block on `DEFAULT_STRAND_CLUSTER_SIZE` machines, so in a larger party a read
 	// can leave the machine; a smaller one pays planner overhead, never a wrong result.

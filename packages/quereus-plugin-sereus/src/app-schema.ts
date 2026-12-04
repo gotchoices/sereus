@@ -1,6 +1,7 @@
 import debug from 'debug';
 import { Database, QuereusError, StatusCode } from '@quereus/quereus';
 import { QueueDisposedError } from '@optimystic/quereus-plugin-optimystic/plugin';
+import { BLOBREF_TYPE, BLOBREF_TYPE_NAME } from '@optimystic/quereus-plugin-optimystic';
 import { AppSchemaRefusedError } from './app-schema-errors.js';
 import { AppSchemaVersionDeferredError, gateAppSchemaVersion } from './app-schema-version.js';
 import {
@@ -60,6 +61,7 @@ export async function applyAppSchema(db: Database, app: VersionedAppSchema): Pro
  */
 export async function checkAppSchema(app: VersionedAppSchema): Promise<void> {
 	const db = new Database();
+	registerAppSchemaTypes(db);
 	try {
 		await declareAppSchema(db, app);
 	} catch (err) {
@@ -67,6 +69,22 @@ export async function checkAppSchema(app: VersionedAppSchema): Promise<void> {
 	} finally {
 		await db.close();
 	}
+}
+
+/**
+ * Register the column types an `App` schema may declare on a database that is NOT a strand
+ * composition — today the `blobref` column type, which a large value is referenced from
+ * (docs/strands/blobs.md → "Declaring the column").
+ *
+ * A composed strand gets these from the Optimystic plugin's own `types` registration
+ * (`applyRegistrations` in `compose-strand.ts`). A database that only DECLARES a schema — the
+ * throwaway one in {@link checkAppSchema} — registers no plugin, so without this a `blobref` column
+ * is refused as an unknown type and `cadre-core`'s `attachSApp` rejects the app's schema outright.
+ * Registering the whole plugin instead would build a collection factory and a blob store that
+ * database has no use for and would have to dispose.
+ */
+export function registerAppSchemaTypes(db: Database): void {
+	db.registerType(BLOBREF_TYPE_NAME, BLOBREF_TYPE);
 }
 
 /** Declare `app.schema` as `App`, refusing what {@link applyAppSchema} refuses before it reads the strand. Writes nothing to the strand. */

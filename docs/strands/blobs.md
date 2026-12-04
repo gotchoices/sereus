@@ -1,6 +1,6 @@
 # Large values in a strand
 
-A strand row holds rows, not files. A photo, a document or a recording goes in a **blob** — a large value kept outside the row, named from it by a `blobref` column — and an app puts the bytes and reads them back itself, through a handle on the strand. This doc says what that handle promises, what order an app has to write things in so that no other member sees a reference before the bytes have moved, and what a party of phones can and cannot expect of such a file.
+A strand holds rows, not files. A photo, a document or a recording goes in a **blob** — a large value kept outside the row, named from it by a `blobref` column — and an app puts the bytes and reads them back itself, through a handle on the strand. This doc says what that handle promises, what order an app has to write things in so that no other member sees a reference before the bytes have moved, and what a party of phones can and cannot expect of such a file.
 
 Neighbouring docs: [Writing to a strand](writes.md) · [App schemas](app-schema.md) · [Writing an app schema](../schema-guide.md) · [What a node stores](../cadre/node-storage.md) · [cadre-core API guide](../api.md)
 
@@ -98,7 +98,7 @@ Admission needs nothing extra. A closed strand's per-stream check admits by peer
 
 ## Limits and accepted tradeoffs
 
-- **Path access is Node.js only.** The file store is the only piece store that can cut and join files, so on a phone or in a browser a large value still crosses the JavaScript boundary at the measured cost above — which is the platform the measurements came from. Accepted for now because the native store is a per-platform piece of work (ticket `feat-rn-piece-store-puts-and-reads-blobs-by-file-path`); an app must branch on `pathAccess()` in the meantime.
+- **Path access is Node.js only.** The file store is the only piece store that can cut and join files, so on a phone or in a browser a large value still crosses the JavaScript boundary, at the cost measured on a phone above. Accepted for now because the native store is a per-platform piece of work (ticket `feat-rn-piece-store-puts-and-reads-blobs-by-file-path`); an app must branch on `pathAccess()` in the meantime.
 - **`'verify'` costs a hash of every imported piece, and that cost is not measured.** Chosen over `'trust'` because the invariant it keeps — this machine checked every piece it stores — is what a local read's unhashed fast path relies on, while the time `'verify'` already saves is the base64 crossing and the copy out of the host's file library. Revisit by measuring the two modes against each other on a real device; nothing argues for `'trust'` before that.
 - **A blob put and never referenced is gone after 24 hours.** Optimystic's default holding period is left as it is, because nothing measured suggests another, and an app that needs longer has `pin` and an owner label of its own. Revisit if an app reports losing an attachment a user was still composing.
 - **One process per strand's storage.** A blob store has one writer per machine, and two processes reconciling pins over one store could release a pin the other's open transaction relies on. Sereus gives one storage scope per strand per node and the file and LevelDB stores refuse a second open over one handle, so this is the constraint the block store is already under rather than a new one.

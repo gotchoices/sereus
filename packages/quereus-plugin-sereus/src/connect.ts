@@ -4,6 +4,7 @@ import cryptoPlugin from '@optimystic/quereus-plugin-crypto/plugin';
 import type { Libp2p } from '@libp2p/interface';
 import type { StrandConnectionOptions, SereusPluginResult } from './types.js';
 import { composeStrand } from './compose-strand.js';
+import { STRAND_BLOB_PATH_MODE } from './blob-paths.js';
 
 /**
  * Connect a Quereus Database to a Sereus strand (Node).
@@ -33,13 +34,12 @@ export async function connectToStrand(
 				clusterSize,
 				clusterPolicy,
 				...(storage && { storage }),
-				// The same mode `registerStrandPlugins` declares, and needed here as well as there: on
-				// the `network` transactor the connection's blob service IS this node's, so the
-				// plugin-level `blob_paths` never reaches it and path access would be off on a Node host
-				// with file storage — the one platform that has it (docs/strands/blobs.md → "Putting and
-				// reading by file path"). `hold` is deliberately left at Optimystic's default: a host
-				// that wants a machine's holding policy builds its node itself, as cadre-core does.
-				blobs: { paths: 'verify' },
+				// Needed here as well as in `registerStrandPlugins`: on the `network` transactor the
+				// connection's blob service IS this node's, so the plugin-level `blob_paths` never
+				// reaches it and path access would be off on a Node host with file storage — the one
+				// platform that has it. `hold` is deliberately left at Optimystic's default: a host that
+				// wants a machine's holding policy builds its node itself, as cadre-core does.
+				blobs: { paths: STRAND_BLOB_PATH_MODE },
 			}) as Promise<Libp2p>;
 		},
 	});
