@@ -282,13 +282,22 @@ export const REVOCATION_REFRESH_RETRY_MS = 30_000;
  * re-read a refusal asks for has to be bounded by something that does not grow with the
  * refusals: one interval for the whole enforcer, not one per peer.
  *
+ * It is armed on a refusal of ANY verdict, revoked included, because a peer can read as
+ * revoked transiently from a partial arrival: its `MemberPeer` row has landed here and the
+ * `Member` row that makes it live has not, an order the two commits can be taken in (see
+ * "Why the deny half is revocation-keyed" above, which is why they are separate commits at
+ * all). A re-read is what separates that from the removal the same rows mean once both have
+ * settled.
+ *
  * NOTE: accepted tradeoff — this is the one path by which an UNPROVEN peer can make this
  * machine read its database, which `placeAdmissionProof` and the refusal report's own
- * party-machine lookup both refuse to do. Kept because the read is five scans of small
- * tables and this bounds it to one per interval however many peers dial, which is well under
- * what the wide-strand follow-up already spends ({@link REVOCATION_WIDE_STRAND_REFRESH_MS}).
- * Revisit if a strand's membership tables ever stop being small, which is the same condition
- * `readStrandRevocationRows` states for its scans.
+ * party-machine lookup both refuse to do, and while refusals keep arriving it is the most
+ * frequent refresh trigger there is: one read per 10 s against the 30 s of
+ * {@link REVOCATION_WIDE_STRAND_REFRESH_MS} and the five minutes of
+ * {@link DEFAULT_REVOCATION_BACKSTOP_MS}. Kept because the read is five scans of small tables
+ * and the bound does not grow with the peers dialling. Revisit if a strand's membership tables
+ * ever stop being small, which is the same condition `readStrandRevocationRows` states for its
+ * scans.
  */
 export const REVOCATION_REFUSAL_REFRESH_MIN_MS = 10_000;
 

@@ -298,8 +298,14 @@ const EMPTY_PEER_IDS: ReadonlySet<string> = new Set();
  *
  * NOTE: live reading means a peer admitted only by an admission GRANT leaves this node's cohorts
  * when that grant lapses, so block placement can move under a joiner whose durable binding has
- * not arrived here yet. Bounded by the peer's own presenter re-offering over the next connection
- * (the `onDone` wiring below), which is what keeps the lapse a renewal rather than a cut.
+ * not arrived here yet. What renews the grant is an offer, and after the peer's join is done
+ * (the `onDone` wiring below) an offer is prompted only by a connection that is new or replaced
+ * — so a grant that lapses under a connection which has stayed up is NOT renewed, and the peer
+ * is cut rather than renewed until something reconnects it. Accepted, and unchanged by
+ * `a-woken-closed-strand-machine-refuses-on-evidence-it-does-not-have`: the binding beats the
+ * grant's 30 minutes on a strand no wider than its cluster size, and above that size
+ * `debt-replication-proof-above-cohort-size` is the ticket and "a bound peer refused on a
+ * connection old enough for its grant to have lapsed" is the condition to revisit on.
  *
  * NOTE: excluding an unclaimed peer from this node's cohorts is also what makes a refusal
  * self-sustaining — this node cannot read from the one machine holding the binding it is
@@ -2534,10 +2540,15 @@ export class StrandInstanceManager {
       // leaves it out of its own cohort, which is what makes the refusal self-sustaining: it
       // cannot read the binding from the one machine that holds it. Stopping the presenter
       // outright here is what left such a pair wedged for a whole backstop interval
-      // (`a-woken-closed-strand-machine-refuses-on-evidence-it-does-not-have`), so what used to
-      // be an accepted tradeoff — a strand wider than its cluster size refusing a bound peer,
-      // `debt-replication-proof-above-cohort-size` — is no longer declined: a connection to such
-      // a machine now carries an offer whether or not the binding has reached it.
+      // (`a-woken-closed-strand-machine-refuses-on-evidence-it-does-not-have`).
+      //
+      // That narrows, but does NOT close, the accepted tradeoff the wide-strand case rests on
+      // (`debt-replication-proof-above-cohort-size`): a connection that is new or replaced now
+      // carries an offer whether or not the binding has reached the far machine, and that
+      // machine now re-reads its rows when it refuses — which on a wide strand can reach the
+      // binding, since the refused peer is not the only machine holding it. What is still not
+      // covered is a connection that STAYS UP past the grant's 30 minutes, which prompts no
+      // offer; the NOTE on `strandNetworkMember` above carries that and its revisit condition.
       onDone: () => this.admissionPresenters.get(strandId)?.stopSweeping(),
       // Wired HERE rather than captured when the hold was taken, so the reconciler `rekeyParty`
       // rebuilds over a running instance keeps the hold releasable.

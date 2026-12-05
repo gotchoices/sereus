@@ -1038,10 +1038,12 @@ export interface StrandAdmissionPresenterDeps {
  *
  * NOTE: cost while it runs is one `peer:identify` listener plus one timer per
  * running closed strand, and one stream per peer per sweep — linear in strand
- * count, negligible at the handful a device or host runs, and gone once the join
- * finishes. The same shape `PeerJoinBackfill`'s own NOTE bounds: if a node ever
- * hosts strands by the hundred, move to one shared listener that dispatches by
- * strand id rather than shortening the sweep.
+ * count, negligible at the handful a device or host runs. {@link stopSweeping} drops
+ * the timer and the per-sweep streams once the join finishes; the listener stays for
+ * the life of the runtime, because that is what the fix below turns on. The same shape
+ * `PeerJoinBackfill`'s own NOTE bounds: if a node ever hosts strands by the hundred,
+ * move to one shared listener that dispatches by strand id rather than shortening the
+ * sweep.
  *
  * NOTE: the ladder's steady-state cost is a peer that keeps answering `refused`
  * being presented to about once a minute, rather than once per sweep, for as long
@@ -1052,6 +1054,16 @@ export interface StrandAdmissionPresenterDeps {
  * bound machine is the thing worth retrying. If that ever shows up as
  * traffic, stop each ladder after a rung count rather than lengthening the sweep —
  * lengthening it is what put issue #72's joiner on a fifteen-minute wait.
+ *
+ * NOTE: the sweep is also the only thing that PRUNES {@link ladders} and
+ * {@link presentedOver} — it clears both at the top of each pass and re-arms only the
+ * peers reachable now — so after {@link stopSweeping} a ladder for a peer that has gone
+ * away for good retries it, by bare peer id and so unreachably, once a minute for the
+ * life of the runtime, and the claim map keeps an entry per peer ever presented to.
+ * Both are small (one failed dial a minute, a two-string entry) and both are bounded by
+ * peers this strand has actually connected to, which is why nothing prunes them here.
+ * The rung cap above is the same fix for both: a capped ladder deletes itself, and the
+ * claim entry can go with it.
  */
 export class StrandAdmissionPresenter {
   private readonly onIdentify: (evt: CustomEvent<IdentifyResult>) => void;
@@ -1127,10 +1139,11 @@ export class StrandAdmissionPresenter {
    * that sweep does and runs on the presentation chain rather than beside it — a kick
    * arriving while a sweep is in flight queues behind that sweep instead of racing it.
    *
-   * A no-op after {@link stop}, which is reachable: the presenter is stopped when the
-   * membership reconciler latches done, and a party already seated can still have a
-   * stale invitation staged for it. A no-op before {@link start} too, which arms the
-   * listener the sweep's own dials depend on being there.
+   * A no-op after {@link stop}, which is the runtime being torn down. It is NOT a no-op
+   * after {@link stopSweeping}: a credential arriving is worth presenting to everyone
+   * whether or not this machine's own join is finished, and the pass arms no interval
+   * behind it. A no-op before {@link start} too, which arms the listener the sweep's own
+   * dials depend on being there.
    */
   sweepNow(cause: string): void {
     if (this.stopped || !this.listening) return;
@@ -1509,7 +1522,12 @@ export class StrandAdmissionPresenter {
     });
   }
 
-  /** A grant stands for this peer: it needs no retry, and the sweep refreshes it from here. */
+  /**
+   * A grant stands for this peer: it needs no retry. What refreshes the grant before its TTL
+   * is the sweep while one is running, and after {@link stopSweeping} the next connection to
+   * this peer — so a grant that lapses under a connection that stays up is not renewed (the
+   * NOTE on `strandNetworkMember` in `strand-instance-manager.ts` is where that matters).
+   */
   private clearLadder(peerId: string): void {
     this.scheduler.clearTimeout(this.ladders.get(peerId)?.timer);
     this.ladders.delete(peerId);
