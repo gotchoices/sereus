@@ -192,9 +192,3 @@ with `WORKAROUND(sereus: …)` naming the same feature.
   cap. Revisit when the control schema holds a party-level bootstrap policy.
 - **The list is rewritten after minting.** `createOpenInvitation` takes no list or policy. Revisit
   when it does.
-- **A closed strand's joiner is restarted until admitted, when the app asks** (`retryStrandAdmission`,
-  #72). A refused admission proof is presented again only at the presenter's 15-minute sweep;
-  restarting the strand presents it at once. Explicit: nothing calls it but the app. For cadre-core
-  2.0.0 only: master re-presents on a 1 s ladder, and again whenever a new connection to the
-  machine appears, so a machine that granted and then restarted no longer costs the joiner a
-  sweep; remove it with the release that carries those.

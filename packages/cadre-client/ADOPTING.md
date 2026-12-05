@@ -192,27 +192,6 @@ const ready = invitationReadinessStore(client, token);  // bind it beside the QR
   already handed out still works with its old addresses. Keep at least one checked.
 - **The QR code:** let a tap open it full screen, dark on white.
 
-### Joining a closed strand: an explicit workaround for #72
-
-On sereus 2.0.0 (fixed on master after it, by a 1 s retry ladder in the admission presenter; drop
-this with the release that carries it) a joiner of a closed strand can wait 15 minutes to be admitted
-([gotchoices/sereus#72](https://github.com/gotchoices/sereus/issues/72)): a machine of the inviter's
-that cannot judge the joiner's admission proof yet refuses it, and the joiner presents it again only
-at the presenter's 15-minute sweep, after `attachStrandWhenWritable` has given up. An app that wants
-the join done in seconds calls, right after `formStrand` returns a member key (a closed strand):
-
-```ts
-import { retryStrandAdmission } from '@serfab/cadre-client/sereus';
-
-const { memberPrivateKey, strandId } = await node.formStrand(invitation, opts);
-if (memberPrivateKey) void retryStrandAdmission(node, strandId).done; // 'writable' | 'gave-up' | 'stopped'
-```
-
-While the strand has no database it restarts it (sleep and wake) at 5 s, 15 s, then 30 s, 60 s, …
-for up to 10 minutes; each restart presents the proof again. Nothing in cadre-client calls it: an
-app opts in, so tests and other apps still see #72. Each restart re-dials the strand's peers, and on
-a slow link restarts a first sync in progress. Remove the call when #72 is fixed.
-
 ## 5. Errors
 
 Every operation returns `CadreResult<T>`; render `error.kind` (and `reason` where given) through

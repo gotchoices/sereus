@@ -93,12 +93,6 @@ const plan = await client.invitations.bootstrapPlan();                      // t
 `CadronPreferences`: `preferred` (peer ids, in order), `names`, `maxAddrs` (1–8, default 2),
 `thisDevice` (`'fallback'` default, `'always'`, `'never'`), `allowPrivate` (default false).
 
-### Joining a closed strand (workaround for #72)
-
-`retryStrandAdmission(node, strandId)` from `/sereus`, called by the app right after joining a
-closed strand, restarts it until it is writable, so a refused admission proof is presented again in
-seconds rather than at the 15-minute sweep. Explicit only; see [ADOPTING.md](ADOPTING.md), "Joining a
-closed strand".
 
 ### Binding a store
 

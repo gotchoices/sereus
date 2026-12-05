@@ -6,4 +6,3 @@ export * from './host.js';
 export * from './node-code.js';
 export * from './client.js';
 export * from './edge-host.js';
-export * from './admission-retry.js';
