@@ -550,9 +550,11 @@ export interface StrandMembershipReconcilerDeps {
   onRejoinBlocked?: () => void;
   /**
    * Called each time the loop latches its DONE state — the member row, this machine's own
-   * binding and every known sibling's are all in place. `StrandInstanceManager` stops the
-   * strand's admission presenter here: the durable bindings now admit this machine, so
-   * presenting a proof buys nothing (`strand-admission-protocol.ts`). A {@link rearm} can
+   * binding and every known sibling's are all in place. `StrandInstanceManager` quiets the
+   * strand's admission presenter here: the durable bindings admit this machine wherever they
+   * have arrived, so nothing needs re-presenting on a timer — but a machine whose copy is
+   * behind still gets an offer over its next connection, which is why only the interval
+   * sweep stops (`StrandAdmissionPresenter.stopSweeping`). A {@link rearm} can
    * reopen the loop and a later pass can latch done again, so this may fire more than once
    * per runtime; what it stops is idempotent. A throw is logged and swallowed.
    */

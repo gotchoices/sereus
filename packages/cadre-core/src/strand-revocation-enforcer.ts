@@ -152,8 +152,16 @@
  *   window; a replicated one when this node's storage takes it in. The
  *   invitation tables matter because the machine that ISSUED an invitation is
  *   the one a joiner dials seconds later, and it must be able to place that
- *   joiner's proof without waiting for the backstop.
+ *   joiner's proof without waiting for the backstop. A peer-join catch-up push
+ *   landing blocks for these tables raises the same change through the plugin's
+ *   storage bridge (`table-change-watch.ts`), so "the rows may have arrived"
+ *   needs no trigger of its own.
  * - **Once at start**, when the strand's database is published.
+ * - **After a refusal** at the per-stream gate, at most once per
+ *   {@link REVOCATION_REFUSAL_REFRESH_MIN_MS} — the snapshot that refused a peer
+ *   is as likely to be the stale thing as the peer is to be a stranger, and the
+ *   peer refused is the one whose record would change the answer
+ *   (`refreshAfterRefusal` below says what this cannot fix).
  * - **On a backstop** ({@link DEFAULT_REVOCATION_BACKSTOP_MS} after the last
  *   refresh settled), for a change that raised no event.
  * - **After a failed refresh**, {@link REVOCATION_REFRESH_RETRY_MS} later. The
@@ -266,6 +274,23 @@ export const DEFAULT_REVOCATION_BACKSTOP_MS = 5 * 60_000;
  * plugin's replicated-change bridge for the two tables.
  */
 export const REVOCATION_REFRESH_RETRY_MS = 30_000;
+
+/**
+ * Shortest wait between two snapshot refreshes a REFUSAL prompts
+ * ({@link StrandRevocationEnforcer.authorizeStream}). Optimystic opens a stream per
+ * request, so a peer this machine will not serve is refused as often as it retries, and the
+ * re-read a refusal asks for has to be bounded by something that does not grow with the
+ * refusals: one interval for the whole enforcer, not one per peer.
+ *
+ * NOTE: accepted tradeoff — this is the one path by which an UNPROVEN peer can make this
+ * machine read its database, which `placeAdmissionProof` and the refusal report's own
+ * party-machine lookup both refuse to do. Kept because the read is five scans of small
+ * tables and this bounds it to one per interval however many peers dial, which is well under
+ * what the wide-strand follow-up already spends ({@link REVOCATION_WIDE_STRAND_REFRESH_MS}).
+ * Revisit if a strand's membership tables ever stop being small, which is the same condition
+ * `readStrandRevocationRows` states for its scans.
+ */
+export const REVOCATION_REFUSAL_REFRESH_MIN_MS = 10_000;
 
 /**
  * How soon a strand with more distinct bound peer ids than its cluster size is
@@ -591,6 +616,8 @@ export class StrandRevocationEnforcer {
   private readonly grants = new StrandAdmissionGrants();
   /** Which refusals have already been reported — see {@link reportRefusal}. */
   private readonly refusals = new StrandRefusalReports();
+  /** When a refusal last prompted a refresh — see {@link refreshAfterRefusal}. */
+  private refusalRefreshedAt = 0;
   /** Whether {@link isOwnPartyMachine} has already said its accessor throws. */
   private partyMachinesUnavailable = false;
   /** True from the first successful {@link StrandRevocationEnforcerDeps.readRows}; never cleared. */
@@ -806,7 +833,39 @@ export class StrandRevocationEnforcer {
       return true;
     }
     this.reportRefusal(remotePeerId, protocol);
+    this.refreshAfterRefusal();
     return false;
+  }
+
+  /**
+   * Take another look at the membership rows, at most once per
+   * {@link REVOCATION_REFUSAL_REFRESH_MIN_MS}. A refusal is the moment worth re-reading at:
+   * the snapshot behind it is as likely to be the stale thing as the peer is to be a
+   * stranger, and the peer being refused is the one whose record would change the answer.
+   *
+   * Bounded by an interval of its own rather than by the refusal report's latch
+   * (`strand-refusal-report.ts`): that latch is per (peer id, verdict) and five minutes wide,
+   * so on a two-machine strand it would allow the refused peer exactly one re-read and then
+   * leave the question shut for as long as the backstop does.
+   *
+   * It runs on the same single-flight watch as every other scheduled refresh, so the chain
+   * cannot stack however fast the refusals arrive, and it schedules nothing at all when
+   * {@link StrandRevocationEnforcementConfig.autoRefresh} is off or the enforcer is not
+   * running.
+   *
+   * What it does NOT fix, and cannot: this node leaves a peer it refuses out of its own
+   * cohorts (`StrandInstanceManager`'s `strandNetworkMember`), so when the rows this machine
+   * is missing are held only by the refused peer, no re-read can reach them — the refused
+   * machine's admission proof is the only way in
+   * (`a-woken-closed-strand-machine-refuses-on-evidence-it-does-not-have`).
+   */
+  private refreshAfterRefusal(): void {
+    const now = Date.now();
+    if (now - this.refusalRefreshedAt < REVOCATION_REFUSAL_REFRESH_MIN_MS) {
+      return;
+    }
+    this.refusalRefreshedAt = now;
+    this.scheduleFollowUp(0, 'a refusal may mean this snapshot is behind');
   }
 
   /**

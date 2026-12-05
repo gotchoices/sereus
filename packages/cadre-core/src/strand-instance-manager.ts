@@ -298,9 +298,15 @@ const EMPTY_PEER_IDS: ReadonlySet<string> = new Set();
  *
  * NOTE: live reading means a peer admitted only by an admission GRANT leaves this node's cohorts
  * when that grant lapses, so block placement can move under a joiner whose durable binding has
- * not arrived here yet. Harmless while the binding beats the grant's 30 minutes, which it does on
- * a strand no wider than its cluster size; the same lapse at the per-stream gate is argued at the
- * presenter's `onDone` wiring below, and the revisit condition is the one stated there.
+ * not arrived here yet. Bounded by the peer's own presenter re-offering over the next connection
+ * (the `onDone` wiring below), which is what keeps the lapse a renewal rather than a cut.
+ *
+ * NOTE: excluding an unclaimed peer from this node's cohorts is also what makes a refusal
+ * self-sustaining — this node cannot read from the one machine holding the binding it is
+ * missing, so no re-read of the membership rows can clear it and only a presented proof can
+ * (`a-woken-closed-strand-machine-refuses-on-evidence-it-does-not-have`). Deliberate: a cohort
+ * replica is data this node PUSHES, and placing the strand's blocks on a peer it holds no
+ * evidence for is the thing the allowlist exists to stop.
  */
 function strandNetworkMember(
   revocationEnforcer: Pick<StrandRevocationEnforcer, 'isAdmitted'> | undefined,
@@ -2516,27 +2522,23 @@ export class StrandInstanceManager {
         : undefined,
       onRejoinBlocked: () => config.onRejoinBlocked?.(strandId),
       onPendingKeySeated: () => config.onPartyKeySeated?.(strandId),
-      // The join is finished: this machine's own binding is in place and replicating, so the
-      // allowlist is the durable answer and an in-band proof buys nothing. Looked up at call
-      // time, so a reconciler `rekeyParty` rebuilt over a running instance still stops the
-      // presenter that instance started.
+      // The join is finished: this machine's own binding is in place and replicating, so
+      // nothing needs re-presenting on the sweep's fifteen-minute interval. Only the interval
+      // stops — the offer a new connection prompts, and the retry ladder behind it, stay
+      // (`StrandAdmissionPresenter.stopSweeping`). Looked up at call time, so a reconciler
+      // `rekeyParty` rebuilt over a running instance still quiets the presenter that instance
+      // started.
       //
-      // NOTE: "replicating" is read off THIS machine's database, so stopping here assumes the
-      // binding reaches the machines this one reads from before the last grant lapses (30
-      // minutes, `STRAND_ADMISSION_GRANT_TTL_MS`). On a strand with more machines than its
-      // cluster size that arrival is not bounded (`docs/strands/membership.md` → "Limits and
-      // accepted tradeoffs", ticket `debt-replication-proof-above-cohort-size`), so a far
-      // machine can refuse a bound peer whose binding has not reached it. Weighed when the
-      // allowlist landed and KEPT: that refusal is the same documented limit as any
-      // not-yet-replicated binding (admission.md → "Who the strand's machines will talk to"),
-      // it is visible as a connection failure rather than silent, and the next launch or wake
-      // re-arms the presenter. The alternative — run the presenter until every peer answers
-      // `granted` — has no terminating condition on a strand whose peer set keeps changing. This
-      // stop is what bounds the presenter's retry ladder, whose own cost while it runs is on
-      // `StrandAdmissionPresenter`. If a strand wider than its cluster size is ever seen refusing
-      // a bound peer in practice, that is the condition to revisit on, and the fix is confirming
-      // the binding read back from a peer — not lengthening the grant TTL.
-      onDone: () => this.admissionPresenters.get(strandId)?.stop(),
+      // "Replicating" is read off THIS machine's database, so done says nothing about what any
+      // other machine can see. A machine that missed the binding's commit refuses this peer and
+      // leaves it out of its own cohort, which is what makes the refusal self-sustaining: it
+      // cannot read the binding from the one machine that holds it. Stopping the presenter
+      // outright here is what left such a pair wedged for a whole backstop interval
+      // (`a-woken-closed-strand-machine-refuses-on-evidence-it-does-not-have`), so what used to
+      // be an accepted tradeoff — a strand wider than its cluster size refusing a bound peer,
+      // `debt-replication-proof-above-cohort-size` — is no longer declined: a connection to such
+      // a machine now carries an offer whether or not the binding has reached it.
+      onDone: () => this.admissionPresenters.get(strandId)?.stopSweeping(),
       // Wired HERE rather than captured when the hold was taken, so the reconciler `rekeyParty`
       // rebuilds over a running instance keeps the hold releasable.
       onMembershipDecided: (outcome, reason) => {

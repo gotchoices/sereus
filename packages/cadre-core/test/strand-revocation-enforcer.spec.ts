@@ -400,6 +400,44 @@ describe('refresh contract', () => {
     expect(dispose).toHaveBeenCalledTimes(1);
   });
 
+  it('a refusal prompts one more read, and further refusals inside the minimum interval do not', async () => {
+    // A closed strand is dialed by peers that belong to it, so a refusal is evidence that
+    // the snapshot behind it may be the thing that is stale — and the peer refused is the
+    // one whose record would change the answer. What bounds the re-read has to be ONE
+    // interval for the enforcer: Optimystic opens a stream per request, and the refusal
+    // report's own latch is per peer and five minutes wide, which is the backstop this
+    // exists to beat.
+    const triggers: number[] = [];
+    let onChange: (() => Promise<void>) | undefined;
+    const watchChanges = (change: () => Promise<void>): TableChangeWatch => {
+      onChange = change;
+      return { trigger: (delayMs = 0) => { triggers.push(delayMs); }, dispose: () => {} };
+    };
+    const enforcer = new StrandRevocationEnforcer({
+      label: 't',
+      readRows: async () => rows(['live'], [['live', 'bound-peer']]),
+      watchChanges
+    });
+
+    enforcer.start();
+    expect(triggers).toEqual([0]);
+    // The fake watch never fires on its own: this is the read the start trigger stands for.
+    await onChange!();
+    expect(enforcer.ready).toBe(true);
+    expect(triggers).toEqual([0]);
+
+    expect(enforcer.authorizeStream('unclaimed-peer', 'proto')).toBe(false);
+    expect(triggers).toEqual([0, 0]);
+
+    // The same peer retrying, and a second peer refused for the first time, both land
+    // inside the interval the first refusal started.
+    expect(enforcer.authorizeStream('unclaimed-peer', 'proto')).toBe(false);
+    expect(enforcer.authorizeStream('another-unclaimed-peer', 'proto')).toBe(false);
+    expect(triggers).toEqual([0, 0]);
+
+    enforcer.stop();
+  });
+
   it('autoRefresh: false takes no subscription and schedules no retry or wide-strand follow-up — only start and the backstop', async () => {
     const armed: Array<{ fn: () => void; ms: number }> = [];
     const scheduler: TimeoutScheduler = {

@@ -958,11 +958,12 @@ export interface StrandAdmissionPresenterDeps {
  * — a joiner's proof has to reach the machines it is about to read from before it
  * reads from them.
  *
- * Stopped once the strand's membership reconciler latches its done state: this
- * machine's own binding is then in place and replicating, and the allowlist is
- * the durable answer. A presenter left running costs one small stream per peer
- * per sweep, so stopping it late is a cost rather than a fault — which is why
- * nothing here reads the database to ask whether it is still needed.
+ * The strand's membership reconciler latching its done state stops the periodic
+ * SWEEP ({@link stopSweeping}) and nothing else. Done is read off this machine's
+ * own database, so it is evidence that the binding is in place HERE, not that any
+ * other machine can see it — and the offer a new connection prompts is the only
+ * thing that gets this machine served by one whose own copy of the binding is
+ * behind. {@link stop} belongs to the runtime being torn down.
  *
  * ## What a presentation is recorded against
  *
@@ -1044,10 +1045,11 @@ export interface StrandAdmissionPresenterDeps {
  *
  * NOTE: the ladder's steady-state cost is a peer that keeps answering `refused`
  * being presented to about once a minute, rather than once per sweep, for as long
- * as the presenter runs — and the presenter is stopped only when the membership
- * reconciler latches done, so a strand whose reconciler is never armed (a storage
- * replica, a machine holding no membership key) keeps paying it. Accepted: one
- * ~1 KiB request→response a minute per unplaced peer. If that ever shows up as
+ * as the presenter runs — and it outlives {@link stopSweeping}, so every strand pays
+ * it for as long as some peer keeps refusing, not only one whose reconciler is never
+ * armed (a storage replica, a machine holding no membership key). Accepted: one
+ * ~1 KiB request→response a minute per unplaced peer, and a peer still refusing a
+ * bound machine is the thing worth retrying. If that ever shows up as
  * traffic, stop each ladder after a rung count rather than lengthening the sweep —
  * lengthening it is what put issue #72's joiner on a fifteen-minute wait.
  */
@@ -1065,6 +1067,8 @@ export class StrandAdmissionPresenter {
   private timer: unknown;
   private listening = false;
   private stopped = false;
+  /** False once {@link stopSweeping} has run: no periodic pass, only what a connection prompts. */
+  private sweeping = true;
   /** Tail of the presentation chain, so two sweeps (or a sweep and an identify) never overlap. */
   private tail: Promise<void> = Promise.resolve();
 
@@ -1134,6 +1138,35 @@ export class StrandAdmissionPresenter {
   }
 
   /**
+   * Stop presenting on the interval — this machine's binding is in place HERE, so
+   * nothing needs re-presenting on a timer — while keeping the offer a NEW connection
+   * prompts and whatever retry ladder a peer already holds.
+   *
+   * What the join being done is evidence of is this machine's own database. A machine
+   * that missed the binding's commit — it was asleep, or outside that block's cohort —
+   * refuses this peer on the strand's database protocols AND leaves it out of its own
+   * cohort, so it can never read the binding it is missing: the exit is this machine
+   * offering its proof over the connection that reaches it, which is what
+   * `docs/strands/admission.md` → "Who the strand's machines will talk to" promises for
+   * a grant that died with a process. Stopping outright instead left a machine that had
+   * not managed one offer before done latched never offering again
+   * (`a-woken-closed-strand-machine-refuses-on-evidence-it-does-not-have`).
+   *
+   * Cost after this: nothing at all until a connection is established or replaced, then
+   * one ~1 KiB request→response per peer, and the ladder when that is not granted.
+   * {@link sweepNow} still runs one pass — a credential arriving is worth presenting to
+   * everyone — and arms no interval behind it. Idempotent; a no-op after {@link stop},
+   * which is the teardown and still drops everything.
+   */
+  stopSweeping(): void {
+    if (this.stopped || !this.sweeping) return;
+    this.sweeping = false;
+    this.scheduler.clearTimeout(this.timer);
+    this.timer = undefined;
+    log('[%s] admission presenter stopped sweeping — offering only over a new connection', this.deps.strandId);
+  }
+
+  /**
    * Unsubscribe and schedule nothing further — the sweep timer and every pending
    * ladder rung. An attempt already in flight is not cancelled — it is bounded by
    * its own deadline and fails on its own once the node stops, which is the next
@@ -1180,13 +1213,13 @@ export class StrandAdmissionPresenter {
   }
 
   /**
-   * Arm the next sweep, unless stopped. A sweep is armed only once the previous one
-   * settles, so passes cannot stack — and whatever sweep timer is already pending is
-   * dropped first, because {@link sweepNow} runs a sweep with the interval's timer still
-   * armed and two live timers would double the cadence from then on.
+   * Arm the next sweep, unless stopped or no longer sweeping. A sweep is armed only once
+   * the previous one settles, so passes cannot stack — and whatever sweep timer is already
+   * pending is dropped first, because {@link sweepNow} runs a sweep with the interval's
+   * timer still armed and two live timers would double the cadence from then on.
    */
   private armNextSweep(): void {
-    if (this.stopped) return;
+    if (this.stopped || !this.sweeping) return;
     this.scheduler.clearTimeout(this.timer);
     this.timer = this.scheduler.setTimeout(() => this.sweep('interval'), this.repeatMs);
   }

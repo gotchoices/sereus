@@ -754,6 +754,65 @@ describe('StrandAdmissionPresenter — what a presentation is recorded against',
   });
 });
 
+describe('StrandAdmissionPresenter — after this machine\'s own join finishes', () => {
+  it('stops the interval sweep and still presents over a connection that replaces one', async () => {
+    // The reproduction. The membership loop latching done is read off THIS machine's
+    // database, so it says nothing about what any other machine can see — and a machine
+    // that missed the binding's commit refuses this peer on the database protocols AND
+    // leaves it out of its own cohorts, so it can never read the binding it is missing.
+    // Stopping the presenter outright at done therefore left a bound machine with no way
+    // to be served by such a peer: a two-machine strand woken from hibernation stayed
+    // wedged for a whole five-minute re-read interval, and the joiner's rows never
+    // arrived (`a-woken-closed-strand-machine-refuses-on-evidence-it-does-not-have`).
+    // Both halves are asserted: the interval is gone, the offer a new connection prompts
+    // is not.
+    const member = freshKeyPair();
+    const judge = await judgeOver([member.publicKeyB64]);
+    const service = answeringAtOnce(judge);
+    const own = await receiverPeerId();
+    const peer = await receiverPeerId();
+    let connectionId = 'conn-1';
+    let dials = 0;
+    let onIdentify: ((evt: CustomEvent<IdentifyResult>) => void) | undefined;
+    const node = {
+      peerId: own,
+      getConnections: () => [{ remotePeer: peer, id: connectionId }],
+      addEventListener: (_type: string, fn: (evt: CustomEvent<IdentifyResult>) => void) => { onIdentify = fn; },
+      removeEventListener: () => {},
+      dial: async () => {
+        dials++;
+        return admitConnection(service, own.toString(), connectionId);
+      }
+    } as unknown as Libp2p;
+    const scheduler = fakeScheduler();
+    const presenter = new StrandAdmissionPresenter({
+      strandId: STRAND,
+      node,
+      provingKeys: () => [member],
+      repeatMs: SWEEP_MS,
+      scheduler
+    });
+
+    presenter.start();
+    await vi.waitFor(() => expect(scheduler.delays()).toEqual([SWEEP_MS]));
+    expect(dials).toBe(1);
+
+    // The membership loop has latched done: this machine's binding is in place HERE.
+    presenter.stopSweeping();
+    expect(scheduler.delays(), 'the interval sweep is still armed').toEqual([]);
+
+    // The peer's own view of the strand is behind, and the connection it had has been
+    // replaced — the one event that is evidence something has changed.
+    connectionId = 'conn-2';
+    identifyOn(onIdentify, peer, 'conn-2');
+    await vi.waitFor(() => expect(dials).toBe(2));
+    await flushTail();
+    expect(scheduler.armed(), 'a granted offer armed something').toBe(0);
+
+    presenter.stop();
+  });
+});
+
 describe('StrandAdmissionPresenter — a key this machine acquires after it started', () => {
   it('starts quiet with no key to prove with, and presents as soon as one is staged', async () => {
     // The reproduction for the first half of gotchoices/sereus#75: whether the presenter
