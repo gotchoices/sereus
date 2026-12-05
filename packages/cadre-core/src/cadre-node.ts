@@ -3531,7 +3531,9 @@ export class CadreNode implements SAppIdLookup {
    * change to control bring-up; the strand seed, where a dial someone waits on did join such a
    * job, is filtered instead (`resolveCohortSeed`). Revisit — by dialing the filtered addresses
    * rather than the peer id — if a control dial that waits for its result is seen joining this
-   * job, or if the timing of a bootstrap peer's first connection starts to matter.
+   * job, or if the timing of a bootstrap peer's first connection starts to matter. One address
+   * sorter on the node would retire this and the per-list filters together:
+   * `debt-dials-by-peer-id-are-sorted-by-libp2p-not-by-us`.
    */
   private async dialControlBootstrapPeers(): Promise<void> {
     const node = this.controlNode;
@@ -8783,7 +8785,13 @@ export class CadreNode implements SAppIdLookup {
     }
     const counts: Record<MergeAddrsResult, number> = { merged: 0, restamped: 0, skipped: 0, failed: 0 };
     for (const [peerId, addrs] of peers) {
-      counts[await mergePeerAddrs(strandNode, peerId, addrs)]++;
+      // Same WebRTC rule as `mergeStrandPeerAddrs` below, and for the same reason: FRET
+      // distributes a peer's signed record through its neighbours' snapshots, so this can be
+      // the first and only thing naming a peer this node has never connected to — exactly the
+      // window where a dial by peer id reads these addresses and nothing else has ordered them.
+      // A record carries one peer's whole published set, so the keep-them-if-that-is-all-it-has
+      // half of the rule is answered correctly here.
+      counts[await mergePeerAddrs(strandNode, peerId, withoutWebrtcAddrs(addrs, `strand ${strandId} FRET record for ${peerId}`))]++;
     }
     log('strand %s FRET address records re-merged (peers=%d, merged=%d, restamped=%d, failed=%d, rejected=%d)',
       strandId, peers.size, counts.merged, counts.restamped, counts.failed, rejected);
@@ -8877,8 +8885,16 @@ export class CadreNode implements SAppIdLookup {
    * are sorted by libp2p, which puts a `/p2p-circuit/webrtc` address first and then holds every
    * other dial of that peer behind the same dial-queue job while ICE fails to connect. Strand
    * callers that order their own dials lose nothing by it: `strand-peer-redial.ts` reads this
-   * store and tries WebRTC last anyway, and the background upgrade takes its address from
-   * identify rather than from here.
+   * store and tries WebRTC last anyway, and the background upgrade judges only CONNECTED peers,
+   * whose stored addresses identify has already written.
+   *
+   * What this bounds is the window BEFORE the first connection to a peer, which is where the
+   * cost this filter was added for falls. It is not an invariant on the store: libp2p's identify
+   * replaces a peer's stored addresses with the set that peer publishes, WebRTC address included,
+   * as soon as the two have connected (measured on both strand nodes of
+   * `webrtc-ice-failure-falls-back-to-relay`). Ordering every dial by peer id needs libp2p's own
+   * `connectionManager.addressSorter`, which `createLibp2pNode` does not forward — ticket
+   * `debt-dials-by-peer-id-are-sorted-by-libp2p-not-by-us`.
    */
   private async mergeStrandPeerAddrs(strandNode: Libp2p, addrs: string[], strandId: string): Promise<void> {
     const counts: Record<MergeAddrsResult, number> = { merged: 0, restamped: 0, skipped: 0, failed: 0 };

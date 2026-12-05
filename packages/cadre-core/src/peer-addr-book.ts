@@ -132,7 +132,7 @@ export function groupAddrsByPeerId(addrs: string[]): Map<string, Multiaddr[]> {
   const groups = new Map<string, Multiaddr[]>();
   const seen = new Set<string>();
   for (const addr of addrs) {
-    const attributed = attributeAddr(addr);
+    const attributed = attributeAddr(addr, 'groupAddrsByPeerId');
     if (!attributed) {
       continue;
     }
@@ -156,18 +156,20 @@ export function groupAddrsByPeerId(addrs: string[]): Map<string, Multiaddr[]> {
  * value); null when the address is unparsable or names no destination. Every case
  * is logged at the same level — an unattributable address is a sibling telling us
  * something we cannot use, which is worth seeing but never worth throwing over.
+ * `caller` names the asking function in those logs, because the two callers do
+ * opposite things with a null: one drops the entry, one passes it through.
  */
-function attributeAddr(addr: string): { peerId: string; multiaddr: Multiaddr } | null {
+function attributeAddr(addr: string, caller: string): { peerId: string; multiaddr: Multiaddr } | null {
   let parsed: Multiaddr;
   try {
     parsed = multiaddr(addr);
   } catch (error) {
-    log('groupAddrsByPeerId: skipping unparsable addr %s: %o', addr, error);
+    log('%s: unparsable addr %s: %o', caller, addr, error);
     return null;
   }
   const peerId = lastAddressedPeerId(parsed);
   if (peerId === null) {
-    log('groupAddrsByPeerId: skipping addr naming no destination peer: %s', addr);
+    log('%s: addr naming no destination peer: %s', caller, addr);
     return null;
   }
   return { peerId, multiaddr: parsed };
@@ -213,7 +215,7 @@ function lastAddressedPeerId(parsed: Multiaddr): string | null {
  */
 export function withoutWebrtcAddrsPerPeer(addrs: readonly string[], label: string): string[] {
   const entries = addrs.map((addr) => {
-    const attributed = attributeAddr(addr);
+    const attributed = attributeAddr(addr, 'withoutWebrtcAddrsPerPeer');
     return attributed === null
       ? { addr, peerId: null, needsIce: false }
       : { addr, peerId: attributed.peerId, needsIce: addrKind(attributed.multiaddr) === 'webrtc' };
