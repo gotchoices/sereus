@@ -7,7 +7,7 @@ import { MemoryDatastore } from 'datastore-core';
 import { TypedEventEmitter } from 'main-event';
 import { multiaddr } from '@multiformats/multiaddr';
 import type { Libp2pEvents, PeerId, PeerStore } from '@libp2p/interface';
-import { mergePeerAddrs, groupAddrsByPeerId, type MergeAddrsResult, type PeerAddrBookHost } from '../src/peer-addr-book.js';
+import { mergePeerAddrs, groupAddrsByPeerId, withoutWebrtcAddrsPerPeer, type MergeAddrsResult, type PeerAddrBookHost } from '../src/peer-addr-book.js';
 
 /**
  * The address-book merge helper, exercised against a REAL `@libp2p/peer-store`
@@ -307,6 +307,28 @@ describe('groupAddrsByPeerId', () => {
 
   it('returns an empty map for an empty list', () => {
     expect(groupAddrsByPeerId([])).toEqual(new Map());
+  });
+});
+
+/**
+ * The WebRTC rule asked of the same flat, peer-agnostic list. What needs a test is the PER-PEER
+ * part: `peer-dial.ts`'s one-machine filter keeps a list it would empty, and reproducing that
+ * over a list naming several machines is the only branching here. Get it wrong and a machine
+ * reachable over WebRTC alone — which `docs/network/relay.md` → "Direct connections over
+ * WebRTC" promises is still dialed — silently leaves the seed and is never dialed at all. The
+ * mixed-shape case this protects is covered end to end by
+ * `webrtc-ice-failure-falls-back-to-relay.integration.ts`, so only the per-peer branch is here.
+ */
+describe('withoutWebrtcAddrsPerPeer', () => {
+  it('drops a WebRTC address only where that machine has another, machine by machine', async () => {
+    const [relay, both, webrtcOnly] = await Promise.all([freshPeerId(), freshPeerId(), freshPeerId()]);
+    const via = `/ip4/9.9.9.9/tcp/4001/p2p/${relay}/p2p-circuit`;
+    const bothRelayed = `${via}/p2p/${both}`;
+    const bothWebrtc = `${via}/webrtc/p2p/${both}`;
+    const onlyWebrtc = `${via}/webrtc/p2p/${webrtcOnly}`;
+
+    expect(withoutWebrtcAddrsPerPeer([bothRelayed, bothWebrtc, onlyWebrtc], 'test'))
+      .toEqual([bothRelayed, onlyWebrtc]);
   });
 });
 

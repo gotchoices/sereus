@@ -113,7 +113,7 @@ import {
   type JoinedStrandStore,
   type PartyJoinedStrandLedger
 } from './joined-strand-store.js';
-import { addrKey, mergePeerAddrs, groupAddrsByPeerId, type MergeAddrsResult } from './peer-addr-book.js';
+import { addrKey, mergePeerAddrs, groupAddrsByPeerId, withoutWebrtcAddrsPerPeer, type MergeAddrsResult } from './peer-addr-book.js';
 import { fretPeerTenureMs, strandFretPeerAddrs } from './strand-fret-addrs.js';
 import { verifyCadrePeerVoucher, verifyInvitationAdmission, verifyRevocationSigner } from './peer-authorization.js';
 import { deriveOwnerAnchor } from './owner-anchor-sync.js';
@@ -166,6 +166,7 @@ import {
   CONTROL_COHORT_DIAL_ADDRESS_ATTEMPTS,
   trailingPeerId,
   withTrailingPeerId,
+  withoutWebrtcAddrs,
   type PeerDialBudget
 } from './peer-dial.js';
 import { ADMISSION_DECISION_TIMEOUT_MS, declaredCohortReadDeadlineMs, optimysticDialLimits, peerJoinPushBudget, relayReservationBudgetMs, relayedDialBudgetMs, relayedRequestBudgetMs, resolveLinkRoundTripMs, webrtcUpgradeDialBudgetMs } from './link-budget.js';
@@ -3516,14 +3517,21 @@ export class CadreNode implements SAppIdLookup {
    * built with them. Best-effort: a failed dial is logged, and the connection manager and
    * FRET reconnect from the address book as they do for any known peer.
    *
-   * NOTE: this dials by peer id, so libp2p's own address sorter picks the order rather than
-   * `peer-dial.ts` → `directBeforeRelayed`. A `/p2p-circuit/webrtc` address in a bootstrap
-   * peer's record therefore sorts AHEAD of the plain relayed one (libp2p's
-   * `circuitRelayAddressesLast` counts only an exact `Circuit` match as relayed) and can cost
-   * this peer one ICE timeout, about 23 s, before the relayed address is tried. Left as it is
-   * because nothing waits on this pass — `start()` voids it, and a peer it misses is reconnected
-   * from the address book. Dial by address (`dialPeerAddrs`) if bootstrap peers ever start
-   * publishing WebRTC addresses and the timing of their first connection matters.
+   * NOTE: accepted tradeoff — this dials by peer id, so libp2p's own address sorter picks the
+   * order rather than `peer-dial.ts` → `directBeforeRelayed`. A `/p2p-circuit/webrtc` address in
+   * a bootstrap peer's record therefore sorts AHEAD of the plain relayed one (libp2p's
+   * `circuitRelayAddressesLast` counts only an exact `Circuit` match as relayed) and, where ICE
+   * cannot connect, holds this peer's dial-queue job for the 23 s the WebRTC transport takes to
+   * give up. It is not only this pass that pays for that: libp2p's dial queue keys its jobs by
+   * peer id and joins every later dial of the same peer to the queued job, whatever address the
+   * new dial names (`peer-dial.ts` → `dialAddr`). What limits the damage here is that the
+   * control dials which could join it do not go through the queue — the cohort reconcile pass
+   * dials each address itself (`dialPeerAddrs`), and a one-frame RPC to a CONNECTED sibling is
+   * handed the open connection without queueing. Kept because the alternative is an unmeasured
+   * change to control bring-up; the strand seed, where a dial someone waits on did join such a
+   * job, is filtered instead (`resolveCohortSeed`). Revisit — by dialing the filtered addresses
+   * rather than the peer id — if a control dial that waits for its result is seen joining this
+   * job, or if the timing of a bootstrap peer's first connection starts to matter.
    */
   private async dialControlBootstrapPeers(): Promise<void> {
     const node = this.controlNode;
@@ -8287,6 +8295,21 @@ export class CadreNode implements SAppIdLookup {
    * ({@link relaysRefusingStrandAddr}) — it has no membership gate and needs no
    * grant. The relay's direct addr rides along as the dial fallback for a relay
    * we are not yet connected to.
+   *
+   * Every WebRTC address is left out of the result (`peer-addr-book.ts` →
+   * `withoutWebrtcAddrsPerPeer`, per machine, so a machine reachable no other way keeps
+   * its own). The seed is read by four consumers inside the strand runtime and by the
+   * address-book merge below, and the one that cannot be ordered is decisive: the seed
+   * becomes the strand node's `bootstrapNodes`, whose once-per-start dial is BY PEER ID and
+   * so sorted by libp2p, which puts a `/p2p-circuit/webrtc` address first. Nothing waits on
+   * that dial's result, but libp2p's dial queue keys its jobs by peer id and joins every
+   * later dial of that machine to the queued job — so with ICE unable to connect, the job
+   * holds the joiner's admission proof, and everything waiting behind the proof, for the
+   * 23 s the WebRTC transport takes to give up. Nothing downstream wants the WebRTC
+   * address: the direct path is negotiated from what identify carries
+   * (`webrtc-upgrade.ts`), not from the seed. The whole argument is on `peer-dial.ts` →
+   * `withoutWebrtcAddrs`; the rule it serves is `docs/network/relay.md` → "Direct
+   * connections over WebRTC".
    */
   private async resolveCohortSeed(strandId: string, delegatePeerId?: string): Promise<string[]> {
     const siblings = await this.resolveSiblingSeed(strandId, delegatePeerId);
@@ -8294,7 +8317,8 @@ export class CadreNode implements SAppIdLookup {
     // addresses are as old as the formation. `unionAddrs` appends only what the siblings
     // did not already name, so a fresher answer is never displaced and each source keeps
     // its own ordering.
-    return unionAddrs(siblings, this.formationStrandAddrs.get(strandId) ?? []);
+    const resolved = unionAddrs(siblings, this.formationStrandAddrs.get(strandId) ?? []);
+    return withoutWebrtcAddrsPerPeer(resolved, `strand ${strandId} cohort seed`);
   }
 
   /**
@@ -8846,6 +8870,15 @@ export class CadreNode implements SAppIdLookup {
    * responder that is never met keeps being re-merged. Bounded by `sanitizeStrandAddrs`,
    * replaced by a re-formation, dropped on `unpublishStrand` / `forgetJoinedStrand`, and
    * still authority-free — so the exposure is a handful of failed dials, not a trust hole.
+   *
+   * Each peer's group is written WITHOUT its WebRTC addresses, unless they are all it has
+   * (`peer-dial.ts` → {@link withoutWebrtcAddrs}). What reads this store is every dial by bare
+   * peer id below cadre-core — FRET's maintenance pings, Optimystic's stream paths — and those
+   * are sorted by libp2p, which puts a `/p2p-circuit/webrtc` address first and then holds every
+   * other dial of that peer behind the same dial-queue job while ICE fails to connect. Strand
+   * callers that order their own dials lose nothing by it: `strand-peer-redial.ts` reads this
+   * store and tries WebRTC last anyway, and the background upgrade takes its address from
+   * identify rather than from here.
    */
   private async mergeStrandPeerAddrs(strandNode: Libp2p, addrs: string[], strandId: string): Promise<void> {
     const counts: Record<MergeAddrsResult, number> = { merged: 0, restamped: 0, skipped: 0, failed: 0 };
@@ -8862,7 +8895,7 @@ export class CadreNode implements SAppIdLookup {
         if (peerId === selfId) {
           continue;
         }
-        counts[await mergePeerAddrs(strandNode, peerId, peerAddrs)]++;
+        counts[await mergePeerAddrs(strandNode, peerId, withoutWebrtcAddrs(peerAddrs, `strand ${strandId} address book`))]++;
       }
     } catch (error) {
       // `mergePeerAddrs` folds its own failures, so reaching here means the node

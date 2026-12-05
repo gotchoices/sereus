@@ -30,7 +30,7 @@ import { verifyFormationConsent } from './peer-authorization.js';
 // seed-bootstrap imports neither this protocol nor the manager/solicitation layers,
 // so this import introduces no cycle.
 import { ed25519PublicKeyB64FromPeerId } from './ed25519-key.js';
-import { addrKind, trailingPeerId } from './peer-dial.js';
+import { trailingPeerId, withoutWebrtcAddrs } from './peer-dial.js';
 import {
   formationDeadlines,
   resolveProvisionTimeoutMs,
@@ -947,7 +947,7 @@ const formationConnectionUsers = new WeakMap<Connection, number>();
  * it never cuts an address off inside this dial. An address that is REFUSED fails fast and
  * hands over to the next one normally.)
  *
- * The WebRTC case of that is handled: {@link withoutWebrtcAddrs} drops an address whose
+ * The WebRTC case of that is handled: `peer-dial.ts` → {@link withoutWebrtcAddrs} drops an address whose
  * connection waits on ICE before the list gets here. What is NOT handled is a black-holed relay
  * host — a relayed address whose relay accepts the TCP connection and then answers nothing. Such
  * an address still takes the whole budget and the join never reaches this machine's other
@@ -988,7 +988,7 @@ function openFormationStream(node: Libp2p, addrs: Multiaddr[], protocolId: strin
  */
 async function dialFormationChannel(node: Libp2p, addrs: Multiaddr[], protocolId: string, signal: AbortSignal): Promise<FormationChannel> {
   const heldBefore = new Set(node.getConnections().map((connection) => connection.id));
-  const connection = await node.dial(withoutWebrtcAddrs(addrs), { signal });
+  const connection = await node.dial(withoutWebrtcAddrs(addrs, 'formation dial'), { signal });
   useFormationConnection(connection, heldBefore.has(connection.id));
   try {
     signal.throwIfAborted();
@@ -998,36 +998,6 @@ async function dialFormationChannel(node: Libp2p, addrs: Multiaddr[], protocolId
     void releaseFormationConnection(connection);
     throw error;
   }
-}
-
-/**
- * `addrs` without the ones that need a WebRTC session after the relay hop (`peer-dial.ts` →
- * {@link addrKind}), unless they are all there is.
- *
- * Formation needs ONE stream and somebody is waiting on it, so it dials relayed
- * (`docs/network/relay.md` → "Direct connections over WebRTC"); the bulk strand traffic is what
- * a direct connection is worth having for, and the strand nodes negotiate that separately. A
- * responder that listens on `/webrtc` publishes two addresses per relay — the plain relayed one
- * and a WebRTC one signalled through the same relay — and where ICE cannot connect between the
- * two networks the WebRTC one answers nothing for about 23 s, longer than the whole dial budget
- * (gotchoices/sereus#61).
- *
- * The addresses are FILTERED rather than reordered because libp2p re-sorts whatever list it is
- * given (`defaultAddressSorter`), and its `circuitRelayAddressesLast` recognises only an exact
- * `Circuit` match — so it would put the WebRTC address back in front of the relayed one.
- *
- * A responder whose every address is a WebRTC one keeps them: filtering would leave nothing to
- * dial, and an ICE path that does exist (two machines on one network) still forms the strand.
- */
-function withoutWebrtcAddrs(addrs: Multiaddr[]): Multiaddr[] {
-  const dialable = addrs.filter((addr) => addrKind(addr) !== 'webrtc');
-  if (dialable.length === 0) {
-    return addrs;
-  }
-  if (dialable.length < addrs.length) {
-    log('formation dial: leaving out %d WebRTC address(es); a relayed address is what the join waits on', addrs.length - dialable.length);
-  }
-  return dialable;
 }
 
 function abandonLateChannel({ stream, connection }: FormationChannel): void {

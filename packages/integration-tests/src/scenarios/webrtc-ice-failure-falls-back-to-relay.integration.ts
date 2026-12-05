@@ -29,8 +29,9 @@
  *   3. `formStrand` succeeds, and inside {@link FORMATION_MS} — well under the 23 s a failing ICE
  *      negotiation takes to give up, so a fallback that happens only after paying that cost fails
  *      here too.
- *   4. B's strand becomes writable and a row B writes is readable at A: the strand nodes, which
- *      publish the same address pair, carry real data over the relay.
+ *   4. B's strand becomes writable — inside {@link WRITABLE_MS} in this arm, so the strand's own
+ *      bring-up is held up by no WebRTC dial either — and a row B writes is readable at A: the
+ *      strand nodes, which publish the same address pair, carry real data over the relay.
  *   5. Nothing anywhere ended up on a WebRTC connection — the fixture's ICE really cannot connect,
  *      so every success above was relayed. The upgrade service's own failed attempts, which this
  *      arm now also runs in the background, must not change that.
@@ -98,6 +99,21 @@ const GATE = { timeoutMs: 60_000, intervalMs: 250 } as const;
  * leave the WebRTC address out whether or not ICE would have worked.
  */
 const FORMATION_MS = 15_000;
+
+/**
+ * Ceiling on the joiner's time to writable in the relay-only arm, measured from the end of
+ * `addStrand` — the strand's own bring-up, after formation, with ICE that can never connect.
+ *
+ * It exists because {@link GATE} is 60 s of headroom and a regression of this shape fits inside
+ * it unnoticed: a joiner whose admission proof is held behind a stalled WebRTC dial reached
+ * writable in 40.5 s and still passed the gate
+ * (ticket `a-strand-seed-dial-leaves-out-the-webrtc-address`). The two costs that regression can
+ * charge are the WebRTC transport's own 23 s and the 28.5 s relayed request budget a held proof
+ * burns, so anything well under 23 s catches it. Measured at about 300 ms here, so 10 s is some
+ * thirty times the observation and still less than half the smaller of the two costs — a slow CI
+ * machine has room, a regression does not.
+ */
+const WRITABLE_MS = 10_000;
 
 /**
  * The WebRTC transport with ICE that can never connect: no ICE servers at all, and
@@ -208,6 +224,8 @@ interface FormedPair {
   readonly A: CadreNode;
   readonly B: CadreNode;
   readonly strandId: string;
+  /** How long B's strand took to become writable after `addStrand` returned — see {@link WRITABLE_MS}. */
+  readonly writableMs: number;
   readonly aStrandNode: Libp2p;
   readonly bStrandNode: Libp2p;
   readonly aDb: Database;
@@ -320,10 +338,12 @@ async function formRelayOnlyPair(running: Running, transports: () => ReturnType<
   // upgrade of a strand connection possible at all.
   expect(bStrandNode.getMultiaddrs().map(String).some((addr) => isCircuit(addr) && isWebrtc(addr))).toBe(true);
 
+  const writableStarted = Date.now();
   await timed("B's strand becomes writable", () => B.whenStrandWritable(strandId, { timeoutMs: GATE.timeoutMs }));
 
   return {
     A, B, strandId, aStrandNode, bStrandNode,
+    writableMs: Date.now() - writableStarted,
     aDb: founded.instance.database!.getDatabase(),
     bDb: bStrand.database!.getDatabase(),
   };
@@ -345,6 +365,10 @@ describe('E2E two relay-only parties listening on /webrtc (gotchoices/sereus#61)
     const running: Running = { nodes: [] };
     try {
       const pair = await formRelayOnlyPair(running, iceCannotConnect);
+
+      // Writable at relay speed, not after paying for a WebRTC dial that can never connect.
+      expect(pair.writableMs, `B's strand took ${pair.writableMs} ms to become writable`)
+        .toBeLessThan(WRITABLE_MS);
 
       // A row B writes reaches A: real strand data over the relay, from the joiner's side.
       await expectRowReplicates(pair.bDb, pair.aDb, 'from-b', 'written-on-B', "B's row reaches A");

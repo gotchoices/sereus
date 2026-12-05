@@ -342,7 +342,15 @@ export interface StartStrandConfig {
   roles: NodeRoles;
   defaultLatencyHint: LatencyHint;
   privateKey?: PrivateKey;
-  /** Cohort-derived discovery seed (multiaddr strings). Defaults to [] when omitted. */
+  /**
+   * Cohort-derived discovery seed (multiaddr strings). Defaults to [] when omitted.
+   *
+   * Expected to carry no WebRTC address for a machine that has another — the caller filters it
+   * (`CadreNode.resolveCohortSeed`). This list becomes the libp2p node's `bootstrapNodes`, whose
+   * once-per-start dial is by peer id and therefore sorted by libp2p, which puts a
+   * `/p2p-circuit/webrtc` address first; a dial queued on one holds every other dial of that
+   * machine behind it for the 23 s ICE takes to fail (`peer-dial.ts` → `withoutWebrtcAddrs`).
+   */
   bootstrapNodes?: string[];
   /**
    * Require a valid author signature on the sApp schema before bring-up.
@@ -656,7 +664,8 @@ export interface StartStrandConfig {
 export interface ResumeStrandOverrides {
   /**
    * Freshly-resolved cohort discovery seed (multiaddr strings). Grows as peers are
-   * learned since the strand first launched.
+   * learned since the strand first launched. Same WebRTC expectation as
+   * {@link StartStrandConfig.bootstrapNodes}.
    */
   bootstrapNodes?: string[];
   /**

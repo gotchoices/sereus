@@ -81,6 +81,7 @@ import {
 } from './strand-admission-proof.js';
 import { readJsonFrame } from './seed-bootstrap.js';
 import { groupAddrsByPeerId } from './peer-addr-book.js';
+import { withoutWebrtcAddrs } from './peer-dial.js';
 import { type ControlStream, withDeadline, exchangeFrame, replyAndClose } from './control-stream.js';
 import { recordArrivalHoldMs, relayedRequestBudgetMs } from './link-budget.js';
 import { defaultTimeoutScheduler, type TimeoutScheduler } from './timeout-scheduler.js';
@@ -1489,10 +1490,23 @@ export class StrandAdmissionPresenter {
     this.ladders.clear();
   }
 
-  /** The configured seed machines, each dialed by the whole group of addresses that reach it. */
+  /**
+   * The configured seed machines, each dialed by the whole group of addresses that reach it,
+   * minus the WebRTC ones unless a machine has nothing else (`peer-dial.ts` →
+   * {@link withoutWebrtcAddrs}).
+   *
+   * This dial is one the joiner waits on: until the proof is placed, a closed strand's machines
+   * refuse it on the database protocols, so it cannot read a block. Two separate costs follow
+   * from a `/p2p-circuit/webrtc` address in the list, both on the 23 s ICE failure takes:
+   * {@link sendAdmitRequest} hands the whole group to libp2p as ONE dial, which tries them in
+   * libp2p's order rather than this one; and libp2p's `findExistingConnection` treats such an
+   * address as a possible upgrade of a relayed connection, so an OPEN relayed connection to the
+   * machine is not handed back while it is in the list and the attempt dials afresh instead.
+   * `docs/network/relay.md` → "Direct connections over WebRTC" is the rule.
+   */
   private bootstrapTargets(): AdmitTarget[] {
     const groups = groupAddrsByPeerId([...(this.deps.bootstrapAddrs ?? [])]);
-    return [...groups].map(([peerId, addrs]) => ({ peerId, dial: addrs }));
+    return [...groups].map(([peerId, addrs]) => ({ peerId, dial: withoutWebrtcAddrs(addrs, `strand-admit bootstrap dial of ${peerId}`) }));
   }
 
   /** Every peer with an open connection, dialed by peer id so the open connection is reused. */

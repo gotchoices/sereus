@@ -18,12 +18,16 @@
  * {@link dialTargetsFor} is here for the same reason the grouping is: it is the other place a
  * flat address list becomes something to dial, and the control protocols that ask a named
  * sibling something must agree on the order they try a peer id and its addresses in.
+ * {@link withoutWebrtcAddrsPerPeer} is here for that reason as well: it is `peer-dial.ts`'s
+ * per-machine WebRTC rule asked of a flat list, which needs this module's attribution to know
+ * which entries belong to the same machine.
  */
 
 import debug from 'debug';
 import { peerIdFromString } from '@libp2p/peer-id';
 import type { Address, Peer, PeerId, PeerStore, TagOptions } from '@libp2p/interface';
 import { multiaddr, CODE_P2P, CODE_P2P_CIRCUIT, type Multiaddr } from '@multiformats/multiaddr';
+import { addrKind } from './peer-dial.js';
 
 const log = debug('sereus:cadre:peer-addr-book');
 
@@ -187,6 +191,40 @@ function lastAddressedPeerId(parsed: Multiaddr): string | null {
     }
   }
   return null;
+}
+
+/**
+ * `addrs` without the entries that need a WebRTC session after the relay hop (`peer-dial.ts` →
+ * `addrKind`), applied PER PEER: an entry is dropped only when the peer it addresses has another
+ * entry that reaches it without ICE, so a machine reachable over WebRTC and nothing else keeps
+ * its addresses and stays dialable.
+ *
+ * `peer-dial.ts` → `withoutWebrtcAddrs` is the same rule over ONE machine's addresses and carries
+ * the whole argument for it. This is the shape for a flat, peer-agnostic list — a strand cohort
+ * seed, the union a strand-addr RPC returns — where several machines are mixed together, so the
+ * keep-them-if-they-are-all-there-is half of the rule has to be asked per machine rather than
+ * over the list.
+ *
+ * Strings in, strings out, in the order given: these lists are handed on to consumers that parse
+ * them themselves (`@libp2p/bootstrap` through a strand node's `bootstrapNodes`, the redial loop's
+ * seed), so an entry this cannot attribute — unparsable, or naming no destination peer — is passed
+ * through untouched rather than silently dropped. {@link groupAddrsByPeerId} is where those are
+ * dropped, because a per-peer write is what follows it.
+ */
+export function withoutWebrtcAddrsPerPeer(addrs: readonly string[], label: string): string[] {
+  const entries = addrs.map((addr) => {
+    const attributed = attributeAddr(addr);
+    return attributed === null
+      ? { addr, peerId: null, needsIce: false }
+      : { addr, peerId: attributed.peerId, needsIce: addrKind(attributed.multiaddr) === 'webrtc' };
+  });
+  const reachedWithoutIce = new Set(entries.filter((entry) => !entry.needsIce).map((entry) => entry.peerId));
+  const kept = entries.filter((entry) => !(entry.needsIce && reachedWithoutIce.has(entry.peerId)));
+  if (kept.length < entries.length) {
+    log('%s: leaving out %d WebRTC address(es); a relayed address is what a dial of those peers waits on',
+      label, entries.length - kept.length);
+  }
+  return kept.map((entry) => entry.addr);
 }
 
 /**

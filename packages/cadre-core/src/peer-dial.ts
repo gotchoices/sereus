@@ -632,6 +632,47 @@ export function webrtcLast(addrs: readonly Multiaddr[]): Multiaddr[] {
 	return [...addrs.filter((addr) => !needsIce(addr)), ...addrs.filter(needsIce)];
 }
 
+/**
+ * `addrs` without the ones that need a WebRTC session after the relay hop ({@link addrKind}),
+ * unless they are all there is. ONE machine's addresses: see below for a flat list naming
+ * several.
+ *
+ * For a list libp2p is handed as a single dial, and for a list written where a dial by peer id
+ * will read it. {@link directBeforeRelayed} cannot help with either, because libp2p re-sorts
+ * whatever list it is given (`defaultAddressSorter`) and its `circuitRelayAddressesLast`
+ * recognises only an exact `Circuit` match — which `/p2p-circuit/webrtc` is not — so it puts the
+ * WebRTC address AHEAD of the plain relayed one. Dropping is the only way to keep it out of the
+ * way; reordering is not.
+ *
+ * Why it has to be kept out of the way: a machine listening on `/webrtc` publishes two addresses
+ * per relay — the plain relayed one and a WebRTC one signalled through the same relay — and where
+ * ICE cannot connect between the two networks the WebRTC one answers nothing for about 23 s
+ * (gotchoices/sereus#61), longer than any budget something waits on. So a dial whose result
+ * something waits for goes relayed (`docs/network/relay.md` → "Direct connections over WebRTC");
+ * the direct path is negotiated separately (`webrtc-upgrade.ts`), from the address identify
+ * carries rather than from any list filtered here.
+ *
+ * A list NOTHING waits on is filtered too, because the cost is not confined to its own caller:
+ * libp2p's dial queue keys its jobs by peer id and joins any later dial of that peer to a queued
+ * job, whatever address the new dial names ({@link dialAddr}). One unwaited-for dial that starts
+ * on a WebRTC address therefore holds every other dial of that machine behind it for those 23 s.
+ *
+ * A machine whose every address is a WebRTC one keeps them: filtering would leave nothing to dial,
+ * and an ICE path that does exist (two machines on one network) still works. That makes the rule
+ * per MACHINE, so a flat list naming several is filtered by `peer-addr-book.ts` →
+ * `withoutWebrtcAddrsPerPeer`, which applies this one peer by peer.
+ */
+export function withoutWebrtcAddrs(addrs: readonly Multiaddr[], label: string): Multiaddr[] {
+	const dialable = addrs.filter((addr) => addrKind(addr) !== 'webrtc');
+	if (dialable.length === 0) {
+		return [...addrs];
+	}
+	if (dialable.length < addrs.length) {
+		log('%s: leaving out %d WebRTC address(es); a relayed address is what the dial waits on', label, addrs.length - dialable.length);
+	}
+	return dialable;
+}
+
 /** `addrs` without those that relay through `dialer` itself, each dropped one logged. */
 function withoutSelfRelayed(dialer: AddrDialer, addrs: readonly Multiaddr[], label: string): Multiaddr[] {
 	return addrs.filter((addr) => {
