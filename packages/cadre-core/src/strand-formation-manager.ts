@@ -12,7 +12,21 @@ import {
   type FormationApprovalFailure
 } from './formation-approval.js';
 // control-database does not import this manager, so this import introduces no cycle.
-import { FormationAbortedError, InvitationExhaustedError } from './control-database.js';
+import {
+  ControlDatabaseNotInitializedError,
+  FormationAbortedError,
+  InvitationExhaustedError,
+  MissingHostStrandError
+} from './control-database.js';
+import { describeThrown } from './describe-thrown.js';
+// The two table-driven write-failure classifiers the member-dialed redemption protocols use;
+// generic over the code type, so formation is their third user rather than a third copy.
+import {
+  constraintRefusal,
+  writeFailureRefusal,
+  type ConstraintRefusalRow,
+  type RefusalCause
+} from './member-redemption.js';
 import { secretTag } from './secret-tag.js';
 import { PreSplitStrandIdentityError } from './strand-membership-writer.js';
 import { mintPlaceholderStrandId } from './strand-id.js';
@@ -28,11 +42,12 @@ import type {
   FormationResponseValidator
 } from './strand-solicitation.js';
 import { classifyTokenRead, type FormationTokenCheck, type FormationTokenRead } from './formation-token.js';
-import type { FormationRejectionCode } from './strand-formation-rejection.js';
+import { FORMATION_REJECTION_RETRYABLE, type FormationRejectionCode } from './strand-formation-rejection.js';
 import type { StrandAddrAudience } from './strand-addr-audience.js';
 import type { FormationHoldRequest } from './formation-hold.js';
 import {
   FormationListener,
+  INVALID_CONSENT_REASON,
   INVALID_TOKEN_REASON,
   dialFormationByMachine,
   isValidResponderCreatesResult,
@@ -150,6 +165,54 @@ const APPROVAL_REJECTIONS: Record<FormationApprovalFailure, FormationRejection> 
   unenrolled: { approved: false, code: 'approval-invalid', reason: 'Formation approval key is not enrolled' },
   misconfigured: { approved: false, code: 'approval-invalid', reason: 'Formation approval misconfigured' }
 };
+
+/**
+ * The reason a joiner is told for `'host-strand-unknown'`, shared by every state that produces
+ * it: the host strand's row absent when the session resolved it (`ResolvedHostStrand` `missing`),
+ * the row or its stamp gone by the time consent is written (the schema's `StrandExists` CHECK),
+ * and a recorder that read the stamp itself and found none ({@link MissingHostStrandError}).
+ * One wording because a joiner cannot act on the difference — all three resolve by the row
+ * reaching this machine, which is why the code is held and retried.
+ */
+const HOST_STRAND_UNKNOWN_REASON = 'Host strand not yet available on this responder';
+
+/**
+ * The reason a joiner is told for `'consent-already-recorded'`. It names the recovery, because
+ * this is the one refusal in the write-failure set that no machine of the inviting party can
+ * accept with the same contact: the recorded nonce converges to all of them.
+ */
+const CONSENT_ALREADY_RECORDED_REASON = 'This consent is already recorded; redeem the invitation again to mint a fresh one';
+
+/**
+ * The reason a joiner is told when the control database on this machine is closed or was never
+ * initialized. `'internal'` is retryable, which is right: another machine of the party, or this
+ * one after a restart, can answer.
+ */
+const CONTROL_DATABASE_UNAVAILABLE_REASON = 'This machine cannot record consent right now, retry';
+
+/**
+ * How the control schema's refusals of a formation write map onto rejection codes, read off the
+ * failure's cause chain by `constraintRefusal`. Covers both writes: the bound path's single
+ * `FormationUsage` insert (`ControlDatabase.recordFormationUsage`) and the unbound path's
+ * `Strand` + `FormationUsage` pair (`redeemInvitation`).
+ *
+ * `Authorized` is answered `'token-unknown'` because the CHECK cannot tell an expired
+ * invitation from a removed one, and both mean "stop asking THIS machine": the code is
+ * retryable, so the joiner moves on, and a machine that still holds an expired row answers
+ * `'token-spent'`. This session's own `readToken` already found the row valid, so reaching the
+ * CHECK means it changed underneath.
+ *
+ * Deliberately not named, and left to `writeFailureRefusal`'s `'internal'`: the unbound path's
+ * `Strand.AuthorizedInsert` refusal and a `Strand` id or stamp collision. Neither names a state
+ * a joiner could act on differently, and production publishes no unbound invitations at all
+ * (the accepted-tradeoff note on {@link StrandFormationManager.provisionUnbound}).
+ */
+const FORMATION_CONSTRAINT_CODES: ReadonlyArray<ConstraintRefusalRow<FormationRejectionCode>> = [
+  [/UNIQUE constraint failed: FormationUsage\.UsageStampId\b/, 'consent-already-recorded', CONSENT_ALREADY_RECORDED_REASON],
+  [/CHECK constraint failed: StrandExists\b/, 'host-strand-unknown', HOST_STRAND_UNKNOWN_REASON],
+  [/CHECK constraint failed: Authorized\b/, 'token-unknown', 'This invitation is no longer open on this machine'],
+  [/CHECK constraint failed: PeerConsented\b/, 'consent-invalid', INVALID_CONSENT_REASON],
+];
 
 /**
  * Responder-side seam that issues a bound joiner's membership invitation — see
@@ -525,9 +588,13 @@ export class StrandFormationManager {
    * ({@link InvitationExhaustedError}, raised by `ControlDatabase` when the count of recorded
    * uses has reached the invite's seat budget — which is how the loser of a same-node race
    * surfaces, the local write queue having serialized the two writes) is reported as
-   * `'token-spent'`, because retrying it can never succeed. Concurrent redemptions never
-   * contend for a shared row key — each writes under its own `UsageStampId` — so there is no
-   * key collision to surface here at all. The LOG-before-reject keeps this a deliberate
+   * `'token-spent'`, because retrying it can never succeed. Two CONCURRENT redemptions never
+   * contend for a shared row key — each writes under the nonce its own joiner minted — but the
+   * SAME contact presented twice does collide on it, which `dialFormationByMachine` produces
+   * whenever a machine records the row and then fails to deliver its reply; that is a named
+   * code of its own ({@link FORMATION_CONSTRAINT_CODES}), not a conflict. Everything else is
+   * enumerated at {@link refuseProvisioning}, which also writes the operator's record of the
+   * refusal. The LOG-before-reject keeps this a deliberate
    * internal-error→protocol-rejection conversion (AGENTS.md: don't eat exceptions silently),
    * not control-flow-by-exception.
    */
@@ -591,15 +658,15 @@ export class StrandFormationManager {
         }
         case 'missing': {
           log('Host strand %s not yet available on this responder; rejecting token tag=%s', resolved.strandId, secretTag(token));
-          return { approved: false, code: 'host-strand-unknown', reason: 'Host strand not yet available on this responder' };
+          return { approved: false, code: 'host-strand-unknown', reason: HOST_STRAND_UNKNOWN_REASON };
         }
         case 'unbound':
           return await this.provisionUnbound(contact, disclosureText, signal, read);
       }
     } catch (err) {
       if (err instanceof FormationAbortedError) {
-        // The listener's timeout path owns the reply for an abandoned provisioning; mapping
-        // this onto 'Formation conflict, retry' would misreport it as a conflict.
+        // The listener's timeout path owns the reply for an abandoned provisioning; classifying
+        // it as a write failure below would answer a refusal the listener did not ask for.
         throw err;
       }
       if (err instanceof FormationApprovalError) {
@@ -619,13 +686,62 @@ export class StrandFormationManager {
         );
         return { approved: false, code: 'token-spent', reason: INVALID_TOKEN_REASON };
       }
-      // An approval is never discarded to a lost key race: each redemption writes under its
-      // own `UsageStampId`, so no other writer can take its row key. Reaching this catch-all
-      // means the failure was never retryable at the database layer to begin with (or the
-      // transient-cluster retry inside `ControlDatabase.lockedWithRetry` ran out).
-      log('provisionAsResponder failed for token tag=%s: %o', secretTag(token), err);
-      return { approved: false, code: 'conflict', reason: 'Formation conflict, retry' };
+      return this.refuseProvisioning(token, resolved, err);
     }
+  }
+
+  /**
+   * Name the cause of a provisioning failure none of the classes above claimed, and record it
+   * where an operator can read it.
+   *
+   * What reaches here, enumerated rather than guessed — everything inside the `try`, since
+   * `resolveStrand` and `requireRead` run above it and a throw there is `runSession`'s
+   * `'internal'`:
+   *
+   * - the control database closed or never initialized
+   *   ({@link ControlDatabaseNotInitializedError}) — reachable because `CadreNode.stop()`
+   *   closes the database before it stops the control node, so this handler is still serving
+   *   on a node whose database is gone. It throws BEFORE the write lock, so `lockedWithRetry`
+   *   never sees it and the `control:write-abandoned` event never carries it either.
+   * - {@link MissingHostStrandError}, from a recorder with no `authorizeUsage` (the bound path
+   *   hands the stamp over, so this is the `recordUsage` fallback).
+   * - one of the control schema's own named refusals ({@link FORMATION_CONSTRAINT_CODES}),
+   *   including this redemption's nonce already being recorded here.
+   * - a transient cluster failure whose retries ran out inside
+   *   `ControlDatabase.lockedWithRetry` — `'conflict'`, the one state the old blanket
+   *   `'conflict'` described correctly.
+   * - an embedder's own usage recorder or disclosure validator throwing anything at all.
+   *
+   * The two operator warnings in `cadre-node.ts` carry a note saying another one in this
+   * library should go through `CadreNodeEvents` instead, unless it degrades the whole party in
+   * silence (`CadreNode.escalateIfSelfRecordStale`). This one qualifies, and no event can carry
+   * it anyway: this manager is a standalone library object with no event surface, and an
+   * embedder may have replaced the whole responder. Nothing else records that a join was turned
+   * away — `debug` needs a `DEBUG=` a deployed node does not set — which is the defect
+   * gotchoices/sereus#75 reported.
+   */
+  private refuseProvisioning(token: string, resolved: ResolvedHostStrand, err: unknown): FormationRejection {
+    const cause = this.provisioningRefusal(err);
+    const strandId = resolved.kind === 'unbound' ? null : resolved.strandId;
+    log('provisionAsResponder failed for token tag=%s: %o', secretTag(token), err);
+    console.warn(
+      `[sereus] refused a formation join on invitation tag=${secretTag(token)}`
+      + `${strandId === null ? '' : ` for host strand ${strandId}`}`
+      + ` with ${cause.code}: ${describeThrown(err)}. The joiner was told it `
+      + `${FORMATION_REJECTION_RETRYABLE[cause.code] ? 'may retry' : 'cannot retry'}.`
+    );
+    return { approved: false, ...cause };
+  }
+
+  /** Which code and reason {@link refuseProvisioning}'s enumeration gives `err`. */
+  private provisioningRefusal(err: unknown): RefusalCause<FormationRejectionCode> {
+    if (err instanceof ControlDatabaseNotInitializedError) {
+      return { code: 'internal', reason: CONTROL_DATABASE_UNAVAILABLE_REASON };
+    }
+    if (err instanceof MissingHostStrandError) {
+      return { code: 'host-strand-unknown', reason: HOST_STRAND_UNKNOWN_REASON };
+    }
+    return constraintRefusal(err, FORMATION_CONSTRAINT_CODES) ?? writeFailureRefusal(err);
   }
 
   /**

@@ -4086,12 +4086,16 @@ export class CadreNode implements SAppIdLookup {
    * or its row removed — goes quiet here. That is the intended reading: a revoked node has
    * nothing to publish and its unreachability is the point, not a fault to report.
    *
-   * NOTE: the second `console.*` in this library, and the reason
-   * {@link warnIfAnnounceAddrsDiscardRelay}'s note says a third should not simply be added:
+   * NOTE: the second `console.*` in this FILE, and the reason
+   * {@link warnIfAnnounceAddrsDiscardRelay}'s note says another should not simply be added:
    * both are operator warnings about a configuration/health condition an embedder cannot
    * see otherwise, and both have an event beside them (`control:write-abandoned` carries
-   * the underlying write failure). A third such condition should surface through
-   * {@link CadreNodeEvents} alone unless it likewise degrades the whole party in silence.
+   * the underlying write failure). Another such condition should surface through
+   * {@link CadreNodeEvents} alone unless it likewise degrades the whole party in silence, or
+   * cannot reach an event at all. One site has since cleared that bar: a refused formation
+   * join (`strand-formation-manager.ts`, `refuseProvisioning`), whose argument is recorded
+   * there — the manager is a standalone library object with no event surface, and a refusal
+   * that leaves no trace is the defect it fixes.
    */
   private escalateIfSelfRecordStale(reason: string, error: unknown): void {
     const publishedAt = this.lastSelfRecordPublishAt;

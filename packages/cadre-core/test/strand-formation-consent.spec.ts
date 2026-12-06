@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import {
   generatePrivateKey,
   getPublicKey,
@@ -19,6 +19,7 @@ import {
 } from '../src/formation-approval.js';
 import { canonicalJson } from '../src/canonical-json.js';
 import { StrandFormationManager } from '../src/strand-formation-manager.js';
+import { secretTag } from '../src/secret-tag.js';
 import { generateStrandMemberKey } from '../src/strand-member-key.js';
 import { mintContactJoiner, mintContactConsent, invalidConsentContacts } from './formation-consent-helper.js';
 import { MockStream, captureHandler } from './formation-stream-helpers.js';
@@ -67,10 +68,19 @@ import type { StrandFormationDisclosure } from '../src/types.js';
  *  (l) an oversized disclosure is rejected before the approver or the DB is touched,
  *  (m) a slow (6 s) approver still succeeds inside the 12 s default provisioning budget,
  *  (n) invalid joiner consent is rejected without burning the invite,
- *  (o) a reused joiner nonce is a retryable conflict, and a fresh nonce then succeeds,
+ *  (o) a reused joiner nonce is named `'consent-already-recorded'` and written to the operator's
+ *      console, and a fresh nonce then succeeds,
  *  (p) a recorder-thrown `InvitationExhaustedError` — unit-level, an in-memory fake standing in
  *      for a retry the database layer ran out of — maps to the same `'token-spent'` a spent
  *      invite gives, not a retryable conflict.
+ *
+ * Plus the other two refusals a real control database produces from the consent write, each a
+ * state that arises only BETWEEN the session's reads and its write (the fake approver is the
+ * window):
+ *  (q) the host strand removed after `resolveStrand` saw it — the deferred `StrandExists`
+ *      CHECK — answers the same `'host-strand-unknown'` an absent row does,
+ *  (r) an invitation that expires during its approval — the `Authorized` CHECK — answers
+ *      `'token-unknown'`, so the joiner asks a machine that may still hold the row.
  */
 
 // ── Frame helpers (mirror the on-wire 4-byte big-endian length prefix) ─────────
@@ -122,6 +132,23 @@ function recordingApprover(
       seen.push(request);
       return answer(request);
     },
+  };
+}
+
+/**
+ * Collect the operator warnings a responder session writes to `console.warn` — the only trace
+ * of a refused join a deployed node keeps, since `debug` needs a `DEBUG=` nobody sets there.
+ * `refusals()` keeps just the formation lines, so an unrelated warning from the node cannot
+ * make an assertion pass or fail by accident.
+ */
+function captureWarnings(): { refusals: () => string[]; restore: () => void } {
+  const lines: string[] = [];
+  const spy = vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
+    lines.push(args.map((arg) => String(arg)).join(' '));
+  });
+  return {
+    refusals: () => lines.filter((line) => line.includes('refused a formation join')),
+    restore: () => spy.mockRestore(),
   };
 }
 
@@ -647,7 +674,7 @@ describe('strand formation consent (provision-then-record, real recorder)', () =
     expect(await db.countFormationUsage(token)).toBe(1);
   });
 
-  it('(o) joiner nonce reuse is a retryable conflict; a fresh nonce then succeeds', async () => {
+  it('(o) a reused joiner nonce is named consent-already-recorded and recorded for the operator; a fresh nonce then succeeds', async () => {
     const hostStrandId = 'strand-host-noncereuse-' + rand();
     await db.insertStrand(hostStrandId, 'c', ownerPublicKey, signMessage, await generateStrandMemberKey());
     const token = 'invite-noncereuse-' + rand();
@@ -662,21 +689,110 @@ describe('strand formation consent (provision-then-record, real recorder)', () =
     expect(decodeFirstFrame<FormationResultMessage>(first.sent).approved).toBe(true);
     expect(await db.countFormationUsage(token)).toBe(1);
 
-    // Same contact again: UsageStampId is unique, the insert fails → retryable conflict.
+    // Same contact again — what one machine of a party answers after a sibling recorded the
+    // nonce and its reply was lost: the UsageStampId primary key refuses the insert.
+    const warnings = captureWarnings();
     const second = new MockStream([encodeFrame(contact)]);
     await invoke(second);
-    const conflict = decodeFirstFrame<FormationResultMessage>(second.sent);
-    expect(conflict.approved).toBe(false);
-    expect(conflict.reason).toBe('Formation conflict, retry');
-    expect(conflict.partyId).toBeUndefined();
+    const refused = decodeFirstFrame<FormationResultMessage>(second.sent);
+    expect(refused.approved).toBe(false);
+    expect(refused.code).toBe('consent-already-recorded');
+    expect(refused.reason).toContain('already recorded');
+    expect(refused.partyId).toBeUndefined();
     expect(await db.countFormationUsage(token)).toBe(1);
 
-    // A fresh joiner/nonce for the same token succeeds — the conflicted use was not spent.
+    // The operator's only record of a refused join on a node that sets no DEBUG=.
+    const [line, ...extra] = warnings.refusals();
+    warnings.restore();
+    expect(extra).toEqual([]);
+    expect(line).toContain('consent-already-recorded');
+    expect(line).toContain(hostStrandId);
+    expect(line).toContain('UsageStampId');
+    // The invitation is named by its short tag, never by the bearer token itself.
+    expect(line).toContain(secretTag(token));
+    expect(line).not.toContain(token);
+
+    // A fresh joiner/nonce for the same token succeeds — the refused use was not spent.
     const third = new MockStream([encodeFrame(await contactFor(token))]);
     await invoke(third);
     expect(decodeFirstFrame<FormationResultMessage>(third.sent).approved).toBe(true);
     expect(await db.countFormationUsage(token)).toBe(2);
   });
+
+  it('(q) a host strand removed after it resolved is answered host-strand-unknown, writing no row', async () => {
+    const hostStrandId = 'strand-host-vanished-' + rand();
+    await db.insertStrand(hostStrandId, 'c', ownerPublicKey, signMessage, await generateStrandMemberKey());
+    const token = 'invite-vanished-' + rand();
+    await db.insertFormationInvite(token, 'sapp-vanished', ownerPublicKey, signMessage, {
+      totalUses: 1, strandId: hostStrandId,
+      validationUrl: 'https://hook.example/vanish',
+      expiresAtMs: Date.now() + 365 * 24 * 3600_000,
+    });
+    // The approval is the one long wait between resolving the strand and writing consent, so
+    // the owner removing the row inside it is how a real redemption reaches the deferred
+    // `StrandExists` CHECK — the state case (g) answers BEFORE any write.
+    const approver = recordingApprover(async (request) => {
+      expect(await db.deleteStrand(hostStrandId, ownerPublicKey, signMessage)).toBe(true);
+      return signFormationApproval(request, validationPublicKey, validationPrivateKey);
+    });
+    const warnings = captureWarnings();
+    const { invoke } = await responder(approver);
+
+    const stream = new MockStream([encodeFrame(await contactFor(token))]);
+    await invoke(stream);
+    const refused = decodeFirstFrame<FormationResultMessage>(stream.sent);
+    const [line] = warnings.refusals();
+    warnings.restore();
+
+    expect(refused.approved).toBe(false);
+    // The same code, and the same wording, the `missing` resolution answers: a joiner cannot
+    // act on the difference between "not here yet" and "no longer here".
+    expect(refused.code).toBe('host-strand-unknown');
+    expect(refused.reason).toBe('Host strand not yet available on this responder');
+    expect(refused.partyId).toBeUndefined();
+    expect(await db.countFormationUsage(token)).toBe(0);
+    expect(line).toContain('host-strand-unknown');
+    expect(line).toContain('StrandExists');
+  });
+
+  it('(r) an invitation that expires during its approval is answered token-unknown, writing no row', async () => {
+    const hostStrandId = 'strand-host-expiring-' + rand();
+    await db.insertStrand(hostStrandId, 'c', ownerPublicKey, signMessage, await generateStrandMemberKey());
+    const token = 'invite-expiring-' + rand();
+    const contact = await contactFor(token);
+    // Live when the session reads it (`validateToken` passes), gone by the time consent is
+    // written: the approval round trip outlasts it. The approver waits on the clock rather
+    // than a fixed sleep, so the window cannot close early on a slow machine.
+    const expiresAtMs = Date.now() + 2_000;
+    await db.insertFormationInvite(token, 'sapp-expiring', ownerPublicKey, signMessage, {
+      totalUses: 1, strandId: hostStrandId,
+      validationUrl: 'https://hook.example/slow',
+      expiresAtMs,
+    });
+    const approver = recordingApprover(async (request) => {
+      while (Date.now() <= expiresAtMs) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return signFormationApproval(request, validationPublicKey, validationPrivateKey);
+    });
+    const warnings = captureWarnings();
+    const { invoke } = await responder(approver);
+
+    const stream = new MockStream([encodeFrame(contact)]);
+    await invoke(stream);
+    const refused = decodeFirstFrame<FormationResultMessage>(stream.sent);
+    const [line] = warnings.refusals();
+    warnings.restore();
+
+    expect(refused.approved).toBe(false);
+    // Retryable on purpose: this machine cannot tell an expired invitation from a removed one,
+    // and a machine that still holds the row answers `token-spent` for a genuinely expired one.
+    expect(refused.code).toBe('token-unknown');
+    expect(refused.partyId).toBeUndefined();
+    expect(await db.countFormationUsage(token)).toBe(0);
+    expect(line).toContain('token-unknown');
+    expect(line).toContain('Authorized');
+  }, 30_000);
 
   it('(p) an InvitationExhaustedError from the recorder maps to the same "token-spent" a spent invite gives', async () => {
     // Unit-level, not DB-driven (the recorder interface is deliberately "unit-testable with an

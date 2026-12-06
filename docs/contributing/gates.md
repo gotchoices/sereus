@@ -53,11 +53,11 @@ One `no-restricted-syntax` rule carries six sets of selectors that protect invar
 | `THROWN_DESCRIPTION_GUARD` | `src` and `app/` of the packages that depend on cadre-core | `x instanceof Error ? … : String(x)` and `new Error(String(x))` | `describeThrown`, or `toError` inside cadre-core |
 | `LINK_DEADLINE_GUARD` | `packages/cadre-core/src` | A value named `…TIMEOUT_MS`, `…BUDGET_MS` or `…DEADLINE_MS` (any case) set to a number or to arithmetic over numbers | A deadline derived from `link-budget.ts`, or a classified exemption |
 | `MATH_RANDOM_GUARD` | The `PHONE_RUNTIME_GUARD` trees, except `packages/integration-tests` | Every reference to `Math.random`, the call and the bare function value alike | `randomBytes` from the crypto plugin wherever the value must be unguessable; otherwise a reason at the site |
-| `TOKEN_IN_LOG_GUARD` | `packages/cadre-core/src` | A value named `token` passed to `log(…)`, or interpolated into a template literal under `log(…)`, `new …Error(…)` or `super(…)` | `secretTag(token)`, the short non-reversible tag of a bearer secret |
+| `TOKEN_IN_LOG_GUARD` | `packages/cadre-core/src` | A value named `token` passed to `log(…)`, `console.warn` or `console.error`, or interpolated into a template literal under one of those, `new …Error(…)` or `super(…)` | `secretTag(token)`, the short non-reversible tag of a bearer secret |
 
 The reasons, in the table's order: a raw `CadrePeer` write skips the snapshot refresh, and the node then refuses control traffic from the member it just approved. Hermes and NativeScript's V8 lack or mis-implement the four web APIs, and the polyfills exist for dependencies. `String()` turns a thrown value that is not an `Error`, such as a React Native WebSocket error event, into `[object Object]`. A relayed exchange costs a fixed number of round trips, so a deadline fixed in milliseconds fails on a slow enough link ([deadlines.md](../network/deadlines.md#dial-budgets-are-counted-in-round-trips-not-milliseconds)).
 
-The last two both concern a value that admits its holder by possession. The language specification does not require `Math.random` to be unpredictable, so such a value drawn from it is guessable by anyone who has seen others from the same process. A formation invitation token is the whole credential a redemption presents ([formation.md](../strands/formation.md#formation-invitations)), while a debug line and a thrown message both travel further than it should — a terminal's scrollback, an app's error reporting.
+The last two both concern a value that admits its holder by possession. The language specification does not require `Math.random` to be unpredictable, so such a value drawn from it is guessable by anyone who has seen others from the same process. A formation invitation token is the whole credential a redemption presents ([formation.md](../strands/formation.md#formation-invitations)), while a debug line, an operator warning on the console and a thrown message all travel further than it should — a terminal's scrollback, a deployed node's log file, an app's error reporting.
 
 What the guards miss:
 
@@ -66,7 +66,7 @@ What the guards miss:
 - **`THROWN_DESCRIPTION_GUARD`:** `${err}`, `'' + err`, a bare `String(err)` outside a conditional, the packages' `test/` trees, and `cadre-host/ui`.
 - **`LINK_DEADLINE_GUARD`:** a deadline under another name (`…_WAIT_MS`), an inline `setTimeout(…, 5000)`, and every package other than cadre-core.
 - **`MATH_RANDOM_GUARD`:** the script blocks of `.svelte` components, a weak source under another name, and `packages/integration-tests`, whose uses are all test identifiers and sleep jitter.
-- **`TOKEN_IN_LOG_GUARD`:** a token under another name, one reached through a local alias, one on a plain object a log line formats with `%o`, and every package other than cadre-core.
+- **`TOKEN_IN_LOG_GUARD`:** a token under another name, one reached through a local alias, one on a plain object a log line formats with `%o`, a console call other than `warn` and `error`, and every package other than cadre-core.
 
 A flat-config entry that sets `no-restricted-syntax` replaces the selectors of earlier entries for the files it matches. A new selector set must therefore be added to every scope that should carry it, and a single allowed use is exempted at its site: a config-level exemption would remove the other guards from that file too.
 

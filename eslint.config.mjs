@@ -118,12 +118,13 @@ const MATH_RANDOM_GUARD = [
 	},
 ];
 
-// A formation token reaching a debug line or a thrown message. The token is the whole credential
-// a redemption presents, and both destinations travel further than it should — a terminal's
-// scrollback, an app's error reporting, a screen. `secretTag` (src/secret-tag.ts) is what goes
-// there instead. Two shapes: a token handed to `log` as an argument, and a token interpolated
-// into a template literal under a `log(…)`, a `new …Error(…)` or a `super(…)`. A call wrapping
-// it (`secretTag(token)`) is a child of neither shape, so it passes.
+// A formation token reaching a log line, an operator warning or a thrown message. The token is
+// the whole credential a redemption presents, and every one of those destinations travels further
+// than it should — a terminal's scrollback, a deployed node's log file, an app's error reporting,
+// a screen. `secretTag` (src/secret-tag.ts) is what goes there instead. Two shapes: a token handed
+// to `log(…)` or `console.warn` / `console.error` as an argument, and a token interpolated into a
+// template literal under one of those, a `new …Error(…)` or a `super(…)`. A call wrapping it
+// (`secretTag(token)`) is a child of neither shape, so it passes.
 //
 // NOTE: a guard against the idioms this codebase uses, not a proof. A token under another name,
 // or one passed through a local alias, passes unflagged. So does a token on an object a log line
@@ -133,11 +134,15 @@ const MATH_RANDOM_GUARD = [
 // matches on the NAME `token` alone, so a value so named that is not a secret (a parser token,
 // say) would be flagged inside cadre-core's source; none exists today, and the answer then is a
 // disable directive saying why that one is not a credential.
-const TOKEN_IN_LOG_MESSAGE = 'A formation token must not reach a log line or a thrown message — it is a bearer credential, and both travel further than it should. Pass secretTag(token) from ./secret-tag.js instead; the full digest (secretDigest) is the `JoinRequest.Id` of the same invitation, so an operator can still line a log up against the row.';
+const TOKEN_IN_LOG_MESSAGE = 'A formation token must not reach a log line, an operator warning or a thrown message — it is a bearer credential, and all of those travel further than it should. Pass secretTag(token) from ./secret-tag.js instead; the full digest (secretDigest) is the `JoinRequest.Id` of the same invitation, so an operator can still line a log up against the row.';
 const TOKEN_REFERENCE = ":matches(Identifier[name='token'], MemberExpression[property.name='token'])";
-const TOKEN_CARRIER = ":matches(CallExpression[callee.name='log'], NewExpression[callee.name=/Error$/], CallExpression[callee.type='Super'])";
+// The two call shapes that PRINT: the module-level `debug` logger, and the operator warnings a
+// library writes straight to the console (cadre-node.ts, strand-formation-manager.ts). Both take
+// the token as a direct argument as well as inside a template literal, hence the shared constant.
+const TOKEN_PRINTER = ":matches(CallExpression[callee.name='log'], CallExpression[callee.object.name='console'][callee.property.name=/^(warn|error)$/])";
+const TOKEN_CARRIER = `:matches(${TOKEN_PRINTER}, NewExpression[callee.name=/Error$/], CallExpression[callee.type='Super'])`;
 const TOKEN_IN_LOG_GUARD = [
-	`CallExpression[callee.name='log'] > ${TOKEN_REFERENCE}`,
+	`${TOKEN_PRINTER} > ${TOKEN_REFERENCE}`,
 	`${TOKEN_CARRIER} TemplateLiteral > ${TOKEN_REFERENCE}`,
 ].map((selector) => ({ selector, message: TOKEN_IN_LOG_MESSAGE }));
 

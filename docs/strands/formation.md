@@ -265,12 +265,15 @@ Every refusal carries a code from `FormationRejectionCode` (`strand-formation-re
 | `host-strand-must-be-recreated` | no | The host strand's founder is the read-secret key ([keys.md](keys.md#a-strand-whose-founder-is-the-read-secret-key-is-refused)). |
 | `busy` | yes | The responder is at its limit of concurrent sessions. |
 | `provisioning-timeout` | yes | Provisioning exceeded its work budget. The invitation is unspent. |
-| `conflict` | yes | The consent write failed for a reason other than a spent invitation. |
-| `internal` | yes | An unexpected failure on the responder. |
+| `consent-already-recorded` | yes | This redemption's consent is already recorded here: the same contact was presented twice, or a sibling machine recorded it and its reply was lost. Redeeming the invitation again helps, because that mints a fresh consent; presenting the same contact never does. |
+| `conflict` | yes | The consent write failed transiently and its retries ran out. Nothing was recorded. |
+| `internal` | yes | An unexpected failure on the responder, its control database being closed mid-session included. |
 
 Five of these are now the answer after a short [hold](#holding-a-redemption-that-is-only-early) rather than at once — `token-unknown`, `host-strand-unknown`, `host-party-key-missing`, `host-strand-not-running`, and `host-strand-unavailable` for a database still being built — because each names a record that may be arriving. `host-strand-invite-refused` is deliberately not held: it is learnt only by attempting the write, so there is nothing to hold before it, and attempting the write a second time in one session would be a retry rather than a hold. The invitation's own expiry bounds those retries.
 
 A missing code, or one this build does not know, is read as `'unrecognized'` and retried: the two parties may run different versions, and retrying an unknown answer is safe, while giving up on a join that would have succeeded is not.
+
+Every refusal decided at the consent write is also written to the answering machine's own log, naming the invitation by its short tag, the code chosen and the underlying failure. Without it an operator has no record that anyone was turned away, since the diagnostic trace needs `DEBUG=` that a deployed node does not set.
 
 ### What the joiner's call throws
 

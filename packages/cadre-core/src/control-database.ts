@@ -65,6 +65,22 @@ export function generateStampId(peerId: string): string {
 }
 
 /**
+ * Every method of {@link ControlDatabase} was called before `initialize()` or after `close()`.
+ *
+ * A named type rather than a plain `Error` because it is reachable mid-request and a handler
+ * has to tell it apart from a refusal: `CadreNode.stop()` closes the control database before
+ * it stops the control node, so a protocol handler is still registered and serving on a node
+ * whose database is gone. The strand-formation responder answers it `'internal'` by name
+ * (`strand-formation-manager.ts`, `refuseProvisioning`) instead of calling it a conflict.
+ */
+export class ControlDatabaseNotInitializedError extends Error {
+  constructor() {
+    super('ControlDatabase not initialized. Call initialize() first.');
+    this.name = 'ControlDatabaseNotInitializedError';
+  }
+}
+
+/**
  * A `FormationUsage` was to be recorded against a host `Strand` row that is not
  * present locally.
  *
@@ -120,8 +136,9 @@ export class FormationAbortedError extends BearerTokenError {
  * `ControlFormationUsageRecorder.authorizeUsage` runs after an outside approval, before the
  * manager issues a membership pass — and off nothing else. It exists because
  * without it the refusal surfaces as a generic `CHECK constraint failed: Authorized` from the
- * schema's own count-based cap clause, which the manager reports as a retryable
- * `Formation conflict, retry` — telling the joiner to retry something that can never succeed.
+ * schema's own count-based cap clause, which the manager answers with the retryable
+ * `'token-unknown'` — sending the joiner round the inviting party's machines after a seat
+ * none of them can give it.
  * Two redemptions of one token racing on the SAME node serialize behind the local write
  * queue, so the loser reads the winner's committed row and is refused here by name — the
  * use count `StrandFormationManager.validateToken` reads cannot catch that, since it was
@@ -5147,9 +5164,9 @@ export class ControlDatabase {
    *
    * The schema's count-based cap clause (`FormationUsage.Authorized`) refuses an over-limit
    * write at the database anyway — but it fails as a generic `CHECK constraint failed:
-   * Authorized`, which the manager reports as a retryable conflict. Catching it here as
-   * {@link InvitationExhaustedError} lets the joiner be told the invitation is spent instead
-   * of being sent around a loop that can never close. Runs inside the write lock, so on a
+   * Authorized`, which the formation manager answers `'token-unknown'`, sending the joiner to
+   * the next machine. Catching it here as {@link InvitationExhaustedError} lets the joiner be
+   * told the invitation is spent instead of being sent around a loop that can never close. Runs inside the write lock, so on a
    * same-node race the loser reads the winner's committed row and is refused by name.
    *
    * `knownTotalUses` lets a caller that already read the `FormationInvite` row (both
@@ -6183,7 +6200,7 @@ export class ControlDatabase {
 
   private ensureInitialized(): void {
     if (!this.initialized || !this.db) {
-      throw new Error('ControlDatabase not initialized. Call initialize() first.');
+      throw new ControlDatabaseNotInitializedError();
     }
   }
 }

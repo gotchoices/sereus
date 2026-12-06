@@ -62,6 +62,14 @@ export const FORMATION_PROTOCOL = '/sereus/formation/1.0.0';
  */
 export const INVALID_TOKEN_REASON = 'Invalid token';
 
+/**
+ * The reason a joiner is told when its consent signature does not verify. Shared with
+ * `StrandFormationManager`, whose constraint table maps the schema's own `PeerConsented`
+ * refusal to the same wording: this check runs before the write, so the CHECK firing means the
+ * stored bytes disagree with the signature, which is the same answer to the joiner.
+ */
+export const INVALID_CONSENT_REASON = 'Invalid joiner consent';
+
 /** Maximum formation message size (1MB). */
 const MAX_FORMATION_MSG_SIZE = 1024 * 1024;
 
@@ -782,7 +790,7 @@ export class FormationListener {
       log('formation session #%d contact: token tag=%s party=%s', id, secretTag(contact.token), contact.partyId);
 
       if (!this.isJoinerConsentValid(id, contact)) {
-        send({ approved: false, code: 'consent-invalid', reason: 'Invalid joiner consent' });
+        send({ approved: false, code: 'consent-invalid', reason: INVALID_CONSENT_REASON });
         return;
       }
 
@@ -1110,6 +1118,14 @@ function groupResponderAddrsByMachine(addrs: string[]): ResponderMachine[] {
  * Worth asking the next machine of the inviting party: it could not be reached, or it answered
  * with a refusal a sibling may not repeat (the invitation not replicated to it yet, the host
  * strand not running there, …). A final refusal is the party's answer, not one machine's.
+ *
+ * NOTE: `'consent-already-recorded'` is retryable and so handed over, and the hand-over sends
+ * the SAME contact, which no machine of the party can accept once the nonce's row has
+ * converged (`strand-formation-rejection.ts` explains why the code is retryable anyway: the
+ * retry that works is a fresh redemption). The hand-over therefore costs the remaining
+ * machines a dial each before the joiner retries. Harmless while the dials are cheap; if a
+ * redemption is ever seen spending its whole machine list on this code, refuse the hand-over
+ * for it here rather than making the code final.
  */
 function shouldTryNextMachine(error: unknown): error is FormationUnreachableError | FormationRejectedError {
   return error instanceof FormationUnreachableError || (error instanceof FormationRejectedError && error.retryable);

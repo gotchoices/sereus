@@ -1042,7 +1042,7 @@ describe('dialFormation failure classification', () => {
     'token-unknown', 'approval-unavailable',
     'host-strand-unknown', 'host-strand-not-running', 'host-party-key-missing', 'host-strand-invite-refused',
     'host-strand-unavailable',
-    'busy', 'provisioning-timeout', 'conflict', 'internal'
+    'busy', 'provisioning-timeout', 'consent-already-recorded', 'conflict', 'internal'
   ];
 
   it('throws FormationRejectedError carrying each code, retryable exactly for the retryable set', async () => {

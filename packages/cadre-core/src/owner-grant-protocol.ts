@@ -40,6 +40,7 @@ import {
   isEd25519KeyB64,
   isNullableBoundedString,
   isNullableUseCap,
+  refused,
   rejection,
   writeFailureRefusal,
   type ConstraintRefusalRow,
@@ -446,7 +447,7 @@ export class OwnerGrantHandler extends MemberRedemptionHandler<OwnerGrantRedeemR
         return rejection('grant-spent', 'The grant has no uses left');
       }
       log('redeeming grant %s for %s failed: %o', request.grant.key, request.ownerKey, error);
-      return constraintRefusal(error, REDEEM_CONSTRAINT_CODES) ?? writeFailureRefusal(error);
+      return refused(constraintRefusal(error, REDEEM_CONSTRAINT_CODES) ?? writeFailureRefusal(error));
     }
     // The row as held: read before the write, or the bundle's copy the seat inserted verbatim or found.
     return { accepted: true, partyId: this.partyId, grant: held ?? request.grant, alreadyOwner };
@@ -462,7 +463,7 @@ export class OwnerGrantHandler extends MemberRedemptionHandler<OwnerGrantRedeemR
         return rejection('issuer-unknown', 'The grant\'s issuer is not known as an owner here');
       }
       log('seating grant %s from %s failed: %o', request.grant.key, remotePeerId, error);
-      return constraintRefusal(error, REDEEM_CONSTRAINT_CODES) ?? writeFailureRefusal(error);
+      return refused(constraintRefusal(error, REDEEM_CONSTRAINT_CODES) ?? writeFailureRefusal(error));
     }
   }
 }

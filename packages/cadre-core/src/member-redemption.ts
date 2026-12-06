@@ -109,15 +109,32 @@ export function rejection<Code extends string>(code: Code, reason: string): Rede
   return { accepted: false, code, reason };
 }
 
+/**
+ * A refusal's cause on its own: the code and the human-facing reason, with no protocol's
+ * wrapper around it. The two classifiers below answer in this shape rather than in
+ * {@link RedemptionRejection} because the strand-formation responder classifies its write
+ * failures with the same two functions, and its refusals read `approved: false` instead
+ * (`FormationRejection` in `strand-formation-protocol.ts`). Each caller wraps.
+ */
+export interface RefusalCause<Code extends string> {
+  readonly code: Code;
+  readonly reason: string;
+}
+
+/** A classified cause as a member's refusal. */
+export function refused<Code extends string>(cause: RefusalCause<Code>): RedemptionRejection<Code> {
+  return rejection(cause.code, cause.reason);
+}
+
 /** One row of a protocol's constraint table: the constraint names the schema refuses a write with, and the code and reason each maps to. */
 export type ConstraintRefusalRow<Code extends string> = readonly [RegExp, Code, string];
 
 /** Which named constraint, if any, refused the write — read off the error's cause chain. */
-export function constraintRefusal<Code extends string>(error: unknown, table: ReadonlyArray<ConstraintRefusalRow<Code>>): RedemptionRejection<Code> | null {
+export function constraintRefusal<Code extends string>(error: unknown, table: ReadonlyArray<ConstraintRefusalRow<Code>>): RefusalCause<Code> | null {
   if (!(error instanceof Error)) return null;
   const messages = chainMessages(error);
   for (const [pattern, code, reason] of table) {
-    if (messages.some((message) => pattern.test(message))) return rejection(code, reason);
+    if (messages.some((message) => pattern.test(message))) return { code, reason };
   }
   return null;
 }
@@ -126,17 +143,17 @@ export function constraintRefusal<Code extends string>(error: unknown, table: Re
  * A write failure that is not a refusal: this member cannot read the credential row the cadre
  * holds yet, or the retry gave up (`conflict`), or something else (`internal`).
  */
-export function writeFailureRefusal(error: unknown): RedemptionRejection<'conflict' | 'internal'> {
+export function writeFailureRefusal(error: unknown): RefusalCause<'conflict' | 'internal'> {
   if (error instanceof IssuedRowNotHereYetError) {
-    return rejection('conflict', 'This member has not synced the credential yet; nothing was recorded');
+    return { code: 'conflict', reason: 'This member has not synced the credential yet; nothing was recorded' };
   }
   // NOTE: a seat torn on a member alone with an uncaught-up device was measured answering
   // `internal`, not `conflict` (cadre-invite-redeemed-at-a-member-without-the-row). Both are
   // retryable, so the holder is unaffected; if the two codes ever diverge in retryability,
   // find which tear `isRetriableControlWriteFailure` does not recognise.
   return isRetriableControlWriteFailure(error)
-    ? rejection('conflict', 'The redemption write failed transiently; nothing was recorded')
-    : rejection('internal', 'Internal redemption error');
+    ? { code: 'conflict', reason: 'The redemption write failed transiently; nothing was recorded' }
+    : { code: 'internal', reason: 'Internal redemption error' };
 }
 
 // ── Member side (handler base) ───────────────────────────────────────────────

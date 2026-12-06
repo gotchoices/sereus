@@ -67,6 +67,16 @@ export type FormationRejectionCode =
   | 'busy'
   /** Provisioning outran the responder's budget; the invitation is left unspent. */
   | 'provisioning-timeout'
+  /**
+   * This redemption's consent nonce (`FormationUsage.UsageStampId`) is already recorded on
+   * this machine — the joiner presented the same contact twice, or a sibling machine recorded
+   * it and its reply never arrived, and the row then replicated here. Retryable in the sense
+   * that matters: `requestJoin` redeems the invitation again and mints a FRESH nonce, which
+   * this machine can accept. Presenting the SAME contact to another machine cannot succeed,
+   * because the recorded row converges to all of them — see
+   * `docs/strands/formation.md` → "Formation rejection codes".
+   */
+  | 'consent-already-recorded'
   /** The consent write failed for a reason other than a spent invitation. */
   | 'conflict'
   /** An unexpected responder-side failure. */
@@ -94,6 +104,13 @@ export const FORMATION_REJECTION_RETRYABLE: Readonly<Record<FormationRejectionCo
   'host-strand-must-be-recreated': false,
   'busy': true,
   'provisioning-timeout': true,
+  // True for the retry that can work — a fresh redemption of the same invitation, which mints a
+  // new nonce (`cadre-client`'s pending-join retry calls `formStrand` again). The other retry this
+  // flag drives, `dialFormationByMachine`'s hand-over to the next machine with the SAME contact,
+  // is useless for this code and costs the joiner the remaining machines; a refinement that stops
+  // the hand-over on this one code is noted as a tripwire at `shouldTryNextMachine`. Final would
+  // dead-end `requestJoin` permanently, which is the worse of the two.
+  'consent-already-recorded': true,
   'conflict': true,
   'internal': true
 };

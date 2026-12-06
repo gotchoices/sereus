@@ -46,6 +46,7 @@ import {
   isEd25519KeyB64,
   isNullableBoundedString,
   isNullableUseCap,
+  refused,
   rejection,
   writeFailureRefusal,
   type ConstraintRefusalRow,
@@ -629,7 +630,7 @@ export class CadreInviteHandler extends MemberRedemptionHandler<CadreInviteRedee
         return rejection('invite-spent', 'The invitation has no uses left');
       }
       log('redeeming invitation %s for %s failed: %o', request.invite.key, remotePeerId, error);
-      return constraintRefusal(error, REDEEM_CONSTRAINT_CODES) ?? writeFailureRefusal(error);
+      return refused(constraintRefusal(error, REDEEM_CONSTRAINT_CODES) ?? writeFailureRefusal(error));
     }
     // The row as held: read before the write, or the bundle's copy the seat inserted verbatim
     // or found already held (its key is the primary key and every column is under the issuer's
@@ -647,7 +648,7 @@ export class CadreInviteHandler extends MemberRedemptionHandler<CadreInviteRedee
         return rejection('issuer-unknown', 'The invitation\'s issuer is not known as an owner here');
       }
       log('seating invitation %s from %s failed: %o', request.invite.key, remotePeerId, error);
-      return constraintRefusal(error, REDEEM_CONSTRAINT_CODES) ?? writeFailureRefusal(error);
+      return refused(constraintRefusal(error, REDEEM_CONSTRAINT_CODES) ?? writeFailureRefusal(error));
     }
   }
 
