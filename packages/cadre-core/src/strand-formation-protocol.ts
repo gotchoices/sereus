@@ -1122,10 +1122,13 @@ function groupResponderAddrsByMachine(addrs: string[]): ResponderMachine[] {
  * NOTE: `'consent-already-recorded'` is retryable and so handed over, and the hand-over sends
  * the SAME contact, which no machine of the party can accept once the nonce's row has
  * converged (`strand-formation-rejection.ts` explains why the code is retryable anyway: the
- * retry that works is a fresh redemption). The hand-over therefore costs the remaining
- * machines a dial each before the joiner retries. Harmless while the dials are cheap; if a
- * redemption is ever seen spending its whole machine list on this code, refuse the hand-over
- * for it here rather than making the code final.
+ * retry that works is a fresh redemption). Each remaining machine therefore runs a whole
+ * session it cannot finish: the invitation's outside approval hook is called again, and a
+ * single-use membership invitation is issued into the host strand and orphaned, both BEFORE
+ * the consent write refuses (`StrandFormationManager.provisionAsResponder` names that window
+ * and the expiry that bounds it). Accepted while an invitation names few machines and its hook
+ * tolerates the repeat call; if a redemption is ever seen spending its whole machine list on
+ * this code, refuse the hand-over for it here rather than making the code final.
  */
 function shouldTryNextMachine(error: unknown): error is FormationUnreachableError | FormationRejectedError {
   return error instanceof FormationUnreachableError || (error instanceof FormationRejectedError && error.retryable);

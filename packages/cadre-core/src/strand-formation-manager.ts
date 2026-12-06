@@ -712,13 +712,19 @@ export class StrandFormationManager {
    *   `'conflict'` described correctly.
    * - an embedder's own usage recorder or disclosure validator throwing anything at all.
    *
-   * The two operator warnings in `cadre-node.ts` carry a note saying another one in this
-   * library should go through `CadreNodeEvents` instead, unless it degrades the whole party in
-   * silence (`CadreNode.escalateIfSelfRecordStale`). This one qualifies, and no event can carry
-   * it anyway: this manager is a standalone library object with no event surface, and an
-   * embedder may have replaced the whole responder. Nothing else records that a join was turned
-   * away — `debug` needs a `DEBUG=` a deployed node does not set — which is the defect
-   * gotchoices/sereus#75 reported.
+   * `CadreNode.warnIfAnnounceAddrsDiscardRelay`'s note states the bar for writing to the
+   * console from inside this library: the operator reading the log is who can fix the
+   * condition, and the embedder's code could not act on an event instead. Both halves hold
+   * here, and the second has no alternative at all: no event can carry this, because the
+   * manager is a standalone library object with no event surface and an embedder may have
+   * replaced the whole responder. Nothing else records that a join was turned away (`debug` needs a
+   * `DEBUG=` a deployed node does not set), which is the defect gotchoices/sereus#75 reported.
+   *
+   * NOTE: one line per refused session, and a joiner holding a live multi-use invitation can
+   * repeat one refusal at will — a replayed contact is `'consent-already-recorded'` every
+   * time. Each repeat costs that joiner a whole session, the outside approval included, so the
+   * rate is bounded by the approval hook rather than by anything here. If this line is ever
+   * seen dominating a node's log, say it once per invitation tag instead of once per session.
    */
   private refuseProvisioning(token: string, resolved: ResolvedHostStrand, err: unknown): FormationRejection {
     const cause = this.provisioningRefusal(err);

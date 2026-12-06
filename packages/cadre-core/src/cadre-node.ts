@@ -2711,10 +2711,12 @@ export class CadreNode implements SAppIdLookup {
    * Keyed off `relayAddrs` AND `listenAddrs`, so a hand-written `/p2p-circuit` entry
    * in `listenAddrs` — a reservation by the longer route — is caught too.
    *
-   * NOTE: the only direct `console.*` in this library — a boot-time operator warning, not a
-   * diagnostic trace (those use `debug`, which an operator never sees without `DEBUG=`). If a
-   * second such warning ever appears here, route both through a `CadreNodeEvents` entry the
-   * embedder surfaces instead of growing a console surface inside a library.
+   * NOTE: an operator warning, not a diagnostic trace (those use `debug`, which an operator
+   * never sees without `DEBUG=`). The bar for a console write from inside a library, drawn
+   * here first and cited by the two sites that claim it: the condition costs the node or the
+   * party something it would otherwise lose in silence, and the person who can fix it is the
+   * operator reading the log, not the embedder's code. Anything the embedder's code could act
+   * on belongs in a {@link CadreNodeEvents} entry instead.
    */
   private warnIfAnnounceAddrsDiscardRelay(): void {
     const network = this.config.network;
@@ -4086,16 +4088,13 @@ export class CadreNode implements SAppIdLookup {
    * or its row removed — goes quiet here. That is the intended reading: a revoked node has
    * nothing to publish and its unreachability is the point, not a fault to report.
    *
-   * NOTE: the second `console.*` in this FILE, and the reason
-   * {@link warnIfAnnounceAddrsDiscardRelay}'s note says another should not simply be added:
-   * both are operator warnings about a configuration/health condition an embedder cannot
-   * see otherwise, and both have an event beside them (`control:write-abandoned` carries
-   * the underlying write failure). Another such condition should surface through
-   * {@link CadreNodeEvents} alone unless it likewise degrades the whole party in silence, or
-   * cannot reach an event at all. One site has since cleared that bar: a refused formation
-   * join (`strand-formation-manager.ts`, `refuseProvisioning`), whose argument is recorded
-   * there — the manager is a standalone library object with no event surface, and a refusal
-   * that leaves no trace is the defect it fixes.
+   * NOTE: an operator warning rather than an event, against the bar
+   * {@link warnIfAnnounceAddrsDiscardRelay}'s note states: by the time this gap opens, every
+   * other machine in the party has already stopped accepting this node's address, and the
+   * event beside it (`control:write-abandoned`) carries the underlying write failure, not the
+   * staleness it has added up to. A refused formation join meets the same bar
+   * (`strand-formation-manager.ts`, `refuseProvisioning`), there because that manager is a
+   * standalone library object with no event surface at all.
    */
   private escalateIfSelfRecordStale(reason: string, error: unknown): void {
     const publishedAt = this.lastSelfRecordPublishAt;

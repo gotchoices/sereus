@@ -273,7 +273,7 @@ Five of these are now the answer after a short [hold](#holding-a-redemption-that
 
 A missing code, or one this build does not know, is read as `'unrecognized'` and retried: the two parties may run different versions, and retrying an unknown answer is safe, while giving up on a join that would have succeeded is not.
 
-Every refusal decided at the consent write is also written to the answering machine's own log, naming the invitation by its short tag, the code chosen and the underlying failure. Without it an operator has no record that anyone was turned away, since the diagnostic trace needs `DEBUG=` that a deployed node does not set.
+A refusal the responder can only name by attempting the consent write and reading the failure — `consent-already-recorded`, `conflict`, `internal`, and the `host-strand-unknown` or `token-unknown` the control schema's own constraints produce — is also written to the answering machine's own log, naming the invitation by its short tag, the code chosen and the underlying failure. A spent invitation is the one such refusal left out: the write names it outright, and the use counts an operator wants from it go to the diagnostic trace instead. Without that record an operator has no sign that anyone was turned away, since the trace needs `DEBUG=` that a deployed node does not set.
 
 ### What the joiner's call throws
 

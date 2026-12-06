@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import {
   generatePrivateKey,
   getPublicKey,
@@ -208,6 +208,12 @@ describe('strand formation consent (provision-then-record, real recorder)', () =
 
   afterAll(async () => {
     await node?.stop();
+  });
+
+  // `captureWarnings` replaces `console.warn` for the whole process: a case that throws before
+  // its own `restore()` would otherwise silence every later case's warnings.
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it('(a) rejects an unknown token without disclosing identity or membership key', async () => {
@@ -753,6 +759,8 @@ describe('strand formation consent (provision-then-record, real recorder)', () =
     expect(await db.countFormationUsage(token)).toBe(0);
     expect(line).toContain('host-strand-unknown');
     expect(line).toContain('StrandExists');
+    // The database's own refusal text reaches this line verbatim; the token must not.
+    expect(line).not.toContain(token);
   });
 
   it('(r) an invitation that expires during its approval is answered token-unknown, writing no row', async () => {
@@ -792,6 +800,7 @@ describe('strand formation consent (provision-then-record, real recorder)', () =
     expect(await db.countFormationUsage(token)).toBe(0);
     expect(line).toContain('token-unknown');
     expect(line).toContain('Authorized');
+    expect(line).not.toContain(token);
   }, 30_000);
 
   it('(p) an InvitationExhaustedError from the recorder maps to the same "token-spent" a spent invite gives', async () => {
