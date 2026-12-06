@@ -113,6 +113,12 @@ export interface FormationReadinessReads {
    * hook will sign with here": nothing knows which enrolled key a hook will choose until it
    * answers.
    *
+   * NOTE: so this closes the window where NO key has reached the machine, not the one where the
+   * key the hook actually signs with has not. A party that enrolls a second approver, or rotates
+   * its key, leaves a machine holding the old row answering `answerable` and then refusing
+   * `approval-invalid` finally — the same shape as the defect this gap closes, keyed on which row
+   * (`bug-approval-key-the-hook-signs-with-is-not-held`).
+   *
    * Read RAW, without dropping a row whose stamp is retired in `Revocation` — unlike
    * `queryCadrePeers` and the other membership reads — because the redemption this mirrors is
    * raw too: `ControlFormationUsageRecorder.obtainApproval` reads through

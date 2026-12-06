@@ -157,7 +157,7 @@ export interface FormationHoldRequest {
 /** What {@link FormationHold} needs from its host (`CadreNode`), injected so it is testable alone. */
 export interface FormationHoldOptions {
   /**
-   * The four reads {@link decideFormationReadiness} walks — the same ones a redemption makes,
+   * The five reads {@link decideFormationReadiness} walks — the same ones a redemption makes,
    * and the same ones the readiness probe is answered from.
    */
   reads: FormationReadinessReads;
@@ -188,9 +188,9 @@ export interface FormationHoldOptions {
  * {@link wait} resolves on the first notify after it was called, at `withinMs`, or when the
  * session's signal aborts.
  *
- * A notify arriving while the hold is mid-walk is LATCHED rather than lost. The walk is four
- * control reads, so a record landing during one must make the next wait return at once instead
- * of sitting out the rest of the allowance — which is also why the waiter is registered before
+ * A notify arriving while the hold is mid-walk is LATCHED rather than lost. The walk is up to five
+ * control reads, so a record landing during one must make the next wait return at once instead of
+ * sitting out the rest of the allowance — which is also why the waiter is registered before
  * the first walk rather than after it. An ABORT during a walk is checked the same way, since
  * `addEventListener` never fires for a signal that has already aborted.
  */

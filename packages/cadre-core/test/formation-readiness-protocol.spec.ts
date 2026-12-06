@@ -44,6 +44,11 @@ function liveInvite(overrides: Partial<FormationInviteFacts> = {}): FormationInv
   return { sAppId: 'app', expiresAtMs: null, totalUses: null, strandId: 'strand-1', validationUrl: null, ...overrides };
 }
 
+/** The same, demanding an outside approval: every redemption of it obtains one before issuing. */
+function approvalInvite(overrides: Partial<FormationInviteFacts> = {}): FormationInviteFacts {
+  return liveInvite({ validationUrl: 'https://approver.example/formation', ...overrides });
+}
+
 /**
  * Reads for one machine: whatever `invite` says (null for "no row here"), the host strand
  * `host` resolves to, and a closed strand's key and runtime.
@@ -146,12 +151,23 @@ describe('decideFormationReadiness', () => {
     // Each row is a step the real pre-checks reach, and the walk stops at the first thing
     // missing, so a machine without the strand's row is never reported against its runtime.
     // The two gaps of a closed strand are the exception: a redemption meets both at once.
+    //
+    // The approval gap is asked of EVERY binding, the unbound row included: both write paths
+    // obtain the approval before any issuance, and a machine with no enrolled key refuses
+    // `approval-invalid`, which is FINAL — so a walk calling it answerable would let an inviting
+    // app close and the guest then be turned away for good.
     const cases: Array<[string, Parameters<typeof reads>[0], FormationReadyResponse]> = [
       ['no invitation row here', { invite: null }, { status: 'gaps', gaps: ['invitation-record'] }],
       ['an unbound invitation', { invite: liveInvite({ strandId: null }), host: { kind: 'unbound' } },
         { status: 'answerable', gaps: [] }],
       ['a bound invitation whose strand row is elsewhere', { invite: liveInvite(), host: { kind: 'missing', strandId: 'strand-1' } },
         { status: 'gaps', gaps: ['strand-record'] }],
+      ['an invitation needing an approval with no key here', { invite: approvalInvite(), approvalKey: false, membershipKey: false, runtime: 'absent' },
+        { status: 'gaps', gaps: ['approval-key'] }],
+      ['an UNBOUND invitation needing an approval with no key here', { invite: approvalInvite({ strandId: null }), host: { kind: 'unbound' }, approvalKey: false },
+        { status: 'gaps', gaps: ['approval-key'] }],
+      ['an invitation needing an approval with a key here', { invite: approvalInvite() },
+        { status: 'answerable', gaps: [] }],
       ['an open host strand', { invite: liveInvite(), host: BOUND_OPEN_STRAND },
         { status: 'answerable', gaps: [] }],
       ['a closed host strand with no membership key here', { invite: liveInvite(), membershipKey: false },
@@ -170,26 +186,6 @@ describe('decideFormationReadiness', () => {
     for (const [what, options, expected] of cases) {
       expect(await decideFormationReadiness(reads(options), 'invite-x', Date.now()), what).toEqual(expected);
     }
-  });
-
-  it('reports the approval-key gap only until an approval key is enrolled here', async () => {
-    // An invitation demanding an outside approval is refused `approval-invalid` — FINAL — by a
-    // machine holding no `ValidationKey` row, so a walk that called such a machine answerable
-    // would let an inviting app close and the guest then be turned away for good. The gap is
-    // reported before the issuance gaps, where a redemption meets it, and stops the walk.
-    const approvalInvite = liveInvite({ validationUrl: 'https://approver.example/formation' });
-
-    expect(await decideFormationReadiness(
-      reads({ invite: approvalInvite, approvalKey: false, membershipKey: false, runtime: 'absent' }),
-      'invite-x',
-      Date.now()
-    )).toEqual({ status: 'gaps', gaps: ['approval-key'] });
-
-    expect(await decideFormationReadiness(
-      reads({ invite: approvalInvite, approvalKey: true }),
-      'invite-x',
-      Date.now()
-    )).toEqual({ status: 'answerable', gaps: [] });
   });
 });
 
