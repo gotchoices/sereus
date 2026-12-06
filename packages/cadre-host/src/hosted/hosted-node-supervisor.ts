@@ -41,6 +41,9 @@ export const HOSTED_NODE_RESPAWN_BACKOFF_MAX_MS = 5 * 60_000;
  * as much a crash loop as one that never spawns. Give-up happens on whichever
  * comes first — an attempt that throws with the cap reached, or a pass that finds
  * the node down with the cap already reached.
+ *
+ * The budget measures one host process: attempts a previous host recorded are
+ * cleared rather than counted (`HostedNodeSupervisor.clearAttemptsFromPreviousHost`).
  */
 export const HOSTED_NODE_RESPAWN_MAX_ATTEMPTS = 5;
 
@@ -121,6 +124,15 @@ export class HostedNodeSupervisor {
   private readonly store: HostedNodeStore;
   private readonly orchestrator: SupervisedOrchestrator;
   private readonly now: () => Date;
+  /**
+   * When this host process started, read from the injected clock at construction.
+   * `bin/host.ts` builds the supervisor once per host process, right after the
+   * orchestrator and the service, which is what lets construction time stand in
+   * for the host's start — a supervisor re-created inside one process would read
+   * that process's own live attempt counts as a previous host's and clear them
+   * (see {@link clearAttemptsFromPreviousHost}).
+   */
+  private readonly hostStartedAtMs: number;
 
   private timer?: ReturnType<typeof setInterval>;
   private unsubscribe?: () => void;
@@ -134,6 +146,7 @@ export class HostedNodeSupervisor {
     this.store = opts.store;
     this.orchestrator = opts.orchestrator;
     this.now = opts.now ?? (() => new Date());
+    this.hostStartedAtMs = this.now().getTime();
     log('HostedNodeSupervisor initialized');
   }
 
@@ -285,24 +298,85 @@ export class HostedNodeSupervisor {
       this.refillBudgetIfHealthy(node);
       return undefined;
     }
+    // The node is down. Both checks below read the attempt count, so a count the
+    // previous host process recorded is cleared first — it is not evidence about
+    // this one.
+    const current = this.clearAttemptsFromPreviousHost(node);
     // The budget is spent, and the last attempt did not stay up long enough to
     // refill it. Checked here and not only when `respawn` throws: a spawn that
     // succeeds and then dies at once (a crash on boot, a port clash) never
     // throws, so a catch-only check would respawn it forever.
-    // NOTE: a record at the cap whose last respawn was still up but not yet
-    // refilled when the host went down is given up on host restart rather than
-    // tried once more; if that is ever seen, skip this check when the host
-    // started after `respawn.lastAttemptAt`.
-    const attempts = node.respawn?.attempts ?? 0;
+    const attempts = current.respawn?.attempts ?? 0;
     if (attempts >= HOSTED_NODE_RESPAWN_MAX_ATTEMPTS) {
-      await this.giveUp(node.id, attempts, 'the node did not stay running after its last respawn');
+      await this.giveUp(current.id, attempts, 'the node did not stay running after its last respawn');
       return undefined;
     }
-    if (!this.backoffElapsed(node)) {
-      log('hosted node %s is down but still inside its respawn backoff', node.id);
+    if (!this.backoffElapsed(current)) {
+      log('hosted node %s is down but still inside its respawn backoff', current.id);
       return undefined;
     }
-    return this.attemptRespawn(node);
+    return this.attemptRespawn(current);
+  }
+
+  /**
+   * Clear an attempt count that a *previous* host process recorded, returning the
+   * view the rest of the pass must reconcile against.
+   *
+   * The budget measures one host process. A count stamped before
+   * {@link hostStartedAtMs} describes a crash loop the previous host process was
+   * watching: the restart killed every child, so the "did not stay running" the
+   * give-up check would read into it was the restart and not the node, and the
+   * backoff it would serve is measured from an attempt no longer running. Clearing
+   * both costs a host restart nothing — the node is respawned in the startup pass
+   * on a full budget, and that respawn counts as attempt 1.
+   *
+   * A node that crash-loops on its own while the host stays up is unaffected: its
+   * attempts are stamped after the host started.
+   *
+   * NOTE: accepted tradeoff — a host that is itself crash-looping therefore
+   * restarts its nodes once per host start without bound. That is a host-level
+   * fault, bounded by how often the host restarts, and the right trade against
+   * stranding an always-on node on `error` after a few quick reboots. Revisit if a
+   * crash-looping host is ever seen spawning children faster than it dies.
+   */
+  private clearAttemptsFromPreviousHost(node: HostedNode): HostedNode {
+    if (!this.attemptsPredateHost(node)) return node;
+    // Re-read before writing, for the reason `refillBudgetIfHealthy` gives: `node`
+    // is the snapshot this pass started from, now older than the `isRunning` await,
+    // and `store.put` replaces the whole row.
+    const stored = this.store.get(node.id);
+    // Removed mid-pass — a `put` here would bring the record back. The rest of the
+    // pass runs against the cleared snapshot and `respawn` throws on the missing
+    // record, which is the removal path's own ending.
+    if (!stored) return withoutAttemptHistory(node);
+    if (!this.attemptsPredateHost(stored)) return stored;
+    const cleared = withoutAttemptHistory(stored);
+    try {
+      this.store.put(cleared);
+      log('hosted node %s carried %d respawn attempt(s) from a previous host process — budget cleared',
+        node.id, stored.respawn?.attempts ?? 0);
+    } catch (err) {
+      // Carry on against the cleared view rather than the stale count: `respawn`
+      // re-reads the record and increments whatever is on disk, so the node gets
+      // one attempt instead of none, and the give-up check below sees a budget
+      // this host has not spent.
+      log('failed to clear carried-over respawn attempts for %s: %s', node.id, describeThrown(err));
+    }
+    return cleared;
+  }
+
+  /**
+   * Whether a record carries attempts recorded before this host process started.
+   * An unparsable timestamp cannot be placed either side of that start, so it is
+   * treated as this host's — being wrong the other way would erase real attempt
+   * history, and `backoffElapsed` already keeps such a record from wedging.
+   */
+  private attemptsPredateHost(node: HostedNode): boolean {
+    const respawn = node.respawn;
+    if (!respawn || respawn.attempts === 0) return false;
+    const last = Date.parse(respawn.lastAttemptAt);
+    if (Number.isNaN(last)) return false;
+    return last < this.hostStartedAtMs;
   }
 
   /**
@@ -436,4 +510,15 @@ export class HostedNodeSupervisor {
       }
     }
   }
+}
+
+/**
+ * The record with its whole respawn history dropped, not merely its count zeroed:
+ * the backoff check reads `lastAttemptAt` whatever the count, so a stamp a previous
+ * host left would still hold the node for one base wait — and the point of clearing
+ * is that the record reconciles exactly like a node that has never crashed.
+ */
+function withoutAttemptHistory(node: HostedNode): HostedNode {
+  const { respawn: _respawn, ...rest } = node;
+  return rest;
 }

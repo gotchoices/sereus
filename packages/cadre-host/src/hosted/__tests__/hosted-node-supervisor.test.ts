@@ -278,6 +278,50 @@ describe('HostedNodeSupervisor.reconcile', () => {
     expect(h.orch.createCalls).toHaveLength(1 + HOSTED_NODE_RESPAWN_MAX_ATTEMPTS);
   });
 
+  // A host restart takes every child with it, so a count the previous host process
+  // recorded says nothing about whether this node will stay up. `makeHarness`
+  // builds the supervisor at START_MS, so a stamp before that is a previous host's.
+  it('starts a node at the attempt cap whose attempts predate this host process', async () => {
+    const h = makeHarness();
+    const view = await h.join();
+    h.store.put({
+      ...requireNode(h.store, view.id),
+      status: 'joined',
+      respawn: {
+        attempts: HOSTED_NODE_RESPAWN_MAX_ATTEMPTS,
+        lastAttemptAt: new Date(h.nowMs() - 1_000).toISOString(),
+      },
+    });
+    // The reboot that restarted the host took the child with it.
+    h.orch.crash(dockerIdOf(view));
+
+    await expect(h.supervisor.reconcile()).resolves.toEqual([view.id]);
+
+    const stored = requireNode(h.store, view.id);
+    expect(stored.status).toBe('joined');
+    expect(stored.dockerId).toBe('dock_2');
+    // Cleared, so this respawn is attempt 1 of a full budget — not a give-up.
+    expect(stored.respawn?.attempts).toBe(1);
+  });
+
+  it('does not hold a node in a backoff measured from before this host process', async () => {
+    const h = makeHarness();
+    const view = await h.join();
+    h.store.put({
+      ...requireNode(h.store, view.id),
+      status: 'joined',
+      // Three attempts would mean a 40s wait; the stamp is a second before the
+      // host started, so without clearing the node misses the startup pass and
+      // comes back only at a later sweep.
+      respawn: { attempts: 3, lastAttemptAt: new Date(h.nowMs() - 1_000).toISOString() },
+    });
+    h.orch.crash(dockerIdOf(view));
+
+    // The clock does not move: this is the startup pass.
+    await expect(h.supervisor.reconcile()).resolves.toEqual([view.id]);
+    expect(requireNode(h.store, view.id).respawn?.attempts).toBe(1);
+  });
+
   it('refills the attempt budget once a respawned node has stayed up', async () => {
     const h = makeHarness();
     const view = await h.join();
@@ -350,6 +394,11 @@ describe('HostedNodeSupervisor.reconcile', () => {
   it('leaves a record removed mid-attempt alone instead of recreating it as error', async () => {
     const h = makeHarness();
     const view = await h.join();
+    // Past the healthy window before stamping, so the attempt below lands after
+    // the supervisor's construction: a stamp from before it reads as a previous
+    // host's and has its budget cleared, which would skip the give-up path
+    // entirely and leave this test asserting nothing.
+    h.advance(HOSTED_NODE_RESPAWN_HEALTHY_MS + 1_000);
     h.store.put({
       ...requireNode(h.store, view.id),
       status: 'joined',
