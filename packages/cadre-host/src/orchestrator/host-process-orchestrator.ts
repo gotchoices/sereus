@@ -32,7 +32,7 @@ import {
   reusedNodePorts,
 } from './port-allocator.js';
 import { StateStore, type PersistedHandle, type PersistedState } from './state-store.js';
-import { isPidAlive } from './pid-liveness.js';
+import { bootTimeMs, isPidAlive, procNames } from './pid-liveness.js';
 import { assertPortFree, type PortBinding } from './port-probe.js';
 import type { NodeClass, PushCredentials } from '@serfab/cadre-core';
 // The child's `cadre.json` is typed against the CLI's own config schema, so a key the CLI stops
@@ -783,7 +783,7 @@ export class HostProcessOrchestrator implements Orchestrator {
 
   async stopContainer(dockerId: string): Promise<void> {
     const handle = this.requireHandle(dockerId);
-    if (!isPidAlive(handle.pid)) {
+    if (!isPidOurs(handle)) {
       handle.alive = false;
       this.persist();
       return;
@@ -838,7 +838,7 @@ export class HostProcessOrchestrator implements Orchestrator {
 
   async removeContainer(dockerId: string): Promise<void> {
     const handle = this.requireHandle(dockerId);
-    if (isPidAlive(handle.pid)) {
+    if (isPidOurs(handle)) {
       await this.stopContainer(dockerId);
     }
 
@@ -873,7 +873,7 @@ export class HostProcessOrchestrator implements Orchestrator {
 
   async getStats(dockerId: string): Promise<OrchestratorStats> {
     const handle = this.requireHandle(dockerId);
-    if (!isPidAlive(handle.pid)) {
+    if (!isPidOurs(handle)) {
       return { cpuPercent: 0, memoryBytes: 0, networkRxBytes: 0, networkTxBytes: 0 };
     }
     try {
@@ -1027,14 +1027,36 @@ function resolveCadreCliBin(): string {
  * A handle re-attached from `state.json` after a host restart has no
  * `ChildProcess`, so it falls back to the pid plus that token file, which tells our
  * child apart from an unrelated process that inherited its pid.
+ *
+ * Not after a reboot, though: the token file is still on disk, and the old pid is
+ * handed out again, often to a thread (a libuv worker of cadre-host itself, seen on a
+ * VPS), which the pid probe reports alive. {@link isPidOurs} rules those out.
  */
 function isHandleLive(handle: Handle): boolean {
   const { child } = handle;
   if (child) {
     return child.exitCode === null && child.signalCode === null && isPidAlive(handle.pid);
   }
-  return isPidAlive(handle.pid) && tokenMatches(handle.workdir, handle.startupToken);
+  return isPidOurs(handle) && tokenMatches(handle.workdir, handle.startupToken);
 }
+
+/**
+ * Whether `handle.pid` is alive and not known to be someone else's. The gate before any signal
+ * is sent to it: after a reboot a re-attached handle's pid may name another process, or a thread
+ * of cadre-host itself, and SIGKILL to a thread id ends its whole process. Unlike
+ * {@link isHandleLive} it does not need the startup token, so a re-attached child that has not
+ * written it yet can still be stopped.
+ */
+function isPidOurs(handle: Handle): boolean {
+  if (!handle.child) {
+    if (Date.parse(handle.spawnedAt) < bootTimeMs() - BOOT_TIME_SLACK_MS) return false;
+    if (procNames(handle.pid, handle.workdir) === false) return false;
+  }
+  return isPidAlive(handle.pid);
+}
+
+/** Allowance for `os.uptime()` rounding when comparing a spawn time with the boot time. */
+const BOOT_TIME_SLACK_MS = 2_000;
 
 function tokenMatches(workdir: string, expected: string): boolean {
   const tokenPath = join(workdir, STARTUP_TOKEN_FILE);

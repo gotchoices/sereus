@@ -7,7 +7,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve as resolvePath } from 'node:path';
@@ -545,6 +545,73 @@ describe('HostProcessOrchestrator.isRunning', () => {
     process.kill(pid, 'SIGKILL');
     await waitFor(() => !isPidAlive(pid));
     expect(await b.isRunning(dockerId)).toBe(false);
+  });
+
+  /** Rewrite one persisted handle, as a host restart after a reboot would find it. */
+  function rewriteHandle(rootDir: string, change: (handle: Record<string, unknown>) => void): void {
+    const statePath = join(rootDir, 'state.json');
+    const state = JSON.parse(readFileSync(statePath, 'utf8')) as { handles: Record<string, unknown>[] };
+    for (const handle of state.handles) change(handle);
+    writeFileSync(statePath, JSON.stringify(state), 'utf8');
+  }
+
+  // After a reboot the token file is still on disk and the old pid is handed out again. Seen
+  // on a VPS: the pid had become a libuv worker thread of cadre-host itself, signal 0 to it
+  // succeeded, the token matched, and the node was never respawned.
+  it('treats a re-attached handle spawned before this boot as dead', async () => {
+    const rootDir = join(tmpRoot, 'reattach-before-boot');
+    const a = makeOrchestrator({ rootDir });
+    const { dockerId } = await a.createContainer(makeRequest('c1'));
+    const { pid } = decodeDockerId(dockerId);
+    await waitFor(() => existsSync(join(rootDir, 'c1', '.startup-token')));
+
+    rewriteHandle(rootDir, (handle) => { handle.spawnedAt = new Date(0).toISOString(); });
+    const b = makeOrchestrator({ rootDir });
+    await b.init();
+    expect(await b.isRunning(dockerId)).toBe(false);
+
+    process.kill(pid, 'SIGKILL');
+    await waitFor(() => !isPidAlive(pid));
+  });
+
+  it('never signals a pid a re-attached handle spawned before this boot names now', async () => {
+    const rootDir = join(tmpRoot, 'reattach-stop-foreign');
+    const a = makeOrchestrator({ rootDir });
+    const { dockerId } = await a.createContainer(makeRequest('c1'));
+    const { pid } = decodeDockerId(dockerId);
+    await waitFor(() => existsSync(join(rootDir, 'c1', '.startup-token')));
+    process.kill(pid, 'SIGKILL');
+    await waitFor(() => !isPidAlive(pid));
+
+    // The pid now names an unrelated process, as after a reboot.
+    const bystander = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' });
+    try {
+      rewriteHandle(rootDir, (handle) => { handle.pid = bystander.pid; handle.spawnedAt = new Date(0).toISOString(); });
+      const b = makeOrchestrator({ rootDir });
+      await b.init();
+      await b.stopContainer(dockerId);
+      await b.removeContainer(dockerId);
+      expect(isPidAlive(bystander.pid!)).toBe(true);
+    } finally {
+      bystander.kill('SIGKILL');
+    }
+  });
+
+  it.runIf(process.platform === 'linux')('treats a re-attached pid that is not our child as dead (Linux)', async () => {
+    const rootDir = join(tmpRoot, 'reattach-other-pid');
+    const a = makeOrchestrator({ rootDir });
+    const { dockerId } = await a.createContainer(makeRequest('c1'));
+    const { pid } = decodeDockerId(dockerId);
+    await waitFor(() => existsSync(join(rootDir, 'c1', '.startup-token')));
+
+    // A live process, with the token still matching, that is not the child: this test's own.
+    rewriteHandle(rootDir, (handle) => { handle.pid = process.pid; });
+    const b = makeOrchestrator({ rootDir });
+    await b.init();
+    expect(await b.isRunning(dockerId)).toBe(false);
+
+    process.kill(pid, 'SIGKILL');
+    await waitFor(() => !isPidAlive(pid));
   });
 });
 
