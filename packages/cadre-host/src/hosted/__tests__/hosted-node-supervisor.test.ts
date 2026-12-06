@@ -394,17 +394,19 @@ describe('HostedNodeSupervisor.reconcile', () => {
   it('leaves a record removed mid-attempt alone instead of recreating it as error', async () => {
     const h = makeHarness();
     const view = await h.join();
-    // Past the healthy window before stamping, so the attempt below lands after
-    // the supervisor's construction: a stamp from before it reads as a previous
-    // host's and has its budget cleared, which would skip the give-up path
-    // entirely and leave this test asserting nothing.
+    // The stamp below has to land after the supervisor's construction, or the
+    // record reads as a previous host's and its budget is cleared — leaving it
+    // nowhere near the cap, so the `error` write this test forbids was never in
+    // prospect.
     h.advance(HOSTED_NODE_RESPAWN_HEALTHY_MS + 1_000);
     h.store.put({
       ...requireNode(h.store, view.id),
       status: 'joined',
-      // One attempt short of the cap (at the cap, the pass would give up before
-      // attempting), and long past the longest backoff — so the next failure
-      // lands straight in the give-up path.
+      // One attempt short of the cap (at the cap, the pass gives up before
+      // attempting) and long past the longest backoff, so the failing attempt
+      // below is the one that spends the budget: a record still on disk would be
+      // marked `error`. This one is removed mid-spawn, so neither the attempt
+      // write nor the give-up decision may bring it back.
       respawn: {
         attempts: HOSTED_NODE_RESPAWN_MAX_ATTEMPTS - 1,
         lastAttemptAt: new Date(h.nowMs() - 10 * 60_000).toISOString(),

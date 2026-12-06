@@ -370,6 +370,14 @@ export class HostedNodeSupervisor {
    * An unparsable timestamp cannot be placed either side of that start, so it is
    * treated as this host's — being wrong the other way would erase real attempt
    * history, and `backoffElapsed` already keeps such a record from wedging.
+   *
+   * NOTE: both sides of the comparison are wall-clock readings. A machine whose
+   * clock is corrected forward after boot (no battery-backed RTC, NTP landing
+   * after cadre-host starts) can take {@link hostStartedAtMs} from *behind* the
+   * previous host's `lastAttemptAt`, and the carried-over count is then kept as
+   * this host's — the behaviour this clearing exists to remove. If that is ever
+   * seen, stamp each attempt with an id for the host process that made it and
+   * compare identity instead of time, which needs no clock at all.
    */
   private attemptsPredateHost(node: HostedNode): boolean {
     const respawn = node.respawn;
