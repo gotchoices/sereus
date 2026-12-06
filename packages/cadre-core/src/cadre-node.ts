@@ -12913,7 +12913,7 @@ export class CadreNode implements SAppIdLookup {
   /**
    * Whether this machine could answer a redemption of `token` right now
    * (`docs/strands/formation.md` → "Whether a named machine can answer yet"). The decision is
-   * {@link decideFormationReadiness}; this supplies the four reads it walks — the same reads a
+   * {@link decideFormationReadiness}; this supplies the five reads it walks — the same reads a
    * real redemption makes, from this node's own control database and strand manager rather
    * than from an installed formation responder, which an embedder may have replaced.
    *
@@ -12925,7 +12925,7 @@ export class CadreNode implements SAppIdLookup {
   }
 
   /**
-   * The four reads the readiness walk takes, from this node's own control database and strand
+   * The five reads the readiness walk takes, from this node's own control database and strand
    * manager. Shared by the probe above and by the responder's record-arrival hold
    * ({@link armFormationHold}), which is the point: the hold's idea of "not yet" is then the
    * same one the probe reports, and both predict the same issuance.
@@ -12939,6 +12939,8 @@ export class CadreNode implements SAppIdLookup {
     return {
       readToken: (value) => reader().readToken(value),
       resolveStrand: (read) => reader().resolveStrand(read),
+      holdsApprovalKey: async () =>
+        (await this.requireControlDatabase('read formation readiness').queryValidationKeys()).length > 0,
       holdsMembershipKey: async (strandId) =>
         await this.requireControlDatabase('read formation readiness').queryStrandPartyKey(strandId) !== null,
       hostStrandRuntime: (strandId) => this.hostStrandRuntime(strandId).kind,

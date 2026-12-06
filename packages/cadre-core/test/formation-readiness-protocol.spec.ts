@@ -52,6 +52,7 @@ function reads(options: {
   invite: FormationInviteFacts | null;
   usesRecorded?: number | null;
   host?: ResolvedHostStrand;
+  approvalKey?: boolean;
   membershipKey?: boolean;
   runtime?: HostStrandRuntimeKind;
 }): FormationReadinessReads {
@@ -59,6 +60,7 @@ function reads(options: {
     readToken: async (token): Promise<FormationTokenRead> =>
       ({ token, invite: options.invite, usesRecorded: options.usesRecorded ?? null }),
     resolveStrand: async () => options.host ?? BOUND_CLOSED_STRAND,
+    holdsApprovalKey: async () => options.approvalKey ?? true,
     holdsMembershipKey: async () => options.membershipKey ?? true,
     hostStrandRuntime: () => options.runtime ?? 'live'
   };
@@ -168,6 +170,26 @@ describe('decideFormationReadiness', () => {
     for (const [what, options, expected] of cases) {
       expect(await decideFormationReadiness(reads(options), 'invite-x', Date.now()), what).toEqual(expected);
     }
+  });
+
+  it('reports the approval-key gap only until an approval key is enrolled here', async () => {
+    // An invitation demanding an outside approval is refused `approval-invalid` — FINAL — by a
+    // machine holding no `ValidationKey` row, so a walk that called such a machine answerable
+    // would let an inviting app close and the guest then be turned away for good. The gap is
+    // reported before the issuance gaps, where a redemption meets it, and stops the walk.
+    const approvalInvite = liveInvite({ validationUrl: 'https://approver.example/formation' });
+
+    expect(await decideFormationReadiness(
+      reads({ invite: approvalInvite, approvalKey: false, membershipKey: false, runtime: 'absent' }),
+      'invite-x',
+      Date.now()
+    )).toEqual({ status: 'gaps', gaps: ['approval-key'] });
+
+    expect(await decideFormationReadiness(
+      reads({ invite: approvalInvite, approvalKey: true }),
+      'invite-x',
+      Date.now()
+    )).toEqual({ status: 'answerable', gaps: [] });
   });
 });
 

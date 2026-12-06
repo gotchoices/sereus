@@ -8,9 +8,9 @@
  * inviting app when that is actually true, so apps inferred it from a commit of the strand
  * being held elsewhere — an inference that is wrong in both directions. A commit held
  * elsewhere says one machine stored one commit; answering a join needs the invitation's row,
- * the strand's row, this party's membership key for the strand, a runtime for it and a built
- * database. This protocol asks the machine that would answer, which is the only place all
- * five are known.
+ * the strand's row, an enrolled approval key where the invitation demands an approval, this
+ * party's membership key for the strand, a runtime for it and a built database. This protocol
+ * asks the machine that would answer, which is the only place all six are known.
  *
  * Modeled on `strand-addr-protocol.ts` and deliberately not a second framing: a dedicated
  * protocol id, 4-byte big-endian length-prefixed JSON frames, `node.handle` on the receiver,
@@ -64,7 +64,7 @@ export const FORMATION_READY_PROTOCOL = '/sereus/formation-ready/1.0.0';
 
 /**
  * Maximum formation-readiness frame size. A request is one token and a response one status
- * plus at most five gap names, so this is a defensive cap — far below the 1MB seed ceiling —
+ * plus at most six gap names, so this is a defensive cap — far below the 1MB seed ceiling —
  * that bounds the bytes a peer can make the receiver buffer per stream.
  */
 const MAX_READY_SIZE = 4 * 1024;
@@ -98,7 +98,7 @@ function gapless(status: FormationReadyStatus): FormationReadyResponse {
 export type HostStrandRuntimeKind = 'live' | 'waking' | 'building' | 'absent';
 
 /**
- * The four reads {@link decideFormationReadiness} takes, each the same read a real redemption
+ * The five reads {@link decideFormationReadiness} takes, each the same read a real redemption
  * makes. `CadreNode` supplies them from its own control database and strand manager, which is
  * what makes the answer this node's rather than an installed responder's.
  */
@@ -107,6 +107,23 @@ export interface FormationReadinessReads {
   readToken(token: string): Promise<FormationTokenRead>;
   /** The host strand the invitation binds (`FormationUsageRecorder.resolveStrand`). */
   resolveStrand(read: FormationTokenRead): Promise<ResolvedHostStrand>;
+  /**
+   * Whether ANY approval key is enrolled here (`ControlDatabase.queryValidationKeys`). Asked
+   * only of an invitation that carries a `ValidationUrl`, and deliberately not "is the key the
+   * hook will sign with here": nothing knows which enrolled key a hook will choose until it
+   * answers.
+   *
+   * Read RAW, without dropping a row whose stamp is retired in `Revocation` — unlike
+   * `queryCadrePeers` and the other membership reads — because the redemption this mirrors is
+   * raw too: `ControlFormationUsageRecorder.obtainApproval` reads through
+   * `queryValidationKeyStampId`, which is raw by design, and the schema's
+   * `FormationUsage.Authorized` CHECK selects `ValidationKey` with no `Revocation` exclusion.
+   * Removing a key deletes its row, so a retired stamp with a live row is only the convergence
+   * race `ControlDatabase.queryRevokedStamps` describes, and in that race a redemption accepts
+   * the key. Filtering here would report a gap for a redemption that succeeds, which is the one
+   * disagreement this walk exists to prevent.
+   */
+  holdsApprovalKey(): Promise<boolean>;
   /** Whether this party's membership key for a closed host strand is here. */
   holdsMembershipKey(strandId: string): Promise<boolean>;
   /** How this machine's runtime for the host strand stands, as it stands now. */
@@ -115,9 +132,9 @@ export interface FormationReadinessReads {
 
 /**
  * Whether a machine could answer a redemption of `token` right now: a dry run of the
- * pre-checks `StrandFormationManager.provisionAsResponder` and
- * `CadreNode.issueStrandMembershipInvite` make, in their order, writing nothing, spending no
- * budget and — unlike a redemption — waking nothing.
+ * pre-checks `StrandFormationManager.provisionAsResponder`,
+ * `ControlFormationUsageRecorder.authorize` and `CadreNode.issueStrandMembershipInvite` make, in
+ * their order, writing nothing, spending no budget and — unlike a redemption — waking nothing.
  *
  * Each step stops the walk, so a machine missing an earlier thing is not asked about a later
  * one: that is the order a redemption would fail in, and reporting "no strand record AND no
@@ -128,10 +145,17 @@ export interface FormationReadinessReads {
  * - An expired or used-up invitation → `spent`, its own answer rather than a gap: no amount
  *   of waiting makes it redeemable, and folding it into the record gap would leave an app
  *   showing "waiting for replication" forever.
- * - An unbound invitation → answerable. It binds no strand, so its own row is all a
- *   redemption needs.
  * - A bound invitation whose `Strand` row is not here → the `strand-record` gap
  *   (`host-strand-unknown` in a redemption).
+ * - An invitation carrying a `ValidationUrl` with no `ValidationKey` row here → the
+ *   `approval-key` gap. Asked of every binding and both strand types, because both write paths
+ *   obtain the approval (`ControlFormationUsageRecorder.authorize`) before any issuance, and
+ *   asked here because that is where a redemption reaches it: after the host strand resolves
+ *   and before the membership invitation is issued. A redemption on such a machine refuses
+ *   `approval-invalid`, which is FINAL, so leaving this out of the walk let a machine report
+ *   itself answerable and then turn the joiner away for good over a row that was arriving.
+ * - An unbound invitation → answerable. It binds no strand, so its own row and any approval
+ *   key it demands are all a redemption needs.
  * - An OPEN bound host strand → answerable. It issues no membership invitation, so neither
  *   this party's key nor the strand's runtime stands in a redemption's way.
  * - A CLOSED bound host strand → the key and runtime gaps below, both or neither.
@@ -139,6 +163,22 @@ export interface FormationReadinessReads {
  * A `waking` runtime counts as answerable and is NOT woken: a real redemption wakes it, so
  * reporting it as a gap would say "not ready" about a machine that would in fact admit the
  * joiner, and waking a strand to answer a probe would make a diagnostic cause work.
+ *
+ * ## What the walk cannot test
+ *
+ * It reports what is READABLE here. A redemption additionally needs an outside answer and two
+ * commits, and no local read predicts any of the three
+ * (`docs/strands/formation.md` → "Limits and accepted tradeoffs"):
+ *
+ * - **The approval hook's own answer.** The service behind a `ValidationUrl` signs over a nonce
+ *   the JOINER mints for one redemption, so a dry-run call would either spend an approval
+ *   nobody consented to or send a nonce no joiner agreed to. The walk checks only that an
+ *   approval could be accepted here, never that one would be given.
+ * - **The two writes.** Issuing the joiner's membership invitation writes a row into the host
+ *   strand's database, and recording consent writes a row into the control database. Whether a
+ *   write will commit is not a readable precondition — the control database commits across the
+ *   whole party, so a machine whose cohort is not yet answering fails the write with every
+ *   local read still looking fine. A probe that writes is excluded by this protocol's design.
  */
 export async function decideFormationReadiness(
   reads: FormationReadinessReads,
@@ -151,11 +191,16 @@ export async function decideFormationReadiness(
     return check.code === 'token-unknown' ? { status: 'gaps', gaps: ['invitation-record'] } : gapless('spent');
   }
   const host = await reads.resolveStrand(read);
-  if (host.kind === 'unbound') {
-    return gapless('answerable');
-  }
   if (host.kind === 'missing') {
     return { status: 'gaps', gaps: ['strand-record'] };
+  }
+  // `readToken` already carries the `ValidationUrl`, so an invitation demanding no approval —
+  // the great majority — reads nothing extra here.
+  if (read.invite?.validationUrl != null && !await reads.holdsApprovalKey()) {
+    return { status: 'gaps', gaps: ['approval-key'] };
+  }
+  if (host.kind === 'unbound') {
+    return gapless('answerable');
   }
   if (host.strandType !== 'c') {
     return gapless('answerable');
@@ -607,7 +652,7 @@ const FORMATION_READY_STATUSES: ReadonlySet<string> =
   new Set<FormationReadyStatus>(['answerable', 'gaps', 'spent', 'unavailable']);
 
 const FORMATION_READINESS_GAPS: ReadonlySet<string> = new Set<FormationReadinessGap>([
-  'invitation-record', 'strand-record', 'membership-key', 'strand-runtime', 'strand-database'
+  'invitation-record', 'strand-record', 'approval-key', 'membership-key', 'strand-runtime', 'strand-database'
 ]);
 
 /**
@@ -616,8 +661,9 @@ const FORMATION_READINESS_GAPS: ReadonlySet<string> = new Set<FormationReadiness
  * exchange rather than an answer.
  *
  * A gap name this build does not know is dropped rather than failing the whole reply: the
- * status already carries the decision, so a newer responder naming a sixth gap still reports
- * `'gaps'` and an app shows one fewer reason instead of reading the machine as unreachable.
+ * status already carries the decision, so a newer responder naming a gap this build has no name
+ * for still reports `'gaps'` and an app shows one fewer reason instead of reading the machine as
+ * unreachable.
  */
 function parseFormationReadyResponse(value: unknown): FormationReadyResponse | null {
   if (typeof value !== 'object' || value === null) {

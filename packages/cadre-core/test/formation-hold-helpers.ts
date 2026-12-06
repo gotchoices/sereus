@@ -3,9 +3,9 @@
  * listener-level proof in `strand-formation-protocol.spec.ts`.
  *
  * Three pieces: a clock whose timers fire only when the test advances it (so a hold woken by the
- * store feed can be told apart from one that ran out its allowance), the four readiness reads
- * over a mutable record of what this machine is pretending to hold, and a {@link FormationHold}
- * over both with the store feed under the test's hand.
+ * store feed can be told apart from one that ran out its allowance), the readiness reads over a
+ * mutable record of what this machine is pretending to hold, and a {@link FormationHold} over
+ * both with the store feed under the test's hand.
  */
 import { FormationHold } from '../src/formation-hold.js';
 import type { FormationReadinessReads, HostStrandRuntimeKind } from '../src/formation-readiness-protocol.js';
@@ -74,8 +74,8 @@ export function allRecordsHeld(): HeldRecords {
 }
 
 /**
- * The four readiness reads over `records`, plus a count of how many walks they served — which
- * is what says whether a hold re-walked on a wake or only at its bound.
+ * The readiness reads over `records`, plus a count of how many walks they served — which is
+ * what says whether a hold re-walked on a wake or only at its bound.
  *
  * Shapes the invitation as a bound, never-expiring, unmetered one into a CLOSED host strand, so
  * every gap the hold covers is reachable by flipping one field of {@link HeldRecords}.
@@ -98,6 +98,8 @@ export function stubReadinessReads(records: HeldRecords): { reads: FormationRead
       resolveStrand: async () => records.strand
         ? { kind: 'bound', strandId: 'host-strand', strandType: 'c', strandStampId: 'stamp', memberPrivateKey: 'secret' }
         : { kind: 'missing', strandId: 'host-strand' },
+      // The stub invitation carries no `ValidationUrl`, so the walk never asks this.
+      holdsApprovalKey: async () => true,
       holdsMembershipKey: async () => records.partyKey,
       hostStrandRuntime: () => records.runtime
     }

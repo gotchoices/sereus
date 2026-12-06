@@ -10,7 +10,10 @@
  * invitation's own row, the host strand's control row, this party's membership key for that
  * strand, and a running strand runtime that the control row is what starts. A machine missing
  * any one of them answered the matching retryable rejection, and the joiner's retry then landed
- * well after the record did ([#72](https://github.com/gotchoices/sereus/issues/72)).
+ * well after the record did ([#72](https://github.com/gotchoices/sereus/issues/72)). An
+ * invitation demanding an outside approval needs a fifth, the party's enrolled `ValidationKey`
+ * row, whose absence refused the redemption FINALLY
+ * ([#75](https://github.com/gotchoices/sereus/issues/75)).
  *
  * ## What this module is, and what it deliberately is not
  *
@@ -22,16 +25,22 @@
  * any later change here.
  *
  * It classifies with {@link decideFormationReadiness}, the same walk the
- * `/sereus/formation-ready/1.0.0` probe answers with, over the same four injected reads. That
+ * `/sereus/formation-ready/1.0.0` probe answers with, over the same five injected reads. That
  * walk already orders the gaps the way a real redemption fails through them, so one shared
  * function keeps the hold's idea of "not yet" from drifting from the probe's, and from the
- * issuance both predict. Five rejection codes are therefore held — `token-unknown`,
- * `host-strand-unknown`, `host-party-key-missing`, `host-strand-not-running`, and the
- * database-still-building case of `host-strand-unavailable` — and nothing else is: `spent`
- * ends a hold at once, because no amount of waiting makes an expired or used-up invitation
- * redeemable, and `host-strand-invite-refused` can only be learnt by attempting the write, so
- * holding before it is impossible and holding after it would be a second attempt, which is a
- * retry rather than a hold.
+ * issuance both predict. Six rejection codes are therefore held — `token-unknown`,
+ * `host-strand-unknown`, `host-party-key-missing`, `host-strand-not-running`, the
+ * database-still-building case of `host-strand-unavailable`, and the unenrolled-key case of
+ * `approval-invalid` — and nothing else is: `spent` ends a hold at once, because no amount of
+ * waiting makes an expired or used-up invitation redeemable, and `host-strand-invite-refused`
+ * can only be learnt by attempting the write, so holding before it is impossible and holding
+ * after it would be a second attempt, which is a retry rather than a hold.
+ *
+ * The approval gap is the one held code a redemption calls FINAL, and holding it is the point:
+ * the walk reaches it only when the party enrolled no approval key THAT THIS MACHINE CAN SEE,
+ * which on a machine seconds behind the inviting phone is a replication lag like the other
+ * four. The hook's own answer is not held and cannot be — see
+ * {@link decideFormationReadiness} → "What the walk cannot test".
  *
  * ## What wakes a hold
  *
@@ -43,7 +52,7 @@
  * ({@link FormationHoldOptions.subscribeStorageChanges}, the strand watcher's wake source),
  * debounced the same way: every record a hold waits for arrives as blocks landing in that
  * store, the first row of a table included, and the strand runtime going live is itself driven
- * by the strand watcher that same feed wakes. One feed covers all five gaps. Generalizing the
+ * by the strand watcher that same feed wakes. One feed covers all six gaps. Generalizing the
  * seam belongs to that debt ticket; a second instance here is evidence for it, not a reason to
  * build its fix.
  *

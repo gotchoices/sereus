@@ -43,6 +43,7 @@ const READINESS: Record<InvitationReadiness['state'], string> = {
 const MISSING: Record<FormationReadinessGap, string> = {
 	'invitation-record': 'being told about this invitation',
 	'strand-record': 'being told about the conversation',
+	'approval-key': 'being told which approval service may sign your guest in',
 	'membership-key': 'a key for the conversation, to sign your guest in',
 	'strand-runtime': 'running the conversation',
 	'strand-database': 'its own copy of the conversation',
