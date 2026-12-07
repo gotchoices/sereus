@@ -70,3 +70,25 @@ Same file, same project. In `@libp2p/websockets` 10.1.21, `websocket-to-conn.js`
 - **Measured consequence.** On `joiner-first-commit-over-slow-relay`'s fourth arm (12 runs, 2026-10-13), when the harness relay aborted a strand node's connection and that node had no stream of its own in flight on it, the node kept the dead connection for 25 to 50 s (5 runs) and was unreachable through the relay meanwhile. When the node's own ping to the relay was in flight, the reset ended that ping and the node's monitor dropped the connection at once (7 runs). Then, the joiner became writable only once cut off from the founder, so this set how long the arm's first sync took. Since `strand-founder-commits-every-table-collection` the joiner becomes writable while still connected to the founder (about 45 s), and the scenario no longer depends on it (`slow-link-restart-arms-lost-their-lone-commit` removed the header section that described it).
 - **Not fixed upstream yet.** `sendReset()` still calls `close(1006)` in 10.1.22 (latest, 2026-10-10) and in the 10.1.22-4a416447c prerelease (2026-10-12).
 - **Suggested change:** in `sendReset()`, end the socket without a close handshake where the socket allows it (the `ws` package's `terminate()` on the listening side), otherwise `close()` with no code or with a sendable one (1011, "internal error"), and do not let a refused close skip the rest of the abort.
+
+## Third arm (2026-12-07, from the research of `strand-nodes-share-one-websocket-port`): a path in the address is refused, and a declared option does nothing
+
+Same project, two small changes, one decision: whether and who reports them. These two are not defects we work around — they are the reason a feature stays unbuilt (`backlog/feat-strand-nodes-share-one-websocket-port`), so sending them is what would make that feature cheap.
+
+### `/http-path` makes a WebSocket address undialable
+
+A libp2p multiaddr can name an HTTP path: `/ip4/1.2.3.4/tcp/4001/ws/http-path/abc`. `@multiformats/multiaddr-to-uri` 12 already turns that into `ws://1.2.3.4:4001/abc`, so the dialing code would work. But `@libp2p/websockets` 10.1.21 decides what it will dial and listen on with `WebSockets.exactMatch` / `WebSocketsSecure.exactMatch` from `@multiformats/multiaddr-matcher` 3.0.2, and those patterns are host, `/ws` or `/wss` (or `/tls/ws`), optional `/p2p` — with no place for `/http-path`. So `exactMatch` is false and the transport drops the address before dialing. Measured with libp2p 3.3.11: a node given such an address fails with `NoValidAddressesError`, while the same node with a transport whose filters were widened by hand connects and completes the Noise and yamux upgrade normally. On the listening side it is worse than a refusal: `WebSocketListener.listen` creates neither its HTTP nor its HTTPS server when neither matcher matches, so the listener binds its socket and then destroys every connection with "no appropriate listener configured for byte N".
+
+**Suggested change:** add an optional `/http-path` to `_WebSockets` and `_WebSocketsSecure` in `@multiformats/multiaddr-matcher`, as `_HTTP` and `_HTTPS` beside them already have. That alone makes a path-routed WebSocket address dialable by stock js-libp2p on every platform.
+
+**Why we want it.** One HTTP server can serve many libp2p nodes, each on its own path, which lets a machine running one node per workspace be reached on one port instead of one port per workspace. The whole mechanism was built and verified against the installed versions — the only part we cannot fix inside our own code is that every program that dials has to be given a widened filter, including one built by a dependency we do not own.
+
+### `WebSocketListenerInit.server` is declared and never read
+
+`@libp2p/websockets` 10.1.21 declares `server?: Server` on `WebSocketListenerInit` (`dist/src/listener.d.ts`), and `webSockets()`'s `createListener` spreads its init into it, so an external `http.Server` looks supported. `listener.js` never reads `init.server`: the constructor always builds its own `net.createServer`, and `listen()` always builds its own `http.createServer` or `https.createServer`. A caller that passes one gets no error and no effect.
+
+**Suggested change:** either honour the option (use the given server instead of creating one, and skip the listen) or remove it from the type. Honouring it would be the other half of the change above: with both, sharing one server across several nodes needs no code of ours at all.
+
+### Decisions for the person taking this
+
+The same three as the first arm — whether to report, issue or pull request, which account. Two repositories this time: `@multiformats/multiaddr-matcher` lives in `multiformats/js-multiaddr-matcher`, and `@libp2p/websockets` in the `libp2p/js-libp2p` monorepo. Record the links here when sent, and in `backlog/feat-strand-nodes-share-one-websocket-port`, whose revisit condition is the first of the two landing.

@@ -1,5 +1,5 @@
 description: The self-hosting manager picks the ports for each node it runs, but not the ports those nodes use for shared workspaces. Have it hand each node its own block of workspace ports out of one range the operator can forward, and notice when the address it told a node about has changed.
-prereq: strand-nodes-take-their-listen-ports-from-a-configured-block, strand-nodes-share-one-websocket-port
+prereq: strand-nodes-take-their-listen-ports-from-a-configured-block
 architecture: docs/hosting/cadre-host.md#ports
 files: packages/cadre-host/src/orchestrator/host-process-orchestrator.ts, packages/cadre-host/src/orchestrator/types.ts, packages/cadre-host/src/orchestrator/port-allocator.ts, packages/cadre-host/src/orchestrator/state-store.ts, packages/cadre-host/src/nat/address-watch.ts, packages/cadre-host/src/nat/nat-service.ts, packages/cadre-provider/src/service/port-allocator.ts, packages/cadre-host/src/__tests__/orchestrator-env-scrub.test.ts, docs/hosting/cadre-host.md
 difficulty: medium
@@ -16,9 +16,9 @@ Second of four tickets from the plan of `hosted-strand-nodes-reachable-at-a-stab
 `HostProcessConfig` gains two fields:
 
 ```ts
-/** Ports the hosted nodes' strand listeners are taken from. Default 21000..21031. */
+/** Ports the hosted nodes' strand listeners are taken from. Default 21000..21255. */
 strandPortRange?: { start: number; end: number };
-/** How many strand ports each hosted node gets. Default 8. */
+/** How many strand ports each hosted node gets. Default 64. */
 strandPortBlockSize?: number;
 ```
 
@@ -26,7 +26,9 @@ One contiguous host-wide range, carved into a disjoint block per node, is what m
 
 The default range sits above the existing node port range (10000..20000) and is refused at construction when the two overlap, naming both — a node's control port and one of its own strand ports must never be the same number. Also refused: a block size larger than the range, a non-positive block size, an inverted range.
 
-Why 8 as the block default: a strand node's two listen entries (TCP and WebSocket) take two ports, so 8 ports is 4 strands per node, and 32 ports is 4 nodes. Both are enlargeable, and the next ticket reports the usage so an operator can see when to enlarge. A larger default would ask an operator to forward a wider range for capacity most hosts will not use.
+Why 64 as the block default, and 256 as the range: a strand node's two listen entries (TCP and WebSocket) take two ports, so 64 ports is 32 strands per node and 256 ports is 4 nodes. Both are enlargeable, and the next ticket reports the usage so an operator can see when to enlarge.
+
+A wide default costs almost nothing, which is why these numbers are generous. The range is forwarded as one router rule, so its width is the same instruction whatever the number; and what the router's mapping table holds is driven by the ports that are actually bound, not by the range (`cadre-host-makes-strand-ports-reachable-from-outside` maps bound ports only, and only the WebSocket ones). The constraint that bites first is therefore that table, commonly 32 to 128 entries, which at one entry per open strand holds roughly 32 to 128 open strands across the whole machine. A narrow range would put a second, lower ceiling underneath it for no benefit. The numbers were settled by the research ticket `strand-nodes-share-one-websocket-port`, which also records why a strand node takes a port of its own rather than sharing one (`backlog/feat-strand-nodes-share-one-websocket-port`).
 
 ### Allocating a block
 
