@@ -1,33 +1,34 @@
-description: A home server behind an ordinary router cannot share a workspace with another person, because each workspace listens on a network port the router does not forward, and that port changes on every restart. Decide whether home servers should be reachable directly (stable, forwarded ports) or through a relay, so the work can be planned.
-architecture: docs/hosting/cadre-host.md#what-each-network-mode-makes-joinable
-files: packages/cadre-core/src/strand-network-config.ts, packages/cadre-host (port allocation, UPnP mapping, `CADRE_PUBLIC_HOSTS` in `lan` mode), tickets/backlog/feat-cadre-host-children-reserve-on-a-relay.md, docs/network/strand-addressing.md
+description: Another party cannot reach the workspaces (strands) on a node run by cadre-host behind a home router, or by cadre-provider in a container, because only the node's control ports are forwarded or published. Make every network a hosted node runs reachable directly, at an external address that stays the same across restarts and hibernation.
+architecture: docs/hosting/cadre-host.md#what-each-network-mode-makes-joinable, docs/network/strand-addressing.md#a-strand-node-rebinds-the-port-it-last-bound
+files: packages/cadre-core/src/strand-listen-ports.ts, packages/cadre-core/src/strand-listen-port-store.ts, packages/cadre-core/src/strand-network-config.ts, packages/cadre-host/src/orchestrator/host-process-orchestrator.ts, packages/cadre-host/src/nat/nat-service.ts, packages/cadre-host/src/nat/port-mapper.ts, packages/cadre-provider/src/service/port-allocator.ts, packages/cadre-provider/src/service/docker-orchestrator.ts, packages/cadre-provider/src/service/container-env.ts, docs/hosting/cadre-host.md, docs/hosting/provider.md, docs/network/strand-addressing.md, tickets/backlog/feat-cadre-host-children-reserve-on-a-relay.md
 ----
 
-**Blocked: architecture decision for the maintainer. Unblocked by choosing a direction below.** From [gotchoices/sereus#80](https://github.com/gotchoices/sereus/issues/80), a discussion issue. The reporter has an Ubuntu box behind a UPnP router with a DuckDNS name and offers to test and help implement.
+From [gotchoices/sereus#80](https://github.com/gotchoices/sereus/issues/80). The reporter has an Ubuntu box behind a UPnP router with a DuckDNS name, and offered to test and help implement.
 
-## The gap
+## Decision (maintainer)
 
-Behind a home router, UPnP or a manual forward covers only the control node's two ports. Each strand node binds an OS-chosen port, which changes on every restart and hibernation wake. In `lan` mode cadre-host deliberately advertises no public host, so strand nodes advertise private addresses only. Another party therefore cannot reach a home cadre-host's strands at all. `docs/hosting/cadre-host.md` already records this ("Behind a router, control ports forwarded or mapped by UPnP — No").
+The purpose of cadre-host and cadre-provider is to host nodes at stable external addresses. That covers **every network the node runs, each strand included**, not only the control network. Traffic between parties goes direct. A relay reservation (`feat-cadre-host-children-reserve-on-a-relay`) is only the fallback for a machine that cannot get a forwarded port at all, such as one behind carrier-grade NAT. It is not the baseline.
 
-The backlog ticket `feat-cadre-host-children-reserve-on-a-relay` assumes this matters only behind carrier-grade NAT. #80 points out that it applies to every home router whenever another party is involved, and that a casual user's most likely setup is a home cadre-host.
+## The gap today
 
-## Options
+- **cadre-host.** Its NAT layer maps or records only each node's control ports, TCP and WebSocket. Each strand node binds a port the OS assigns. Since `a-strand-node-rebinds-the-listen-port-it-last-used`, a strand node keeps that port across restart and wake, but the port is still the OS's choice and nothing forwards it. In `lan` mode, strand nodes therefore advertise private addresses only.
+- **cadre-provider.** `DockerOrchestrator` publishes four fixed container ports (health, metrics, p2p, ws). Strand nodes inside the container bind ports Docker does not publish. Only the control node's address is passed in, through `appendAnnounceAddrs`, and strand nodes do not inherit that. A provider-hosted node's strands are therefore unreachable from another party too.
+- Both docs say the route for this is a relay reservation per strand node (`docs/network/strand-addressing.md` → "A node's own public address", `docs/hosting/cadre-host.md` → "What each network mode makes joinable"). That text has to change with this work.
 
-1. **Relay reservation for each strand node of a node without a public address** (the backlog ticket, promoted). It works behind every NAT including carrier-grade, uses no router entries, and survives port changes, because the circuit address stays the same. The cost is a relay in the data path for cross-party traffic, plus relay capacity that grows with strand count.
-2. **Manager-allocated port blocks.** cadre-host gives each node a block of ports, each strand keeps the same port across restarts and wakes, and the block is mapped over UPnP or forwarded once. Traffic is direct, with no relay. The costs: home routers often allow only 32–128 UPnP entries, and a node with hundreds of strands (two ports each) exceeds that even with hibernation limiting how many are open. It does nothing for carrier-grade NAT, and it needs port bookkeeping in two packages.
-3. **Dynamic ports mapped on demand.** Nodes report their open strand ports, and the manager maps and unmaps them as they appear. Joiners whose address went stale re-resolve through the control node's fixed port, which needs an invitation-authorized strand-addr (#23). It is direct and has no fixed block, but has the same UPnP-entry limit and the most moving parts.
+## Direction
 
-## Recommended default
+The manager hands out strand ports; the OS no longer picks them.
+- Each hosted node gets ports from the manager's range for its strands. Each strand keeps its port across restart, hibernation wake, and manager restart. This builds on the existing rebind store, with the manager choosing the port instead of the OS.
+- The manager makes those ports reachable from outside:
+  - **cadre-host:** UPnP-maps them, or reports them for a manual forward.
+  - **cadre-provider:** publishes them on the Docker host.
+- Strand nodes advertise the declared public host against those ports.
 
-**Option 1 as the baseline for any node without a public address, plus stable per-strand ports everywhere.**
-- Stable ports are needed anyway: `plan/a-restarted-strand-node-is-reachable-where-its-peers-look` (PR #78) loses messages because a restarted strand node moves its port.
-- With stable ports in place, option 2 becomes a later optimization for direct traffic on homes with few strands, not a requirement.
-- The relay baseline is the only option that also covers carrier-grade NAT and scales past the router's UPnP table.
+## Questions the plan must settle
 
-## If nothing is decided
-
-Home cadre-hosts keep failing every cross-party join silently. The docs say so, but a casual user will not read them.
-
-## Reversibility
-
-High. A relay reservation is additive: dropping it later for a direct path changes only which addresses a node advertises. Port blocks commit cadre-host's configuration format and the user's router setup, so they are harder to walk back.
+1. **How a child learns its strand ports.** Choose between a port block in its config, which it allocates from and persists, and the manager assigning a port per strand. Also decide what happens when the block is used up: refuse to open the strand with a named error, or fall back to a relay.
+2. **UPnP on cadre-host.** Choose between mapping only open strands (hibernation keeps the count down) and mapping the whole block. Home routers often allow only 32–128 entries, so decide how a full table is reported in the UI and in `reachability`.
+3. **Manual forward on cadre-host.** One port range per host, shown in the UI and in `nat-output`. Decide how the operator sees which range to forward.
+4. **Provider.** Docker can publish a range per container, or the provider can use host networking. Choose one, then size the block, since it limits how many strands a rented node can run. Check how `rehydratePorts` and `PortAllocator` handle a range.
+5. **The relay fallback.** Decide when a node falls back to a relay: no gateway, a carrier-grade-NAT external IP, or a failed reachability check. Decide whether the relay ticket becomes a prereq of this one or stays in backlog.
+6. **Splitting.** This work probably splits into tickets for cadre-core (externally assigned strand port), cadre-host (allocate, map, report), and cadre-provider (allocate, publish), plus the docs. Add an integration scenario only where one is buildable without a real router.
