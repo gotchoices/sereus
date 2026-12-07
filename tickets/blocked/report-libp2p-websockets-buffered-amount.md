@@ -73,7 +73,9 @@ Same file, same project. In `@libp2p/websockets` 10.1.21, `websocket-to-conn.js`
 
 ## Third arm (2026-12-07, from the research of `strand-nodes-share-one-websocket-port`): a path in the address is refused, and a declared option does nothing
 
-Same project, two small changes, one decision: whether and who reports them. These two are not defects we work around — they are the reason a feature stays unbuilt (`backlog/feat-strand-nodes-share-one-websocket-port`), so sending them is what would make that feature cheap.
+Same project, two small changes, one decision: whether and who reports them.
+
+**Non-blocking as of 2026-12-07.** When this arm was written these two changes were the reason the shared-WebSocket-port feature stayed unbuilt. The maintainer then decided to build it anyway — compatibility with libp2p implementations other than our own is not a goal, since every node that dials a strand node is built by this project — so the feature is being built behind a dial-side filter of our own (`implement/strand-nodes-dial-path-routed-websocket-addresses`). Reporting these would let that filter and part of the shared listener be deleted, which is worth doing and is not holding anything up. The rest of this arm stands as written.
 
 ### `/http-path` makes a WebSocket address undialable
 
@@ -81,7 +83,7 @@ A libp2p multiaddr can name an HTTP path: `/ip4/1.2.3.4/tcp/4001/ws/http-path/ab
 
 **Suggested change:** add an optional `/http-path` to `_WebSockets` and `_WebSocketsSecure` in `@multiformats/multiaddr-matcher`, as `_HTTP` and `_HTTPS` beside them already have. That alone makes a path-routed WebSocket address dialable by stock js-libp2p on every platform.
 
-**Why we want it.** One HTTP server can serve many libp2p nodes, each on its own path, which lets a machine running one node per workspace be reached on one port instead of one port per workspace. The whole mechanism was built and verified against the installed versions — the only part we cannot fix inside our own code is that every program that dials has to be given a widened filter, including one built by a dependency we do not own.
+**Why we want it.** One HTTP server can serve many libp2p nodes, each on its own path, which lets a machine running one node per workspace be reached on one port instead of one port per workspace. The whole mechanism was built and verified against the installed versions — the only part we cannot fix inside our own code is that every program that dials has to be given a widened filter, including one built by a dependency we do not own. We now carry that filter ourselves (`packages/cadre-core/src/http-path-transport.ts`, from `implement/strand-nodes-dial-path-routed-websocket-addresses`); this change upstream is what lets it be deleted, and would let the two `@serfab/quereus-plugin-sereus` node builders dial such an address without a dependency inversion (`backlog/debt-libp2p-nodes-built-outside-cadre-core-miss-the-ping-defaults`).
 
 ### `WebSocketListenerInit.server` is declared and never read
 
@@ -91,4 +93,4 @@ A libp2p multiaddr can name an HTTP path: `/ip4/1.2.3.4/tcp/4001/ws/http-path/ab
 
 ### Decisions for the person taking this
 
-The same three as the first arm — whether to report, issue or pull request, which account. Two repositories this time: `@multiformats/multiaddr-matcher` lives in `multiformats/js-multiaddr-matcher`, and `@libp2p/websockets` in the `libp2p/js-libp2p` monorepo. Record the links here when sent, and in `backlog/feat-strand-nodes-share-one-websocket-port`, whose revisit condition is the first of the two landing.
+The same three as the first arm — whether to report, issue or pull request, which account. Two repositories this time: `@multiformats/multiaddr-matcher` lives in `multiformats/js-multiaddr-matcher`, and `@libp2p/websockets` in the `libp2p/js-libp2p` monorepo. Record the links here when sent; the shared-port feature is no longer waiting on them (see the note above).

@@ -33,3 +33,16 @@ A channel from cadre-host into each running node. It names, per bound port, whet
 5. **cadre-provider.** It publishes its whole block when it creates the container, so every port in the block is reachable from the start and no channel is needed. Confirm the provider needs no change beyond declaring the host, and say so in `docs/hosting/provider.md`.
 
 Update ticket 4's limits items in `docs/hosting/cadre-host.md` as each cost goes away.
+
+## Note (2026-12-07, from the plan of `feat-strand-nodes-share-one-websocket-port`): this shrinks to one port per node
+
+The maintainer decided to build the shared strand WebSocket port, so by the time this ticket is planned every strand node of a node publishes on **one** WebSocket port per node, and the per-strand port block is gone. That changes this ticket's size and most of its reasons, so plan it against the tree rather than against the four costs listed above:
+
+- **"What does not" shrinks to one port.** The channel carries one fact per node — is the shared port reachable from outside, and at which external number — not a per-port set.
+- **Cost 1 is already gone.** The shared listener binds at node start rather than when a strand opens, so there is no window in which a newly opened strand is advertised before it is mapped. `cadre-host-makes-strand-ports-reachable-from-outside` no longer accepts it.
+- **Cost 2 is one port**, not a set: a refused mapping means the node's strands are unreachable from outside altogether, which is a plainer thing to report.
+- **Cost 3 is the one worth the channel.** The rule against translated grants exists only because the node cannot be told another number; this is what relaxes it.
+- **Cost 4 is unchanged** — it is about the control node's own port.
+- **A fifth cost arrives**, and it is the remaining reason the filter is needed: a strand node still expands the declared host against the per-strand TCP port it bound, which is deliberately never mapped, so every strand node publishes one address that cannot be dialed from outside. Question 3 ("where the filter applies") has to cover it.
+
+Question 5 (cadre-provider) is settled in the direction it guessed: the provider publishes the container's one strand port when it creates the container, so every port is reachable from the start and no channel is needed. Confirm against `provider-publishes-one-strand-websocket-port-per-container` and say so in `docs/hosting/provider.md`.

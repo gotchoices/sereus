@@ -72,6 +72,12 @@ things it has to get right that the listen-only version did not have to:
 As with the listen half, a `network.transports` set by a programmatic embedder must skip
 the whole check — the factories are opaque and the embedder owns the policy.
 
+## Note (2026-12-07, from the plan of `feat-strand-nodes-share-one-websocket-port`): the premise shifts slightly
+
+`implement/strand-nodes-dial-path-routed-websocket-addresses` makes cadre-core **always** own a node's transport list: `nodeTransportsOption` no longer leaves `transports` off for `@optimystic/db-p2p` to build its own default list, and a node that supplied neither `network.transports` nor `network.defaultTransports` gets cadre-core's own WebSocket plus circuit-relay pair, with a start-time refusal when its listen entries name something that pair cannot bind.
+
+Nothing in this ticket is fixed by that — the derivation still reads `network.listenAddrs` only, so a WebSocket relay or bootstrap peer on a TCP-only machine still gets no `webSockets()`. Two things change for whoever plans it: the list is now always cadre's, so "a programmatic embedder's `network.transports` must skip the whole check" is the only remaining opt-out and the fallback arm is a third case to decide for; and the second accident that keeps this quiet gains a sibling, since the fallback arm carries WebSocket unconditionally.
+
 ## Where this came from
 
 Found reviewing `bug-configured-listen-transport-is-silently-missing`, which fixed the
