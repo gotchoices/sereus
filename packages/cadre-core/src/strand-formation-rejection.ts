@@ -80,10 +80,11 @@ export type FormationRejectionCode =
   /** The consent write failed for a reason other than a spent invitation. */
   | 'conflict'
   /**
-   * A collection of this responder's own party's control database has never reached it, and the
-   * machine holding it cannot be asked — so the read the consent write does first cannot be
-   * answered here. Retryable in the sense that matters: another machine of the inviter can answer,
-   * while a second attempt at this one cannot until the holder returns.
+   * The read the consent write does first asked for a block of this responder's own party's
+   * control database that it cannot produce an answer for: nothing here holds it and its holder
+   * cannot be asked, or the records are here and cannot be reassembled. Retryable in the sense
+   * that matters: another machine of the inviter can answer, while a second attempt at this one
+   * cannot until that changes.
    */
   | 'control-data-unreachable'
   /** An unexpected responder-side failure. */

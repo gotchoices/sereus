@@ -305,7 +305,7 @@ Every refusal carries a fixed code. `CADRE_INVITE_REJECTION_RETRYABLE` is the on
 | `party-mismatch` | No | This machine serves another cadre. |
 | `busy` | Yes | The member is at its cap on concurrent redemptions (default 100). |
 | `conflict` | Yes | The write failed transiently, or this member has not yet synced the invitation row the cadre holds. Nothing was recorded. |
-| `control-data-unreachable` | Yes | This member lacks part of the cadre's own control database and the machine holding it cannot be asked, so the usage write's first read has no answer here. Ask another member. Nothing was recorded. |
+| `control-data-unreachable` | Yes | This member cannot read part of the cadre's control database — nothing here holds the block and its holder cannot be asked, or the copy here is unusable — so the usage write's first read has no answer. Ask another member. Nothing was recorded. |
 | `internal` | Yes | An unexpected failure on the member, or a request frame it could not read. |
 
 ### What the device does

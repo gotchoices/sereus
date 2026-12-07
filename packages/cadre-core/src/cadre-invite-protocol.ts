@@ -226,10 +226,10 @@ export type CadreInviteRejectionCode =
   /** The write failed transiently (the write retry gave up), or the member has not synced the invitation row the cadre holds; nothing was recorded. */
   | 'conflict'
   /**
-   * A collection of the cadre's own control database has never reached this member, and the
-   * machine holding it cannot be asked — so the read the usage write does first cannot be answered
-   * here. Retried at the next address, which is the retry that can work: this member answers the
-   * same until the holder returns.
+   * The read the usage write does first asked for a block of the cadre's own control database that
+   * this member cannot produce an answer for: nothing here holds it and its holder cannot be
+   * asked, or the records are here and cannot be reassembled. Retried at the next address, which
+   * is the retry that can work: this member answers the same until that changes.
    */
   | 'control-data-unreachable'
   /**

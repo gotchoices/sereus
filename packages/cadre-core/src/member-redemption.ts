@@ -142,16 +142,32 @@ export function constraintRefusal<Code extends string>(error: unknown, table: Re
 
 /**
  * The reason behind `control-data-unreachable` in all three redemption protocols. One sentence for
- * the state it names: a collection of this party's own control database has never reached this
- * machine, and its only other holder is offline, so the read every redemption write does first
- * cannot be answered here by anyone.
+ * the state it names: the read every redemption write does first asked for a block of this party's
+ * own control database that this machine cannot produce an answer for, and no second attempt here
+ * changes that.
+ *
+ * It says "cannot be read" rather than naming one cause, because the code covers all three
+ * block-unavailability reasons a retry cannot improve on, and they are not the same state: for
+ * `named-by-log` and `claimed-elsewhere` the block is elsewhere and its holder could not be asked,
+ * while for `unmaterializable` the records are HERE and cannot be reassembled. Naming only the
+ * first shape would make the sentence untrue for the third — the defect this code exists to fix.
+ * The reason upstream gave reaches the operator through the refusal's own log line, which carries
+ * the underlying failure verbatim.
  *
  * Retryable on the wire in all three, and the retry that helps is the asker's NEXT MACHINE: a
  * second attempt at this one answers the same until the holder returns. A final code would make a
  * holder give up on a party whose other machines can answer.
+ *
+ * NOTE: only a failure that reaches {@link writeFailureRefusal} gets this code. The reads BEFORE
+ * the write are classified elsewhere and answer `internal` for the same unavailable block —
+ * {@link MemberRedemptionHandler.readHeld}, whose throw `handleStream` answers with the protocol's
+ * fixed `internal` refusal, and the formation responder's own token read
+ * (`StrandFormationManager.validateToken`). Both are retryable too, so the asker still moves to
+ * the next machine; if a machine in this state is ever seen refusing at one of those reads, give
+ * each a classifier rather than widening this one.
  */
 const CONTROL_DATA_UNREACHABLE_REASON =
-  "Part of this party's control database has not reached this machine and the machine holding it cannot be asked; nothing was recorded";
+  "Part of this party's control database cannot be read on this machine and no retry here can change that; nothing was recorded";
 
 /**
  * A write failure that is not a refusal: this member cannot read the credential row the cadre
@@ -194,8 +210,9 @@ export function writeFailureRefusal(error: unknown): RefusalCause<'conflict' | '
  * `@optimystic/db-core`, fails `instanceof` and falls through to `internal` — the direction
  * `reportsUnreachableCohort` and `reportsCohortOutOfSpace` already accept.
  *
- * NOTE: a chain the write classifier vetoed as POSSIBLY STORED (a non-final torn write, a partial
- * commit) that also carries a `BlockUnavailableError` reaches this test and answers
+ * NOTE: a chain any of the write classifier's three vetoes declined — a possibly-stored write (a
+ * non-final torn write, a partial commit), an indeterminate commit, a full cohort — that also
+ * carries a `BlockUnavailableError` reaches this test and answers
  * `control-data-unreachable`, whose reason says nothing was recorded where part of it may have
  * been. Only the sentence is wrong: all three codes are retryable, and every redemption is keyed
  * by the holder's usage stamp, so no retry can write a second row. If such a chain is ever seen,

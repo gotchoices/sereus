@@ -177,7 +177,7 @@ The exchange on `/sereus/owner-grant/1.0.0` is one frame each way, capped at 64 
 | `party-mismatch` | no | This machine serves another cadre. |
 | `busy` | yes | The member is at its cap on concurrent redemptions. |
 | `conflict` | yes | The write failed transiently, or this member has not synced the grant row the cadre holds. Nothing was recorded. |
-| `control-data-unreachable` | yes | This member lacks part of the cadre's own control database and the machine holding it cannot be asked, so the usage write's first read has no answer here. Ask another member. Nothing was recorded. |
+| `control-data-unreachable` | yes | This member cannot read part of the cadre's control database — nothing here holds the block and its holder cannot be asked, or the copy here is unusable — so the usage write's first read has no answer. Ask another member. Nothing was recorded. |
 | `internal` | yes | An unexpected member-side failure, or a request frame the member could not read. |
 
 Two more errors come from the holder's side. `OwnerGrantUnreachableError` (retryable) means every address was tried and none accepted; its `outcomes` say what each address did. `OwnerGrantReplyInvalidError` (final) means a member accepted but its reply failed the check, so that machine is not a member of the cadre the grant names. With `waitForMember`, a holder whose clock passes the grant's expiry stops with `grant-spent`.
