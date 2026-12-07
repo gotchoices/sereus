@@ -26,3 +26,25 @@ The redemption's usage write into the control database needs a block the node do
 3. **Explain the fast path,** or record that it could not be pinned down. A readiness answer that skips the gaps every other run reports suggests the probe reached a state whose reads succeed while the blocks behind its writes are absent, possibly a node that just restarted into its party.
 
 The reporter has debug-enabled runs going on the VPS (`optimystic:coordinator-repo*`, `sereus:cadre:formation*`) and offers their claim scenario. Ask for it if planning needs a reproduction.
+
+## Update: the cause, from the reporter (#79, 2026-12-07 comment) and PR #81
+
+The missing block is **`default/cadrecontrol/FormationUsage`'s root leaf (`TL`, rev 1)**: an empty collection the phone committed at genesis (`commitEmptyControlCollections`). That was the fourth failure in 54 VPS runs, captured with the phone's control blocks dumped as it left. It took the fast path again: answerable at 5.6 s, with no gap ever reported.
+
+**Mechanism (measured in-process by PR #81):**
+
+- **A just-claimed node gets the phone's existing control blocks only through the phone's `under-replication-drain`.** They are pushed in genesis order (`OwnerKey`, `ValidationKey`, `Strand`, … `FormationInvite`, `FormationUsage`, `CadreInvite`, `CadreInviteUsage`, `OwnerGrant`, `OwnerGrantUsage`), interleaved with the new strand's blocks. `FormationUsage` is around block 70 of about 105.
+- **The drain runs in passes:** a 5 s debounce after a connection, at most 64 blocks a pass, at least 15 s between passes. It stops when the phone stops.
+- **Readiness does not wait for it.** At "answerable", the node lacked a run of trailing genesis collections in some rounds. On loopback the cut fell after `FormationUsage`, so joins still worked. Over the VPS link it fell before `FormationUsage`.
+- **The same applies to the node's own control writes.** With the phone leaving 3 s after the claim, the node's `[self-record-update]` and `[strand-peer-insert]` writes were abandoned as `named-by-log` unavailable in 5 of 6 rounds. With the phone staying 40 s, nothing was missing in 2 of 2 rounds.
+
+**So the defect is broader than readiness:** any control table a just-claimed node has neither read nor received when the phone leaves is unwritable there until the phone returns. Readiness is where it surfaces for a joiner.
+
+**Directions the reporter lists** (for planning to weigh, not decided):
+
+- **Readiness** requires the collections a redemption writes (`FormationUsage` and its index trees) to be held locally.
+- **The claim, or the first sync after it, carries the genesis empty collections:** about 105 small fixed blocks, so a claimed node never depends on the drain for them. This fixes the class, not only the redemption path.
+- **The drain pushes the control database's genesis collections first,** ahead of strand blocks.
+- **Block-unavailable gets its own refusal code,** independent of the above.
+
+**Proof:** PR #81 adds `invitation-answerable-right-after-claim.integration.ts`, which asserts that at "answerable" the node holds every control block the phone holds. It is opt-in (`ANSWERABLE_AFTER_CLAIM=1`) because loopback usually wins the race, failing in about 1 round in 3 to 9. After the fix it should pass every round and become a plain `it`. Each implement ticket's review must run it.
