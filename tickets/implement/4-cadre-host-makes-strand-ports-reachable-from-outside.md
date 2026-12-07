@@ -1,5 +1,5 @@
 description: A node run by the self-hosting manager behind a home router cannot be reached for any of its shared workspaces, because only the node's own two ports are opened on the router. Open the workspace ports too, and tell the operator the one range to forward when the router will not do it automatically.
-prereq: split-the-port-mapping-table-out-of-the-host-nat-service, strand-port-report-names-each-ports-transport
+prereq: split-the-port-mapping-table-out-of-the-host-nat-service, strand-port-report-names-each-ports-transport, feat-strand-nodes-share-one-websocket-port
 architecture: docs/hosting/cadre-host.md#what-each-network-mode-makes-joinable
 files: packages/cadre-host/src/nat/nat-mapping-table.ts, packages/cadre-host/src/nat/nat-service.ts, packages/cadre-host/src/nat/types.ts, packages/cadre-host/src/nat/reachability.ts, packages/cadre-host/src/nat/nat-store.ts, packages/cadre-host/src/hosted/hosted-node-watcher.ts, packages/cadre-host/src/hosted/hosted-node-service.ts, packages/cadre-host/src/bin/nat-output.ts, packages/cadre-host/ui/src/routes/Connectivity.svelte, packages/cadre-host/ui/src/components/NodeReachabilityCard.svelte, docs/hosting/cadre-host.md, docs/network/strand-addressing.md
 difficulty: hard
@@ -126,3 +126,7 @@ Four new unit specs, all on branching the plan names. Nothing for the status-sna
 - Docs: `docs/network/strand-addressing.md` — "A node's own public address" already loses its "a relay is the route" paragraph in ticket one; check it reads correctly against what this ticket actually ships, and that the cross-link to "What each network mode makes joinable" still points at the right claim.
 - `packages/cadre-host/README.md`: the `strandRangeForwarded` setting and what the operator forwards.
 - Run `yarn lint`, `yarn workspace @serfab/cadre-host test`, and build the UI (`yarn workspace @serfab/cadre-host build`) so the Svelte edits are checked.
+
+## Note from `cadre-host-gives-each-hosted-node-a-strand-port-block`
+
+`docs/hosting/cadre-host.md` is at 5,950 words against the 6,000-word gate (`yarn check:docs`) after that ticket's additions — about 50 words of headroom for the substantial documentation this ticket's TODO calls for. Budget for splitting the document by topic, or for moving detail into the source comments that own it, as part of this work; raising the limit is not the answer. Measured with `wc -w docs/hosting/cadre-host.md`.

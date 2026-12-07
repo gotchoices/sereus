@@ -1,5 +1,5 @@
 description: A node rented from a hosting provider cannot be reached for any of its shared workspaces, because the container publishes only four fixed ports and the workspaces listen on others. Publish a block of workspace ports per container and tell the node the provider's public name.
-prereq: strand-nodes-take-their-listen-ports-from-a-configured-block, cadre-host-gives-each-hosted-node-a-strand-port-block
+prereq: strand-nodes-take-their-listen-ports-from-a-configured-block, cadre-host-gives-each-hosted-node-a-strand-port-block, feat-strand-nodes-share-one-websocket-port
 architecture: docs/hosting/provider.md#what-the-provider-sees
 files: packages/cadre-provider/src/service/docker-orchestrator.ts, packages/cadre-provider/src/service/container-env.ts, packages/cadre-provider/src/service/port-allocator.ts, packages/cadre-provider/src/config/types.ts, packages/cadre-provider/src/config/schema.ts, packages/cadre-provider/src/service/__tests__/container-env.test.ts, docs/hosting/provider.md
 difficulty: medium
