@@ -18,7 +18,9 @@
  *               phone, with its storage and node-local stores kept so it can restart over
  *               them (`captureRawStorage`), on the same control listen address, as cadre-host
  *               respawns a node: its control ports are fixed, and the remembered-port record
- *               it keeps is what holds its strand node's port still.
+ *               it keeps is what holds its strand node's port still. It also names a
+ *               `strandPortRange`, as a cadre-host node does, so the port its strand node holds
+ *               is one the manager could have opened in advance ({@link STRAND_PORT_RANGE}).
  *   JOINER    — another party's phone, relay-only.
  *
  * ── Flow ──
@@ -110,6 +112,16 @@ const BUSY = Number(process.env.BUSY ?? 0);
  * that cannot pass by the machine dialing back.
  */
 const FORGET_NETWORK = process.env.FORGET_NETWORK === '1';
+/**
+ * The block the always-on machine's strand nodes take their direct listen ports from
+ * (`network.strandPortRange`) — what a cadre-host node is given so the ports it needs opened are
+ * known before it starts. Four ports is more than the one its single `/ws` listen entry needs.
+ *
+ * Deliberately below the operating system's ephemeral range (32768 on Linux, 49152 on Windows),
+ * because the node's own CONTROL listener takes an ephemeral port on its first start and the
+ * restart re-uses that exact address: a range containing it would refuse node start.
+ */
+const STRAND_PORT_RANGE = { start: 23870, end: 23873 };
 
 function since(t0: number): string {
 	return `${((Date.now() - t0) / 1000).toFixed(1)} s`;
@@ -195,7 +207,7 @@ async function runWriteAfterRestart(publicMode: boolean): Promise<void> {
 			...(publicMode ? { enableRelay: false } : { relayAddrs: [relay!.dialAddr] }), pinnedOwnerKeys: [ownerKey],
 			storageProvider: kept.storage.open, bootstrapPeerStore: kept.bootstrapPeers,
 			enrolledMachines: kept.enrolledMachines, strandNetworkStateStore: kept.strandNetworkState,
-			strandListenPortStore: kept.listenPorts,
+			strandListenPortStore: kept.listenPorts, strandPortRange: STRAND_PORT_RANGE,
 			...(listenAddrs ? { listenAddrs } : {}),
 		});
 		let alwaysOn = new CadreNode(alwaysOnConfig());
@@ -297,6 +309,13 @@ async function runWriteAfterRestart(publicMode: boolean): Promise<void> {
 				log(`round ${round}: strand node direct port ${portBefore} → ${portAfter}`);
 				expect(portBefore, 'the strand node bound a direct port before the restart').toBeTypeOf('number');
 				expect(portAfter, 'the restarted strand node rebound the port it last bound').toBe(portBefore);
+				// The port came out of the configured block, which is the part a manager depends on: it
+				// has to open the ports before the node exists, so a port from anywhere else is one
+				// nothing outside this machine can reach.
+				expect(portAfter, `the strand node's port lies in the configured range`)
+					.toBeGreaterThanOrEqual(STRAND_PORT_RANGE.start);
+				expect(portAfter, `the strand node's port lies in the configured range`)
+					.toBeLessThanOrEqual(STRAND_PORT_RANGE.end);
 			}
 
 			// ── 4. The joiner writes again ──

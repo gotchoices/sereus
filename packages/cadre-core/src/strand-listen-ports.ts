@@ -24,6 +24,10 @@
  *   persisted snapshot from being rewritten once per build.
  * - {@link isListenPort} is the one definition of a port worth remembering, shared with the
  *   store's per-entry check.
+ * - {@link localListenPort} is the port an address names as a bind of OURS, which
+ *   `strand-port-block.ts` reads off a configured listen entry.
+ * - {@link boundDirectPorts} is the set of direct ports a node actually bound, for a report a
+ *   manager reads — unattributed, so an ambiguous entry stack costs nothing there.
  *
  * Kept out of `strand-network-config.ts` so that module stays the pure derivation it is,
  * and out of the build path so these rules are testable without a node. The storage is
@@ -203,6 +207,40 @@ export function isListenPort(port: unknown): port is number {
 }
 
 /**
+ * The port `addr` names as a bind of OURS, or `undefined` when it names none — an unparsable
+ * entry, a circuit entry (the port there is the relay's), a destination, or an address with no
+ * port at all (see {@link localPortStack}). `0` for a zeroed listen entry, which is a bind of
+ * ours that has no port yet.
+ *
+ * The one reader of a configured listen entry's port outside this module: `strand-port-block.ts`
+ * collects the fixed ports `network.listenAddrs` names, to refuse a strand port range that
+ * contains one.
+ */
+export function localListenPort(addr: string): number | undefined {
+  return localPortStack(addr) === undefined ? undefined : listenPort(addr);
+}
+
+/**
+ * The distinct direct ports `bound` names, ascending — what a manager has to make reachable
+ * from outside (`strand-port-block.ts` → `StrandPortReport.bound`).
+ *
+ * Unlike {@link boundListenPorts} this attributes nothing to a listen entry, so it still
+ * answers for a strand whose two entries share a protocol stack and whose ports are therefore
+ * not remembered. `bound` must be the node's own transports' addresses, for the reason
+ * {@link boundListenPorts} gives.
+ */
+export function boundDirectPorts(bound: readonly string[]): number[] {
+  const ports = new Set<number>();
+  for (const addr of bound) {
+    const port = localListenPort(addr);
+    if (isListenPort(port)) {
+      ports.add(port);
+    }
+  }
+  return [...ports].sort((a, b) => a - b);
+}
+
+/**
  * The protocol-name stack of an address that names a LOCAL port of ours — `ip4/tcp/ws` for
  * both `/ip4/0.0.0.0/tcp/0/ws` and `/ip4/192.168.1.9/tcp/54321/ws`, which is what makes the
  * two match. `undefined` when the address is not one of those:
@@ -214,11 +252,14 @@ export function isListenPort(port: unknown): port is number {
  * NOTE: the stack is compared verbatim, and `/wss` is a distinct protocol name from
  * `/tls/ws` — the shape libp2p's WebSocket listener reports for a secure listener. A
  * `/…/tcp/<port>/wss` listen entry therefore never matches its own bound address, so no port
- * is remembered for it. Harmless today: nothing in this repo gives that listener a
- * certificate (`relay-addrs.ts` → `resolveTransportOptions` accepts the spelling, and
- * `webSockets()` is constructed with no `https` options anywhere), so a `/wss` strand
- * listener serves no peer either way. If TLS options are ever plumbed through, fold `wss`
- * into `tls/ws` here, or key on `listenTransportKind` instead of the raw names.
+ * is remembered for it — and a port ASSIGNED to it from `network.strandPortRange` is not
+ * remembered either, although it is substituted and bound (the substitution keys on the zeroed
+ * entry string, which does match), so the next build re-assigns and may pick a different port.
+ * Harmless today: nothing in this repo gives that listener a certificate (`relay-addrs.ts` →
+ * `resolveTransportOptions` accepts the spelling, and `webSockets()` is constructed with no
+ * `https` options anywhere), so a `/wss` strand listener serves no peer either way. If TLS
+ * options are ever plumbed through, fold `wss` into `tls/ws` here, or key on
+ * `listenTransportKind` instead of the raw names.
  */
 function localPortStack(addr: string): string | undefined {
   const components = parseComponents(addr);

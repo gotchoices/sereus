@@ -42,6 +42,7 @@ const HEALTH: HealthStatus = {
         unknown: 0,
       },
     },
+    strandPorts: { bound: [51386], claimed: [51386], outOfRange: 0 },
     claim: 'none',
     removed: null,
   },

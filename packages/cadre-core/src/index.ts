@@ -232,6 +232,18 @@ export {
   type StrandListenPortStore,
   type StrandListenPorts
 } from './strand-listen-port-store.js';
+// The block a machine's strand nodes take their direct listen ports from
+// (`network.strandPortRange`): the assignment rules, and the report a manager reads to learn
+// which ports it has to make reachable from outside.
+export {
+  resolveStrandPortRange,
+  type StrandPortRange,
+  type StrandPortReport
+} from './strand-port-block.js';
+// The one definition of "the port this address names as a bind of OURS" — a relay's port inside
+// a `/p2p-circuit` entry is not one. Exported so `cadre-cli`'s config validator reads a configured
+// listen entry's port exactly as node start does.
+export { localListenPort } from './strand-listen-ports.js';
 // The signed address records a running strand node's FRET table holds, as per-peer dial
 // addresses: what the periodic refresh re-merges into the node's address book, and a
 // diagnostic for "whom could this strand node redial right now?".

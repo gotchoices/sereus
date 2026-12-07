@@ -363,6 +363,28 @@ export interface NetworkConfig {
    */
   publicHosts?: string[];
   /**
+   * Inclusive port range this machine's strand nodes take their direct listen ports from.
+   *
+   * Omitted, every direct listen entry of a strand node is zeroed and the operating system
+   * picks its port: stable across a restart once the node has bound it
+   * (`strand-listen-port-store.ts`), but an arbitrary number nobody knew in advance, so
+   * nothing outside the process can open it. Set it and each direct listen entry of each
+   * strand gets one port out of the range and keeps it, so a manager can open the whole block
+   * on a router, a UPnP mapping or a container's published-port list before any node starts.
+   *
+   * **The range bounds how many strands this machine can be REACHABLE for, not how many it
+   * can run.** A port stays claimed for as long as this node holds a port record for the
+   * strand — hibernating included, which is the point: the address a hibernating strand
+   * published still works when it wakes. A strand the range has no room for still starts; it
+   * simply takes an operating-system port (`strand-port-block.ts` for the whole rule table).
+   *
+   * Fail-fast at node start, naming the field: `start` and `end` must be whole ports in
+   * 1..65535 with `end >= start`, and the range must not contain a fixed port
+   * {@link listenAddrs} names — the control node binds those first, so a strand node handed
+   * one would fail to bind.
+   */
+  strandPortRange?: { start: number; end: number };
+  /**
    * Circuit-relay servers this node reserves a slot on, so peers can reach it
    * from behind NAT. Each entry is the relay's DIRECT dial multiaddr ending in
    * its peerId — `/dns4/relay.example.com/tcp/4001/p2p/12D3KooW…` — with no

@@ -63,12 +63,22 @@ import { strandNodeAddrs } from './strand-network-config.js';
 import { boundTransportAddrs, vouchPublicAddrs } from './public-address.js';
 import {
   applyRememberedListenPorts,
+  boundDirectPorts,
   boundListenPorts,
   isListenAddrBindFailure,
   sameListenPorts,
   type RememberedListenPorts
 } from './strand-listen-ports.js';
 import { STRAND_LISTEN_PORTS_VERSION, type StrandListenPortStore } from './strand-listen-port-store.js';
+import {
+  StrandPortLedger,
+  assignStrandPorts,
+  directListenEntries,
+  portsInRange,
+  resolveStrandPortRange,
+  type StrandPortRange,
+  type StrandPortReport
+} from './strand-port-block.js';
 import { listenTransportNodeOptions } from './relay-addrs.js';
 import { nodeTransportsOption } from './node-transports.js';
 import { resolveRelayServer } from './relay-server.js';
@@ -1010,6 +1020,32 @@ export class StrandInstanceManager {
    * {@link startStrand} fails.
    */
   private closedQueues: Map<string, readonly string[]> = new Map();
+  /**
+   * Which ports of `network.strandPortRange` are reserved for which strand right now
+   * (`strand-port-block.ts`), so two strands starting at the same moment are not handed one
+   * port. Claimed in {@link resolveStrandListenPorts}, which takes the claim synchronously in a
+   * window with no `await` in it.
+   *
+   * Deliberately NOT released by `releaseRuntime`: a hibernating strand keeps its port, so the
+   * address it published still works when it wakes. Released by a build that FAILED after
+   * assigning, and by {@link releaseStrandPortClaim} wherever the strand's persisted ports are
+   * forgotten.
+   */
+  private readonly portLedger = new StrandPortLedger();
+  /**
+   * Per strand, how many of its direct listen entries the configured port range had no room for
+   * — the shortfall `StrandPortReport.outOfRange` sums. Written and released with the ledger
+   * claim above, which is why it is a map of its own rather than something the ledger carries:
+   * the ledger answers "which ports are taken", this answers "how many entries went without".
+   */
+  private readonly strandPortsOutOfRange = new Map<string, number>();
+  /**
+   * Per RUNNING strand, the direct listen ports its node actually bound
+   * ({@link recordBoundListenPorts}), for the report a manager reads to make them reachable.
+   * Dropped by `releaseRuntime`, so a stopped or hibernating strand reports no bound port —
+   * which is the fact: its node is not listening.
+   */
+  private readonly strandBoundPorts = new Map<string, readonly number[]>();
   private stopping = false;
 
   constructor() {
@@ -1299,10 +1335,11 @@ export class StrandInstanceManager {
       ...listenTransports
     } = strandNodeAddrs(config.network);
 
-    // The direct listen ports this strand's node bound the last time it was built, put back
-    // into the zeroed entries above so it comes back where every other party already looks
-    // for it (`strand-listen-ports.ts`). The retry below is armed only by `applied`, so a
-    // strand with nothing remembered pays nothing for this.
+    // The port each zeroed entry above asks for: the one this strand's node bound last time, or
+    // one out of `network.strandPortRange` where the operator named a block
+    // (`strand-listen-ports.ts`, `strand-port-block.ts`). Either way the strand comes back where
+    // every other party already looks for it. The retry below is armed only by `applied`, so a
+    // strand with nothing to ask for pays nothing for this.
     //
     // NOTE: `undefined` when the operator configured neither `network.listenAddrs` nor a
     // relay — `strandNodeAddrs` emits no list there, the node inherits db-p2p's own default
@@ -1313,7 +1350,7 @@ export class StrandInstanceManager {
     // such node is built with (`docs/network/strand-addressing.md` → "Limits and accepted
     // tradeoffs").
     const rememberedPorts = listenAddrs
-      && applyRememberedListenPorts(listenAddrs, config.listenPorts?.load(strandId)?.ports);
+      && applyRememberedListenPorts(listenAddrs, this.resolveStrandListenPorts(strandId, listenAddrs, config));
 
     // Bound once, before anything is built — so, like the round-trip check above, a
     // rejected clusterSize fails the build with nothing to release. The breadth is also
@@ -1600,11 +1637,11 @@ export class StrandInstanceManager {
       // address.
       vouchPublicAddrs(node, publicHosts, `strand ${strandId}`);
 
-      // The ports it just bound, remembered for the next build of this strand — the same
-      // bound addresses the vouch above reads, which is why the two sit together. This is
-      // what keeps a declared host's advertised address, and every record FRET forwarded,
-      // naming the same place after a restart.
-      this.rememberBoundListenPorts(strandId, node, listenAddrs, config.listenPorts);
+      // The ports it just bound, remembered for the next build of this strand and cached for the
+      // report a manager reads — off the same bound addresses the vouch above reads, which is why
+      // the two sit together. This is what keeps a declared host's advertised address, and every
+      // record FRET forwarded, naming the same place after a restart.
+      this.recordBoundListenPorts(strandId, node, listenAddrs, config.listenPorts);
 
       // The in-band admission exchange, both halves, before anything reads or writes the
       // strand (`strand-admission-protocol.ts`). Closed strands only. The handler needs no
@@ -1803,8 +1840,134 @@ export class StrandInstanceManager {
       await this.releaseRuntime(instance).catch((cleanupErr) => {
         log('buildStrandRuntime cleanup for strand %s also failed: %o', strandId, cleanupErr);
       });
+      // The port claim goes with the failed build, and ONLY with a failed build — it is released
+      // here rather than in `releaseRuntime`, which a hibernation shares and which must leave a
+      // hibernating strand's port reserved for its wake.
+      this.releaseStrandPortClaim(strandId);
       throw error;
     }
+  }
+
+  /**
+   * The port each of this strand's zeroed listen entries should ask for: its persisted port, with
+   * the configured range's assignment merged over it (`strand-port-block.ts`). With no
+   * `network.strandPortRange` the persisted map is the whole answer, which is the behaviour that
+   * predates the range.
+   *
+   * Takes the strand's ledger claim before returning, and does so SYNCHRONOUSLY — this method and
+   * its caller's use of the result contain no `await`, which is what stops two concurrent
+   * `startStrand` calls being handed one port. The claim is on the ASSIGNED ports, not the bound
+   * ones: a port is reserved from the moment it is handed out, before anything has bound it.
+   *
+   * @throws when `network.strandPortRange` is unusable. Only reachable on a strand built from a
+   *   config the node did not validate at start, since `CadreNode.buildControlNodeOptions`
+   *   resolves the same field before any strand launches.
+   */
+  private resolveStrandListenPorts(
+    strandId: string,
+    zeroedListenAddrs: readonly string[],
+    config: StartStrandConfig
+  ): Readonly<Record<string, number>> | undefined {
+    const persisted = config.listenPorts?.load(strandId)?.ports;
+    const range = resolveStrandPortRange(config.network);
+    if (!range) {
+      return persisted;
+    }
+    const direct = directListenEntries(zeroedListenAddrs);
+    const assigned = assignStrandPorts({
+      strandId,
+      zeroedListenAddrs: direct,
+      remembered: persisted,
+      claimed: this.portsClaimedByOtherStrands(strandId, config.listenPorts),
+      range
+    });
+    const ports = Object.values(assigned);
+    this.portLedger.claim(strandId, ports);
+    this.strandPortsOutOfRange.set(strandId, direct.length - portsInRange(ports, range).length);
+    log('strand %s: listen ports assigned out of the range %d-%d: %o', strandId, range.start, range.end, assigned);
+    // Merged OVER the persisted map rather than replacing it: an entry the range had no room for
+    // keeps whatever it last bound, which is still the best port for it to ask for.
+    return { ...persisted, ...assigned };
+  }
+
+  /**
+   * Every port another strand of this node has a hold on: persisted for it in the store, or
+   * claimed in the ledger for a build in flight. The store alone would miss a port handed out
+   * moments ago, and the ledger alone would miss every strand that is hibernating or stopped in
+   * this session but whose record this node still holds.
+   */
+  private portsClaimedByOtherStrands(
+    strandId: string,
+    store: StrandListenPortStore | undefined
+  ): ReadonlySet<number> {
+    const claimed = new Set(this.portLedger.claimedByOthers(strandId));
+    for (const [id, entry] of store?.entries() ?? []) {
+      if (id === strandId) {
+        continue;
+      }
+      for (const port of Object.values(entry.ports)) {
+        claimed.add(port);
+      }
+    }
+    return claimed;
+  }
+
+  /**
+   * Release this strand's hold on the configured port range, so a re-published strand id can
+   * reclaim its own port. Called wherever the strand's PERSISTED ports are forgotten
+   * (`CadreNode.forgetStrandPeers`) — not on a stop or a hibernation, which keep both.
+   *
+   * A self-revocation forgets while the strand's node is still LISTENING for the rest of the
+   * session, so a sibling strand built in that window can be handed a port still in use. It
+   * fails its bind and takes an operating-system port, which is the same recovery a port lost to
+   * any other process gets ({@link createStrandNode}); the persisted record is dropped in that
+   * window for the same reason and on the same terms.
+   */
+  releaseStrandPortClaim(strandId: string): void {
+    this.portLedger.release(strandId);
+    this.strandPortsOutOfRange.delete(strandId);
+  }
+
+  /**
+   * What a manager needs to make this node's strands reachable (`CadreNode.strandPortReport`).
+   *
+   * `range` is the node's resolved `network.strandPortRange`, or undefined where none is
+   * configured — `bound` is reported either way, since it is a fact about the nodes rather than
+   * about the setting. `claimed` is the union of `store` and the ledger, so it answers for a
+   * strand whose record survived a previous process and which has not been launched in this one
+   * as well as for a build in flight that has persisted nothing yet.
+   *
+   * `outOfRange` counts only strands this process has assigned ports for, which is every strand
+   * it has built; one recorded but not yet launched contributes nothing, because nothing has yet
+   * decided how many of its entries the range can fit.
+   */
+  strandPortReport(range: StrandPortRange | undefined, store: StrandListenPortStore | undefined): StrandPortReport {
+    const bound = new Set<number>();
+    for (const ports of this.strandBoundPorts.values()) {
+      for (const port of ports) {
+        bound.add(port);
+      }
+    }
+    let outOfRange = 0;
+    for (const shortfall of this.strandPortsOutOfRange.values()) {
+      outOfRange += shortfall;
+    }
+    return {
+      bound: [...bound].sort((a, b) => a - b),
+      claimed: range ? portsInRange(this.heldStrandPorts(store), range) : [],
+      outOfRange
+    };
+  }
+
+  /** Every port this node holds for one of its strands: persisted in `store`, or in the ledger. */
+  private heldStrandPorts(store: StrandListenPortStore | undefined): Set<number> {
+    const held = new Set(this.portLedger.claims());
+    for (const [, entry] of store?.entries() ?? []) {
+      for (const port of Object.values(entry.ports)) {
+        held.add(port);
+      }
+    }
+    return held;
   }
 
   /**
@@ -1829,6 +1992,13 @@ export class StrandInstanceManager {
       if (!remembered || remembered.applied.length === 0 || !isListenAddrBindFailure(error)) {
         throw error;
       }
+      // NOTE: the strand's ledger claim is NOT given up here, so a port out of
+      // `network.strandPortRange` that this build could not bind stays claimed while the node
+      // runs on an operating-system port. That is the useful behaviour — something outside this
+      // process holds the port, so no sibling strand should try it either — but it leaves
+      // `strandPortReport().claimed` naming a port nothing of ours is listening on, with
+      // `bound` showing the truth. If a manager ever acts on `claimed` alone, drop the claim
+      // for the entries in `applied` here and let the next build re-assign.
       log('strand %s: the remembered listen port(s) for %o could not be bound, so the node is rebuilt on a '
         + 'fresh one: %s', strandId, remembered.applied, describeThrown(error));
       return await build(zeroedListenAddrs);
@@ -1836,10 +2006,15 @@ export class StrandInstanceManager {
   }
 
   /**
-   * Save the direct listen ports `node` bound, so the next build of this strand asks for the
-   * same ones (`strand-listen-ports.ts`). A no-op without a store, without a direct listen
-   * entry of our own, and when the ports already held are the ones just bound — a persisted
-   * save rewrites the party's whole snapshot, so an unchanged map must not write.
+   * Read back the direct listen ports `node` bound: cache them for {@link strandPortReport}, and
+   * save them so the next build of this strand asks for the same ones
+   * (`strand-listen-ports.ts`).
+   *
+   * The cache is filled whatever the config says, because what a node bound is a fact about the
+   * node and a manager has to read it to open the port. The SAVE is a no-op without a store,
+   * without a direct listen entry of our own, and when the ports already held are the ones just
+   * bound — a persisted save rewrites the party's whole snapshot, so an unchanged map must not
+   * write.
    *
    * Keyed on the ZEROED entries, not the ones the node was built with: that is what makes a
    * remembered port findable on the next build (see the module doc's keying rules).
@@ -1848,16 +2023,18 @@ export class StrandInstanceManager {
    * the value visible synchronously, and a failed persist costs this strand its port on the
    * next restart rather than costing it its launch now.
    */
-  private rememberBoundListenPorts(
+  private recordBoundListenPorts(
     strandId: string,
     node: Libp2p,
     zeroedListenAddrs: string[] | undefined,
     store: StrandListenPortStore | undefined
   ): void {
+    const bound = boundTransportAddrs(node, `strand ${strandId}`);
+    this.strandBoundPorts.set(strandId, boundDirectPorts(bound));
     if (!store || !zeroedListenAddrs || zeroedListenAddrs.length === 0) {
       return;
     }
-    const ports = boundListenPorts(zeroedListenAddrs, boundTransportAddrs(node, `strand ${strandId}`));
+    const ports = boundListenPorts(zeroedListenAddrs, bound);
     if (!ports || sameListenPorts(store.load(strandId)?.ports, ports)) {
       return;
     }
@@ -2358,6 +2535,10 @@ export class StrandInstanceManager {
       await instance.libp2pNode.stop();
       instance.libp2pNode = undefined;
     }
+    // The bound ports go with the node that bound them: nothing is listening on them now. The
+    // strand's CLAIM on its range ports is deliberately kept — a hibernating strand must come
+    // back on the same port, and this is the path a quiesce takes.
+    this.strandBoundPorts.delete(instance.strandId);
     instance.connectedPeers = 0;
   }
 

@@ -261,6 +261,7 @@ import { resolveRelayServer, type ResolvedRelayServer } from './relay-server.js'
 import { resolveHostUnclaimedStrands, resolveNodeRoles, type NodeRoles } from './node-roles.js';
 import { replacesAdvertisedAddrs, resolveAnnounceAddrs } from './announce-addrs.js';
 import { resolvePublicHosts, vouchPublicAddrs } from './public-address.js';
+import { resolveStrandPortRange, type StrandPortRange, type StrandPortReport } from './strand-port-block.js';
 import {
   superviseRelayReservation,
   resolveRelayReservationState,
@@ -661,6 +662,14 @@ export class CadreNode implements SAppIdLookup {
    * the address config is validated, and read again on every reconcile pass.
    */
   private publicHosts: string[] = [];
+  /**
+   * The validated `network.strandPortRange` — the block this machine's strand nodes take their
+   * direct listen ports from (`strand-port-block.ts`). `undefined` when the operator configured
+   * none, in which case the operating system picks each strand node's port as it did before the
+   * setting existed. Filled in {@link buildControlNodeOptions}, beside the rest of the address
+   * config, and read by {@link strandPortReport}.
+   */
+  private strandPortRange: StrandPortRange | undefined;
   private controlDatabase: ControlDatabase | null = null;
   /**
    * The CONTROL network's peer-join block catch-up — same module as the
@@ -2420,6 +2429,20 @@ export class CadreNode implements SAppIdLookup {
   }
 
   /**
+   * What a manager needs to make this node's strands reachable from outside: the direct ports the
+   * running strand nodes have bound, which of `network.strandPortRange` this node has claimed
+   * (hibernating strands included — their published address has to keep working), and how many
+   * listen entries the range had no room for.
+   *
+   * Read by `cadre-cli`'s `/status` and `/metrics`, which is the one window a manager has onto a
+   * child it runs. Answerable before {@link start}: nothing has bound or claimed anything then,
+   * so every field is empty.
+   */
+  strandPortReport(): StrandPortReport {
+    return this.strandManager.strandPortReport(this.strandPortRange, this.strandListenPortStore ?? undefined);
+  }
+
+  /**
    * The strands this machine joined from another party and has not published party-wide
    * (see {@link CadreNodeConfig.joinedStrands}). Publication needs a control connection,
    * so a one-node party's joins live here until it holds one; `exportStrandBundle` reads
@@ -2861,6 +2884,11 @@ export class CadreNode implements SAppIdLookup {
     // bound its ports, so it is applied to the STARTED node instead
     // ({@link vouchPublicAddrsEverywhere}).
     this.publicHosts = resolvePublicHosts(network) ?? [];
+    // Validated here too, and for the same reason: a range that is inverted, out of bounds or
+    // overlapping a configured listen port must refuse node start rather than failing one strand
+    // at a time once the strands launch. `strand-instance-manager.ts` resolves the same field per
+    // build, so this is the fail-fast and not the only check (`strand-port-block.ts`).
+    this.strandPortRange = resolveStrandPortRange(network);
 
     // The control node's own storage, opened once per runtime (see
     // {@link resolveControlStorage}) rather than per call, with the read cache already in
@@ -9226,6 +9254,10 @@ export class CadreNode implements SAppIdLookup {
    * claim of its predecessor's. Each store write is fire-and-log — the removal is visible
    * synchronously by the store's contract, and a failed persist only leaves the entry on
    * disk for the next start.
+   *
+   * The in-process claim on `network.strandPortRange` goes with the persisted ports, and only
+   * with them: a stop or a hibernation keeps both, so a strand that wakes comes back on the port
+   * other parties already hold for it (`strand-port-block.ts`).
    */
   private forgetStrandPeers(strandId: string, caller: string): void {
     this.formationStrandAddrs.delete(strandId);
@@ -9235,6 +9267,7 @@ export class CadreNode implements SAppIdLookup {
     void this.strandListenPortStore?.forget(strandId).catch((error: unknown) => {
       log('%s: forgetting strand %s listen ports failed (continuing): %o', caller, strandId, error);
     });
+    this.strandManager.releaseStrandPortClaim(strandId);
   }
 
   /**

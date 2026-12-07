@@ -121,6 +121,23 @@ export interface CliConfig {
      * `@serfab/cadre-core`.
      */
     publicHosts?: string[];
+    /**
+     * Inclusive port range this machine's per-strand nodes take their direct listen ports from,
+     * one port per strand listen entry, kept across restarts and hibernation.
+     *
+     * Absent, each strand node binds a port the operating system chooses, so nothing outside the
+     * process can open it in advance. Set it — with a router forward, a UPnP mapping or a
+     * container's published-port list covering the same block — and another party can dial this
+     * machine's strand nodes directly.
+     *
+     * The range bounds how many strands this machine can be REACHABLE for, not how many it can
+     * run: a hibernating strand keeps its port, so the address it published still works when it
+     * wakes. A strand the range has no room for still runs, on an operating-system port;
+     * `/status` reports how many listen entries went without. An inverted range, a port outside
+     * 1..65535, or a range containing a port `listenAddrs` names (the control node binds those
+     * first) fails startup. See `NetworkConfig.strandPortRange` in `@serfab/cadre-core`.
+     */
+    strandPortRange?: { start: number; end: number };
     relayAddrs?: string[];
     /**
      * Offer a WebRTC address as well, so that a peer reaching this machine through a relay

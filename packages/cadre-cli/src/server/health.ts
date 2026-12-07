@@ -1,7 +1,7 @@
 import http from 'node:http';
 import debug from 'debug';
 import { emptyConnectionPathSummary } from '@serfab/cadre-core';
-import type { CadreNode, CadreRemoval, ConnectionPathSummary, NodeRoles, StrandInstance } from '@serfab/cadre-core';
+import type { CadreNode, CadreRemoval, ConnectionPathSummary, NodeRoles, StrandInstance, StrandPortReport } from '@serfab/cadre-core';
 import { bearerRefusal, type BearerRefusal } from './bearer.js';
 
 const log = debug('cadre:cli:health');
@@ -60,6 +60,12 @@ function healthState(isRunning: boolean, removal: CadreRemoval | undefined): Hea
 
 /** Maximum seed request body size (256 KiB) — seeds are small. Mirrors AdminServer. */
 const MAX_SEED_BODY_BYTES = 256 * 1024;
+
+/**
+ * What `/status` and `/metrics` report about this machine's strand ports when no node is attached
+ * yet: nothing bound, nothing claimed, nothing short.
+ */
+const NO_STRAND_PORTS: StrandPortReport = { bound: [], claimed: [], outOfRange: 0 };
 
 /** A listening server's real port, which differs from the requested one when port 0 was asked for. */
 function boundPort(server: http.Server | null, requested: number): number {
@@ -203,6 +209,13 @@ export interface HealthStatus {
      * Counts only — the full `paths[]` array is omitted to keep the probe cheap.
      */
     connectionPaths: Omit<ConnectionPathSummary, 'paths'>;
+    /**
+     * Which ports this machine's strand nodes hold, so a manager can make them reachable from
+     * outside: `bound` is what the running nodes are listening on, `claimed` is what they hold out
+     * of `network.strandPortRange` (hibernating strands included), and `outOfRange` counts the
+     * listen entries the range had no room for. Straight from `CadreNode.strandPortReport()`.
+     */
+    strandPorts: StrandPortReport;
     /** cadre-host's join flow polls this to learn when its node has been claimed. */
     claim: ClaimState;
     /**
@@ -234,6 +247,10 @@ export interface MetricsData {
   cadre_strands_active: number;
   cadre_strands_idle: number;
   cadre_strands_hibernating: number;
+  /** Direct listen ports the running strand nodes have bound — what a manager has to keep open. */
+  cadre_strand_ports_bound: number;
+  /** Strand listen entries the configured port range had no room for; above zero: enlarge it. */
+  cadre_strand_ports_out_of_range: number;
 
   // Connection metrics (sourced from CadreNode.getConnectionPaths())
   cadre_connections_total: number;
@@ -339,6 +356,7 @@ export class HealthServer {
         roles: this.options.roles,
         strands: { total: strands.size, syncing, active, idle, hibernating },
         connectionPaths,
+        strandPorts: this.node?.strandPortReport() ?? NO_STRAND_PORTS,
         claim: claimState(claim),
         ...(claim.claimedBy !== undefined ? { claimedBy: claim.claimedBy } : {}),
         ...(invitation ? { invitation } : {}),
@@ -353,6 +371,7 @@ export class HealthServer {
     const { syncing, active, idle, hibernating } = countStrandStatuses(strands);
 
     const paths = this.node?.getConnectionPaths() ?? emptyConnectionPathSummary();
+    const strandPorts = this.node?.strandPortReport() ?? NO_STRAND_PORTS;
     // Only emit labelled series for transports actually in use.
     const byTransport: Record<string, number> = {};
     for (const [transport, count] of Object.entries(paths.byTransport)) {
@@ -367,6 +386,8 @@ export class HealthServer {
       cadre_strands_active: active,
       cadre_strands_idle: idle,
       cadre_strands_hibernating: hibernating,
+      cadre_strand_ports_bound: strandPorts.bound.length,
+      cadre_strand_ports_out_of_range: strandPorts.outOfRange,
       cadre_connections_total: paths.total,
       cadre_connections_relayed: paths.relayed,
       cadre_connections_direct: paths.direct,
@@ -411,6 +432,12 @@ export class HealthServer {
       '', '# HELP cadre_strands_hibernating Number of hibernating strands',
       '# TYPE cadre_strands_hibernating gauge',
       `cadre_strands_hibernating ${data.cadre_strands_hibernating}`,
+      '', '# HELP cadre_strand_ports_bound Direct listen ports the running strand nodes have bound',
+      '# TYPE cadre_strand_ports_bound gauge',
+      `cadre_strand_ports_bound ${data.cadre_strand_ports_bound}`,
+      '', '# HELP cadre_strand_ports_out_of_range Strand listen entries the configured port range had no room for',
+      '# TYPE cadre_strand_ports_out_of_range gauge',
+      `cadre_strand_ports_out_of_range ${data.cadre_strand_ports_out_of_range}`,
     ];
   }
 

@@ -28,6 +28,7 @@ import {
   nonEmptyString,
   nonNegativeInteger,
   nonNegativeNumber,
+  numberWhere,
   objectOf,
   oneOf,
   positiveInteger,
@@ -38,7 +39,7 @@ import {
   type ValidationContext,
   validateTree,
 } from '@serfab/config-check';
-import { describeThrown } from '@serfab/cadre-core';
+import { describeThrown, localListenPort } from '@serfab/cadre-core';
 import type { CliConfig, StrandFilterConfig } from './types.js';
 import { ENV_MAPPINGS } from './env.js';
 import { parseStrandFilter } from './strand-filter.js';
@@ -172,12 +173,26 @@ function storageCrossFields(
   return value;
 }
 
+/** A whole number in 1..65535 — what both ends of `network.strandPortRange` must be. */
+const portNumber = numberWhere(
+  (n) => Number.isSafeInteger(n) && n >= 1 && n <= 65535,
+  'a whole port number in 1..65535',
+);
+
+const strandPortRange = objectOf<NonNullable<Block<'network'>['strandPortRange']>>(
+  { start: portNumber, end: portNumber },
+  // Both ends, because half a range names no block: a `start` with no `end` cannot say where the
+  // operator meant it to stop, and silently guessing would hand out ports they never allowed.
+  { required: ['start', 'end'] },
+);
+
 const network = refine(
   objectOf<Block<'network'>>({
     listenAddrs: arrayOf(stringValue),
     announceAddrs: arrayOf(stringValue),
     appendAnnounceAddrs: arrayOf(stringValue),
     publicHosts: arrayOf(stringValue),
+    strandPortRange,
     relayAddrs: arrayOf(stringValue),
     webrtc: booleanValue,
     stunUrls: stringValue,
@@ -187,25 +202,75 @@ const network = refine(
     cohortQueryTimeoutMs: finiteNumber,
     linkRoundTripMs: finiteNumber,
   }),
-  // Cross-field: `network.webrtc` is the one way to ask for WebRTC, because asking for it
-  // means a transport and a set of ICE servers as well as a listen entry, and only the flag
-  // brings all three. A hand-written entry would otherwise be accepted by cadre-core (the
-  // node passes `defaultTransports`) and then bind nothing, which is the silent-listener
-  // failure `resolveTransportOptions` exists to prevent.
-  (value, keyPath, ctx) => {
-    // Segment-wise, not substring: `/webrtc-direct` is a different libp2p transport that no
-    // setting here supplies, so it stays with cadre-core's refusal, which names its package.
-    const handWritten = (value.listenAddrs ?? []).filter((addr) => addr.split('/').includes('webrtc'));
-    return handWritten.length === 0
-      ? value
-      : ctx.fail(
-        `${keyPath}.listenAddrs`,
-        `${keyPath}.listenAddrs names a WebRTC address (${handWritten.join(', ')}), which cannot be `
-        + `configured as a listen address. Set ${keyPath}.webrtc: true instead — it adds the listener, `
-        + `the transport and the ICE servers together, and needs ${keyPath}.relayAddrs for signalling.`,
-      );
-  },
+  networkCrossFields,
 );
+
+/**
+ * The network block's cross-field rules, both reported in one pass so an operator who got two
+ * things wrong hears about both.
+ */
+function networkCrossFields(
+  value: Block<'network'>,
+  keyPath: string,
+  ctx: ValidationContext,
+): Block<'network'> | undefined {
+  const before = ctx.problems.length;
+  refuseHandWrittenWebrtc(value, keyPath, ctx);
+  checkStrandPortRange(value, keyPath, ctx);
+  return ctx.problems.length === before ? value : undefined;
+}
+
+/**
+ * `network.webrtc` is the one way to ask for WebRTC, because asking for it means a transport and
+ * a set of ICE servers as well as a listen entry, and only the flag brings all three. A
+ * hand-written entry would otherwise be accepted by cadre-core (the node passes
+ * `defaultTransports`) and then bind nothing, which is the silent-listener failure
+ * `resolveTransportOptions` exists to prevent.
+ */
+function refuseHandWrittenWebrtc(value: Block<'network'>, keyPath: string, ctx: ValidationContext): void {
+  // Segment-wise, not substring: `/webrtc-direct` is a different libp2p transport that no
+  // setting here supplies, so it stays with cadre-core's refusal, which names its package.
+  const handWritten = (value.listenAddrs ?? []).filter((addr) => addr.split('/').includes('webrtc'));
+  if (handWritten.length === 0) return;
+  ctx.fail(
+    `${keyPath}.listenAddrs`,
+    `${keyPath}.listenAddrs names a WebRTC address (${handWritten.join(', ')}), which cannot be `
+    + `configured as a listen address. Set ${keyPath}.webrtc: true instead — it adds the listener, `
+    + `the transport and the ICE servers together, and needs ${keyPath}.relayAddrs for signalling.`,
+  );
+}
+
+/**
+ * The strand port range must run upwards, and must not contain a port `listenAddrs` names: the
+ * control node binds those first, so a strand node handed one could not bind. cadre-core refuses
+ * both at node start (`resolveStrandPortRange`); checking here puts them in the same report as
+ * the rest of the file's problems, naming the key and the variable that wrote it.
+ *
+ * The ports are read with cadre-core's own `localListenPort`, so "a port this machine binds"
+ * means exactly what it means at node start: a relay's port inside a `/p2p-circuit` entry is not
+ * one, and an unparsable entry contributes none (it has its own refusal in cadre-core).
+ */
+function checkStrandPortRange(value: Block<'network'>, keyPath: string, ctx: ValidationContext): void {
+  const range = value.strandPortRange;
+  if (!range) return;
+  const field = `${keyPath}.strandPortRange`;
+  if (range.end < range.start) {
+    ctx.fail(field, `${field}.end (${range.end}) must be at or above ${field}.start (${range.start})`);
+    return;
+  }
+  for (const addr of value.listenAddrs ?? []) {
+    const port = localListenPort(addr);
+    if (port !== undefined && port >= range.start && port <= range.end) {
+      ctx.fail(
+        field,
+        `${field} (${range.start}-${range.end}) contains port ${port}, which ${keyPath}.listenAddrs `
+        + `names in ${addr}. The control node binds that port first, so a strand node handed it could `
+        + 'not bind — move the range off that port, or move the listener out of the range.',
+      );
+      return;
+    }
+  }
+}
 
 const hibernation = objectOf<Block<'hibernation'>>(
   {

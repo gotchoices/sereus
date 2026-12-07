@@ -57,6 +57,17 @@ export interface StrandListenPortStore {
 	load(strandId: string): StrandListenPorts | undefined;
 
 	/**
+	 * Every strand's persisted ports: strand id -> that strand's zeroed-entry -> port map. A
+	 * FRESH copy of the outer map, so a caller may hold it while the store changes; the entries
+	 * inside are the stored ones and must not be mutated.
+	 *
+	 * Read by the strand port assignment (`strand-port-block.ts`), which needs every port already
+	 * persisted for ANOTHER strand before it hands one out of the configured range. Synchronous,
+	 * like {@link load}, because the assignment happens in a window that must contain no `await`.
+	 */
+	entries(): ReadonlyMap<string, StrandListenPorts>;
+
+	/**
 	 * Replace the strand's ports. Implementations MUST reflect it in {@link load}
 	 * SYNCHRONOUSLY; the returned promise tracks durability only. The store keeps `ports`
 	 * itself, so the caller must not mutate it afterwards.
@@ -84,6 +95,10 @@ export class MemoryStrandListenPortStore implements StrandListenPortStore {
 
 	load(strandId: string): StrandListenPorts | undefined {
 		return this.strands.get(strandId);
+	}
+
+	entries(): ReadonlyMap<string, StrandListenPorts> {
+		return new Map(this.strands);
 	}
 
 	async save(strandId: string, ports: StrandListenPorts): Promise<void> {
@@ -156,6 +171,10 @@ export class PersistentStrandListenPortStore implements StrandListenPortStore {
 
 	load(strandId: string): StrandListenPorts | undefined {
 		return this.snapshot.get(strandId);
+	}
+
+	entries(): ReadonlyMap<string, StrandListenPorts> {
+		return this.snapshot.entrySnapshot();
 	}
 
 	/**

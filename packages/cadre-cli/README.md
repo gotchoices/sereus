@@ -396,6 +396,8 @@ roles:                      # optional, and so is every role in it
 | `network.appendAnnounceAddrs` | `CADRE_APPEND_ANNOUNCE_ADDRS` | Addresses to advertise as well: how to publish a forwarded or public address |
 | `network.announceAddrs` | `CADRE_ANNOUNCE_ADDRS` | Addresses to advertise instead of all others, a relay address included |
 | `network.publicHosts` | `CADRE_PUBLIC_HOSTS` | Hosts this machine is reachable at, with no port (`/dns4/server.example.com`). Unlike the two above, every node on the machine advertises them, each carrying the port it bound itself |
+| `network.strandPortRange.start` | `CADRE_STRAND_PORT_START` | First port of the block this machine's per-strand nodes take their direct listen ports from |
+| `network.strandPortRange.end` | `CADRE_STRAND_PORT_END` | Last port of that block, at or above the start |
 | `network.relayAddrs` | `CADRE_RELAY_ADDRS` | Circuit relays to reserve a slot on, each a dial address ending in the relay's peer ID |
 | `network.webrtc` | `CADRE_WEBRTC` | Offer a WebRTC address as well, so peers reaching this node through a relay can go direct. Needs a relay. Default: off |
 | `network.stunUrls` | `CADRE_STUN_URLS` | Comma-separated `stun:` URLs for `network.webrtc`, replacing the ones derived from the relays |
@@ -407,7 +409,7 @@ Three more keys have no variable: `network.unauthorizedRelayReservationCap` (def
 
 - **Bindable transports.** A config file can bind TCP and WebSocket (`/ws`, `/wss`) addresses only. WebRTC has `network.webrtc` instead; a `/webrtc` entry written into `listenAddrs` is refused, since the flag is what also supplies the transport and the ICE servers.
 - **Relays.** Name a relay in `relayAddrs`, not as a `/p2p-circuit` listen address. When no named relay grants a reservation on the first attempt, the start fails ([Relays](https://github.com/gotchoices/sereus/blob/master/docs/network/relay.md)).
-- **Strand nodes.** The configured ports and announce addresses belong to the machine's control node. Each strand's node binds an OS-assigned port, so a forwarded port does not reach it.
+- **Strand nodes.** The configured ports and announce addresses belong to the machine's control node. Each strand's node binds a port of its own: one out of `network.strandPortRange` where that is set — so a forward, a UPnP mapping or a published-port list over the same block reaches it — and otherwise one the OS assigns, which nothing can be opened for in advance. Set the range to the number of strands this machine should be reachable for times the direct listen entries each one has; a hibernating strand keeps its port, and the health server's `/status` reports how many entries the range had no room for. See [Where the port comes from](https://github.com/gotchoices/sereus/blob/master/docs/network/strand-addressing.md#where-the-port-comes-from).
 
 ### Direct connections over WebRTC
 
