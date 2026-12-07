@@ -1,7 +1,7 @@
 ----
 description: One of the reference documents about a machine has grown to the size limit the documentation check enforces, so the next person who adds a sentence to it has their build fail on a rule that has nothing to do with what they were writing.
 architecture: docs/cadre/node.md
-files: docs/cadre/node.md, docs/network/strand-addressing.md, scripts/check-docs.mjs
+files: docs/cadre/node.md, docs/network/strand-addressing.md, packages/cadre-cli/README.md, scripts/check-docs.mjs
 difficulty: medium
 tradeoffs: Splitting a document people already know the shape of costs every inbound link and heading anchor a rewrite, and a maintainer may prefer to keep one place to read about a machine and trim prose instead — which buys headroom once and leaves the same wall a few edits later.
 ----
@@ -69,3 +69,17 @@ The relief that arm expected did not arrive. `trim-the-strand-port-block` remove
 The cost landed in the same review. The accepted tradeoff that ticket settled — the per-strand TCP port is never taken from a range and never mapped on a router, revisit if a deployment needs cross-party TCP reachability — belongs by this project's rules in this document's "Limits and accepted tradeoffs". Its implementer wrote it, measured the document at 6,019 words, and removed it again; it lives only as a `NOTE:` in `packages/cadre-core/src/strand-shared-ws-port.ts`. That is the second accepted-tradeoff item this document now owes, by the same mechanism the arm above recorded.
 
 Two tickets still queued behind this document as of 2026-12-07: `implement/strand-port-report-names-the-shared-websocket-port` (which has to correct one sentence in the port section) and `implement/cadre-host-makes-strand-ports-reachable-from-outside`, plus `plan/cadre-host-tells-each-node-which-strand-ports-are-reachable`. Twenty-two words does not cover them. For contrast, `docs/hosting/cadre-host.md`, measured the same way in the same review, is at **5,838** — 162 words of headroom, so the hosting document is not part of this problem yet.
+
+## Fourth arm: a package README has joined the problem (2026-12-07, review of `strand-port-report-names-the-shared-websocket-port`)
+
+Until now every arm of this ticket has been a document under `docs/`. `packages/cadre-cli/README.md` is now at **5,999** of the 6,000 words, measured by replicating `scripts/check-docs.mjs`'s own counter (the gate checks package READMEs along with everything else `git ls-files` reports outside `tickets/` and `tess/`). It was at 5,998 before that ticket, and the one clause it needed to add — naming which strand port a manager opens — was paid for by deleting half of the same sentence, the half that said `/status` also carries the node's addresses and party. That fact survives because line 73 of the same README states it independently, but the pattern is the one this ticket has recorded four times now in `docs/`: a document at its budget is edited by deleting documentation rather than by splitting.
+
+A README splits differently from a document under `docs/`. By this project's rules a package README owns install, run, and the command/flag/option reference for that package, and concepts live in `docs/` and are linked by GitHub URL — so the cut is not by topic but by *kind*: the per-command reference (the bulk of this file) away from the getting-started and endpoint material, or the HTTP-endpoint section into `docs/` with the README linking it. Which of those is right is the decision this arm needs; the second is the smaller change and would also give `/status`'s field list somewhere to grow, which is what keeps running out.
+
+Measured in the same review, for whoever picks this up:
+
+- `packages/cadre-cli/README.md` — **5,999**. No headroom.
+- `docs/network/strand-addressing.md` — **5,993**. The 22 words `trim-the-strand-port-block` freed were spent by `strand-port-report-names-the-shared-websocket-port` in full (it reached 5,999); this review's rewrite of the sentence that ticket added returned six. Seven words of headroom.
+- `packages/cadre-host/README.md` — 3,960. `packages/cadre-provider/README.md` — 4,696. `docs/hosting/cadre-host.md` — 5,838. None of these is at the wall yet.
+
+Both of the documents without headroom are in the path of the tickets still queued behind this one. `implement/cadre-host-makes-strand-ports-reachable-from-outside` names `docs/network/strand-addressing.md` in its `files:` and has seven words to work in. `plan/cadre-host-tells-each-node-which-strand-ports-are-reachable` names both that document and `packages/cadre-cli/src/server/health.ts`, and a change to `/status`'s shape is normally a change to the cadre-cli README's `/status` paragraph, which has nothing left at all.

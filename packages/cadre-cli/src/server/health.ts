@@ -207,10 +207,11 @@ export interface HealthStatus {
      */
     connectionPaths: Omit<ConnectionPathSummary, 'paths'>;
     /**
-     * This machine's strand ports, straight from `CadreNode.strandPortReport()`.
-     * `sharedWsPort` is the one port a manager makes reachable from outside — the bound
-     * `network.strandWsPort`, or `null` when none is configured. `bound` is the direct ports the
-     * running strand nodes are listening on, diagnostics only.
+     * This machine's strand ports, straight from `CadreNode.strandPortReport()`, which owns what
+     * each field means: `sharedWsPort` is the one a manager makes reachable from outside, `bound`
+     * is diagnostics. One `null` case belongs to this surface rather than to that type — `start.ts`
+     * attaches a node before starting it, so `/status` answers `sharedWsPort: null` with the port
+     * configured for as long as `status` reads `starting`.
      */
     strandPorts: StrandPortReport;
     /** cadre-host's join flow polls this to learn when its node has been claimed. */
