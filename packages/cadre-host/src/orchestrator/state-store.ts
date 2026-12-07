@@ -41,6 +41,11 @@ export interface PersistedHandle {
    * so a node read back from it has none until it next respawns, when one is allocated. Its
    * strands stay reachable over the control-port pair and relays meanwhile. No key is migrated:
    * the old field simply stops being read.
+   *
+   * NOTE: nothing therefore reserves the old block, so across that one upgrade a port a surviving
+   * child of the previous build still holds can be allocated to another node, whose shared
+   * listener then fails to bind and refuses its start. Accepted — the project carries no
+   * backwards compatibility, and restarting the host's children clears it.
    */
   strandWsPort?: number;
 }

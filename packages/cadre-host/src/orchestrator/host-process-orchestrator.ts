@@ -56,11 +56,8 @@ const log = debug('cadre:host:orchestrator');
 const DEFAULTS = {
   portRangeStart: 10000,
   portRangeEnd: 20000,
-  // Above the node port range, one port per node: each node publishes every strand it serves
-  // on one shared WebSocket port, so this bounds how many NODES the host can make a strand
-  // reachable for — 256, which no deployment approaches (docs/hosting/cadre-host.md → "Ports").
-  // Unchanged from when a node took a block of 64 here: shrinking it would migrate every
-  // persisted handle for nothing.
+  // Above the node port range, and one port per node — see `HostProcessConfig.strandPortRange`
+  // for what the width bounds and why it is this wide.
   strandPortRangeStart: 21000,
   strandPortRangeEnd: 21255,
   stopTimeoutMs: 10000,

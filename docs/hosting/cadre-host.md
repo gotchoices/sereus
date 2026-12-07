@@ -138,7 +138,7 @@ Each child also gets **one** port from a second range (21000–21255): the share
 
 - **The two ranges must not overlap.** The orchestrator refuses to start when they do: a node's control port and its own strand port can never be the same number.
 - **The port survives a respawn.** It is persisted on the node's handle and reserved again at startup, so a node that comes back keeps the addresses its strands published.
-- **The range bounds nodes, not strands.** 256 ports is 256 nodes this host can make strands reachable for, whatever number of strands each serves, and a node past that gets none ([Limits](#limits-and-accepted-tradeoffs)). The numbers are unchanged from when a node took a block of 64 here; widening is possible and no deployment needs it.
+- **The range bounds nodes, not strands.** 256 ports is 256 nodes this host can make strands reachable for, whatever number of strands each serves, and a node past that gets none ([Limits](#limits-and-accepted-tradeoffs)). It is enlargeable, and no deployment needs it to be.
 
 ### Push credentials
 

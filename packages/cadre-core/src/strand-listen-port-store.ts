@@ -61,9 +61,12 @@ export interface StrandListenPortStore {
 	 * FRESH copy of the outer map, so a caller may hold it while the store changes; the entries
 	 * inside are the stored ones and must not be mutated.
 	 *
-	 * Read by the strand port report (`strand-instance-manager.ts`), which needs every port already
-	 * persisted for ANOTHER strand before it hands one out of the configured range. Synchronous,
-	 * like {@link load}, because the assignment happens in a window that must contain no `await`.
+	 * NOTE: no caller left. Its one reader was the per-strand assignment out of
+	 * `network.strandPortRange`, which needed every port already persisted for ANOTHER strand
+	 * before handing one out; `trim-the-strand-port-block` removed that range, and nothing else
+	 * reads the store whole. Kept on the interface — three implementations supply it, and
+	 * `backlog/dead-code-cleanup-and-knip-gate` is where it gets swept if nothing claims it.
+	 * Synchronous, like {@link load}.
 	 */
 	entries(): ReadonlyMap<string, StrandListenPorts>;
 

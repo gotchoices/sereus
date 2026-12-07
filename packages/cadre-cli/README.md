@@ -477,7 +477,7 @@ The status object is `HealthStatus` in [`src/server/health.ts`](src/server/healt
 
 ### Metrics
 
-`GET /metrics` on the metrics port answers in Prometheus text format: `cadre_node_running`, `cadre_node_uptime_seconds`, and gauges named `cadre_strands_*` (total and by state) and `cadre_connections_*` (total, relayed, direct, stuck on a relay, and by transport).
+`GET /metrics` on the metrics port answers in Prometheus text format: `cadre_node_running`, `cadre_node_uptime_seconds`, and gauges named `cadre_strands_*` (total and by state), `cadre_strand_ports_bound` and `cadre_connections_*` (total, relayed, direct, stuck on a relay, and by transport).
 
 ### Seed delivery
 

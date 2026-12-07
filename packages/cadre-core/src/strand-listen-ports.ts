@@ -12,8 +12,8 @@
  * party's member redial dials those addresses and nothing else
  * (`docs/network/strand-addressing.md` → "A strand node rebinds the port it last bound").
  *
- * This module is the two pure transforms that close that, plus the three predicates the
- * caller and the store decide by:
+ * This module is the pure transforms that close that, the predicates the caller and the store
+ * decide by, and the report type a manager reads:
  *
  * - {@link applyRememberedListenPorts} puts the remembered port back into the listen
  *   entries before the node is built.
