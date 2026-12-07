@@ -20,7 +20,7 @@
  * an outsider may complete the join and still not sync. A machine with a public address
  * and open ports (a server, a rented node) is the case this is for.
  */
-import { MachineRemovalRefusedError, readOwnerPrivateKey, type CadreNode } from '@serfab/cadre-core';
+import { MachineRemovalRefusedError, readOwnerPrivateKey, type CadreNode, type ClaimNodeResult } from '@serfab/cadre-core';
 import type {
 	CadreMachine, CadreModel, CadreStatus, CadreView, InvitationsModel, InvitationsView, Reachability, ReachabilityModel, ReachabilityView,
 	ReachedVia, RelaysModel,
@@ -38,9 +38,11 @@ import { createInvitations } from './invitations.js';
 export interface CadreClientOptions {
 	/**
 	 * Bound on a claim, covering both of its halves: `claimNode` dials each address in turn
-	 * (~115 s worst case when none answers), then waits up to 60 s more for the claimed node to
-	 * take this device's control database. Default 210 s, so the bound cannot fire during that
-	 * wait and report a claim that already succeeded as a failure the app would retry.
+	 * (~115 s worst case when none answers), then waits on a 60 s budget for the claimed node to
+	 * take this device's control database. Default 210 s, so the bound does not fire during a wait
+	 * that runs out its budget and report a claim that already succeeded as a failure the app would
+	 * retry. A node that stops answering part-way through the push can still outlast it
+	 * (`bug-claim-wait-runs-past-its-budget`); the claim is idempotent, so such a retry is safe.
 	 */
 	claimTimeoutMs?: number;
 	/** Bound on the control reads behind the machine list and reachability; with no cohort they can hang. Default 6 s. */
@@ -269,7 +271,7 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 				}
 				// The code carries the claim secret: log the peer id only.
 				log.info('[cadre-client] claiming node', reading.payload.peerId);
-				let claim;
+				let claim: ClaimNodeResult;
 				try {
 					claim = await withTimeout(node.claimNode(reading.payload), claimTimeoutMs, 'claimNode');
 				} catch (err) {

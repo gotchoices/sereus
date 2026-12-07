@@ -103,8 +103,8 @@ export const RENTAL_INVITATION_TTL_MS = 15 * 60_000;
  *
  * The claim path's `claimNode` can take up to the per-peer dial limit plus the seed request
  * when no address answers (its doc: 114.5 s at the default link), and after the node accepts it
- * waits up to `CLAIM_CATCH_UP_BUDGET_MS` (60 s) more for the restarted node to take this cadre's
- * control database; no timeout is added on top of either, and `onProgress('claiming')` is the
+ * waits for the restarted node to take this cadre's control database on a
+ * `CLAIM_CATCH_UP_BUDGET_MS` (60 s) budget, which bounds that catch-up's attempts and not the call; no timeout is added on top of either, and `onProgress('claiming')` is the
  * app's cue to show a slow hint. Two calls at once on one node both mint or both create;
  * serializing them is the app's.
  *

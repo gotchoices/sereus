@@ -4,9 +4,10 @@
  * Android) opening it from the system camera, which `app/+native-intent.tsx` routes here.
  *
  * A code goes through `readNodeCode`, then an approval prompt naming the cadre the node
- * will join, then `claimHostNode`. Success means the node accepted the claim, not that a
- * connection is open: the node restarts itself right after accepting, and this phone's
- * next reconcile pass reconnects to it (the Settings connection rows show when).
+ * will join, then `claimHostNode`. Success means the node is in the cadre: it accepted the
+ * claim, and either took this phone's copy of the cadre's control database on restarting or
+ * ran out of the claim's budget for that (`CadreNode.claimNode` logs and warns which; this
+ * screen shows both as added, and the Settings connection rows show the connection).
  *
  * The decoded code carries the node's claim secret: log the peer id only.
  */
@@ -22,9 +23,10 @@ import { Btn, controlStyles, Fact, LabelledInput, Section, shortPeerId, useLater
 import { TEST_IDS } from './test-ids';
 
 /**
- * When the progress line adds that some addresses are not answering. A dead address costs
- * up to 21.5 s before the next is tried, so a claim still running at 20 s is almost always
- * waiting one out.
+ * When the progress line adds that a claim this slow is normal. Two things make it slow and the
+ * screen cannot tell them apart: a dead address costs up to 21.5 s before the next is tried, and
+ * once the node accepts, the claim waits up to a minute more for it to restart and take this
+ * cadre's control database (`CLAIM_CATCH_UP_BUDGET_MS`).
  */
 const CLAIM_SLOW_HINT_MS = 20_000;
 
@@ -105,7 +107,7 @@ export function AddNodeSection({ showAlert, linkedCode, onLinkedCodeTaken }: {
 		try {
 			await cadre.claimHostNode(payload);
 			setCodeText('');
-			showAlert('Node added', `Node ${payload.peerId}.\n\nThe machine restarts the node once to switch to this cadre; it then connects by itself.`);
+			showAlert('Node added', `Node ${payload.peerId}.\n\nThe machine restarted the node into this cadre, and it holds a copy of the cadre's settings. If it was still taking that copy when adding finished, keep this app open until the Settings connection rows show the node connected.`);
 		} catch (err) {
 			console.warn(`[settings] adding node ${payload.peerId} failed:`, err);
 			const failure = describeClaimFailure(err, payload);
@@ -133,7 +135,7 @@ export function AddNodeSection({ showAlert, linkedCode, onLinkedCodeTaken }: {
 			{claiming && (
 				<Text style={controlStyles.slowHint} testID={TEST_IDS.settings.nodeClaimProgress}>
 					Reaching the node and adding it to this cadre…
-					{slow ? '\nSome of the node\'s addresses are not answering; still trying the others.' : ''}
+					{slow ? '\nThis can take a few minutes: addresses that do not answer are waited out, and the node takes a copy of this cadre\'s settings before it is added.' : ''}
 				</Text>
 			)}
 			{linkNotice && <Text style={controlStyles.hint}>{linkNotice}</Text>}

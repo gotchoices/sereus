@@ -288,9 +288,11 @@ export interface PeerJoinBackfillConfig {
    * not abandoned (`peerUnreachable()` is false once anything was delivered), so its run can
    * spend up to one dial-plus-response deadline per REMAINING chunk before the retry backoff
    * takes over — four of those on the store measured above, where the 64-block default had one
-   * left. Bounded to that one peer's run and invisible to a join, but if a thousand-block store
-   * ever makes it matter, end a run after a few consecutive chunk failures rather than raising
-   * this.
+   * left. Bounded to that one peer's run, and invisible to a join; no longer invisible to a
+   * CLAIM, which awaits {@link PeerJoinBackfill.forceCatchUpPeer} on a budget of its own and is
+   * reported as taking minutes when a claimed node dies part-way through the push
+   * (`bug-claim-wait-runs-past-its-budget`). The fix either way is to end a run after a few
+   * consecutive chunk failures, or to give a forced run a deadline, rather than raising this.
    */
   maxChunkBlocks?: number;
   /**

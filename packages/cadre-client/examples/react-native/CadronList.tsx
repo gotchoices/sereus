@@ -140,7 +140,9 @@ function AddCadron({ client, disabled }: { client: CadreClient; disabled: boolea
 				text: 'Add',
 				onPress: async () => {
 					setBusy(true);
-					const claimed = await client.cadre.claimNode(code); // can take up to two minutes
+					// Minutes, not seconds: addresses that do not answer are waited out, then the claim waits for
+					// the machine to take this cadre's control database (its `claimTimeoutMs` bound is 210 s).
+					const claimed = await client.cadre.claimNode(code);
 					setBusy(false);
 					if (!claimed.ok) { Alert.alert('Could not add the machine', claimed.error.message); return; } // node-unreachable, claim-refused, claim-failed
 					setCode('');

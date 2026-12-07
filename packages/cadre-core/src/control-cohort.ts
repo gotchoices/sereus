@@ -95,12 +95,16 @@ export const CLAIM_RESTART_REDIAL_STEP_MS = 1_000;
  * outbound control connection to the restarted node inside its 30 s bound on loopback, which is
  * the first half. The second is a push of about 105 control blocks — a founder's empty collections
  * from genesis — which crosses as 16-block chunks (`DEFAULT_PEER_JOIN_BACKFILL.maxChunkBlocks`),
- * each on its own `peerJoinPushBudget` deadline. 60 s leaves headroom on a slower declared link
- * while staying inside `@serfab/cadre-client`'s 150 s `claimTimeoutMs` alongside the claim
- * exchange itself.
+ * each on its own `peerJoinPushBudget` deadline. 60 s leaves headroom on a slower declared link,
+ * and is what `@serfab/cadre-client`'s 210 s `claimTimeoutMs` default was raised to cover
+ * alongside the claim exchange itself.
  *
  * A budget, not a deadline on the claim: the claim has already succeeded by the time it starts,
  * and running out of it is reported, never thrown.
+ *
+ * NOTE: checked BETWEEN the catch-up's attempts, so a push already under way runs to its own
+ * per-chunk deadlines and the wait can end well past this. `bug-claim-wait-runs-past-its-budget`
+ * is the fix (a deadline the forced run itself honours).
  */
 // eslint-disable-next-line no-restricted-syntax -- measured, not derived: the two measurements in the comment above (node-claim-by-phone's 30 s connection bound; a ~105-block store pushed in 16-block chunks); a restart plus a whole store push has no round-trip count
 export const CLAIM_CATCH_UP_BUDGET_MS = 60_000;

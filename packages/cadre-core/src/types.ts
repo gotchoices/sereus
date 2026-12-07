@@ -3464,7 +3464,8 @@ export interface ClaimNodeResult {
    * - `push-denied` — this node's own member gate refused the push for the whole budget.
    * - `blocks-refused` — the node reported blocks it would not persist.
    * - `push-incomplete` — blocks were offered that the node neither accepted nor refused, or
-   *   this machine stopped before the push settled.
+   *   blocks this machine could not ship (over the per-block size limit, or past the catch-up's
+   *   own block ceiling with the budget gone), or this machine stopped before the push settled.
    * - `no-catch-up` — this machine runs no control catch-up (`controlBackfill: { enabled: false }`).
    */
   incomplete?: 'never-reconnected' | 'push-denied' | 'blocks-refused' | 'push-incomplete' | 'no-catch-up';

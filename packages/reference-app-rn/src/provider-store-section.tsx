@@ -32,7 +32,7 @@ import { useRentalPoll } from './use-rental-poll';
 /** The providers this build offers; Settings mounts the section only when there is one. */
 export const PROVIDERS = configuredProviders();
 
-/** When the progress line adds that some addresses are not answering; as in the add-node section. */
+/** When the progress line adds that a claim this slow is normal; as in the add-node section. */
 const CLAIM_SLOW_HINT_MS = 20_000;
 
 const ACTION_LABEL: Record<RentalAction, string> = {
@@ -147,7 +147,12 @@ export function ProviderStoreSection({ provider, showAlert, onRentalsChanged }: 
 		}
 		console.info(`[settings] rental ${result.containerId} done by ${result.join}${result.peerId ? `; its node is ${result.peerId}` : ''}`);
 		if (result.join === 'claim') {
-			showAlert('Node added', `Node ${result.peerId ?? ''}.\n\nThe node restarts once under this cadre; it then connects by itself.`);
+			// The claim waits for the node to restart and take this cadre's control database, and
+			// reports whether it did (`CadreNode.claimNode`); a node that has not can write nothing
+			// of its own to the cadre while this device is away.
+			showAlert('Node added', `Node ${result.peerId ?? ''}.\n\n${result.claim?.holdsControlDatabase
+				? 'It restarted under this cadre and holds a copy of the cadre\'s settings.'
+				: 'It restarted under this cadre but has not taken a copy of the cadre\'s settings yet; keep this app open until its row shows the node connected.'}`);
 		} else {
 			showAlert('Node requested', `${name} is starting the node, which joins this cadre through one of its machines by itself. Its row shows when it has.`);
 		}
@@ -300,7 +305,7 @@ export function ProviderStoreSection({ provider, showAlert, onRentalsChanged }: 
 					{progress && (
 						<Text style={controlStyles.slowHint} testID={TEST_IDS.settings.rentNodeProgress}>
 							{progress.text}
-							{slow ? '\nSome of the node\'s addresses are not answering; still trying the others.' : ''}
+							{slow ? '\nThis can take a few minutes: addresses that do not answer are waited out, and a claimed node takes a copy of this cadre\'s settings before it is added.' : ''}
 						</Text>
 					)}
 					{rentals.map((rental) => (

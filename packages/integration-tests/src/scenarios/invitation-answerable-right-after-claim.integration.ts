@@ -21,7 +21,8 @@
  *    prepared spare, then claims the node from its code.
  * 3. At once it publishes a bound invitation naming the node and polls `readInvitationReadiness`
  *    until answerable; its control block store is read at that moment, and the phone stops.
- * 4. A joiner redeems (retrying a retryable refusal for 60 s); its outcome is logged.
+ * 4. A joiner redeems (retrying a retryable refusal for 60 s), and must get in: a refusal that
+ *    outlasts that patience is the reported failure of gotchoices/sereus#79.
  * 5. The node is stopped (the supervisor paused so it is not respawned over its store) and its
  *    control block store read from disk: every block the phone held must be there, at the
  *    phone's revision or later.
@@ -101,6 +102,7 @@ describe('an invitation answerable right after the node was claimed', () => {
 
 	it('the claimed node holds every control block the phone holds when the invitation is answerable', async () => {
 		const gaps: string[] = [];
+		const refused: string[] = [];
 		for (let round = 1; round <= ROUNDS; round++) {
 			const log = (line: string) => console.log(`[answerable-after-claim ${round}] ${line}`);
 			const nodes: CadreNode[] = [];
@@ -173,6 +175,7 @@ describe('an invitation answerable right after the node was claimed', () => {
 				const nodeLog = join(handle.workdir, 'node.log');
 				const abandoned = existsSync(nodeLog) ? readFileSync(nodeLog, 'utf8').split('\n').filter((line) => line.includes('Control write abandoned')) : [];
 				log(`joiner ${formed ? 'formed' : 'NOT formed'} after ${since(tForm)}; refusals: ${refusals.join(', ') || 'none'}; node 'Control write abandoned': ${abandoned.length}`);
+				if (!formed) refused.push(`round ${round}: ${refusals.join(', ') || 'no refusal reported'}`);
 
 				// ── 5. What the node holds ──
 				host.hostedNodeSupervisor.stop();
@@ -200,5 +203,6 @@ describe('an invitation answerable right after the node was claimed', () => {
 			}
 		}
 		expect(gaps).toEqual([]);
+		expect(refused).toEqual([]);
 	}, ROUNDS * 6 * 60_000);
 });

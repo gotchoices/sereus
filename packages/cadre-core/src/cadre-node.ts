@@ -431,12 +431,14 @@ function claimCatchUpShortfall(run: PeerJoinBackfillResult, refused: number): Cl
 
 /**
  * Whether another {@link PeerJoinBackfill.forceCatchUpPeer} could improve on this run: it was
- * denied by the member gate (the snapshot refresh the vouch starts resolves it), or it offered
- * blocks the node neither accepted nor refused (a chunk whose transport failed). A refusal, a
- * `maxBlocks` cap and an oversized block are all answers a repeat would reach again.
+ * denied by the member gate (the snapshot refresh the vouch starts resolves it), it offered
+ * blocks the node neither accepted nor refused (a chunk whose transport failed), or it stopped
+ * at `maxBlocks` — a forced run resumes past the prefix already sent, so the next one carries
+ * the next `maxBlocks` (`peer-join-backfill.ts`, the `capped` note in `settleRun`). A refusal
+ * and an oversized block are the two answers a repeat would reach again.
  */
 function claimCatchUpWorthRetrying(run: PeerJoinBackfillResult): boolean {
-  return run.denied || run.accepted + run.rejected.length < run.offered;
+  return run.denied || run.capped > 0 || run.accepted + run.rejected.length < run.offered;
 }
 
 /** `members` with the addresses naming `peerId` (by their trailing `/p2p/`) first, order otherwise kept; unchanged for a null `peerId`. */
