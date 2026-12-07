@@ -1335,23 +1335,6 @@ export class StrandInstanceManager {
       ...listenTransports
     } = strandNodeAddrs(config.network);
 
-    // The port each zeroed entry above asks for: the one this strand's node bound last time, or
-    // one out of `network.strandPortRange` where the operator named a block
-    // (`strand-listen-ports.ts`, `strand-port-block.ts`). Either way the strand comes back where
-    // every other party already looks for it. The retry below is armed only by `applied`, so a
-    // strand with nothing to ask for pays nothing for this.
-    //
-    // NOTE: `undefined` when the operator configured neither `network.listenAddrs` nor a
-    // relay — `strandNodeAddrs` emits no list there, the node inherits db-p2p's own default
-    // listener, and an entry cadre-core never emitted has no key to remember a port under.
-    // Such a node still takes a fresh port on every build. `cadre init` and the Docker image
-    // both write a listen address, so the uncovered config is hand-written only; substituting
-    // `DEFAULT_DIRECT_LISTEN_ADDR` here would close it at the cost of changing what every
-    // such node is built with (`docs/network/strand-addressing.md` → "Limits and accepted
-    // tradeoffs").
-    const rememberedPorts = listenAddrs
-      && applyRememberedListenPorts(listenAddrs, this.resolveStrandListenPorts(strandId, listenAddrs, config));
-
     // Bound once, before anything is built — so, like the round-trip check above, a
     // rejected clusterSize fails the build with nothing to release. The breadth is also
     // the ceiling on the repair yardstick and the revocation enforcer's wide-strand
@@ -1465,6 +1448,27 @@ export class StrandInstanceManager {
     const networkMember = strandNetworkMember(revocationEnforcer, partyMachines);
 
     try {
+      // The port each zeroed entry of the destructure above asks for: the one this strand's node
+      // bound last time, or one out of `network.strandPortRange` where the operator named a block
+      // (`strand-listen-ports.ts`, `strand-port-block.ts`). Either way the strand comes back where
+      // every other party already looks for it. The retry below is armed only by `applied`, so a
+      // strand with nothing to ask for pays nothing for this.
+      //
+      // INSIDE the try, unlike every other derivation above, because it is the one of them that
+      // RESERVES something: the ledger claim it takes has to be given up by the catch when the
+      // build fails, and everything between the destructure and here can still throw.
+      //
+      // NOTE: `undefined` when the operator configured neither `network.listenAddrs` nor a
+      // relay — `strandNodeAddrs` emits no list there, the node inherits db-p2p's own default
+      // listener, and an entry cadre-core never emitted has no key to remember a port under.
+      // Such a node still takes a fresh port on every build. `cadre init` and the Docker image
+      // both write a listen address, so the uncovered config is hand-written only; substituting
+      // `DEFAULT_DIRECT_LISTEN_ADDR` here would close it at the cost of changing what every
+      // such node is built with (`docs/network/strand-addressing.md` → "Limits and accepted
+      // tradeoffs").
+      const rememberedPorts = listenAddrs
+        && applyRememberedListenPorts(listenAddrs, this.resolveStrandListenPorts(strandId, listenAddrs, config));
+
       let t0 = performance.now();
       // Taken as a builder rather than a single call so the listen entries can be replaced
       // for one retry: a remembered port another process has taken fails the build on its

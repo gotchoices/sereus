@@ -247,9 +247,9 @@ export interface MetricsData {
   cadre_strands_active: number;
   cadre_strands_idle: number;
   cadre_strands_hibernating: number;
-  /** Direct listen ports the running strand nodes have bound — what a manager has to keep open. */
+  /** How many direct listen ports the running strand nodes have bound — what a manager keeps open. */
   cadre_strand_ports_bound: number;
-  /** Strand listen entries the configured port range had no room for; above zero: enlarge it. */
+  /** How many strand listen entries the configured port range had no room for; above zero: enlarge it. */
   cadre_strand_ports_out_of_range: number;
 
   // Connection metrics (sourced from CadreNode.getConnectionPaths())
@@ -432,10 +432,10 @@ export class HealthServer {
       '', '# HELP cadre_strands_hibernating Number of hibernating strands',
       '# TYPE cadre_strands_hibernating gauge',
       `cadre_strands_hibernating ${data.cadre_strands_hibernating}`,
-      '', '# HELP cadre_strand_ports_bound Direct listen ports the running strand nodes have bound',
+      '', '# HELP cadre_strand_ports_bound Number of direct listen ports the running strand nodes have bound',
       '# TYPE cadre_strand_ports_bound gauge',
       `cadre_strand_ports_bound ${data.cadre_strand_ports_bound}`,
-      '', '# HELP cadre_strand_ports_out_of_range Strand listen entries the configured port range had no room for',
+      '', '# HELP cadre_strand_ports_out_of_range Number of strand listen entries the configured port range had no room for',
       '# TYPE cadre_strand_ports_out_of_range gauge',
       `cadre_strand_ports_out_of_range ${data.cadre_strand_ports_out_of_range}`,
     ];

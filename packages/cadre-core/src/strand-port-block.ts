@@ -43,7 +43,11 @@ import type { NetworkConfig } from './types.js';
 
 const log = debug('sereus:cadre:strand-port-block');
 
-/** The config field every refusal names, so an operator reads the key they wrote. */
+/**
+ * The config field a refusal names, so an operator reads the key they wrote. The overlap
+ * refusal spells it from its caller's key path instead ({@link listenAddrsOverlap}), because
+ * cadre-cli reports that one against the block it walked.
+ */
 const FIELD = 'network.strandPortRange';
 
 /** An inclusive port range, both ends a port in 1..65535 with `end >= start`. */
@@ -99,17 +103,39 @@ export function resolveStrandPortRange(network: NetworkConfig | undefined): Stra
     throw new Error(`${FIELD} is inverted: start=${start} is above end=${end}`);
   }
   const range = { start, end };
-  for (const entry of network?.listenAddrs ?? []) {
-    const port = localListenPort(entry);
-    if (port !== undefined && inRange(port, range)) {
-      throw new Error(
-        `${FIELD} (${start}-${end}) contains port ${port}, which network.listenAddrs names in `
-        + `${entry}. The control node binds that port first, so a strand node handed it could not `
-        + 'bind — move the range off that port, or move the listener out of the range.'
-      );
-    }
+  const overlap = listenAddrsOverlap(range, network?.listenAddrs);
+  if (overlap) {
+    throw new Error(overlap);
   }
   return range;
+}
+
+/**
+ * The refusal for a `strandPortRange` that contains a port `listenAddrs` names, or `undefined`
+ * when none does — the whole message, naming the range, the port and the offending entry.
+ *
+ * One home for the wording and for what counts as a port of ours, because cadre-cli's config
+ * validator reports this same problem against the config key before a node is built
+ * (`packages/cadre-cli/src/config/schema.ts`) and must not drift from what node start refuses.
+ *
+ * @param networkKey the config key of the network block the two field names are read out of —
+ *   only ever `network`, but passed so a caller validating a tree names the key it walked.
+ */
+export function listenAddrsOverlap(
+  range: StrandPortRange,
+  listenAddrs: readonly string[] | undefined,
+  networkKey = 'network'
+): string | undefined {
+  for (const entry of listenAddrs ?? []) {
+    const port = localListenPort(entry);
+    if (port !== undefined && inRange(port, range)) {
+      return `${networkKey}.strandPortRange (${range.start}-${range.end}) contains port ${port}, `
+        + `which ${networkKey}.listenAddrs names in ${entry}. The control node binds that port `
+        + 'first, so a strand node handed it could not bind — move the range off that port, or '
+        + 'move the listener out of the range.';
+    }
+  }
+  return undefined;
 }
 
 /**

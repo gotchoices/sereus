@@ -39,7 +39,7 @@ import {
   type ValidationContext,
   validateTree,
 } from '@serfab/config-check';
-import { describeThrown, localListenPort } from '@serfab/cadre-core';
+import { describeThrown, listenAddrsOverlap } from '@serfab/cadre-core';
 import type { CliConfig, StrandFilterConfig } from './types.js';
 import { ENV_MAPPINGS } from './env.js';
 import { parseStrandFilter } from './strand-filter.js';
@@ -246,9 +246,10 @@ function refuseHandWrittenWebrtc(value: Block<'network'>, keyPath: string, ctx: 
  * both at node start (`resolveStrandPortRange`); checking here puts them in the same report as
  * the rest of the file's problems, naming the key and the variable that wrote it.
  *
- * The ports are read with cadre-core's own `localListenPort`, so "a port this machine binds"
- * means exactly what it means at node start: a relay's port inside a `/p2p-circuit` entry is not
- * one, and an unparsable entry contributes none (it has its own refusal in cadre-core).
+ * The overlap refusal is cadre-core's own (`listenAddrsOverlap`), so its wording and its
+ * definition of "a port this machine binds" — a relay's port inside a `/p2p-circuit` entry is
+ * not one — cannot drift from what node start refuses. Only the inverted-range message is
+ * worded here, because it names the two sub-keys the environment writes separately.
  */
 function checkStrandPortRange(value: Block<'network'>, keyPath: string, ctx: ValidationContext): void {
   const range = value.strandPortRange;
@@ -258,18 +259,8 @@ function checkStrandPortRange(value: Block<'network'>, keyPath: string, ctx: Val
     ctx.fail(field, `${field}.end (${range.end}) must be at or above ${field}.start (${range.start})`);
     return;
   }
-  for (const addr of value.listenAddrs ?? []) {
-    const port = localListenPort(addr);
-    if (port !== undefined && port >= range.start && port <= range.end) {
-      ctx.fail(
-        field,
-        `${field} (${range.start}-${range.end}) contains port ${port}, which ${keyPath}.listenAddrs `
-        + `names in ${addr}. The control node binds that port first, so a strand node handed it could `
-        + 'not bind — move the range off that port, or move the listener out of the range.',
-      );
-      return;
-    }
-  }
+  const overlap = listenAddrsOverlap(range, value.listenAddrs, keyPath);
+  if (overlap) ctx.fail(field, overlap);
 }
 
 const hibernation = objectOf<Block<'hibernation'>>(
