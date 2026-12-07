@@ -66,6 +66,7 @@ import {
 	controlNodeConfig,
 	createSignedSAppConfig,
 	connectionsTo,
+	loopbackWsPort,
 	makeOwnOwner,
 	sameListenAddr,
 	sleep,
@@ -98,7 +99,16 @@ const DOWN_MS = Number(process.env.DOWN_MS ?? 0);
 const LINK_MS = Number(process.env.LINK_MS ?? 0);
 /** Keep the event loop this busy (0..1). */
 const BUSY = Number(process.env.BUSY ?? 0);
-/** Restart the always-on machine with an empty saved strand network state (nothing names the joiner). */
+/**
+ * Restart the always-on machine with an empty saved strand network state (nothing names the
+ * joiner), so the joiner's own dial at the remembered port is the only route left.
+ *
+ * NOTE: accepted tradeoff — off by default, although it is the stricter proof. A cadre-host node
+ * keeps its network state across a restart, so the default arm is the restart a deployment
+ * actually performs, and the round's port assertion is the evidence for the mechanism in either
+ * profile. Revisit if the port assertion is ever relaxed, which would leave this the only arm
+ * that cannot pass by the machine dialing back.
+ */
 const FORGET_NETWORK = process.env.FORGET_NETWORK === '1';
 
 function since(t0: number): string {
@@ -126,16 +136,11 @@ function strandConnections(node: CadreNode, strandId: string): string[] {
 
 /**
  * The loopback WebSocket port `node`'s strand node bound for `strandId`, or `undefined` when it
- * reports no direct address. This is the port another party's redial has in hand and dials, and
- * the one the remembered-port record must bring back; a relay reservation's circuit address
- * carries the RELAY's port and is deliberately not matched here.
+ * reports no direct address — the port another party's redial has in hand and dials, and the one
+ * the remembered-port record must bring back.
  */
 function strandDirectPort(node: CadreNode, strandId: string): number | undefined {
-	for (const addr of strandAddrs(node, strandId)) {
-		const port = /^\/ip4\/127\.0\.0\.1\/tcp\/(\d+)\/ws/.exec(addr)?.[1];
-		if (port !== undefined) return Number(port);
-	}
-	return undefined;
+	return loopbackWsPort(strandAddrs(node, strandId));
 }
 
 /**
@@ -222,9 +227,19 @@ async function runWriteAfterRestart(publicMode: boolean): Promise<void> {
 		nodes.push(joiner);
 		await joiner.start();
 		await makeOwnOwner(joiner);
-		let heldAt = 0;
-		joiner.on('strand:commit-durability', (d) => { if (d.strandId === strandId && d.heldElsewhere) heldAt = Date.now(); });
-		joiner.on('strand:commit-held', (d) => { if (d.strandId === strandId) heldAt = Date.now(); });
+		/**
+		 * When each of the joiner's commits was first reported held by another machine, by commit
+		 * id. Keyed rather than a single timestamp because `strand:commit-held` fires when the
+		 * under-replication drain settles a commit, which for a commit made BEFORE a restart can be
+		 * when the restarted machine takes its copies — after the next round has already begun. An
+		 * unkeyed flag would read that as the next write landing.
+		 */
+		const heldAt = new Map<string, number>();
+		const noteHeld = (commit: { strandId: string; transactionId: string }) => {
+			if (commit.strandId === strandId && !heldAt.has(commit.transactionId)) heldAt.set(commit.transactionId, Date.now());
+		};
+		joiner.on('strand:commit-durability', (d) => { if (d.heldElsewhere) noteHeld(d); });
+		joiner.on('strand:commit-held', (d) => noteHeld(d));
 
 		const tForm = Date.now();
 		let formResult: FormStrandResult | undefined;
@@ -243,12 +258,14 @@ async function runWriteAfterRestart(publicMode: boolean): Promise<void> {
 
 		/** Write as the joiner; resolve with how long until another machine held it, or throw. */
 		const writeAndAwaitHeld = async (id: string): Promise<number> => {
-			heldAt = 0;
 			const t = Date.now();
-			await joined.database!.getDatabase().exec(`insert into App.Message (Id, Body) values ('${id}', 'from the joiner')`);
+			// One statement is one commit, and its `returning` hands back that commit's id.
+			const written = await joined.database!.getDatabase()
+				.get(`insert into App.Message (Id, Body) values ('${id}', 'from the joiner') returning StampId() as Tx`);
+			const tx = String(written!.Tx);
 			log(`the joiner committed ${id} after ${since(t)}`);
-			await waitUntil(() => heldAt > 0, { timeoutMs: HELD_MS, intervalMs: 250, description: `${id} held by another machine` });
-			return heldAt - t;
+			await waitUntil(() => heldAt.has(tx), { timeoutMs: HELD_MS, intervalMs: 250, description: `${id} held by another machine` });
+			return heldAt.get(tx)! - t;
 		};
 		log(`m1 held elsewhere after ${await writeAndAwaitHeld('m1')} ms`);
 
@@ -271,13 +288,11 @@ async function runWriteAfterRestart(publicMode: boolean): Promise<void> {
 			log(`round ${round}: the always-on machine restarted (${before} before) and relaunched the strand after ${since(tRestart)}`);
 			log(`round ${round}: its strand node listens on ${strandAddrs(alwaysOn, strandId).join(', ') || '(unknown)'}`);
 			if (publicMode) {
-				// The one thing the write landing does not prove on its own: that it landed over the
-				// address the joiner already held. Before the port was remembered one run in twelve
-				// passed because something else reconnected the two inside the budget; without this
-				// the arm would accept that run as a pass. A build that could not rebind the
-				// remembered port (the mechanism's bounded re-attempt) also reports a new port here
-				// and trips this deliberately — in public mode, with the phone off, there is then no
-				// route by which the write could reach anyone.
+				// The arm's evidence for the mechanism itself, for the reason the arm's own comment
+				// gives. It also trips when the remembered port could not be rebound and the
+				// mechanism's bounded re-attempt took a fresh one, which is a pass for the write
+				// whenever the machine can still dial the joiner back, and a result worth failing on
+				// either way: the addresses the joiner holds have stopped naming the right place.
 				const portAfter = strandDirectPort(alwaysOn, strandId);
 				log(`round ${round}: strand node direct port ${portBefore} → ${portAfter}`);
 				expect(portBefore, 'the strand node bound a direct port before the restart').toBeTypeOf('number');

@@ -479,12 +479,23 @@ export function controlAddrs(node: CadreNode): string[] {
   return node.getControlNode()!.getMultiaddrs().map((ma) => ma.toString());
 }
 
+/**
+ * The port of the first loopback WebSocket address among `addrs`, or undefined when none is one.
+ * A circuit address carries the RELAY's port and does not match, so this is the port a peer
+ * dialing this node directly has in hand.
+ */
+export function loopbackWsPort(addrs: readonly string[]): number | undefined {
+  for (const addr of addrs) {
+    const port = /^\/ip4\/127\.0\.0\.1\/tcp\/(\d+)\/ws/.exec(addr)?.[1];
+    if (port !== undefined) return Number(port);
+  }
+  return undefined;
+}
+
 /** The loopback WebSocket port `node` listens on, as a listen address a restart can bind again. */
 export function sameListenAddr(node: CadreNode): string {
-  const port = node.getMultiaddrs().map(String)
-    .map((addr) => /^\/ip4\/127\.0\.0\.1\/tcp\/(\d+)\/ws/.exec(addr)?.[1])
-    .find((found) => found !== undefined);
-  if (!port) throw new Error(`no loopback listen address among ${node.getMultiaddrs().join(', ')}`);
+  const port = loopbackWsPort(node.getMultiaddrs().map(String));
+  if (port === undefined) throw new Error(`no loopback listen address among ${node.getMultiaddrs().join(', ')}`);
   return `/ip4/127.0.0.1/tcp/${port}/ws`;
 }
 
