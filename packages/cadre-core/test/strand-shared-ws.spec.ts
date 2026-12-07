@@ -23,6 +23,9 @@ import type { StrandWsListener } from '../src/strand-shared-ws-port.js';
  * routing. The same posture `strand-listen-port-collision.spec.ts` takes.
  */
 
+/** A protocol with no behaviour, so a stream opening on a connection proves the connection works. */
+const PROBE_PROTOCOL = '/sereus/shared-ws-probe/1.0.0';
+
 const nodes: Libp2p[] = [];
 const listeners: StrandWsListener[] = [];
 
@@ -114,14 +117,21 @@ describe('strand nodes published on one shared WebSocket port', () => {
     const stays = await servedNode(listener, port);
     const goes = await servedNode(listener, port, key);
     const dialer = await dialingNode();
+    const neighbour = await dialingNode();
     const goesId = goes.peerId.toString();
+    // A live, usable connection to the OTHER node behind the same port. Releasing a path destroys
+    // the sockets upgraded onto THAT path — the stock listener's own `close()` behaviour, which
+    // the shared server has to reproduce for it — so this connection must survive.
+    await stays.handle(PROBE_PROTOCOL, (stream: { close(): Promise<void> }) => { void stream.close(); });
+    const toStays = await neighbour.dial(sharedAddr(port, stays.peerId.toString()));
 
     await goes.stop();
 
-    // Its path is gone, and the other node behind the same port is untouched.
+    await expect(toStays.newStream(PROBE_PROTOCOL)).resolves.toBeDefined();
+    // Its path is gone, and the other node behind the same port is still dialable.
     expect(await dialRefusal(dialer, sharedAddr(port, goesId))).toMatch(/non-101 status code/);
-    const toStays = await dialer.dial(sharedAddr(port, stays.peerId.toString()));
-    expect(toStays.remotePeer.toString()).toBe(stays.peerId.toString());
+    const reached = await dialer.dial(sharedAddr(port, stays.peerId.toString()));
+    expect(reached.remotePeer.toString()).toBe(stays.peerId.toString());
 
     // A wake rebuilds the node with the same derived peer id, so the path has to be claimable
     // again — a listener that leaked it would refuse the registration.

@@ -10,7 +10,7 @@ tradeoffs: Splitting a document people already know the shape of costs every inb
 
 `yarn lint` runs `scripts/check-docs.mjs`, which limits a document to 6,000 words. `docs/cadre/node.md` is now within a dozen words of that limit: measured during the review of `client-strand-waits-for-a-serving-machine`, a 19-word correction to one paragraph took it to 6,015 words and failed the gate, and the correction only landed because it was rewritten shorter than the sentence it replaced.
 
-Measure it with `node scripts/check-docs.mjs` (the count it reports is not `wc -w`: it excludes code fences and link targets).
+Measure it with `node scripts/check-docs.mjs`. The count it reports is not quite `wc -w`: it drops fenced code blocks and counts whitespace-separated runs on every other line, link targets included. The gate only prints a number when a document is over, so to read the current count, append throwaway words until it fails and subtract.
 
 The effect is on whoever edits next, not on anyone reading today. The document is correct and the gate is doing its job. But the next person to add a sentence anywhere in it — documenting a new role, a new platform contract, a new storage option — gets a failure naming a size rule instead of their own change, and has to choose between trimming someone else's prose and doing an unplanned split under time pressure. Doing the split deliberately, once, is cheaper than making every future editor decide.
 
@@ -55,3 +55,9 @@ The first addition this arm predicted has arrived and could not be written. That
 **Superseded the same day.** The maintainer then decided to build the shared port after all, so that declined-alternative item is not owed: the mechanism is being built by `implement/strand-nodes-publish-one-shared-websocket-port` and `implement/trim-the-strand-port-block`, which between them rewrite the port section and delete `strand-port-block.ts` along with the `NOTE:` that stood in for the item.
 
 What is owed instead is one limits item of about the same size, and it is a real limit rather than a declined option: **a passive observer can read each strand node's peer id out of the plaintext HTTP path** in the shared-port address. Those two tickets are instructed to pay for it inside the port section they are already rewriting — the shared-port ticket by net-neutral rewriting, the trim ticket by deleting the range's four paragraphs — so this arm should need no deadline work. If either hands off saying it could not fit, that is the signal that the split in the arm above has to happen before `cadre-host-makes-strand-ports-reachable-from-outside` and `provider-publishes-one-strand-websocket-port-per-container` reach the same document.
+
+## Third arm, measured again (2026-12-07, review of `strand-nodes-publish-one-shared-websocket-port`)
+
+The owed plaintext-peer-id limits item did land, so that part of the arm is paid. But it was paid the way the arm warned about: fitting the shared-port mechanism *and* that item meant compressing `network.strandPortRange`'s refusal conditions out of the prose and leaving a pointer to the source module for them. Measured after, by appending throwaway words until the gate failed: **5,999** of 6,000. One word of headroom.
+
+`trim-the-strand-port-block` is a net removal from this document and will free the range's four paragraphs, so the two tickets after it have room again — but the range's rules go away with the range rather than coming back as prose, and nothing before that ticket lands can add a word to this document.

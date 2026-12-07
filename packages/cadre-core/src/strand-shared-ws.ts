@@ -16,9 +16,10 @@
  *    shared port registers a path here instead of binding a port of its own.
  * 3. Each registered strand's listener publishes `/ip4/<host>/tcp/<shared>/ws/http-path/<peer id>`,
  *    which every node in this repository can dial (`http-path-transport.ts`).
- * 4. A strand that hibernates, stops or is unpublished closes its listener, which frees its path.
- *    A wake re-registers the same one, because a strand node's peer id is derived from the
- *    machine's identity key and the strand id and does not change.
+ * 4. A strand that hibernates, stops or is unpublished closes its listener, which frees its path
+ *    and destroys the sockets upgraded onto THAT path and no other's. A wake re-registers the same
+ *    path, because a strand node's peer id is derived from the machine's identity key and the
+ *    strand id and does not change.
  *
  * WHY THE INNER LISTENER IS MUTATED IN PLACE rather than wrapped in a new object: its events, its
  * `Symbol.toStringTag` and its identity stay the inner listener's, so nothing here has to
@@ -66,8 +67,15 @@ const BOOKKEEPING_LISTEN_ADDR = '/ip4/127.0.0.1/tcp/0/ws';
 /** The upgrade handler shape `@libp2p/websockets`' listener exposes as `onUpgrade`. */
 type UpgradeHandler = (req: http.IncomingMessage, socket: Duplex, head: Buffer) => void;
 
+/** One registered strand node: where its upgrades go, and the live sockets it has been handed. */
+interface ServedPath {
+  readonly onUpgrade: UpgradeHandler;
+  /** So releasing one path destroys its own sockets and no other path's. */
+  readonly sockets: Set<Duplex>;
+}
+
 /**
- * The shared WebSocket listener for one cadre node: one `http.Server`, one path-to-handler table.
+ * The shared WebSocket listener for one cadre node: one `http.Server`, one table of served paths.
  *
  * Inject it as `NetworkConfig.strandWsListener` beside `network.strandWsPort`; `CadreNode` starts
  * it at node start and stops it at node stop.
@@ -80,13 +88,8 @@ class SharedStrandWsListener implements StrandWsListener {
   private server?: http.Server;
   /** The bound port, which is also what decides whether a `listen()` takes the shared path. */
   private port?: number;
-  private readonly handlers = new Map<string, UpgradeHandler>();
-  /**
-   * Every upgraded socket, so {@link stop} can destroy them. An upgraded socket is detached from
-   * `http.Server`, so `closeAllConnections()` does not reach it, and the strand's own listener
-   * never saw it either — `handleUpgrade` bypasses the `sockets` set `@libp2p/websockets` keeps.
-   */
-  private readonly sockets = new Set<Duplex>();
+  /** Path -> the strand node serving it and the sockets upgraded onto it. */
+  private readonly served = new Map<string, ServedPath>();
 
   async start(listenAddr: string): Promise<void> {
     if (this.server) {
@@ -129,19 +132,18 @@ class SharedStrandWsListener implements StrandWsListener {
     const server = this.server;
     this.server = undefined;
     this.port = undefined;
-    this.handlers.clear();
+    // NOTE: one `http.Server` holds every strand's inbound connection on this node, so this
+    // destroys connections across every path still held at once. Only reached at node stop,
+    // where every strand is stopping anyway — `CadreNode.cleanup()` calls this after
+    // `strandManager.stopAll()`, which has already closed each strand's own listener.
+    for (const path of [...this.served.keys()]) {
+      this.unregister(path);
+    }
     if (!server) {
       return;
     }
     const closed = new Promise<void>((resolve) => { server.close(() => { resolve(); }); });
-    // NOTE: one `http.Server` holds every strand's inbound connection on this node, so this
-    // destroys connections across strands at once. Only reached at node stop, where every
-    // strand is stopping anyway — `CadreNode.cleanup()` calls this after `strandManager.stopAll()`.
     server.closeAllConnections();
-    for (const socket of this.sockets) {
-      socket.destroy();
-    }
-    this.sockets.clear();
     await closed;
   }
 
@@ -232,28 +234,42 @@ class SharedStrandWsListener implements StrandWsListener {
   }
 
   /**
-   * Claim `path` for `handler`.
+   * Claim `path` for `onUpgrade`.
    *
    * Throws on a path already held rather than replacing it: a mis-routed connection must never be
    * handed to a listener that is being torn down. Reachable only from two strand nodes with the
    * same peer id, which the derivation rules out, or from a listener closed without its `close()`
    * running — so the message says what it means.
    */
-  private register(path: string, handler: UpgradeHandler): void {
-    if (this.handlers.has(path)) {
+  private register(path: string, onUpgrade: UpgradeHandler): void {
+    if (this.served.has(path)) {
       throw new Error(
         `${PORT_FIELD}: the shared strand WebSocket port already serves ${path}, so a second `
         + 'listener cannot register it. Two strand nodes of this cadre node hold the same peer '
         + 'id, or a previous listener for it was discarded without being closed.'
       );
     }
-    this.handlers.set(path, handler);
-    log('shared strand WebSocket port serves %s (%d path(s) held)', path, this.handlers.size);
+    this.served.set(path, { onUpgrade, sockets: new Set<Duplex>() });
+    log('shared strand WebSocket port serves %s (%d path(s) held)', path, this.served.size);
   }
 
+  /**
+   * Release `path` and destroy the sockets upgraded onto it.
+   *
+   * The destroy is what the stock listener's `close()` does with the sockets IT accepted, and the
+   * shared server holds these instead: `handleUpgrade` never adds them to the `sockets` set
+   * `@libp2p/websockets` keeps, and an upgraded socket is detached from `http.Server`, so
+   * `closeAllConnections()` does not reach them either. Left alive, the `ws` server inside the
+   * closing listener still counts each as a client, and that listener's `close()` awaits an
+   * untimed `pEvent(wsServer, 'close')` which fires only once every client has gone.
+   */
   private unregister(path: string): void {
-    this.handlers.delete(path);
-    log('shared strand WebSocket port released %s (%d path(s) held)', path, this.handlers.size);
+    const served = this.served.get(path);
+    this.served.delete(path);
+    for (const socket of served?.sockets ?? []) {
+      socket.destroy();
+    }
+    log('shared strand WebSocket port released %s (%d path(s) held)', path, this.served.size);
   }
 
   /**
@@ -273,15 +289,15 @@ class SharedStrandWsListener implements StrandWsListener {
       socket.destroy();
     });
     const path = requestPath(req.url);
-    const handler = this.handlers.get(path);
-    if (!handler) {
+    const served = this.served.get(path);
+    if (!served) {
       log('no strand node serves %s on the shared WebSocket port, refusing the upgrade', path);
       socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
       return;
     }
-    this.sockets.add(socket);
-    socket.once('close', () => { this.sockets.delete(socket); });
-    handler(req, socket, head);
+    served.sockets.add(socket);
+    socket.once('close', () => { served.sockets.delete(socket); });
+    served.onUpgrade(req, socket, head);
   }
 }
 
