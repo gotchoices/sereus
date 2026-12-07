@@ -24,19 +24,20 @@
  * - when the upstream matcher is fixed this function's answer stops differing from the inner
  *   one, and the module can simply go.
  *
- * Platform-neutral on purpose (no `node:` import): Node, React Native, NativeScript and the
- * browser all DIAL strand nodes over WebSocket. Only the listener half is Node-only.
+ * Platform-neutral on purpose, and PURE — `@libp2p/interface` and `@multiformats/multiaddr` only,
+ * no `node:` import and no transport implementation (`default-web-transports.ts` owns the pair an
+ * edge node is built from). Node, React Native, NativeScript and the browser all DIAL strand
+ * nodes over WebSocket. Only the listener half is Node-only.
  *
- * DELETABLE once `@multiformats/multiaddr-matcher` admits `/http-path` in its WebSocket patterns
- * — reported upstream as the third arm of `tickets/blocked/report-libp2p-websockets-buffered-amount`.
- * At that point {@link withHttpPathDialing} becomes a no-op and every call to it can come out.
+ * DELETABLE AS A WHOLE once `@multiformats/multiaddr-matcher` admits `/http-path` in its WebSocket
+ * patterns — reported upstream as the third arm of
+ * `tickets/blocked/report-libp2p-websockets-buffered-amount`. At that point
+ * {@link withHttpPathDialing} becomes a no-op and every call to it can come out.
  */
 
 import debug from 'debug';
-import { multiaddr, type Component, type Multiaddr } from '@multiformats/multiaddr';
+import { multiaddr, type Multiaddr } from '@multiformats/multiaddr';
 import type { MultiaddrFilter } from '@libp2p/interface';
-import { webSockets } from '@libp2p/websockets';
-import { circuitRelayTransport } from '@libp2p/circuit-relay-v2';
 import type { Libp2pTransports } from '@optimystic/db-p2p';
 
 const log = debug('sereus:cadre:http-path-transport');
@@ -45,30 +46,9 @@ const log = debug('sereus:cadre:http-path-transport');
 const HTTP_PATH_COMPONENT = 'http-path';
 
 /**
- * WebSockets to dial the party's machines and relays, and circuit relay to be reachable through
- * one — the transport list of a device that binds no socket of its own. Deliberately no TCP: this
- * module's graph is reached by every React Native and browser bundle, and `@libp2p/tcp` needs
- * `net` (`node-default-transports.ts` is the subpath module that owns the Node list).
- *
- * One home for the pair: the default `EdgeNodePlatform.transports` (`edge-node/edge-node.ts`),
- * exported so an app writing its own platform hook, or building a libp2p node outside cadre-core,
- * does not rebuild it. NOT a fallback for a node that named no list — see `node-transports.ts`,
- * "WHY ARM 3 IS NOT A LIST OF CADRE'S OWN": substituting this pair takes TCP away from a node that
- * was dialing over it.
- */
-export function defaultWebTransports(): Libp2pTransports {
-	return [webSockets(), circuitRelayTransport()];
-}
-
-/**
  * `transports` with every member's dial AND listen filters widened to admit an `/http-path`
  * address wherever the member already admits the same address without one (see the module doc for
  * why it is phrased as a question to the inner transport).
- *
- * Both filters, not just `dialFilter`: the listening side needs it for the shared strand
- * WebSocket port, and widening only one would leave a listen address libp2p's transport manager
- * assigns to no transport — silently, since it discards an unclaimed address whenever some other
- * address bound (`relay-addrs.ts` → `resolveTransportOptions`).
  *
  * `dial` is NOT wrapped. The transport is handed the ORIGINAL address, path included, because its
  * URI builder needs the path and `remoteAddr` must carry it.
@@ -79,7 +59,17 @@ export function defaultWebTransports(): Libp2pTransports {
  * the same reason, as `withoutRelayDiscovery` and `withReservationCompletionBudget`
  * (`relay-reservation.ts`). Because the write lands on the BUILT transport rather than on the
  * factory, a transport list an embedder shares between two nodes gives each node its own widened
- * transport.
+ * transport, and the list handed in is never mutated.
+ *
+ * WHY `listenFilter` TOO, when no listen ENTRY this repository derives carries a path. A
+ * cadre-built node's never can: `resolveTransportOptions` (`relay-addrs.ts`) classifies a
+ * path-bearing entry as one it has no transport package for and refuses node start, and the shared
+ * strand port appends the path in the listener's `getAddrs()` rather than in the address it binds
+ * (`strand-nodes-publish-one-shared-websocket-port`). So what reaches a widened `listenFilter`
+ * today is an address `@libp2p/websockets`' own `dialFilter` forwarded to it, and a listen entry an
+ * embedder hand-wrote past that check by setting `network.transports`. Widened anyway because the
+ * two filters answer one question — "is this a WebSocket address of mine" — and a module that
+ * widened one would read as a bug to whoever next needed the other.
  */
 export function withHttpPathDialing(transports: Libp2pTransports): Libp2pTransports {
 	return transports.map((factory) => (components) => admitHttpPath(factory(components)));
@@ -103,10 +93,14 @@ let reportedFilterFieldMissing = false;
  * already-stripped address changes nothing — and the alternative, writing one shared filter over
  * both fields, would be wrong for a transport whose two answers genuinely differ.
  *
- * A member with no filter to write is left alone and logged, the posture
- * `withoutRelayDiscovery` takes for its own missing field: `@libp2p/interface`'s `Transport`
- * requires both filters, so this says the list holds something that is not a transport, and libp2p
- * will refuse it with a better message than a crash here would give.
+ * A member with no filter to write is left alone and logged rather than refused. This is NOT the
+ * case `withoutRelayDiscovery` and `setReservationCompletionBudget` report: those duck-type the
+ * circuit-relay transport FIRST, so their message means a known package's shape drifted and earns
+ * a `console.warn`. This one runs over every member of the list, and `@libp2p/interface`'s
+ * `Transport` requires both filters — so a member without them is not a transport at all, which
+ * libp2p refuses against the list itself with a better message than a throw from inside a factory
+ * would give. Several specs also pass deliberate stand-ins through here, which is the other reason
+ * it stays at debug level: a warning for those would be noise rather than signal.
  */
 function admitHttpPath<T extends FilteringTransport>(transport: T): T {
 	if (typeof transport.dialFilter !== 'function' || typeof transport.listenFilter !== 'function') {
@@ -129,6 +123,13 @@ function admitHttpPath<T extends FilteringTransport>(transport: T): T {
  *
  * An address carrying no `/http-path` is passed to `inner` unchanged, so the answer for every
  * address in use today is exactly the answer it already had.
+ *
+ * NOTE: asking one address at a time assumes a filter's verdict on an address does not depend on
+ * what else is in the set — true of `MultiaddrFilter` as `@libp2p/interface` describes it (a
+ * subset of what it was given) and of every transport in use here. A transport that instead
+ * chose a best address across the set, or deduplicated within it, would answer differently
+ * wrapped than unwrapped; if one ever appears, strip the whole set in one call and map the
+ * answer back by index.
  */
 function admittingHttpPath(inner: MultiaddrFilter): MultiaddrFilter {
 	return (addrs) => addrs.filter((addr) => inner([withoutHttpPath(addr)]).length === 1);
@@ -142,27 +143,19 @@ function admittingHttpPath(inner: MultiaddrFilter): MultiaddrFilter {
  * transport's own dial is what fails on it — nothing here has to decide which path wins. An
  * address that is nothing BUT a path strips to the empty multiaddr (`/`), which every transport
  * refuses; that is the answer we want, so it needs no special case.
+ *
+ * Nothing observed throws here: a `Multiaddr` has already parsed, and the kept components were
+ * valid within it. Caught anyway because the addresses a dial filter is asked about include ones a
+ * REMOTE peer announced, and a throw inside a filter fails the whole dial rather than refusing the
+ * one address — a peer could otherwise stop this node dialing anybody by announcing one address.
  */
 function withoutHttpPath(addr: Multiaddr): Multiaddr {
-	let components: Component[];
 	try {
-		components = addr.getComponents();
+		const components = addr.getComponents();
+		const kept = components.filter((component) => component.name !== HTTP_PATH_COMPONENT);
+		return kept.length === components.length ? addr : multiaddr(kept);
 	} catch (err) {
-		// Not observed for any address libp2p dials or listens on — a `Multiaddr` has already
-		// parsed. Caught rather than thrown because this runs INSIDE a dial filter, where a throw
-		// would fail the whole dial instead of refusing one address.
-		log('could not read the components of %s, judging it as written: %o', addr, err);
-		return addr;
-	}
-	const kept = components.filter((component) => component.name !== HTTP_PATH_COMPONENT);
-	if (kept.length === components.length) {
-		return addr;
-	}
-	try {
-		return multiaddr(kept);
-	} catch (err) {
-		log('could not rebuild %s without its %s component(s), judging it as written: %o',
-			addr, HTTP_PATH_COMPONENT, err);
+		log('could not strip %s from %s, judging it as written: %o', HTTP_PATH_COMPONENT, addr, err);
 		return addr;
 	}
 }

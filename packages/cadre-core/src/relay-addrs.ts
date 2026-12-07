@@ -200,7 +200,6 @@ export function listenTransportNodeOptions({ wsPort }: ListenTransportOptions): 
   return wsPort === undefined ? {} : { wsPort };
 }
 
-
 /**
  * The `wsPort` value passed purely to turn `@optimystic/db-p2p`'s WebSocket transport
  * ON. It is never bound, so it is deliberately `0` rather than a port scraped from a

@@ -62,6 +62,17 @@ describe('nodeTransportsOption precedence', () => {
 		expect(dialsPathAddr(option)).toBe(true);
 	});
 
+	/**
+	 * The composition, not either wrapper: the relay wrappers are written over the list the path
+	 * widening already produced, so a reorder or a dropped inner call leaves a node that holds a
+	 * relay reservation and still cannot dial the shared-port machine behind it. That is the node
+	 * most dependent on reaching one, and nothing in the type system says the three compose.
+	 */
+	it('keeps the widening on a node whose relay slots are supervised', () => {
+		const network: NetworkConfig = { transports: [webSockets()] as Libp2pTransports };
+		expect(dialsPathAddr(nodeTransportsOption(network, {}, true))).toBe(true);
+	});
+
 	it('takes the injected Node list next, handing it what the listen entries implied', () => {
 		const seen: ListenTransportOptions[] = [];
 		const defaultTransports: NetworkConfig['defaultTransports'] = (listen) => {

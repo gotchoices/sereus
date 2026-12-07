@@ -1115,9 +1115,12 @@ export { strandNodeAddrs, type StrandNodeAddrs } from './strand-network-config.j
 // (`/ws/http-path/<peer id>`) — the shape a machine serving several strands on one port publishes.
 // `@libp2p/websockets` refuses such an address before it tries, and cadre-core applies this to
 // every list it is handed (`node-transports.ts`), so an embedder that builds a libp2p node outside
-// cadre-core applies it to its own list, and takes `defaultWebTransports` — the WebSocket and
-// circuit-relay pair a device binding no socket of its own needs — rather than rebuilding it.
-export { withHttpPathDialing, defaultWebTransports } from './http-path-transport.js';
+// cadre-core applies it to its own list. Beside it the WebSocket and circuit-relay pair a device
+// binding no socket of its own needs, so such an embedder does not rebuild that either; it is a
+// module of its own because the widening above goes away when libp2p's matcher learns the shape
+// and this list does not.
+export { withHttpPathDialing } from './http-path-transport.js';
+export { defaultWebTransports } from './default-web-transports.js';
 // What a node advertises as its OWN public address, which libp2p otherwise withholds until
 // AutoNAT confirms it. Exported beside the listen derivations for the same reason: an
 // embedder can assert on what its `network.publicHosts` resolves to, and a host that builds

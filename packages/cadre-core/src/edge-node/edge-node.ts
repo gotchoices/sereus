@@ -40,7 +40,7 @@ import type {
 } from '../types.js';
 import type { NoiseCryptoInterface } from '@optimystic/db-p2p';
 import type { StrandOfflineMode } from '../strand-offline.js';
-import { defaultWebTransports } from '../http-path-transport.js';
+import { defaultWebTransports } from '../default-web-transports.js';
 import { buildEdgeNodeConfig, requireOwnerKeyLabel, runOwnerGenesis, wireJoinedOwnerKey, type OwnerGenesisResult } from './config.js';
 import {
 	finishMarkedRemoval,

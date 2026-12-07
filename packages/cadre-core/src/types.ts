@@ -511,34 +511,42 @@ export interface NetworkConfig {
    */
   unauthorizedRelayReservationCap?: number;
   /**
-   * Custom libp2p transports. When omitted, the default transports from
-   * `@optimystic/db-p2p` are used (TCP + circuit relay for Node.js).
+   * Custom libp2p transports. Wins over {@link defaultTransports} wherever it is set, since an
+   * embedder supplying factories owns transport policy. With both omitted, the default transports
+   * from `@optimystic/db-p2p` are used (TCP + circuit relay for Node.js) and cadre adapts none of
+   * them — see {@link defaultTransports} for what that costs.
    *
    * React Native apps must supply WebSocket-based transports because TCP
-   * is not available in the RN runtime:
+   * is not available in the RN runtime. `defaultWebTransports()` is this exact pair, exported so
+   * an app does not rebuild it:
    * ```typescript
-   * import { webSockets } from '@libp2p/websockets';
-   * import { circuitRelayTransport } from '@libp2p/circuit-relay-v2';
+   * import { defaultWebTransports } from '@serfab/cadre-core';
    *
    * network: {
-   *   transports: [webSockets(), circuitRelayTransport()],
+   *   transports: defaultWebTransports(),
    *   listenAddrs: []  // RN nodes typically cannot listen
    * }
    * ```
    */
   transports?: Libp2pTransports;
   /**
-   * Builds `@optimystic/db-p2p`'s default transport list, for the one case where cadre has to
-   * pass a list itself while {@link transports} is unset: a node with configured relays, which
-   * is built with libp2p's relay discovery switched off (`node-transports.ts`). Called with the
-   * switches the node's listen entries imply (`wsPort` when one names WebSocket). Ignored when
-   * {@link transports} is set.
+   * Builds `@optimystic/db-p2p`'s default transport list, for a node that wants cadre to own its
+   * transports without supplying the factories itself. Called with the switches the node's listen
+   * entries imply (`wsPort` when one names WebSocket) and taken for EVERY node that sets it, not
+   * only the ones that cannot work without it. Ignored when {@link transports} is set.
    *
    * A Node host passes `nodeDefaultTransports` from the Node-only
    * `@serfab/cadre-core/node-default-transports` subpath, as `cadre-cli` does. It is injected
    * rather than built in, because that list names `@libp2p/tcp`, which must stay out of the
-   * graph React Native and browser bundles reach. Left unset, such a node is built from
-   * db-p2p's own list with relay discovery on.
+   * graph React Native and browser bundles reach.
+   *
+   * What setting it buys, beyond db-p2p's identical list (`node-transports.ts`): the node can dial
+   * a WebSocket address carrying an HTTP path, the shape a machine serving several strands on one
+   * port publishes (`http-path-transport.ts`); a node with configured relays is built with
+   * libp2p's relay discovery switched off, so only cadre's supervisors fill its slots
+   * (`relay-reservation.ts`); and a `/webrtc` listen entry is accepted, since this is the only
+   * thing that can supply that transport on a Node host. Left unset AND with {@link transports}
+   * unset, the node gets db-p2p's own list and none of the three.
    */
   defaultTransports?: (listen: ListenTransportOptions) => Libp2pTransports;
   /**
