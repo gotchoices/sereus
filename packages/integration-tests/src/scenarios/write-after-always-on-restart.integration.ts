@@ -1,0 +1,259 @@
+/**
+ * A joiner's write after the inviter's always-on machine RESTARTS, the inviter's phone off: it
+ * must reach the always-on machine.
+ *
+ * Reported from an app against a cadre-host 2.1.0 node on a VPS: after the node restarted, in
+ * about half the runs the joiner's next write was accepted while no other machine held it
+ * (`heldElsewhere` never came), and it never reached the node, so the inviter, coming back,
+ * never got it. The joiner's redial log showed it dialing the node's strand addresses from
+ * before the restart, whose ports had changed, on a doubling wait (21.5, 43, 86 s).
+ *
+ * ── Topology ──
+ *
+ *   RELAY     — a dedicated relay (`harness/dedicated-relay.ts`).
+ *   PHONE     — the inviting party's genesis owner, `device`, on loopback (only until it stops).
+ *   ALWAYS-ON — the inviting party's `server`, `hostUnclaimedStrands: true`, enrolled by the
+ *               phone, with its storage and node-local stores kept so it can restart over
+ *               them (`captureRawStorage`), on the same control listen address, as cadre-host
+ *               respawns a node: its control ports are fixed, its strand node's are not.
+ *   JOINER    — another party's phone, relay-only.
+ *
+ * ── Flow ──
+ *
+ * 1. The phone founds a closed strand, invites, waits for `whenInvitationAnswerable`, stops.
+ * 2. The joiner forms, becomes writable, writes m1; m1 must be held elsewhere.
+ * 3. The always-on machine stops and a new node starts over what it kept, and relaunches the
+ *    strand. (It hosts the strand without the app's schema, so its copy is not read here.)
+ * 4. The joiner writes m2, which must be held elsewhere within {@link HELD_MS}: the only other
+ *    machine up is the restarted always-on one.
+ *
+ * ── Cases ──
+ *
+ * - The always-on machine with a relay reservation: passes (m2 held in 2–4 s). Its circuit
+ *   address does not change across the restart, so the two reach each other.
+ * - The always-on machine in public mode (`enableRelay: false`, direct addresses only, as a
+ *   cadre-host node): `it.fails` on 2.1.0. Its strand node comes back on a new port; the joiner
+ *   redials only the old address, on a doubling wait (21.5, 43, 86 s); the always-on machine
+ *   cannot dial a relay-only joiner; m2 commits with no other holder and is never forwarded.
+ *
+ * Knobs: `RESTART_ROUNDS` (default 1), `HELD_MS`, `DOWN_MS` (outage between stop and start),
+ * `LINK_MS` (per-frame latency), `BUSY` (event-loop load), `FORGET_NETWORK=1` (restart with an
+ * empty saved strand network state).
+ */
+
+import { describe, it } from 'vitest';
+import { generateKeyPair } from '@libp2p/crypto/keys';
+import { peerIdFromPrivateKey } from '@libp2p/peer-id';
+import {
+	CadreNode,
+	FormationRejectedError,
+	FormationUnreachableError,
+	MemoryBootstrapPeerStore,
+	MemoryEnrolledMachineStore,
+	MemoryStrandNetworkStateStore,
+	generateStrandMemberKey,
+} from '@serfab/cadre-core';
+import type { CadreNodeConfig, FormStrandResult, StrandRow } from '@serfab/cadre-core';
+import {
+	captureRawStorage,
+	installWsLatency,
+	occupyEventLoop,
+	controlNodeConfig,
+	createSignedSAppConfig,
+	connectionsTo,
+	makeOwnOwner,
+	sameListenAddr,
+	sleep,
+	startDedicatedRelay,
+	waitForCadrePeerConverged,
+	waitUntil,
+	type DedicatedRelay,
+} from '../harness/index.js';
+
+const SCHEMA = `
+table Message (
+    Id text primary key,
+    Body text
+);
+`;
+
+const SAPP_ID = 'sapp-write-after-always-on-restart';
+const YEAR_MS = 365 * 24 * 3600_000;
+const CONVERGE_MS = 60_000;
+const READY_MS = 180_000;
+const FORMATION_PATIENCE_MS = 60_000;
+const FORMATION_RETRY_MS = 3_000;
+const WRITABLE_MS = 180_000;
+/** How long a joiner's write may take to be held by another machine. */
+const HELD_MS = Number(process.env.HELD_MS ?? 120_000);
+const RESTART_ROUNDS = Number(process.env.RESTART_ROUNDS ?? 1);
+/** How long the always-on machine stays down between its stop and its new start (cadre-host: seconds). */
+const DOWN_MS = Number(process.env.DOWN_MS ?? 0);
+/** Per-frame link latency (ms), as to a VPS; 0: loopback. */
+const LINK_MS = Number(process.env.LINK_MS ?? 0);
+/** Keep the event loop this busy (0..1). */
+const BUSY = Number(process.env.BUSY ?? 0);
+/** Restart the always-on machine with an empty saved strand network state (nothing names the joiner). */
+const FORGET_NETWORK = process.env.FORGET_NETWORK === '1';
+
+function since(t0: number): string {
+	return `${((Date.now() - t0) / 1000).toFixed(1)} s`;
+}
+
+/**
+ * `publicMode`: the always-on machine reachable at its own addresses only, with no relay
+ * reservation, as a cadre-host node in public mode. Its strand node's addresses are then all
+ * direct, on ports that change with every start, and it cannot dial a relay-only joiner.
+ */
+async function runWriteAfterRestart(publicMode: boolean): Promise<void> {
+	const log = (line: string) => console.log(`[write-after-always-on-restart${publicMode ? ' public' : ''}] ${line}`);
+	const link = LINK_MS > 0 ? installWsLatency({ delayMs: LINK_MS }) : undefined;
+	const release = BUSY > 0 ? occupyEventLoop(BUSY) : undefined;
+	log(`link ${LINK_MS} ms, down ${DOWN_MS} ms, event loop ${BUSY * 100}% busy${FORGET_NETWORK ? ', network state forgotten' : ''}${publicMode ? ', always-on in public mode (no relay)' : ''}`);
+	const nodes: CadreNode[] = [];
+	let relay: DedicatedRelay | undefined;
+	try {
+		const runTag = Date.now();
+		const strandId = `strand-write-after-restart-${runTag}`;
+		const sApp = createSignedSAppConfig(SCHEMA, '0.1.0');
+		relay = await startDedicatedRelay();
+		const relayOnly = { listenAddrs: [] as string[], relayAddrs: [relay.dialAddr] };
+
+		// ── The inviting party ──
+		const partyId = `write-after-restart-inviter-${runTag}`;
+		const phone = new CadreNode(controlNodeConfig({ partyId, privateKey: await generateKeyPair('Ed25519'), nodeClass: 'device' }));
+		nodes.push(phone);
+		await phone.start();
+		const { publicKey: ownerKey } = await makeOwnOwner(phone);
+		const phonePeerId = phone.peerId!.toString();
+		await waitUntil(async () => {
+			const rec = await phone.getControlDatabase()!.queryPeerRecord(phonePeerId);
+			return !!rec && rec.addrs.length > 0;
+		}, { timeoutMs: CONVERGE_MS, intervalMs: 250, description: 'the phone self-registers a CadrePeer row' });
+
+		const alwaysOnKey = await generateKeyPair('Ed25519');
+		const alwaysOnPeerId = peerIdFromPrivateKey(alwaysOnKey).toString();
+		await phone.authorizePeer(alwaysOnPeerId);
+		// Everything cadre-host keeps on disk for a node, so a new CadreNode over it is a restart.
+		const kept = {
+			storage: captureRawStorage(),
+			bootstrapPeers: new MemoryBootstrapPeerStore(partyId),
+			enrolledMachines: new MemoryEnrolledMachineStore(partyId),
+			strandNetworkState: new MemoryStrandNetworkStateStore(partyId),
+		};
+		const alwaysOnConfig = (listenAddrs?: string[]): CadreNodeConfig => controlNodeConfig({
+			partyId, privateKey: alwaysOnKey, nodeClass: 'server', hostUnclaimedStrands: true,
+			...(publicMode ? { enableRelay: false } : { relayAddrs: [relay!.dialAddr] }), pinnedOwnerKeys: [ownerKey],
+			storageProvider: kept.storage.open, bootstrapPeerStore: kept.bootstrapPeers,
+			enrolledMachines: kept.enrolledMachines, strandNetworkStateStore: kept.strandNetworkState,
+			...(listenAddrs ? { listenAddrs } : {}),
+		});
+		let alwaysOn = new CadreNode(alwaysOnConfig());
+		nodes.push(alwaysOn);
+		await alwaysOn.start();
+		const applied = await alwaysOn.applySeed(await phone.createSeed());
+		if (!applied.success) throw new Error(`the always-on machine refused the phone's seed: ${JSON.stringify(applied)}`);
+		await waitUntil(() => connectionsTo(alwaysOn, phonePeerId).length > 0, {
+			timeoutMs: CONVERGE_MS, intervalMs: 250, description: 'the always-on machine holds a control connection to the phone',
+		});
+		await waitForCadrePeerConverged(alwaysOn.getControlDatabase()!, phonePeerId, {
+			timeoutMs: CONVERGE_MS, description: "the always-on machine holds the phone's CadrePeer row",
+		});
+
+		// ── 1. Found, invite, wait until answerable, the phone goes ──
+		const founded = await phone.foundStrand({ strandId, type: 'c', memberPrivateKey: await generateStrandMemberKey(), sAppConfig: sApp });
+		const invitation = await phone.createOpenInvitation(SAPP_ID, YEAR_MS);
+		await phone.publishFormationInvite(invitation.token, SAPP_ID, { strandId, expiresAtMs: Date.now() + YEAR_MS, totalUses: 1 });
+		const named = { ...invitation, bootstrap: alwaysOn.getMultiaddrs().map(String) };
+		const encoded = phone.encodeInvitation(named);
+		await founded.instance.database!.getDatabase().exec("insert into App.Message (Id, Body) values ('m0', 'hello')");
+		await phone.whenInvitationAnswerable(named, { budgetMs: READY_MS });
+		await phone.stop();
+		log('the phone is off');
+
+		// ── 2. The joiner ──
+		const joinerParty = `write-after-restart-joiner-${runTag}`;
+		const joiner = new CadreNode(controlNodeConfig({ partyId: joinerParty, privateKey: await generateKeyPair('Ed25519'), nodeClass: 'device', ...relayOnly }));
+		nodes.push(joiner);
+		await joiner.start();
+		await makeOwnOwner(joiner);
+		let heldAt = 0;
+		joiner.on('strand:commit-durability', (d) => { if (d.strandId === strandId && d.heldElsewhere) heldAt = Date.now(); });
+		joiner.on('strand:commit-held', (d) => { if (d.strandId === strandId) heldAt = Date.now(); });
+
+		const tForm = Date.now();
+		let formResult: FormStrandResult | undefined;
+		while (!formResult) {
+			try {
+				formResult = await joiner.formStrand(joiner.decodeInvitation(encoded), { partyId: joinerParty, purpose: 'write after restart' });
+			} catch (err) {
+				const retryable = (err instanceof FormationRejectedError || err instanceof FormationUnreachableError) && err.retryable;
+				if (!retryable || Date.now() - tForm + FORMATION_RETRY_MS > FORMATION_PATIENCE_MS) throw err;
+				await sleep(FORMATION_RETRY_MS);
+			}
+		}
+		const strandRow: StrandRow = { Id: strandId, MemberPrivateKey: formResult.memberPrivateKey ?? null, Type: 'c', FounderOwnerKey: null, FounderPeerId: null };
+		await joiner.addStrand({ strandRow, sAppConfig: sApp, awaitFirstSync: false });
+		const joined = await joiner.whenStrandWritable(strandId, { timeoutMs: WRITABLE_MS });
+
+		/** Write as the joiner; resolve with how long until another machine held it, or throw. */
+		const writeAndAwaitHeld = async (id: string): Promise<number> => {
+			heldAt = 0;
+			const t = Date.now();
+			await joined.database!.getDatabase().exec(`insert into App.Message (Id, Body) values ('${id}', 'from the joiner')`);
+			log(`the joiner committed ${id} after ${since(t)}`);
+			await waitUntil(() => heldAt > 0, { timeoutMs: HELD_MS, intervalMs: 250, description: `${id} held by another machine` });
+			return heldAt - t;
+		};
+		log(`m1 held elsewhere after ${await writeAndAwaitHeld('m1')} ms`);
+
+		for (let round = 1; round <= RESTART_ROUNDS; round++) {
+			// ── 3. The always-on machine restarts over what it kept ──
+			const before = alwaysOn.getStrands().get(strandId)?.database ? 'with database' : 'no database';
+			log(`round ${round}: before the restart its strand node listens on ${alwaysOn.getStrands().get(strandId)?.libp2pNode?.getMultiaddrs().map(String).join(', ') ?? '(unknown)'}`);
+			const controlAddr = sameListenAddr(alwaysOn);
+			await alwaysOn.stop();
+			if (DOWN_MS > 0) await sleep(DOWN_MS);
+			if (FORGET_NETWORK) kept.strandNetworkState = new MemoryStrandNetworkStateStore(partyId);
+			const tRestart = Date.now();
+			alwaysOn = new CadreNode(alwaysOnConfig([controlAddr]));
+			nodes.push(alwaysOn);
+			await alwaysOn.start();
+			await waitUntil(() => !!alwaysOn.getStrands().get(strandId)?.database, {
+				timeoutMs: CONVERGE_MS, intervalMs: 250, description: 'the restarted always-on machine relaunches the strand',
+			});
+			log(`round ${round}: the always-on machine restarted (${before} before) and relaunched the strand after ${since(tRestart)}`);
+			log(`round ${round}: its strand node listens on ${alwaysOn.getStrands().get(strandId)?.libp2pNode?.getMultiaddrs().map(String).join(', ') ?? '(unknown)'}`);
+
+			// ── 4. The joiner writes again ──
+			const id = `m${round + 1}`;
+			let heldMs: number | undefined;
+			try {
+				heldMs = await writeAndAwaitHeld(id);
+			} catch (err) {
+				const copy = joiner.getStrands().get(strandId);
+				log(`round ${round}: ${id} NOT held elsewhere within ${HELD_MS} ms; the joiner's copy: ${copy?.status}, peers ${copy?.connectedPeers}`);
+				throw err;
+			}
+			log(`round ${round}: ${id} held elsewhere after ${heldMs} ms`);
+		}
+	} finally {
+		for (const node of nodes.reverse()) await node.stop().catch(() => {});
+		await relay?.stop().catch(() => {});
+		release?.();
+		link?.restore();
+	}
+}
+
+const BUDGET_MS = 900_000 + RESTART_ROUNDS * 3 * 120_000;
+
+describe("a joiner's write after the inviter's always-on machine restarts, the inviter off", () => {
+	it('always-on with a relay reservation: the write reaches it', () => runWriteAfterRestart(false), BUDGET_MS);
+
+	// Fails on 2.1.0, about 11 runs in 12: the joiner redials the strand node's address from before
+	// the restart (its port changed), on a doubling wait; the always-on machine cannot dial a
+	// relay-only joiner; the joiner's write commits at once with no other holder and is never
+	// forwarded. In the run that passed, something reconnected the two within 3 s (m2's commit
+	// waited 2.9 s and was held), so this can pass by chance until the cause is fixed.
+	it.fails('always-on in public mode: the write reaches it', () => runWriteAfterRestart(true), BUDGET_MS);
+});
