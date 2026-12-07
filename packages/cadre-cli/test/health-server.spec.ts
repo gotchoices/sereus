@@ -15,7 +15,7 @@ class MockNode {
 
   connectionPaths = { total: 0, relayed: 0, direct: 0, stuckOnRelay: 0, byTransport: {} as Record<string, number>, paths: [] };
 
-  strandPorts = { bound: [23870], claimed: [23870], outOfRange: 0 };
+  strandPorts = { bound: [23870] };
 
   getStrands() { return new Map(); }
   getMultiaddrs(): string[] { return ['/ip4/127.0.0.1/tcp/4001']; }

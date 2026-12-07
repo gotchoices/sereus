@@ -61,7 +61,7 @@ export interface StrandListenPortStore {
 	 * FRESH copy of the outer map, so a caller may hold it while the store changes; the entries
 	 * inside are the stored ones and must not be mutated.
 	 *
-	 * Read by the strand port assignment (`strand-port-block.ts`), which needs every port already
+	 * Read by the strand port report (`strand-instance-manager.ts`), which needs every port already
 	 * persisted for ANOTHER strand before it hands one out of the configured range. Synchronous,
 	 * like {@link load}, because the assignment happens in a window that must contain no `await`.
 	 */

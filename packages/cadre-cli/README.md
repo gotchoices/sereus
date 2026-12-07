@@ -341,6 +341,8 @@ Prints the enrolled approver keys, one per line, or a JSON array under `--json`.
 
 `cadre start` reads one YAML or JSON file; [`example.cadre.yaml`](https://github.com/gotchoices/sereus/blob/master/packages/cadre-cli/example.cadre.yaml) is a commented example. Every key is checked at start, after the environment variables have been written over the file. An unknown key, a wrong type or a missing required key stops the node, with one error that lists every problem and its source: the file, or a `CADRE_*` variable.
 
+**Upgrading:** `network.strandPortRange` no longer exists, and nor do `CADRE_STRAND_PORT_START` and `CADRE_STRAND_PORT_END`. A config file that still names the key stops the node with `unknown key network.strandPortRange`, and either variable stops it as an unknown `CADRE_*` name — remove all three. Strand nodes now answer behind the one shared `network.strandWsPort`, and their TCP ports are the operating system's as they were before the range existed.
+
 | Key | Variable | Meaning |
 |---|---|---|
 | `controlNetwork.partyId` | `CADRE_PARTY_ID` | Required. The party's ID; a placeholder on a node waiting to be claimed |
@@ -397,8 +399,6 @@ roles:                      # optional, and so is every role in it
 | `network.announceAddrs` | `CADRE_ANNOUNCE_ADDRS` | Addresses to advertise instead of all others, a relay address included |
 | `network.publicHosts` | `CADRE_PUBLIC_HOSTS` | Hosts this machine is reachable at, with no port (`/dns4/server.example.com`). Unlike the two above, every node on the machine advertises them, each carrying the port it bound itself |
 | `network.strandWsPort` | `CADRE_STRAND_WS_PORT` | The one WebSocket port every per-strand node publishes on, with the strand's node named in the address path. Needs one plain `/ws` entry in `listenAddrs`, whose port it replaces |
-| `network.strandPortRange.start` | `CADRE_STRAND_PORT_START` | First port of the block this machine's per-strand nodes take their direct listen ports from |
-| `network.strandPortRange.end` | `CADRE_STRAND_PORT_END` | Last port of that block, at or above the start |
 | `network.relayAddrs` | `CADRE_RELAY_ADDRS` | Circuit relays to reserve a slot on, each a dial address ending in the relay's peer ID |
 | `network.webrtc` | `CADRE_WEBRTC` | Offer a WebRTC address as well, so peers reaching this node through a relay can go direct. Needs a relay. Default: off |
 | `network.stunUrls` | `CADRE_STUN_URLS` | Comma-separated `stun:` URLs for `network.webrtc`, replacing the ones derived from the relays |
@@ -410,7 +410,7 @@ Three more keys have no variable: `network.unauthorizedRelayReservationCap` (def
 
 - **Bindable transports.** A config file can bind TCP and WebSocket (`/ws`, `/wss`) addresses only. WebRTC has `network.webrtc` instead; a `/webrtc` entry written into `listenAddrs` is refused, since the flag is what also supplies the transport and the ICE servers.
 - **Relays.** Name a relay in `relayAddrs`, not as a `/p2p-circuit` listen address. When no named relay grants a reservation on the first attempt, the start fails ([Relays](https://github.com/gotchoices/sereus/blob/master/docs/network/relay.md)).
-- **Strand nodes.** The configured ports and announce addresses belong to the machine's control node. Set `network.strandWsPort` and every strand node is published on that one port instead, with its own peer ID in the address path — so a single forward, UPnP mapping or published port reaches all of them, however many strands come and go. Each strand node also binds a TCP port, for the party's own machines on the LAN: one out of `network.strandPortRange` where that is set, otherwise one the OS assigns, which nothing can be opened for in advance. See [Where the port comes from](https://github.com/gotchoices/sereus/blob/master/docs/network/strand-addressing.md#where-the-port-comes-from).
+- **Strand nodes.** The configured ports and announce addresses belong to the machine's control node. Set `network.strandWsPort` and every strand node is published on that one port instead, with its own peer ID in the address path — so a single forward, UPnP mapping or published port reaches all of them, however many strands come and go. That is the only strand port to open: each strand node also binds a TCP port, which the OS assigns and nothing can be opened for in advance, for the party's own machines on the LAN. See [Where the port comes from](https://github.com/gotchoices/sereus/blob/master/docs/network/strand-addressing.md#where-the-port-comes-from).
 
 ### Direct connections over WebRTC
 

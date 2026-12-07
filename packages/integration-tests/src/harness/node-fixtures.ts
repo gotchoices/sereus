@@ -105,14 +105,6 @@ export interface ControlNodeOpts {
   linkRoundTripMs?: number;
   listenAddrs?: string[];
   /**
-   * Becomes `network.strandPortRange` verbatim: the block this node's strand nodes take their
-   * direct listen ports from, instead of a port the operating system picks. Left unset the node
-   * behaves as every other harness node does. Pick a range the host is unlikely to have in use —
-   * a port another process holds fails the strand node's bind and it falls back to an
-   * operating-system port, outside the range.
-   */
-  strandPortRange?: { start: number; end: number };
-  /**
    * Becomes `network.transports` verbatim, replacing the {@link wsTransports} pair every
    * control node otherwise gets. For a scenario that needs a transport beyond WebSockets and
    * circuit relay — the WebRTC ones pass `[...wsTransports(), webRTC(...)]`. Keep the
@@ -366,7 +358,6 @@ export function controlNodeConfig(opts: ControlNodeOpts): CadreNodeConfig {
     network: {
       transports: opts.transports ?? wsTransports(),
       listenAddrs: opts.listenAddrs ?? ['/ip4/127.0.0.1/tcp/0/ws'],
-      ...(opts.strandPortRange ? { strandPortRange: opts.strandPortRange } : {}),
       ...(opts.relayAddrs ? { relayAddrs: opts.relayAddrs } : {}),
       // Forwarded on `!== undefined`, not on truthiness: `false` is a meaningful
       // value here (it overrides the server-node default), and a truthiness

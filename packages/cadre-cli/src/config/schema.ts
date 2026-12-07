@@ -39,7 +39,7 @@ import {
   type ValidationContext,
   validateTree,
 } from '@serfab/config-check';
-import { describeThrown, listenAddrsOverlap } from '@serfab/cadre-core';
+import { describeThrown } from '@serfab/cadre-core';
 import type { CliConfig, StrandFilterConfig } from './types.js';
 import { ENV_MAPPINGS } from './env.js';
 import { parseStrandFilter } from './strand-filter.js';
@@ -174,24 +174,16 @@ function storageCrossFields(
 }
 
 /**
- * A whole number in 1..65535 — what both ends of `network.strandPortRange`, and
- * `network.strandWsPort`, must be.
+ * A whole number in 1..65535 — what `network.strandWsPort` must be.
  *
- * The cross-field rules for `strandWsPort` — the WebSocket entry it needs, the ports it must not
- * collide with — are cadre-core's own (`resolveStrandWsPort`) and are not restated here: they
- * also read `network.transports`, which no config file can write, so the refusal would differ
- * from the one node start gives.
+ * Its cross-field rules — the WebSocket entry it needs, the ports it must not collide with — are
+ * cadre-core's own (`resolveStrandWsPort`) and are not restated here: they also read
+ * `network.transports`, which no config file can write, so the refusal would differ from the one
+ * node start gives.
  */
 const portNumber = numberWhere(
   (n) => Number.isSafeInteger(n) && n >= 1 && n <= 65535,
   'a whole port number in 1..65535',
-);
-
-const strandPortRange = objectOf<NonNullable<Block<'network'>['strandPortRange']>>(
-  { start: portNumber, end: portNumber },
-  // Both ends, because half a range names no block: a `start` with no `end` cannot say where the
-  // operator meant it to stop, and silently guessing would hand out ports they never allowed.
-  { required: ['start', 'end'] },
 );
 
 const network = refine(
@@ -200,7 +192,6 @@ const network = refine(
     announceAddrs: arrayOf(stringValue),
     appendAnnounceAddrs: arrayOf(stringValue),
     publicHosts: arrayOf(stringValue),
-    strandPortRange,
     strandWsPort: portNumber,
     relayAddrs: arrayOf(stringValue),
     webrtc: booleanValue,
@@ -215,8 +206,8 @@ const network = refine(
 );
 
 /**
- * The network block's cross-field rules, both reported in one pass so an operator who got two
- * things wrong hears about both.
+ * The network block's cross-field rules, reported in one pass so an operator who got two things
+ * wrong hears about both.
  */
 function networkCrossFields(
   value: Block<'network'>,
@@ -225,7 +216,6 @@ function networkCrossFields(
 ): Block<'network'> | undefined {
   const before = ctx.problems.length;
   refuseHandWrittenWebrtc(value, keyPath, ctx);
-  checkStrandPortRange(value, keyPath, ctx);
   return ctx.problems.length === before ? value : undefined;
 }
 
@@ -247,29 +237,6 @@ function refuseHandWrittenWebrtc(value: Block<'network'>, keyPath: string, ctx: 
     + `configured as a listen address. Set ${keyPath}.webrtc: true instead — it adds the listener, `
     + `the transport and the ICE servers together, and needs ${keyPath}.relayAddrs for signalling.`,
   );
-}
-
-/**
- * The strand port range must run upwards, and must not contain a port `listenAddrs` names: the
- * control node binds those first, so a strand node handed one could not bind. cadre-core refuses
- * both at node start (`resolveStrandPortRange`); checking here puts them in the same report as
- * the rest of the file's problems, naming the key and the variable that wrote it.
- *
- * The overlap refusal is cadre-core's own (`listenAddrsOverlap`), so its wording and its
- * definition of "a port this machine binds" — a relay's port inside a `/p2p-circuit` entry is
- * not one — cannot drift from what node start refuses. Only the inverted-range message is
- * worded here, because it names the two sub-keys the environment writes separately.
- */
-function checkStrandPortRange(value: Block<'network'>, keyPath: string, ctx: ValidationContext): void {
-  const range = value.strandPortRange;
-  if (!range) return;
-  const field = `${keyPath}.strandPortRange`;
-  if (range.end < range.start) {
-    ctx.fail(field, `${field}.end (${range.end}) must be at or above ${field}.start (${range.start})`);
-    return;
-  }
-  const overlap = listenAddrsOverlap(range, value.listenAddrs, keyPath);
-  if (overlap) ctx.fail(field, overlap);
 }
 
 const hibernation = objectOf<Block<'hibernation'>>(

@@ -155,17 +155,14 @@ describe('HostProcessOrchestrator strand port configuration', () => {
   }
 
   // The load-bearing refusal: the two allocators know nothing of each other, so overlapping
-  // ranges could hand one number to a node's control listener and to one of its own strand
-  // nodes, and the second to bind would fail.
+  // ranges could hand one number to a node's control listener and to its own shared strand
+  // listener, and the second to bind would fail.
   it('refuses a strand range that overlaps the node port range, naming both', () => {
     expect(construct({ strandPortRange: { start: 18500, end: 19500 } }))
       .toThrow(/strandPortRange 18500\.\.19500 overlaps portRange 18000\.\.18999/);
   });
 
-  it('refuses a block size that cannot be served, and an inverted range', () => {
-    expect(construct({ strandPortRange: { start: 21000, end: 21031 }, strandPortBlockSize: 64 }))
-      .toThrow(/strandPortBlockSize 64 exceeds strandPortRange 21000\.\.21031/);
-    expect(construct({ strandPortBlockSize: 0 })).toThrow(/strandPortBlockSize must be a whole number above zero/);
+  it('refuses an inverted range', () => {
     expect(construct({ strandPortRange: { start: 21255, end: 21000 } })).toThrow(/Invalid strandPortRange/);
   });
 });
@@ -241,19 +238,19 @@ describe('HostProcessOrchestrator re-spawn of the same containerId', () => {
   // has lower ones free. The test above cannot tell reuse from lowest-free: there the
   // old ports are also the lowest free ones.
   //
-  // The strand port block rides along for the same reason, multiplied by the number of
-  // strands: a node that comes back on a different block is one whose strands' published
+  // The shared strand port rides along for the same reason, multiplied by the number of
+  // strands: a node that comes back on a different one is one whose strands' published
   // addresses all went stale at once.
-  it('comes back on its own ports and strand port block even when lower ones are free', async () => {
+  it('comes back on its own ports and shared strand port even when lower ones are free', async () => {
     const orch = makeOrchestrator();
 
     const lower = await orch.createContainer(makeRequest('c0'));
     const first = await orch.createContainer(makeRequest('c1'));
     await waitFor(() => orch.isRunning(first.dockerId));
     const portsBefore = orch.getNode('c1')!.ports;
-    const blockBefore = orch.getNode('c1')!.strandPortBlock;
-    // Not the lowest block in the range — c0 holds that one — so reuse is distinguishable.
-    expect(blockBefore).toEqual({ start: 21064, end: 21127 });
+    const strandPortBefore = orch.getNode('c1')!.strandWsPort;
+    // Not the lowest port in the range — c0 holds that one — so reuse is distinguishable.
+    expect(strandPortBefore).toBe(21001);
 
     await orch.removeContainer(lower.dockerId);
     const { pid } = decodeDockerId(first.dockerId);
@@ -262,7 +259,7 @@ describe('HostProcessOrchestrator re-spawn of the same containerId', () => {
 
     await orch.createContainer(makeRequest('c1'));
     expect(orch.getNode('c1')!.ports).toEqual(portsBefore);
-    expect(orch.getNode('c1')!.strandPortBlock).toEqual(blockBefore);
+    expect(orch.getNode('c1')!.strandWsPort).toBe(strandPortBefore);
   });
 
   // A handle written to state.json before the WebSocket port existed has no `ws`.

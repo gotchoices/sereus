@@ -3,16 +3,20 @@
  * bounded range (this package's `DockerOrchestrator`, cadre-host's
  * `HostProcessOrchestrator`).
  *
- * Two grains, because the two things a node needs ports for differ in kind. Its own
- * fixed listeners (health, metrics, libp2p TCP and WebSocket) are single ports this
- * module hands out one at a time. The strand networks *inside* a node take their
- * listen ports themselves, from a block it is given at start, so that something
- * outside can open those numbers before the node has picked any of them — hence the
- * block methods ({@link PortAllocator.allocateBlock} and friends), which serve the
- * strand ports of both orchestrators.
+ * Two grains. Single ports ({@link PortAllocator.allocate} and friends) serve a node's own
+ * fixed listeners — health, metrics, libp2p TCP and WebSocket, and the one shared strand
+ * WebSocket port cadre-host gives each child. Contiguous runs ({@link
+ * PortAllocator.allocateBlock} and friends) serve a caller that has to name a whole range
+ * before it knows which numbers inside it will be used, because a range is what a router rule
+ * or a container's published-port list can be written as.
+ *
+ * NOTE: nothing in this repository allocates a block any more — cadre-host gives each node one
+ * strand port rather than a block of them (`trim-the-strand-port-block`). The methods are kept
+ * as this package's own surface; `backlog/dead-code-cleanup-and-knip-gate` is where they get
+ * swept if nothing claims them.
  */
 
-/** An inclusive run of ports, `end >= start` — what one node's strand listeners are taken from. */
+/** An inclusive run of ports, `end >= start` — a range a caller hands out of or reserves. */
 export interface PortBlock {
   start: number;
   end: number;
@@ -75,9 +79,8 @@ export class PortAllocator {
    * the blocks packed against the bottom of the range, so the ports a router has to
    * cover stay as few as the number of nodes demands.
    *
-   * @throws when the range holds no such run — which the caller is expected to handle:
-   * see cadre-host's `allocateStrandBlock`, where a full range costs a node its
-   * reachable strand ports and not its start.
+   * @throws when the range holds no such run — which the caller is expected to handle rather
+   * than letting a full range fail whatever it was provisioning.
    */
   allocateBlock(size: number): PortBlock {
     if (!Number.isInteger(size) || size <= 0) {

@@ -31,7 +31,7 @@ import {
   releaseNodePorts,
   reserveNodePorts,
   reusedNodePorts,
-  reusedStrandPortBlock,
+  reusedStrandWsPort,
 } from './port-allocator.js';
 import { StateStore, type PersistedHandle, type PersistedState } from './state-store.js';
 import { bootTimeMs, isPidAlive, procNames } from './pid-liveness.js';
@@ -56,13 +56,13 @@ const log = debug('cadre:host:orchestrator');
 const DEFAULTS = {
   portRangeStart: 10000,
   portRangeEnd: 20000,
-  // Above the node port range, and four blocks wide. The block size is what makes the
-  // number of strands per node a non-issue — the router's mapping table, commonly 32 to
-  // 128 entries, bites long before 32 strands on each of four nodes. The RANGE, though, is
-  // the ceiling on NODES: a fifth gets no block (docs/hosting/cadre-host.md → "Ports").
+  // Above the node port range, one port per node: each node publishes every strand it serves
+  // on one shared WebSocket port, so this bounds how many NODES the host can make a strand
+  // reachable for — 256, which no deployment approaches (docs/hosting/cadre-host.md → "Ports").
+  // Unchanged from when a node took a block of 64 here: shrinking it would migrate every
+  // persisted handle for nothing.
   strandPortRangeStart: 21000,
   strandPortRangeEnd: 21255,
-  strandPortBlockSize: 64,
   stopTimeoutMs: 10000,
   logMaxBytes: 10 * 1024 * 1024,
   logMaxFiles: 5,
@@ -77,11 +77,12 @@ const CADRE_ENV_PREFIX = 'CADRE_';
 /**
  * What one node holds from the two port allocators — a handle, a persisted handle, or a
  * part-finished allocation in `createContainer`'s unwind, where the node ports may have
- * been taken and the block not. Both fields optional so that one call site covers all three.
+ * been taken and the strand port not. Both fields optional so that one call site covers all
+ * three.
  */
 interface HeldPorts {
   ports?: NodePorts | undefined;
-  strandPortBlock?: PortBlock | undefined;
+  strandWsPort?: number | undefined;
 }
 
 /**
@@ -186,13 +187,12 @@ export class HostProcessOrchestrator implements Orchestrator {
   private readonly rootDir: string;
   private readonly portAllocator: PortAllocator;
   /**
-   * The strand ports, tracked separately from the node ports above so that a strand block
+   * The strand ports, tracked separately from the node ports above so that a strand port
    * can never be handed a control port — the two allocators share no number because their
    * ranges are refused at construction unless disjoint.
    */
   private readonly strandPortAllocator: PortAllocator;
   private readonly strandPortRange: PortBlock;
-  private readonly strandPortBlockSize: number;
   private readonly stateStore: StateStore;
   private readonly stopTimeoutMs: number;
   private readonly logMaxBytes: number;
@@ -221,8 +221,7 @@ export class HostProcessOrchestrator implements Orchestrator {
       start: cfg.strandPortRange?.start ?? DEFAULTS.strandPortRangeStart,
       end: cfg.strandPortRange?.end ?? DEFAULTS.strandPortRangeEnd,
     };
-    this.strandPortBlockSize = cfg.strandPortBlockSize ?? DEFAULTS.strandPortBlockSize;
-    assertStrandPortRange(nodePortRange, this.strandPortRange, this.strandPortBlockSize);
+    assertStrandPortRange(nodePortRange, this.strandPortRange);
     this.strandPortAllocator = new PortAllocator(this.strandPortRange.start, this.strandPortRange.end);
     this.stateStore = new StateStore(this.rootDir);
     this.stopTimeoutMs = cfg.stopTimeoutMs ?? DEFAULTS.stopTimeoutMs;
@@ -256,14 +255,14 @@ export class HostProcessOrchestrator implements Orchestrator {
         nodeClass: persisted.nodeClass,
         announcedAddrs: persisted.announcedAddrs ?? [],
         declaredHosts: persisted.declaredHosts ?? [],
-        strandPortBlock: persisted.strandPortBlock,
+        strandWsPort: persisted.strandWsPort,
         alive: false,
       };
       handle.alive = isHandleLive(handle);
       this.handles.set(handle.dockerId, handle);
       // Always reserve — even for dead handles, until the caller cleans them up. Every
-      // persisted block is held before any new allocation is served for the reason the node
-      // ports are: the child may still be running on it, and a re-spawn is owed it back.
+      // persisted strand port is held before any new allocation is served for the reason the
+      // node ports are: the child may still be running on it, and a re-spawn is owed it back.
       this.reserveAllocations(persisted);
     }
     log('init: re-attached %d handles', state.handles.length);
@@ -343,7 +342,7 @@ export class HostProcessOrchestrator implements Orchestrator {
     const isNewWorkdir = !existsSync(workdir);
     let dropped: Handle[] = [];
     let ports: NodePorts | undefined;
-    let strandPortBlock: PortBlock | undefined;
+    let strandWsPort: number | undefined;
     try {
       // Identity BEFORE any port is reserved: it is the one step here that can
       // fail on its own (an unreadable or undecodable identity.key throws rather
@@ -370,7 +369,7 @@ export class HostProcessOrchestrator implements Orchestrator {
       // only by the address it was given. The drop above just released them, and
       // nothing can have taken them since — see reusedNodePorts.
       ports = allocateNodePorts(this.portAllocator, reusedNodePorts(dropped));
-      strandPortBlock = this.allocateStrandBlock(request.containerId, dropped);
+      strandWsPort = this.allocateStrandWsPort(request.containerId, dropped);
       return this.launchChild({
         containerId: request.containerId,
         partyId: request.partyId,
@@ -379,14 +378,14 @@ export class HostProcessOrchestrator implements Orchestrator {
         buildConfig: () => this.buildChildConfig(request, workdir, push),
         extraArgs: ['--identity-file', identity.path],
         ...(extraEnv ? { extraEnv } : {}),
-        ...(strandPortBlock ? { strandPortBlock } : {}),
+        ...(strandWsPort !== undefined ? { strandWsPort } : {}),
         ...(request.resources?.memoryLimit ? { memoryLimit: request.resources.memoryLimit } : {}),
       });
     } catch (err) {
       // Release BEFORE restoring: a re-spawn allocates the very ports the drop
       // just freed, so restoring first and releasing second would hand the
       // restored handle's own ports straight back to the allocator.
-      this.releaseAllocations({ ports, strandPortBlock });
+      this.releaseAllocations({ ports, strandWsPort });
       // A no-op for the failures that happen before the drop (`dropped` is
       // still empty).
       this.restoreDroppedHandles(dropped);
@@ -477,33 +476,33 @@ export class HostProcessOrchestrator implements Orchestrator {
   }
 
   /**
-   * The strand port block the node about to spawn gets: the one the dropped handle held
-   * where there is one ({@link reusedStrandPortBlock}), else the lowest free block.
+   * The shared strand WebSocket port the node about to spawn gets: the one the dropped handle
+   * held where there is one ({@link reusedStrandWsPort}), else the lowest free port.
    *
    * `undefined` when the range is full, which is logged and never fatal. The child then
-   * starts with no `CADRE_STRAND_PORT_*` and its strand nodes take operating-system ports,
-   * unreachable from outside — which is exactly where they sit without a range configured
-   * at all. Refusing to start an always-on node because a port range filled up would be the
-   * worse failure.
+   * starts with no `CADRE_STRAND_WS_PORT` and each of its strand nodes binds a WebSocket port
+   * of its own, unreachable from outside — which is exactly where they sit without a range
+   * configured at all. Refusing to start an always-on node because a port range filled up
+   * would be the worse failure.
    *
    * Synchronous, like {@link allocateNodePorts} beside it: the caller allocates inside a
    * window that must contain no `await` (see `restoreDroppedHandles`). The caller owns the
-   * block's lifetime and releases it on any throw out of `launchChild`.
+   * port's lifetime and releases it on any throw out of `launchChild`.
    *
-   * A reused block is reserved, not checked — the same trusted-override contract as a
+   * A reused port is reserved, not checked — the same trusted-override contract as a
    * re-spawn's node ports: the drop that freed it is this method's immediate caller, with
    * no `await` in between, so nothing can have taken it since.
    */
-  private allocateStrandBlock(containerId: string, dropped: readonly Handle[]): PortBlock | undefined {
-    const previous = reusedStrandPortBlock(dropped, this.strandPortRange);
-    if (previous) {
-      this.strandPortAllocator.reserveBlock(previous);
+  private allocateStrandWsPort(containerId: string, dropped: readonly Handle[]): number | undefined {
+    const previous = reusedStrandWsPort(dropped, this.strandPortRange);
+    if (previous !== undefined) {
+      this.strandPortAllocator.markUsed(previous);
       return previous;
     }
     try {
-      return this.strandPortAllocator.allocateBlock(this.strandPortBlockSize);
+      return this.strandPortAllocator.allocate();
     } catch (err) {
-      log('container %s starts with no strand port block: %s', containerId, (err as Error).message);
+      log('container %s starts with no shared strand port: %s', containerId, (err as Error).message);
       return undefined;
     }
   }
@@ -563,8 +562,8 @@ export class HostProcessOrchestrator implements Orchestrator {
     extraArgs: string[];
     /** Extra env vars merged into the child's environment (e.g. CADRE_CLAIM_SECRET). */
     extraEnv?: Record<string, string>;
-    /** The strand ports this child's strands take, absent when the range had no room. */
-    strandPortBlock?: PortBlock;
+    /** The one port this child publishes its strands on, absent when the range had no room. */
+    strandWsPort?: number;
     memoryLimit?: string;
   }): OrchestratorCreateResult {
     const { containerId, ports } = opts;
@@ -603,21 +602,19 @@ export class HostProcessOrchestrator implements Orchestrator {
       // The append form, not `CADRE_ANNOUNCE_ADDRS`: that one replaces the advertised
       // set and would drop the LAN addresses a phone at home dials. Every entry must be
       // a valid multiaddr: cadre-core refuses to start on one that is not.
-      // The TCP and WebSocket ports are the CHILD'S CONTROL NODE's alone: each strand
-      // node the child runs binds the same two entries on a port out of the block below,
+      // The TCP and WebSocket ports are the CHILD'S CONTROL NODE's alone: each strand node the
+      // child runs binds its own TCP port and answers behind the shared WebSocket port below,
       // since one port cannot be held twice, and inherits neither announce field
       // (`cadre-core/src/strand-network-config.ts`).
       ...(announcedAddrs.length > 0 ? { CADRE_APPEND_ANNOUNCE_ADDRS: announcedAddrs.join(',') } : {}),
-      // This child's share of the host's strand port range. The child does the rest itself:
-      // it assigns a port out of the block per strand listen entry and remembers which
-      // strand holds which, so a strand comes back on the port it published
-      // (`docs/network/strand-addressing.md` → "A strand node rebinds the port it last
-      // bound"). Absent when the range had no room, and then the operating system picks and
-      // nothing outside the child can open the number in advance.
-      ...(opts.strandPortBlock ? {
-        CADRE_STRAND_PORT_START: String(opts.strandPortBlock.start),
-        CADRE_STRAND_PORT_END: String(opts.strandPortBlock.end),
-      } : {}),
+      // This child's share of the host's strand port range: the ONE WebSocket port it publishes
+      // every strand it serves on, each routed by its own peer id in the request path
+      // (`docs/network/strand-addressing.md` → "Where the port comes from"). It replaces the
+      // port of the `/ws` entry in `CADRE_LISTEN_ADDRS` above for the strand nodes only, so the
+      // interface stays this host's. Absent when the range had no room, and then each strand
+      // node binds a WebSocket port the operating system picks and nothing outside the child
+      // can open the number in advance.
+      ...(opts.strandWsPort !== undefined ? { CADRE_STRAND_WS_PORT: String(opts.strandWsPort) } : {}),
       // What a STRAND node can use, unlike the two entries above: a host with no port in
       // it, which each node the child runs expands against the port it bound itself. Set
       // only in `public` network mode, where a node's port is reachable at its own number
@@ -693,7 +690,7 @@ export class HostProcessOrchestrator implements Orchestrator {
       nodeClass: opts.nodeClass,
       announcedAddrs,
       declaredHosts,
-      strandPortBlock: opts.strandPortBlock,
+      strandWsPort: opts.strandWsPort,
       child,
       alive: true,
     };
@@ -868,19 +865,19 @@ export class HostProcessOrchestrator implements Orchestrator {
    * port allocators. Used both to rehydrate on `init` and to undo a drop whose launch
    * then failed.
    *
-   * One call covers the node ports and the strand block deliberately. They are released
+   * One call covers the node ports and the strand port deliberately. They are released
    * and re-held at five sites between them, and a site that moved one without the other
-   * would either leak a block out of a bounded range or hand a running child's strand
-   * ports to the next node.
+   * would either leak a port out of a bounded range or hand a running child's strand
+   * port to the next node.
    */
   private reserveAllocations(held: HeldPorts): void {
     if (held.ports) reserveNodePorts(this.portAllocator, held.ports);
-    if (held.strandPortBlock) this.strandPortAllocator.reserveBlock(held.strandPortBlock);
+    if (held.strandWsPort !== undefined) this.strandPortAllocator.markUsed(held.strandWsPort);
   }
 
   private releaseAllocations(held: HeldPorts): void {
     if (held.ports) releaseNodePorts(this.portAllocator, held.ports);
-    if (held.strandPortBlock) this.strandPortAllocator.releaseBlock(held.strandPortBlock);
+    if (held.strandWsPort !== undefined) this.strandPortAllocator.release(held.strandWsPort);
   }
 
   async stopContainer(dockerId: string): Promise<void> {
@@ -1078,7 +1075,7 @@ export class HostProcessOrchestrator implements Orchestrator {
       nodeClass: h.nodeClass,
       announcedAddrs: h.announcedAddrs,
       declaredHosts: h.declaredHosts,
-      strandPortBlock: h.strandPortBlock,
+      strandWsPort: h.strandWsPort,
     };
   }
 }
@@ -1095,7 +1092,7 @@ function toNodeInfo(h: Handle): ManagedNodeInfo {
     ports: { ...h.ports },
     announcedAddrs: [...h.announcedAddrs],
     declaredHosts: [...h.declaredHosts],
-    ...(h.strandPortBlock ? { strandPortBlock: { ...h.strandPortBlock } } : {}),
+    ...(h.strandWsPort !== undefined ? { strandWsPort: h.strandWsPort } : {}),
   };
 }
 
@@ -1104,34 +1101,24 @@ function toNodeInfo(h: Handle): ManagedNodeInfo {
  * than at the first spawn that trips over it.
  *
  * The overlap check is the load-bearing one. The two allocators know nothing of each other,
- * so overlapping ranges could hand one number to a node's control listener and to a strand
- * node: the child refuses to start when the number is one of its OWN control ports
- * (`cadre-core/src/strand-port-block.ts` makes the same check against `network.listenAddrs`),
- * and otherwise whichever of the two processes binds second fails. Both ranges are named so
- * an operator reads which two to separate.
+ * so overlapping ranges could hand one number to a node's control listener and to its shared
+ * strand listener: the child refuses to start when the number is one of its OWN control ports
+ * (`cadre-core/src/strand-shared-ws-port.ts` makes the same check against
+ * `network.listenAddrs`), and otherwise whichever of the two listeners binds second fails.
+ * Both ranges are named so an operator reads which two to separate.
  */
-function assertStrandPortRange(nodeRange: PortBlock, strandRange: PortBlock, blockSize: number): void {
+function assertStrandPortRange(nodeRange: PortBlock, strandRange: PortBlock): void {
   if (
     !Number.isInteger(strandRange.start) || !Number.isInteger(strandRange.end)
     || strandRange.start <= 0 || strandRange.end < strandRange.start
   ) {
     throw new Error(`Invalid strandPortRange: ${strandRange.start}..${strandRange.end}`);
   }
-  if (!Number.isInteger(blockSize) || blockSize <= 0) {
-    throw new Error(`strandPortBlockSize must be a whole number above zero, got ${blockSize}`);
-  }
-  const rangeSize = strandRange.end - strandRange.start + 1;
-  if (blockSize > rangeSize) {
-    throw new Error(
-      `strandPortBlockSize ${blockSize} exceeds strandPortRange ${strandRange.start}..${strandRange.end}, `
-      + `which holds ${rangeSize} ports`,
-    );
-  }
   if (strandRange.start <= nodeRange.end && nodeRange.start <= strandRange.end) {
     throw new Error(
       `strandPortRange ${strandRange.start}..${strandRange.end} overlaps portRange `
-      + `${nodeRange.start}..${nodeRange.end}; a node's control port and one of its own strand `
-      + 'ports must never be the same number',
+      + `${nodeRange.start}..${nodeRange.end}; a node's control port and its own strand `
+      + 'port must never be the same number',
     );
   }
 }

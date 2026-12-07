@@ -51,11 +51,6 @@ export const ENV_MAPPINGS = {
   // Host-only prefixes, no port — the one announce-shaped setting every node on the machine
   // takes, strand nodes included, which is why cadre-host passes it per child.
   CADRE_PUBLIC_HOSTS: { path: 'network.publicHosts', kind: 'list' },
-  // One variable per end of the range rather than one JSON block, for the reason the roles above
-  // are split: a launcher that moves one end need not restate the other, and each end keeps its
-  // own attribution when the validator rejects it.
-  CADRE_STRAND_PORT_START: { path: 'network.strandPortRange.start', kind: 'number' },
-  CADRE_STRAND_PORT_END: { path: 'network.strandPortRange.end', kind: 'number' },
   // The one WebSocket port every strand node of this machine publishes on — one router entry for
   // all of them, whatever strands come and go.
   CADRE_STRAND_WS_PORT: { path: 'network.strandWsPort', kind: 'number' },

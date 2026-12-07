@@ -25,9 +25,10 @@
  * - {@link isListenPort} is the one definition of a port worth remembering, shared with the
  *   store's per-entry check.
  * - {@link localListenPort} is the port an address names as a bind of OURS, which
- *   `strand-port-block.ts` reads off a configured listen entry.
- * - {@link boundDirectPorts} is the set of direct ports a node actually bound, for a report a
- *   manager reads — unattributed, so an ambiguous entry stack costs nothing there.
+ *   `strand-shared-ws-port.ts` reads off a configured listen entry.
+ * - {@link boundDirectPorts} is the set of direct ports a node actually bound, for the
+ *   {@link StrandPortReport} a manager reads — unattributed, so an ambiguous entry stack costs
+ *   nothing there.
  *
  * Kept out of `strand-network-config.ts` so that module stays the pure derivation it is,
  * and out of the build path so these rules are testable without a node. The storage is
@@ -56,6 +57,25 @@ import debug from 'debug';
 import { multiaddr, type Component } from '@multiformats/multiaddr';
 
 const log = debug('sereus:cadre:strand-listen-ports');
+
+/**
+ * The strand ports a manager reads off a running node (`CadreNode.strandPortReport`).
+ *
+ * Diagnostics, not a mapping instruction: the port a manager opens is the configured shared
+ * WebSocket one (`strand-shared-ws-port.ts`), and the per-strand TCP port is never mapped.
+ */
+export interface StrandPortReport {
+  /**
+   * Direct listen ports the running strand nodes have bound, ascending.
+   *
+   * With `network.strandWsPort` set, the machine's one shared WebSocket port is in here too,
+   * once: each strand node's published address carries it
+   * (`…/tcp/<shared>/ws/http-path/<peer id>`), and {@link boundDirectPorts} reads a port out of
+   * that — but nothing here yet says it is the shared one rather than one strand's own
+   * (`strand-port-report-names-the-shared-websocket-port`).
+   */
+  readonly bound: number[];
+}
 
 /** libp2p's own error when a configured LISTEN address could not be bound (`libp2p/src/errors.ts`). */
 const LISTEN_ADDRESSES_ERROR_NAME = 'UnsupportedListenAddressesError';
@@ -212,17 +232,15 @@ export function isListenPort(port: unknown): port is number {
  * port at all (see {@link localPortStack}). `0` for a zeroed listen entry, which is a bind of
  * ours that has no port yet.
  *
- * The one reader of a configured listen entry's port outside this module: `strand-port-block.ts`
- * collects the fixed ports `network.listenAddrs` names, to refuse a strand port range that
- * contains one.
+ * Read outside this module by `strand-shared-ws-port.ts`, which collects the fixed ports
+ * `network.listenAddrs` names so a shared WebSocket port that is one of them is refused.
  */
 export function localListenPort(addr: string): number | undefined {
   return localPortStack(addr) === undefined ? undefined : listenPort(addr);
 }
 
 /**
- * The distinct direct ports `bound` names, ascending — what a manager has to make reachable
- * from outside (`strand-port-block.ts` → `StrandPortReport.bound`).
+ * The distinct direct ports `bound` names, ascending — what {@link StrandPortReport} reports.
  *
  * Unlike {@link boundListenPorts} this attributes nothing to a listen entry, so it still
  * answers for a strand whose two entries share a protocol stack and whose ports are therefore
@@ -252,9 +270,7 @@ export function boundDirectPorts(bound: readonly string[]): number[] {
  * NOTE: the stack is compared verbatim, and `/wss` is a distinct protocol name from
  * `/tls/ws` — the shape libp2p's WebSocket listener reports for a secure listener. A
  * `/…/tcp/<port>/wss` listen entry therefore never matches its own bound address, so no port
- * is remembered for it — and a port ASSIGNED to it from `network.strandPortRange` is not
- * remembered either, although it is substituted and bound (the substitution keys on the zeroed
- * entry string, which does match), so the next build re-assigns and may pick a different port.
+ * is remembered for it and the operating system picks a fresh one on every build.
  * Harmless today: nothing in this repo gives that listener a certificate (`relay-addrs.ts` →
  * `resolveTransportOptions` accepts the spelling, and `webSockets()` is constructed with no
  * `https` options anywhere), so a `/wss` strand listener serves no peer either way. If TLS

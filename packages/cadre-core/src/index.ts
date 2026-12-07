@@ -232,18 +232,9 @@ export {
   type StrandListenPortStore,
   type StrandListenPorts
 } from './strand-listen-port-store.js';
-// The block a machine's strand nodes take their direct listen ports from
-// (`network.strandPortRange`): the assignment rules, and the report a manager reads to learn
-// which ports it has to make reachable from outside.
-// `listenAddrsOverlap` is exported so `cadre-cli`'s config validator refuses a range overlapping
-// a configured listen port in the same words, and on the same definition of "a port of ours",
-// that node start does.
-export {
-  listenAddrsOverlap,
-  resolveStrandPortRange,
-  type StrandPortRange,
-  type StrandPortReport
-} from './strand-port-block.js';
+// The direct listen ports a node's running strand nodes have bound, which `cadre-cli` surfaces
+// on `/status` and `/metrics`.
+export type { StrandPortReport } from './strand-listen-ports.js';
 // The ONE WebSocket port every strand node of a machine publishes on (`network.strandWsPort`),
 // routed by the node's peer id in the HTTP path: the interface a Node host implements, and the
 // two derivations node start reads. The server itself names `node:http` and lives behind the

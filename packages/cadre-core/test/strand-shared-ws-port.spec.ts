@@ -67,11 +67,6 @@ describe('resolveStrandWsPort', () => {
       expected: /is a port network\.listenAddrs names in \/ip4\/0\.0\.0\.0\/tcp\/21000\/ws/
     },
     {
-      refusal: 'a port inside network.strandPortRange',
-      network: { ...usable, strandPortRange: { start: 20900, end: 21100 }, strandWsPort: 21000 },
-      expected: /lies in network\.strandPortRange \(20900-21100\)/
-    },
-    {
       refusal: 'no injected listener',
       network: { ...usable, strandWsListener: undefined, strandWsPort: 21000 },
       expected: /needs network\.strandWsListener/

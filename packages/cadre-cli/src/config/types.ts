@@ -122,23 +122,6 @@ export interface CliConfig {
      */
     publicHosts?: string[];
     /**
-     * Inclusive port range this machine's per-strand nodes take their direct listen ports from,
-     * one port per strand listen entry, kept across restarts and hibernation.
-     *
-     * Absent, each strand node binds a port the operating system chooses, so nothing outside the
-     * process can open it in advance. Set it — with a router forward, a UPnP mapping or a
-     * container's published-port list covering the same block — and another party can dial this
-     * machine's strand nodes directly.
-     *
-     * The range bounds how many strands this machine can be REACHABLE for, not how many it can
-     * run: a hibernating strand keeps its port, so the address it published still works when it
-     * wakes. A strand the range has no room for still runs, on an operating-system port;
-     * `/status` reports how many listen entries went without. An inverted range, a port outside
-     * 1..65535, or a range containing a port `listenAddrs` names (the control node binds those
-     * first) fails startup. See `NetworkConfig.strandPortRange` in `@serfab/cadre-core`.
-     */
-    strandPortRange?: { start: number; end: number };
-    /**
      * The one WebSocket port every per-strand node of this machine publishes on, with the
      * strand's node named in the web-address path.
      *
@@ -149,10 +132,10 @@ export interface CliConfig {
      *
      * It needs exactly one plain WebSocket entry in `listenAddrs` (`/ip4/0.0.0.0/tcp/4002/ws`):
      * the shared port replaces that entry's port for the strand nodes, so the interface stays the
-     * one written here. The per-strand TCP port is unaffected. A port outside 1..65535, a port
-     * `listenAddrs` or `strandPortRange` already names, no WebSocket entry, more than one, or a
-     * `/wss` entry only, all fail startup. See `NetworkConfig.strandWsPort` in
-     * `@serfab/cadre-core`.
+     * one written here. The per-strand TCP port is unaffected — the operating system picks it and
+     * the node remembers it. A port outside 1..65535, a port `listenAddrs` already names, no
+     * WebSocket entry, more than one, or a `/wss` entry only, all fail startup. See
+     * `NetworkConfig.strandWsPort` in `@serfab/cadre-core`.
      */
     strandWsPort?: number;
     relayAddrs?: string[];

@@ -134,11 +134,11 @@ A child takes its configuration only from its own `cadre.json` and the variables
 
 Every node holds four ports from the orchestrator's range (10000–20000): health, metrics, libp2p TCP and libp2p WebSocket. The libp2p ports listen on all IPv4 interfaces. The NAT layer maps only the TCP and WebSocket ports; the WebSocket port is the one a phone dials.
 
-The strand networks inside each child take their ports from a second range (21000–21255), host-wide and contiguous so that one router rule can cover every node's strands whatever strands come and go. It is carved into one block of 64 ports per node, and the child assigns a port out of its own block per strand ([Where the port comes from](../network/strand-addressing.md#where-the-port-comes-from)). The NAT layer does not map them.
+Each child also gets **one** port from a second range (21000–21255): the shared WebSocket port it publishes every strand it serves on, routed by each strand node's peer id in the request path ([Where the port comes from](../network/strand-addressing.md#where-the-port-comes-from)). The NAT layer does not map it.
 
-- **The two ranges must not overlap.** The orchestrator refuses to start when they do: a node's control port and one of its own strand ports can never be the same number.
-- **A block survives a respawn.** It is persisted on the node's handle and reserved again at startup, so a node that comes back keeps the addresses its strands published.
-- **The block is generous, the range is not.** 64 ports is 32 strands per node, at two listen entries each; 256 ports is four nodes, and a fifth gets no block ([Limits](#limits-and-accepted-tradeoffs)). Widen the range for a host meant to run more. Both are enlargeable.
+- **The two ranges must not overlap.** The orchestrator refuses to start when they do: a node's control port and its own strand port can never be the same number.
+- **The port survives a respawn.** It is persisted on the node's handle and reserved again at startup, so a node that comes back keeps the addresses its strands published.
+- **The range bounds nodes, not strands.** 256 ports is 256 nodes this host can make strands reachable for, whatever number of strands each serves, and a node past that gets none ([Limits](#limits-and-accepted-tradeoffs)). The numbers are unchanged from when a node took a block of 64 here; widening is possible and no deployment needs it.
 
 ### Push credentials
 
@@ -275,7 +275,7 @@ A restart is used because updating a running child would need a management chann
 
 ### The declared host every node inherits
 
-The addresses above name the two ports the host maps, which are the child's **control** node's. Each strand node the child runs binds a port out of the node's block ([Ports](#ports)), and nothing reads back which strand took which, so no announce entry can name one ([A node's own public address](../network/strand-addressing.md#a-nodes-own-public-address)).
+The addresses above name the two ports the host maps, which are the child's **control** node's. Each strand node the child runs answers behind the node's one shared strand port and binds a TCP port of its own ([Ports](#ports)), and nothing reads back which strand took which TCP port, so no announce entry can name one ([A node's own public address](../network/strand-addressing.md#a-nodes-own-public-address)).
 
 In `public` mode the orchestrator therefore also passes `CADRE_PUBLIC_HOSTS`: the same host part with **no port**. Every node the child runs expands it against the port that node bound itself, so the control node advertises the mapped port and each strand node advertises its own. This is what makes a hosted node's strands joinable from another party.
 
@@ -351,7 +351,7 @@ The private half is kept offline and is never committed; `.gitignore` excludes `
 - **`auto` network mode counts any interface.** A machine behind a router with a public address on a second card or a tunnel reads as `public` until `lan` is set by hand.
 - **A crash-looping host restarts its nodes once per host start.** The respawn budget measures one host process, so a host that keeps dying keeps spawning children, bounded only by how often it restarts. Accepted against the alternative of stranding an always-on node on `error` after a few reboots.
 - **A lost `state.json` loses the ports.** A respawn with no surviving handle gets fresh ports, and a cadre whose only other device is a phone then cannot find its node.
-- **A full strand port range costs reachability, not the node.** A spawn that finds no free block starts the child without one, and its strand nodes take operating-system ports as they did before the range existed. Refusing to start an always-on node over a full port range would be the worse failure.
+- **A full strand port range costs reachability, not the node.** A spawn that finds no free port starts the child without one, and each of its strand nodes binds a WebSocket port the operating system picks, which nothing outside the child can open in advance. Refusing to start an always-on node over a full port range would be the worse failure.
 - **On Windows the service does not run as the installing user.** `service/install-service.ps1` sets no service account, so NSSM's default, LocalSystem, applies. "The cadre-host user" is then LocalSystem, and a keychain entry written by a command run as the user is in a different vault from the one the service reads.
 - **An owner's removal is heard only if it arrives.** A node that the cadre stops talking to before the removal reaches it stays `joined` with `connected` false until the admin removes it.
 - **`claimAddresses.addrs` is host-wide.** Every node's code carries the same addresses, which works only with one node or a port per node.

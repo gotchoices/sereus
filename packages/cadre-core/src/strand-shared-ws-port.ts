@@ -31,6 +31,16 @@
  * node processes still needs N router entries. Weighed against a cross-process proxy and kept;
  * revisit only if a deployment runs enough nodes per machine for N itself to approach a router's
  * mapping table.
+ *
+ * NOTE: accepted tradeoff — the per-strand TCP port is NOT taken from a configured range and is
+ * never mapped on a router. A configured range (`network.strandPortRange`, removed by
+ * `trim-the-strand-port-block`) would let an operator forward those ports too, but nothing dials
+ * a strand node over TCP across a party boundary: every platform dials WebSocket, so the shared
+ * port above is the one number a manager opens. The TCP listener's audience is the party's own
+ * machines on the LAN and peers that share the network, which reach it through address records
+ * rather than through a number written down in advance, so it takes an operating-system port
+ * that `strand-listen-ports.ts` remembers across restarts. Revisit if a deployment needs direct
+ * cross-party TCP reachability to a strand node.
  */
 
 import type { Libp2pTransports } from '@optimystic/db-p2p';
@@ -91,7 +101,6 @@ export function resolveStrandWsPort(network: NetworkConfig | undefined): number 
   // Resolved for its refusals; the entry itself is only needed by `sharedStrandWsListenAddr`.
   sharedWsListenEntry(network, configured);
   refuseListenAddrOverlap(network, configured);
-  refusePortRangeOverlap(network, configured);
   if (network?.strandWsListener === undefined) {
     throw new Error(
       `${PORT_FIELD} (${configured}) needs ${LISTENER_FIELD}, the shared listener a Node host `
@@ -185,8 +194,7 @@ function listEntries(entries: readonly string[]): string {
 /**
  * Refuse a shared port that `network.listenAddrs` already names. The control node binds those
  * ports first, so the shared listener could not bind — and the operator's own WebSocket entry is
- * one of them, which is the likeliest way to write this. Worded after `listenAddrsOverlap`
- * (`strand-port-block.ts`), which refuses the same collision for the per-strand TCP range.
+ * one of them, which is the likeliest way to write this.
  */
 function refuseListenAddrOverlap(network: NetworkConfig | undefined, port: number): void {
   for (const entry of network?.listenAddrs ?? []) {
@@ -197,30 +205,6 @@ function refuseListenAddrOverlap(network: NetworkConfig | undefined, port: numbe
         + 'port, or move the listener off it.'
       );
     }
-  }
-}
-
-/**
- * Refuse a shared port that lies in `network.strandPortRange`. The range hands out per-strand
- * direct TCP ports, so a strand assigned this one would fail to bind it against the shared
- * listener, fall back to an operating-system port, and do so again on the next build — a
- * degradation with a confusing symptom rather than an error.
- *
- * A malformed range is NOT refused here: `resolveStrandPortRange` owns that message, and node
- * start resolves both fields.
- */
-function refusePortRangeOverlap(network: NetworkConfig | undefined, port: number): void {
-  const range = network?.strandPortRange;
-  if (!range || !isListenPort(range.start) || !isListenPort(range.end)) {
-    return;
-  }
-  if (port >= range.start && port <= range.end) {
-    throw new Error(
-      `${PORT_FIELD} (${port}) lies in network.strandPortRange (${range.start}-${range.end}), which `
-      + 'strand nodes take their direct TCP ports from. A strand handed that port could not bind '
-      + 'it, since the shared listener holds it — move the shared port off the range, or the range '
-      + 'off it.'
-    );
   }
 }
 

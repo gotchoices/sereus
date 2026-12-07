@@ -72,28 +72,27 @@ export function reusedNodePorts(dropped: readonly { ports: NodePorts }[]): Parti
 }
 
 /**
- * The strand port block a re-spawn comes back on: the one the dropped handle held, or
- * `undefined` for a fresh allocation. Reused for the reason {@link reusedNodePorts} exists,
- * multiplied by the number of strands — a node that comes back on different strand ports is
+ * The shared strand WebSocket port a re-spawn comes back on: the one the dropped handle held,
+ * or `undefined` for a fresh allocation. Reused for the reason {@link reusedNodePorts} exists,
+ * multiplied by the number of strands — a node that comes back on a different strand port is
  * one whose strands' published addresses all went stale at once.
  *
- * `undefined` when nothing was dropped, when the dropped handle carried no block (a handle
- * persisted before blocks existed, or one spawned while the range was full), or when the
- * block it carried is not a whole run inside `range`. That last case is an operator moving
- * or shrinking the range between runs: reusing a block from outside it would hold ports this
- * allocator does not track, and the next node's fresh block could overlap them.
+ * `undefined` when nothing was dropped, when the dropped handle carried no port (one spawned
+ * while the range was full, or a handle persisted by the version that held a block of ports
+ * here), or when the port it carried is not inside `range`. That last case is an operator
+ * moving or shrinking the range between runs: reusing a port from outside it would hold a
+ * number this allocator does not track, and the next node's fresh port could collide with it.
  *
  * When more than one handle was dropped (only possible from a `state.json` that already held
  * duplicates), the last one stored wins, matching {@link reusedNodePorts}.
  */
-export function reusedStrandPortBlock(
-  dropped: readonly { strandPortBlock?: PortBlock }[],
+export function reusedStrandWsPort(
+  dropped: readonly { strandWsPort?: number }[],
   range: PortBlock,
-): PortBlock | undefined {
-  const previous = dropped[dropped.length - 1]?.strandPortBlock;
-  if (!previous) return undefined;
-  if (!Number.isInteger(previous.start) || !Number.isInteger(previous.end)) return undefined;
-  if (previous.end < previous.start) return undefined;
-  if (previous.start < range.start || previous.end > range.end) return undefined;
+): number | undefined {
+  const previous = dropped[dropped.length - 1]?.strandWsPort;
+  if (previous === undefined) return undefined;
+  if (!Number.isInteger(previous)) return undefined;
+  if (previous < range.start || previous > range.end) return undefined;
   return previous;
 }

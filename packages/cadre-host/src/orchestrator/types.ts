@@ -4,7 +4,7 @@
 
 import type { ChildProcess } from 'node:child_process';
 import type { NodeClass, PushCredentials } from '@serfab/cadre-core';
-import type { OrchestratorCreateRequest, PortBlock } from '@serfab/cadre-provider';
+import type { OrchestratorCreateRequest } from '@serfab/cadre-provider';
 
 /**
  * What `HostProcessOrchestrator.createContainer` takes: the shared create request plus how
@@ -28,22 +28,17 @@ export interface HostProcessConfig {
   /** Port allocation range (default 10000..20000). */
   portRange?: { start: number; end: number };
   /**
-   * Ports the hosted nodes' strand listeners are taken from, carved into one disjoint
-   * block per node (default 21000..21255). One contiguous host-wide range is what makes
-   * a router rule a single instruction: forward the range once and every node's strands
-   * are covered, whatever strands come and go.
+   * Ports the hosted nodes' SHARED strand WebSocket listeners are taken from, one per node
+   * (default 21000..21255). Each node publishes every strand it serves on its own single port
+   * (`CADRE_STRAND_WS_PORT`), so this range bounds how many NODES this host can make a strand
+   * reachable for — 256 of them by default, which no deployment approaches. The numbers are
+   * left where they were when a node took a block of 64 rather than one port, because shrinking
+   * the default would migrate every persisted handle for nothing.
    *
    * Must not overlap {@link portRange} — refused at construction, since a node's control
-   * port and one of its own strand ports must never be the same number.
+   * port and its own strand port must never be the same number.
    */
   strandPortRange?: { start: number; end: number };
-  /**
-   * How many strand ports each hosted node gets (default 64). A strand node's two listen
-   * entries (TCP and WebSocket) take two ports, so 64 is 32 strands per node. Refused at
-   * construction when it is not a positive whole number, or is wider than
-   * {@link strandPortRange}.
-   */
-  strandPortBlockSize?: number;
   /** Default resource limits (memory only in v1). */
   defaultResources?: { memoryLimit?: string };
   /** SIGTERM → SIGKILL grace period (default 10000 ms). */
@@ -136,12 +131,12 @@ export interface Handle {
    */
   declaredHosts: string[];
   /**
-   * The strand ports this node's strands are taken from — its share of
-   * {@link HostProcessConfig.strandPortRange}, reaching the child as
-   * `CADRE_STRAND_PORT_START` / `CADRE_STRAND_PORT_END`. Absent when the range had no
-   * room, and then the child's strand nodes take operating-system ports instead.
+   * The one WebSocket port every strand this node serves is published on — its share of
+   * {@link HostProcessConfig.strandPortRange}, reaching the child as `CADRE_STRAND_WS_PORT`.
+   * Absent when the range had no room, and then the child's strand nodes each bind a WebSocket
+   * port the operating system picks, which nothing outside the child can open in advance.
    */
-  strandPortBlock?: PortBlock;
+  strandWsPort?: number;
   /** Live ChildProcess reference; absent after re-attach via init(). */
   child?: ChildProcess;
   /** Marked false when init() finds the PID dead or token mismatched. */
@@ -173,10 +168,10 @@ export interface ManagedNodeInfo {
    */
   declaredHosts: string[];
   /**
-   * The strand ports this node's strands are taken from, or absent when the host's strand
-   * port range had no room for a block. See {@link Handle.strandPortBlock}.
+   * The one WebSocket port this node's strands are published on, or absent when the host's
+   * strand port range had no room. See {@link Handle.strandWsPort}.
    */
-  strandPortBlock?: PortBlock;
+  strandWsPort?: number;
 }
 
 /**

@@ -3,7 +3,6 @@ import { dirname, join } from 'node:path';
 import debug from 'debug';
 
 import type { NodeClass } from '@serfab/cadre-core';
-import type { PortBlock } from '@serfab/cadre-provider';
 
 import type { NodePorts } from './types.js';
 
@@ -33,12 +32,17 @@ export interface PersistedHandle {
    */
   declaredHosts?: string[];
   /**
-   * The strand ports the child's strands are taken from. Persisted beside the ports above
-   * for the same reason: a re-spawn is owed the same block, or every strand it serves
-   * publishes a new address at once. Absent for a child spawned while the host's strand
-   * range was full, and in a file written before blocks existed.
+   * The one WebSocket port the child publishes its strands on. Persisted beside the ports
+   * above for the same reason: a re-spawn is owed the same port, or every strand it serves
+   * publishes a new address at once. Absent for a child spawned while the host's strand range
+   * was full.
+   *
+   * A file written by the version that persisted a strand port BLOCK here carries no such port,
+   * so a node read back from it has none until it next respawns, when one is allocated. Its
+   * strands stay reachable over the control-port pair and relays meanwhile. No key is migrated:
+   * the old field simply stops being read.
    */
-  strandPortBlock?: PortBlock;
+  strandWsPort?: number;
 }
 
 export interface PersistedState {

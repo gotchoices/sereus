@@ -364,28 +364,6 @@ export interface NetworkConfig {
    */
   publicHosts?: string[];
   /**
-   * Inclusive port range this machine's strand nodes take their direct listen ports from.
-   *
-   * Omitted, every direct listen entry of a strand node is zeroed and the operating system
-   * picks its port: stable across a restart once the node has bound it
-   * (`strand-listen-port-store.ts`), but an arbitrary number nobody knew in advance, so
-   * nothing outside the process can open it. Set it and each direct listen entry of each
-   * strand gets one port out of the range and keeps it, so a manager can open the whole block
-   * on a router, a UPnP mapping or a container's published-port list before any node starts.
-   *
-   * **The range bounds how many strands this machine can be REACHABLE for, not how many it
-   * can run.** A port stays claimed for as long as this node holds a port record for the
-   * strand — hibernating included, which is the point: the address a hibernating strand
-   * published still works when it wakes. A strand the range has no room for still starts; it
-   * simply takes an operating-system port (`strand-port-block.ts` for the whole rule table).
-   *
-   * Fail-fast at node start, naming the field: `start` and `end` must be whole ports in
-   * 1..65535 with `end >= start`, and the range must not contain a fixed port
-   * {@link listenAddrs} names — the control node binds those first, so a strand node handed
-   * one would fail to bind.
-   */
-  strandPortRange?: { start: number; end: number };
-  /**
    * The ONE WebSocket port every strand node of this machine publishes on, routed by the
    * node's peer id in the HTTP path. Unset: each strand node binds a WebSocket port of its
    * own, which nothing outside the process can open in advance.
@@ -400,13 +378,12 @@ export interface NetworkConfig {
    * Needs exactly one plain WebSocket entry in {@link listenAddrs} (the shared port replaces
    * its port, so the interface is the operator's own), a transport list ({@link transports} or
    * {@link defaultTransports}), and {@link strandWsListener}. Fail-fast at node start naming
-   * the field: a port outside 1..65535, a port {@link listenAddrs} or
-   * {@link strandPortRange} already names, no WebSocket entry or more than one, a `/wss`-only
-   * entry, or a missing listener or transport list.
+   * the field: a port outside 1..65535, a port {@link listenAddrs} already names, no WebSocket
+   * entry or more than one, a `/wss`-only entry, or a missing listener or transport list.
    *
-   * The per-strand TCP listener is unaffected: it is still bound, still assigned out of
-   * {@link strandPortRange} while that exists, and still never mapped on a router — its
-   * audience is the party's own machines on the LAN.
+   * The per-strand TCP listener is unaffected: it is still bound, on a port the operating
+   * system picks and the node remembers (`strand-listen-ports.ts`), and still never mapped on
+   * a router — its audience is the party's own machines on the LAN.
    */
   strandWsPort?: number;
   /**
