@@ -36,7 +36,12 @@ import type { CadreHost } from './host.js';
 import { createInvitations } from './invitations.js';
 
 export interface CadreClientOptions {
-	/** Bound on a claim: `claimNode` dials each address in turn (~115 s worst case when none answers). Default 150 s. */
+	/**
+	 * Bound on a claim, covering both of its halves: `claimNode` dials each address in turn
+	 * (~115 s worst case when none answers), then waits up to 60 s more for the claimed node to
+	 * take this device's control database. Default 210 s, so the bound cannot fire during that
+	 * wait and report a claim that already succeeded as a failure the app would retry.
+	 */
 	claimTimeoutMs?: number;
 	/** Bound on the control reads behind the machine list and reachability; with no cohort they can hang. Default 6 s. */
 	controlReadMs?: number;
@@ -80,7 +85,7 @@ export interface CadreClient extends CadreView, ReachabilityView, InvitationsVie
 }
 
 export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}): CadreClient {
-	const claimTimeoutMs = opts.claimTimeoutMs ?? 150_000;
+	const claimTimeoutMs = opts.claimTimeoutMs ?? 210_000;
 	const controlReadMs = opts.controlReadMs ?? 6000;
 	const controlOpMs = opts.controlOpMs ?? 15_000;
 	const ownMachineTtlMs = opts.ownMachineTtlMs ?? 15_000;
@@ -264,8 +269,9 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 				}
 				// The code carries the claim secret: log the peer id only.
 				log.info('[cadre-client] claiming node', reading.payload.peerId);
+				let claim;
 				try {
-					await withTimeout(node.claimNode(reading.payload), claimTimeoutMs, 'claimNode');
+					claim = await withTimeout(node.claimNode(reading.payload), claimTimeoutMs, 'claimNode');
 				} catch (err) {
 					const failure = classifyClaimFailure(err, reading.payload);
 					const message = failure.kind === 'node-unreachable'
@@ -283,6 +289,12 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 				}
 				ownMachine = null; // a new machine may answer for this device now
 				log.info('[cadre-client] ✓ node accepted the claim:', reading.payload.peerId);
+				// The claim succeeded either way, so this is not a failure for the app: the machine is
+				// in the cadre. It cannot write to the cadre or admit anyone until it holds the control
+				// database, though, which `CadreNode.claimNode` also warns about.
+				if (!claim.holdsControlDatabase) {
+					log.warn("[cadre-client] the claimed machine has not taken this device's cadre settings yet:", claim.incomplete);
+				}
 				announceCadre(); // the list gains it now, not at the next connection event or poll
 				return cadreOk();
 			} finally {

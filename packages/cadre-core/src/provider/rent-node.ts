@@ -21,6 +21,7 @@ import type { CadreNode } from '../cadre-node.js';
 import { decodeNodeClaimPayload } from '../node-claim-payload.js';
 import { ProviderApiError, type ProviderClient, type RentedContainerStatusReport } from './client.js';
 import type { NodeClass } from '../node-class.js';
+import type { ClaimNodeResult } from '../types.js';
 
 const log = debug('sereus:cadre:provider-rent');
 
@@ -49,6 +50,12 @@ export interface RentNodeResult {
 	join: RentNodeJoin;
 	/** The node's peer id, known at once on the claim path and once the container reported it on the invitation path. */
 	peerId?: string;
+	/**
+	 * What the claim established about the rented node, on the claim path only. The rental
+	 * succeeded whether or not `holdsControlDatabase` is true; an app that shows the user
+	 * anything about it reads this (`CadreNode.claimNode`).
+	 */
+	claim?: ClaimNodeResult;
 }
 
 /** {@link finishRental} on an invitation container whose node could not redeem: delete the container and rent again. */
@@ -95,9 +102,11 @@ export const RENTAL_INVITATION_TTL_MS = 15 * 60_000;
  * Rent a node and add it to `node`'s cadre; see the module doc for the path choice.
  *
  * The claim path's `claimNode` can take up to the per-peer dial limit plus the seed request
- * when no address answers (its doc: 114.5 s at the default link); no timeout is added on top
- * of it, and `onProgress('claiming')` is the app's cue to show a slow hint. Two calls at once
- * on one node both mint or both create; serializing them is the app's.
+ * when no address answers (its doc: 114.5 s at the default link), and after the node accepts it
+ * waits up to `CLAIM_CATCH_UP_BUDGET_MS` (60 s) more for the restarted node to take this cadre's
+ * control database; no timeout is added on top of either, and `onProgress('claiming')` is the
+ * app's cue to show a slow hint. Two calls at once on one node both mint or both create;
+ * serializing them is the app's.
  *
  * @throws {RentNodeError} `not-an-owner`, or `node-not-ready` once the container exists.
  * @throws {ProviderApiError} when the provider refused a request (a lapsed subscription is `403 QUOTA_EXCEEDED`).
@@ -180,10 +189,11 @@ async function claimContainer(node: RentingNode, client: ProviderClient, contain
 	const { code, peerId } = await awaitNodeCode(client, containerId, options);
 	report(options, 'claiming');
 	// The claim is the owner's signature; the app asked the user before calling.
-	await node.claimNode(decodeNodeClaimPayload(code));
-	log('container %s claimed; its node is %s', containerId, peerId);
+	const claim = await node.claimNode(decodeNodeClaimPayload(code));
+	log("container %s claimed; its node is %s and %s this cadre's control database%s", containerId, peerId,
+		claim.holdsControlDatabase ? 'holds' : 'does NOT hold', claim.incomplete ? ` (${claim.incomplete})` : '');
 	report(options, 'done');
-	return { containerId, join: 'claim', peerId };
+	return { containerId, join: 'claim', peerId, claim };
 }
 
 /**

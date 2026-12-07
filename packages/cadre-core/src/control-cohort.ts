@@ -86,6 +86,26 @@ export const CONTROL_COHORT_REDIAL_MS = 15_000;
 export const CLAIM_RESTART_REDIAL_STEP_MS = 1_000;
 
 /**
+ * How long {@link CadreNode.claimNode} waits, after the node acknowledges the claim, for it to
+ * restart into the party and take the claiming machine's control database (ms). Covers both
+ * halves — the wait for the restarted node to identify as serving this party, polled on
+ * {@link CLAIM_RESTART_REDIAL_STEP_MS} steps, and the catch-up push and its retries.
+ *
+ * 60 s, from two measurements. `node-claim-by-phone.integration.ts` sees the owner hold an
+ * outbound control connection to the restarted node inside its 30 s bound on loopback, which is
+ * the first half. The second is a push of about 105 control blocks — a founder's empty collections
+ * from genesis — which crosses as 16-block chunks (`DEFAULT_PEER_JOIN_BACKFILL.maxChunkBlocks`),
+ * each on its own `peerJoinPushBudget` deadline. 60 s leaves headroom on a slower declared link
+ * while staying inside `@serfab/cadre-client`'s 150 s `claimTimeoutMs` alongside the claim
+ * exchange itself.
+ *
+ * A budget, not a deadline on the claim: the claim has already succeeded by the time it starts,
+ * and running out of it is reported, never thrown.
+ */
+// eslint-disable-next-line no-restricted-syntax -- measured, not derived: the two measurements in the comment above (node-claim-by-phone's 30 s connection bound; a ~105-block store pushed in 16-block chunks); a restart plus a whole store push has no round-trip count
+export const CLAIM_CATCH_UP_BUDGET_MS = 60_000;
+
+/**
  * Default cap on the number of **non-backbone** members a single reconcile pass
  * proactively dials. Backbone (always-on) members are always dialed and do NOT
  * count against this cap.

@@ -133,6 +133,8 @@ A phone that is its cadre's only member therefore claims its first rented node. 
 
 `rentNode` adds no deadline to `claimNode`'s own, which is long when no address answers. `onProgress` reports `creating`, `waiting-for-code`, `claiming`, `inviting` and `done`; `claiming` is the step where an app shows that the wait may be slow.
 
+That step is the longest one, because `claimNode` also waits up to a minute after the node accepts for it to restart and take the cadre's control database ([Reconnecting after the restart](../cadre/membership.md#reconnecting-after-the-restart)). A rental's whole claim path is therefore bounded by the node-code deadline, 120 s by default, plus that claim: up to 115 s of dialling when addresses do not answer, plus the 60 s wait. The result carries what the claim established, so an app can tell the user the node is in the cadre but not yet holding its settings.
+
 ### Resuming a rental
 
 `finishRental(node, client, containerId)` continues a rental after the app was killed or the code deadline passed. It reads the container and acts on what it finds:

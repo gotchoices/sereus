@@ -34,10 +34,13 @@ function fakeNode(reach: CadreInvitationReach): FakeNode {
 			return { invitation: { invite: { key: 'invite-key' } } as unknown as CadreInvitation, encoded: 'sereus-invite:1.bundle', reach };
 		},
 		withdrawCadreInvitation: async (key) => { node.withdrawn.push(key); return true; },
-		claimNode: async (payload) => { node.claimed.push(payload); },
+		claimNode: async (payload) => { node.claimed.push(payload); return CLAIMED_HOLDING; },
 	};
 	return node;
 }
+
+/** What {@link fakeNode}'s claim reports: a node that took the cadre's control database, nothing left to push. */
+const CLAIMED_HOLDING = { holdsControlDatabase: true, offered: 0, accepted: 0 } as const;
 
 function container(id: string, join: 'claim' | 'invitation' | undefined, status: RentedContainerStatus = 'creating', peerId?: string): RentedContainer {
 	const partyId = join === 'claim' ? 'unclaimed' : 'party-1';
@@ -126,7 +129,7 @@ describe('rentNode', () => {
 		expect(client.codeRequests).toBe(2);
 		expect(node.claimed).toEqual([payload]);
 		expect(node.minted).toEqual([]);
-		expect(result).toEqual({ containerId: 'ctr_1', join: 'claim', peerId: payload.peerId });
+		expect(result).toEqual({ containerId: 'ctr_1', join: 'claim', peerId: payload.peerId, claim: CLAIMED_HOLDING });
 		expect(steps).toEqual(['creating', 'waiting-for-code', 'claiming', 'done']);
 	});
 
@@ -168,7 +171,7 @@ describe('finishRental', () => {
 
 		switch (expected) {
 			case 'claims':
-				expect(await run).toEqual({ containerId: 'ctr_1', join: 'claim', peerId: payload.peerId });
+				expect(await run).toEqual({ containerId: 'ctr_1', join: 'claim', peerId: payload.peerId, claim: CLAIMED_HOLDING });
 				expect(node.claimed).toEqual([payload]);
 				break;
 			case 'done-claim':

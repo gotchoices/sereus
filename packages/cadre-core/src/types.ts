@@ -3451,6 +3451,32 @@ export interface JoinWithOwnerGrantResult {
 }
 
 /**
+ * What `CadreNode.claimNode` established about the node it claimed. The claim itself succeeded
+ * whenever this is returned — a claim that failed throws — so these fields report only the
+ * catch-up that follows it (`docs/cadre/membership.md` → "Reconnecting after the restart").
+ */
+export interface ClaimNodeResult {
+  /** True once the claimed node reported holding every control block this machine offered it. */
+  holdsControlDatabase: boolean;
+  /**
+   * Why not, when `holdsControlDatabase` is false:
+   * - `never-reconnected` — the node did not identify as serving this party inside the budget.
+   * - `push-denied` — this node's own member gate refused the push for the whole budget.
+   * - `blocks-refused` — the node reported blocks it would not persist.
+   * - `push-incomplete` — blocks were offered that the node neither accepted nor refused, or
+   *   this machine stopped before the push settled.
+   * - `no-catch-up` — this machine runs no control catch-up (`controlBackfill: { enabled: false }`).
+   */
+  incomplete?: 'never-reconnected' | 'push-denied' | 'blocks-refused' | 'push-incomplete' | 'no-catch-up';
+  /**
+   * Control blocks offered to the node, and the number it reported persisting, summed over the
+   * catch-up's attempts. Both are 0 for a node that already held everything this machine has.
+   */
+  offered: number;
+  accepted: number;
+}
+
+/**
  * Options for adding a drone via provider API.
  */
 export interface AddDroneOptions {

@@ -26,6 +26,7 @@ import type {
   SeedAckMessage,
   SeedDeliveryTarget,
   AddDroneOptions,
+  ClaimNodeResult,
   DroneInitResult,
   OpenInvitation,
   FormStrandResult,
@@ -143,7 +144,7 @@ import {
 import { StrandWatcher, DEFAULT_STRAND_WATCH_BACKSTOP_MS, type StrandQueryable, type SAppIdLookup } from './strand-watcher.js';
 import { StrandInstanceManager, liveStrandStatus, publishedWithoutSeat } from './strand-instance-manager.js';
 import type { StrandSeat } from './strand-seat-outcome.js';
-import { PeerJoinBackfill } from './peer-join-backfill.js';
+import { PeerJoinBackfill, type PeerJoinBackfillResult } from './peer-join-backfill.js';
 import { WebrtcUpgradeService } from './webrtc-upgrade.js';
 import { deriveCohortMembers } from './strand-cohort.js';
 import { decodeAlwaysOn, encodeAlwaysOn } from './node-class.js';
@@ -153,6 +154,7 @@ import {
   controlCohortSiblingsOf,
   selectControlCohortDials,
   nextReconcileWakeMs,
+  CLAIM_CATCH_UP_BUDGET_MS,
   CLAIM_RESTART_REDIAL_STEP_MS,
   CONTROL_COHORT_REDIAL_MS,
   DEFAULT_CONTROL_COHORT_RECONCILE_MS,
@@ -160,6 +162,7 @@ import {
   type ControlCohortReconcileResult
 } from './control-cohort.js';
 import { scheduleRuns, type TableChangeWatch } from './table-change-watch.js';
+import { defaultTimeoutScheduler } from './timeout-scheduler.js';
 import { MEMBERSHIP_VIEW_RECONNECT_RELOAD_MS } from './membership-view.js';
 import {
   dialPeerAddrs,
@@ -401,6 +404,39 @@ async function refusingUnsyncedGrant<T>(write: () => Promise<T>): Promise<T> {
     }
     throw error;
   }
+}
+
+/** Wait `ms`, on a timer that never holds a Node process open on its own (a stop mid-wait). */
+function unrefDelay(ms: number): Promise<void> {
+  return new Promise<void>((resolve) => defaultTimeoutScheduler.setTimeout(resolve, ms));
+}
+
+/**
+ * Why the claimed node does not hold this machine's control database after one catch-up run, or
+ * `undefined` when it does ({@link CadreNode.pushControlDatabaseToClaimedNode}). `refused` is the
+ * number of blocks refused over ALL of the catch-up's runs, not just this one: a refusal is the
+ * one shortfall a later run cannot report, since the backfill counts a refused block as
+ * `alreadyHeld` until the local revision moves.
+ */
+function claimCatchUpShortfall(run: PeerJoinBackfillResult, refused: number): ClaimNodeResult['incomplete'] {
+  if (refused > 0) {
+    return 'blocks-refused';
+  }
+  if (run.denied) {
+    return 'push-denied';
+  }
+  const clean = run.accepted === run.offered && run.capped === 0 && run.oversized.length === 0;
+  return clean ? undefined : 'push-incomplete';
+}
+
+/**
+ * Whether another {@link PeerJoinBackfill.forceCatchUpPeer} could improve on this run: it was
+ * denied by the member gate (the snapshot refresh the vouch starts resolves it), or it offered
+ * blocks the node neither accepted nor refused (a chunk whose transport failed). A refusal, a
+ * `maxBlocks` cap and an oversized block are all answers a repeat would reach again.
+ */
+function claimCatchUpWorthRetrying(run: PeerJoinBackfillResult): boolean {
+  return run.denied || run.accepted + run.rejected.length < run.offered;
 }
 
 /** `members` with the addresses naming `peerId` (by their trailing `/p2p/`) first, order otherwise kept; unchanged for a null `peerId`. */
@@ -11507,16 +11543,20 @@ export class CadreNode implements SAppIdLookup {
    * reconcile pass is kicked (not awaited) now, and the vouch's `CadrePeer` insert starts
    * another about 50 ms later; for the first {@link CONTROL_COHORT_REDIAL_MS} after the
    * acknowledgement this node also retries the node every second while it restarts
-   * ({@link redialClaimedNode}). A caller that wants to wait for the connection awaits
-   * {@link reconcileControlCohort} itself, with `addDrone`'s caveat that a pass already in
-   * flight is joined rather than restarted. The claimed node dials this one back too, as the
-   * seed's minter, when this node has a listen or relay address; a phone with neither is
-   * reached by its own dials alone.
+   * ({@link redialClaimedNode}). The claimed node dials this one back too, as the seed's minter,
+   * when this node has a listen or relay address; a phone with neither is reached by its own
+   * dials alone.
+   *
+   * It then WAITS, for up to {@link CLAIM_CATCH_UP_BUDGET_MS}, for the restarted node to take
+   * this machine's control database, and reports whether it did
+   * ({@link catchUpClaimedNode} for why the claim waits at all; {@link ClaimNodeResult} for what
+   * it reports). The wait is past the claim's commit point, so none of the three failures above
+   * can come out of it: a catch-up that runs out of budget or fails is reported, never thrown.
    *
    * @throws {ClaimRefusedError} when the node was reached and refused the claim.
    * @throws {PeerUnreachableError} when the node was never reached.
    */
-  async claimNode(target: { peerId: string; multiaddrs: string[]; secret: string }): Promise<void> {
+  async claimNode(target: { peerId: string; multiaddrs: string[]; secret: string }): Promise<ClaimNodeResult> {
     const service = this.seedBootstrapService;
     if (!service) {
       throw new Error('Seed bootstrap service not initialized. Call initializeSeedBootstrap() first.');
@@ -11554,6 +11594,117 @@ export class CadreNode implements SAppIdLookup {
       log('claimNode: reconcile kick after claiming %s failed: %o', target.peerId, error));
     void this.redialClaimedNode(target.peerId).catch((error) =>
       log('claimNode: redialing %s while it restarts failed: %o', target.peerId, error));
+    return await this.catchUpClaimedNode(target.peerId);
+  }
+
+  /**
+   * Wait for a node this machine has just claimed to take this machine's control database, and
+   * report whether it did ({@link ClaimNodeResult}).
+   *
+   * Why the claim waits for this. Every control table has a collection committed at genesis
+   * (`docs/cadre/control-replication.md` → "Every control table has a collection from genesis"),
+   * and a founding phone wrote all of them while it was the party's only machine, so it is their
+   * only holder. A claimed node takes them only by catch-up, and until it has them a control
+   * write of its own fails on its own read of the collection the moment the phone goes — as does
+   * every redemption it would answer. So the claim does not report success until the node holds
+   * them (`docs/cadre/membership.md` → "Reconnecting after the restart"). The push is the same
+   * primitive a verified cadre-invite redemption already awaits ({@link admitRedeemingDevice}).
+   *
+   * Never throws and never fails the claim: by the time this runs the seed was accepted and the
+   * `CadrePeer` row written, so the claim succeeded and its three documented failure kinds are
+   * past. An incomplete catch-up is reported in the result, logged, and warned about once — an
+   * operator reading the warning can act on it (keep the app running, or check the machine), and
+   * on a phone no event surface reaches a user who could.
+   */
+  private async catchUpClaimedNode(peerId: string): Promise<ClaimNodeResult> {
+    const result = await this.pushControlDatabaseToClaimedNode(peerId, Date.now() + CLAIM_CATCH_UP_BUDGET_MS);
+    log("claimNode: %s %s this machine's control database (offered=%d accepted=%d%s)", peerId,
+      result.holdsControlDatabase ? 'holds' : 'does NOT hold',
+      result.offered, result.accepted, result.incomplete ? `, ${result.incomplete}` : '');
+    if (!result.holdsControlDatabase) {
+      console.warn(
+        `The machine just added to this cadre (${peerId}) did not take this machine's copy of the ` +
+        `cadre's own settings (${result.incomplete}). Until it does, it can commit nothing of its ` +
+        'own to the cadre and can admit nobody to it, because the only other holder of some of ' +
+        'those records is this machine. Keep this machine running and connected, or check that ' +
+        'the added machine is up; adding it again is safe and repeats the attempt.');
+    }
+    return result;
+  }
+
+  /**
+   * Push this machine's control store to the claimed node and wait for it, retrying while the
+   * budget remains; {@link catchUpClaimedNode}'s body.
+   *
+   * Through {@link PeerJoinBackfill.forceCatchUpPeer} for the reason
+   * {@link admitRedeemingDevice} states: the node's own `peer:identify` on reconnecting
+   * scheduled a run a moment earlier, which was denied if it passed the backfill's member gate
+   * before the vouch's `CadrePeer` insert refreshed the snapshot, and `catchUpPeer` would answer
+   * that in-flight run with an empty result.
+   *
+   * Retried only for what a retry can fix: a denied run (that same snapshot race, which the
+   * insert resolves within a pass) and blocks the node neither accepted nor refused (a chunk
+   * whose transport failed). A refusal is not retried — the node refuses the same revision again
+   * — and is carried forward across the attempts, because the backfill counts a refused block as
+   * `alreadyHeld` until the local revision moves, so a later attempt reports every offered block
+   * accepted with the refused one still absent.
+   */
+  private async pushControlDatabaseToClaimedNode(peerId: string, endsAt: number): Promise<ClaimNodeResult> {
+    const backfill = this.controlBackfill;
+    if (!backfill) {
+      return { holdsControlDatabase: false, incomplete: 'no-catch-up', offered: 0, accepted: 0 };
+    }
+    if (!await this.awaitClaimedNodeIdentified(peerId, endsAt)) {
+      return { holdsControlDatabase: false, incomplete: 'never-reconnected', offered: 0, accepted: 0 };
+    }
+    const remote = peerIdFromString(peerId);
+    // NOTE: a refusal reported to a run this method did NOT make — the one the node's own
+    // `peer:identify` started, which `forceCatchUpPeer` waits out — is invisible here: the memo
+    // counts that block `alreadyHeld`, so the first attempt reports the store clean with the block
+    // absent. On a fast link that is the usual shape (offered=0). Fine for now: a receiver refuses
+    // a control block only on a malformed push or a commit proof it rejects, neither of which
+    // happens between two machines of one party, and a write the missing block then blocks is
+    // reported (`a-control-write-blocked-by-a-missing-block-gets-its-own-refusal`). If refusals
+    // are ever seen in practice, have `PeerJoinBackfill` report a peer's remembered refusals.
+    let offered = 0;
+    let accepted = 0;
+    let refused = 0;
+    for (;;) {
+      const run = await backfill.forceCatchUpPeer(remote);
+      // Before the run is trusted: a stopped backfill answers an all-zero result, which reads as
+      // a peer that holds everything. A stop mid-push reports incomplete instead.
+      if (!this._running) {
+        return { holdsControlDatabase: false, incomplete: 'push-incomplete', offered, accepted };
+      }
+      offered += run.offered;
+      accepted += run.accepted;
+      refused += run.rejected.length;
+      const incomplete = claimCatchUpShortfall(run, refused);
+      if (!incomplete || !claimCatchUpWorthRetrying(run) || Date.now() >= endsAt) {
+        return { holdsControlDatabase: !incomplete, ...(incomplete && { incomplete }), offered, accepted };
+      }
+      await unrefDelay(CLAIM_RESTART_REDIAL_STEP_MS);
+    }
+  }
+
+  /**
+   * Poll on {@link CLAIM_RESTART_REDIAL_STEP_MS} steps until the claimed node identifies as
+   * serving this party's control database ({@link identifiedControlPeers}); false when the budget
+   * ran out or this node stopped first, so a `stop()` mid-wait is not held for the whole budget.
+   *
+   * Watches only — the dialing that brings the restarted node back is
+   * {@link redialClaimedNode}'s — and reads nothing of {@link claimRedialPeers}, so a second
+   * claim of the same node while the first claim's wait runs still waits here rather than
+   * returning as though the push had happened.
+   */
+  private async awaitClaimedNodeIdentified(peerId: string, endsAt: number): Promise<boolean> {
+    while (!this.identifiedControlPeers.has(peerId)) {
+      if (!this._running || Date.now() >= endsAt) {
+        return false;
+      }
+      await unrefDelay(CLAIM_RESTART_REDIAL_STEP_MS);
+    }
+    return true;
   }
 
   /**
@@ -11598,11 +11749,7 @@ export class CadreNode implements SAppIdLookup {
     try {
       const endsAt = Date.now() + CONTROL_COHORT_REDIAL_MS;
       while (Date.now() < endsAt && await this.redialClaimedNodeStep(peerId)) {
-        await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, CLAIM_RESTART_REDIAL_STEP_MS);
-          // Node-only: a stop mid-window must not keep the event loop alive for the step.
-          (timer as { unref?: () => void }).unref?.();
-        });
+        await unrefDelay(CLAIM_RESTART_REDIAL_STEP_MS);
       }
     } finally {
       this.claimRedialPeers.delete(peerId);

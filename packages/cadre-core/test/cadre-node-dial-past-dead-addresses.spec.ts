@@ -170,6 +170,10 @@ async function buildPhoneOwner(): Promise<PhoneOwner> {
 		privateKey: key,
 		nodeClass: 'device',
 		storage: { open: async () => memoryNodeStorage() },
+		// No control catch-up, so `claimNode` returns as soon as the claim is written instead of
+		// waiting out `CLAIM_CATCH_UP_BUDGET_MS` for a claimed node that never restarts into this
+		// party. What these cases measure is the DIAL past dead addresses, not the catch-up.
+		controlBackfill: { enabled: false },
 		network: {
 			// The phone's posture: WebSockets only, nothing to listen on.
 			transports: [webSockets()],

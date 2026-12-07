@@ -760,6 +760,7 @@ export {
   DEFAULT_CONTROL_COHORT_RECONCILE_MS,
   DEFAULT_CONTROL_COHORT_TARGET_DEGREE,
   CONTROL_COHORT_REDIAL_MS,
+  CLAIM_CATCH_UP_BUDGET_MS,
   type ControlCohortSelection,
   type ControlCohortSibling,
   type ControlCohortReconcileResult

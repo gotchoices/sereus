@@ -258,9 +258,11 @@ export interface UseCadreResult extends JoinFlowActions {
   /**
    * Add a cadre-host node to this cadre from its decoded node code (`node-claim.ts` →
    * `readNodeCode`), through `CadreNode.claimNode`. Resolves once the node accepted the
-   * claim; the node then restarts once under this cadre, and this phone's reconcile passes
-   * reconnect to it. Throws `claimNode`'s errors (`describeClaimFailure` puts them into
-   * words), or a plain `Error` when the node is not running or another claim is running.
+   * claim AND restarted into this cadre holding this phone's control database, or once
+   * `claimNode`'s budget for that ran out — which it reports and warns about, and which
+   * leaves the node a member either way, so this screen treats both as added. Throws
+   * `claimNode`'s errors (`describeClaimFailure` puts them into words), or a plain `Error`
+   * when the node is not running or another claim is running.
    * Callers check {@link isOwnerDevice} first.
    */
   claimHostNode: (payload: NodeClaimPayload) => Promise<void>;

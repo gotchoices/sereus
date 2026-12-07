@@ -331,7 +331,8 @@ describe('after a claim', () => {
 		const { encodeNodeClaimPayload } = await import('@serfab/cadre-core');
 		const peerId = '12D3KooWHA9QDCHrzvezCn4oHuqUfDgdwwQaRdn7bMAyenKmofdM';
 		const code = encodeNodeClaimPayload({ peerId, multiaddrs: [`/dns4/n.example.com/tcp/443/wss/p2p/${peerId}`], secret: randomBytes(32).toString('base64url') });
-		const client = createCadreClient(fakeHost({ extra: { claimNode: async () => {} } }), { log: { info() {}, warn() {} } });
+		const claim = { holdsControlDatabase: true, offered: 0, accepted: 0 };
+		const client = createCadreClient(fakeHost({ extra: { claimNode: async () => claim } }), { log: { info() {}, warn() {} } });
 		let changes = 0;
 		client.changes.cadre(() => { changes++; });
 		expect((await client.cadre.claimNode(code)).ok).toBe(true);

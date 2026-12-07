@@ -84,6 +84,7 @@ The claim, invitation and provider scenarios start real `cadre-cli` child proces
 |---|---|---|
 | A phone-shaped owner claims a `cadre-cli` node started waiting to be claimed; a wrong secret; a rival owner; a restart | `node-claim-by-phone.integration.ts` | Addresses beyond loopback; a claimant behind a relay; strand data reaching the node |
 | cadre-host starts a child waiting to be claimed and a phone-shaped owner claims it; the child is killed and respawned | `cadre-host-join-by-qr.integration.ts` | Reachability beyond the LAN; a claimant behind a relay; strand data reaching the node |
+| A phone claims a cadre-host child, invites at once, and goes as soon as the invitation is answerable; a joiner redeems | `invitation-answerable-right-after-claim.integration.ts` | A link slower than loopback; a node whose claim's catch-up did not finish |
 | cadre-host starts a child that redeems an invitation at an in-process owner; the owner offline, then a retry; an expired invitation | `cadre-host-join-by-invitation.integration.ts` | — |
 | The provider's HTTP API with child processes in place of containers; a phone-shaped owner claims one | `provider-container-claimed-by-phone.integration.ts` | Docker; strands; a requester behind a relay |
 | A provider node redeems an invitation at a `cadre-cli` owner node; a spent invitation | `provider-container-joins-by-invitation.integration.ts` | Docker; strands; the owner offline when the node starts |

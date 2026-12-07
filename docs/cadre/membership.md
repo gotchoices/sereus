@@ -197,11 +197,21 @@ await ownerNode.claimNode(payload);
 
 `claimNode` runs under one owner approval and in this order: mint a seed, compute the proof, deliver both, and only on acceptance write the node's `CadrePeer` row and keep its addresses as a dial target. `addDrone` writes the row first; `claimNode` writes it last so that a wrong secret, or a node that someone else owns, leaves nothing behind on the owner's device.
 
-It throws `ClaimRefusedError` when the node was reached and refused (`code` is the refusal code when the node gave one), and `PeerUnreachableError` when no connection formed and nothing was sent. Repeating the call with the same secret is safe: the node accepts the same owner again through its anchor, and the row and the dial target are not duplicated.
+`claimNode` returns what the claim established about the node, which is whether the node took this machine's control database (below). It throws `ClaimRefusedError` when the node was reached and refused (`code` is the refusal code when the node gave one), and `PeerUnreachableError` when no connection formed and nothing was sent. Repeating the call with the same secret is safe: the node accepts the same owner again through its anchor, and the row and the dial target are not duplicated.
 
 ### Reconnecting after the restart
 
 The node's restart closes the connection the claim used, and the restarted node refuses connections until its control database is built ([The connection gate](control-security.md#the-connection-gate)). An owner that cannot be dialed, such as a phone with no relay reservation, gets back to the node only by its own dials. `claimNode` therefore stores the dial target with the address the claim connected on first, and for 15 s after the acknowledgement redials the node once a second until the restarted node identifies as serving the party's control database.
+
+`claimNode` then waits for the restarted node to take the claiming machine's control database, and does not report success until it has.
+
+The reason is that every control table has a collection committed at genesis, and a founding device wrote all of them while it was the party's only machine, so it is their only holder ([Every control table has a collection from genesis](control-replication.md#every-control-table-has-a-collection-from-genesis)). A claimed node takes those blocks only by catch-up. Until it has them, a control write of its own fails on its own read of the collection the moment the claiming machine goes, and so does every redemption the node would answer.
+
+The wait is the catch-up push itself ([Catching up a new machine](control-replication.md#catching-up-a-new-machine)), retried while the budget lasts for the two things a retry can fix: a push the node's own member gate denied before the vouch reached its snapshot, and blocks the node neither accepted nor refused. The budget is 60 seconds and covers both halves, the wait for the node to identify and the push.
+
+Running out of the budget does not fail the claim. By then the seed was accepted and the node's row written, so the claim succeeded and the node is a member. The result reports instead that the node does not hold the control database, and why: it never came back, the push was denied for the whole budget, the node refused blocks, blocks went unaccounted for, or this machine runs no catch-up at all.
+
+A node in that state is in the cadre, and until the catch-up finishes it can commit nothing of its own to the cadre and admit nobody to it. Claiming it again is safe and repeats the attempt. The claim also warns on the console, because on a device no event surface reaches a user who could act on it.
 
 ## Cadre invitations
 
