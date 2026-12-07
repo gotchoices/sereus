@@ -3,7 +3,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { NatService, NAT_UNMAP_GRACE_MS, type NatNodeSource } from '../nat-service.js';
+import { NatService } from '../nat-service.js';
+import { NAT_UNMAP_GRACE_MS, type NatNodeSource } from '../nat-mapping-table.js';
 import { NAT_ADDRESS_RESTART_MIN_INTERVAL_MS } from '../address-watch.js';
 import { ExternalIpDetector } from '../external-ip.js';
 import { NatError } from '../types.js';
@@ -23,12 +24,15 @@ class FakeMapper implements PortMapper {
   readonly mapped = new Map<number, number>();
   readonly mapCalls: number[] = [];
   readonly unmapCalls: number[] = [];
-  /** Runs at the start of every `map`: a test's chance to act while a pass is mid-flight. */
-  onMap: (() => void) | undefined;
+  /**
+   * Runs at the start of every `map`: a test's chance to act while a pass is
+   * mid-flight. A promise it returns is awaited, which holds the pass open.
+   */
+  onMap: (() => void | Promise<void>) | undefined;
   async discover(): Promise<GatewayInfo | null> { return this.gateway; }
   async map(req: PortMapRequest): Promise<PortMapResult> {
     this.mapCalls.push(req.internalPort);
-    this.onMap?.();
+    await this.onMap?.();
     if (!this.mapped.has(req.internalPort) && this.mapped.size >= this.cap) {
       throw new NatError('mapping_failed', 'router: mapping table is full');
     }
@@ -183,6 +187,12 @@ function node(svc: NatService, id: string) {
   return found;
 }
 
+/** Yield the event loop twice — long enough for every pending microtask chain to run out. */
+async function yieldLoop(): Promise<void> {
+  await new Promise<void>((r) => { setTimeout(r, 0); });
+  await new Promise<void>((r) => { setTimeout(r, 0); });
+}
+
 /** Poll until `check` holds; for passes the service queues on its own, which nothing public awaits. */
 async function waitUntil(check: () => boolean, timeoutMs = 2_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -315,6 +325,32 @@ describe('NatService — mapping table', () => {
     };
     nodes.add('a', { p2p: 10003, ws: 10004 });
 
+    await waitUntil(() => svc.getStatus().nodes.some((n) => n.nodeId === 'b' && n.verdict === 'mapped'));
+    expect(node(svc, 'a').verdict).toBe('mapped');
+  });
+
+  it('holds a queued pass until the running one is done, rather than letting the two map at once', async () => {
+    const mapper = new FakeMapper();
+    const { svc, nodes } = rig({ mapper });
+    nodes.add('a', { p2p: 10003, ws: 10004 });
+    await startAndSettle(svc);
+
+    // The router is held inside a's first renewal, and `b` spawns in that window:
+    // its event-triggered pass must queue behind the renewal, so nothing of b's
+    // reaches the router until the renewal lets go.
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    mapper.onMap = () => {
+      mapper.onMap = undefined;
+      nodes.add('b', { p2p: 10005, ws: 10006 });
+      return held;
+    };
+    const renewal = svc.renewMappings();
+    await yieldLoop();
+    expect(mapper.mapCalls.filter((p) => p === 10005 || p === 10006)).toEqual([]);
+
+    release();
+    await renewal;
     await waitUntil(() => svc.getStatus().nodes.some((n) => n.nodeId === 'b' && n.verdict === 'mapped'));
     expect(node(svc, 'a').verdict).toBe('mapped');
   });
