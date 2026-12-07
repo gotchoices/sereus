@@ -32,7 +32,7 @@ Naming no port is what makes `publicHosts` inheritable by every node on the mach
 
 An address becomes advertisable by being confirmed with libp2p's address manager — the same entry point AutoNAT uses, since libp2p has no way to add an advertised address after a node starts. Confirming re-signs the node's own address record, which FRET forwards through the strand, so a vouched address reaches members this node never met rather than only the party it formed with. A non-empty `announceAddrs` replaces the advertised set, and then nothing here applies: that is libp2p's own precedence.
 
-A machine behind ordinary NAT needs a forwarded port its strand node is actually on, which is what `network.strandPortRange` makes possible: the operator names the block, and a forward or UPnP mapping over the same block reaches every strand node in it ([Where the port comes from](#where-the-port-comes-from)). Where no forwarded port can be had at all — carrier-grade NAT above all — the route is a relay reservation per strand node (`feat-cadre-host-children-reserve-on-a-relay`). [What each network mode makes joinable](../hosting/cadre-host.md#what-each-network-mode-makes-joinable) lists which self-hosted deployments this leaves short.
+A machine behind ordinary NAT needs a forwarded port its strand nodes are actually on, which is what `network.strandWsPort` makes possible: one forward or UPnP mapping, and every strand node answers behind it ([Where the port comes from](#where-the-port-comes-from)). Where none can be had — carrier-grade NAT above all — the route is a relay reservation per strand node (`feat-cadre-host-children-reserve-on-a-relay`); [What each network mode makes joinable](../hosting/cadre-host.md#what-each-network-mode-makes-joinable) lists which self-hosted deployments this leaves short.
 
 ## Strand-address resolution
 
@@ -172,7 +172,7 @@ The saved network state is the only one of these that can name another party's s
 
 ### A strand node rebinds the port it last bound
 
-A strand node cannot inherit the machine's configured listen port, because the control node binds it first. Every configured direct port is rewritten to `0`, so the port comes from elsewhere: a range the operator named, or the operating system. With no record of which port it got, a restart or a hibernation wake moved the node, and every address another party held named the right peer where nothing answered.
+A strand node cannot inherit the machine's configured listen port, because the control node binds it first: each direct port is rewritten, to the shared WebSocket port or to `0`. With no record of which port a node then got, a restart or a hibernation wake moved it, and every address another party held named the right peer where nothing answered.
 
 The node therefore remembers the port each listen entry bound and asks for it again:
 
@@ -181,15 +181,13 @@ The node therefore remembers the port each listen entry bound and asks for it ag
 
 #### Where the port comes from
 
-With no `network.strandPortRange` the operating system picks. The port is stable once bound, but nobody knew the number in advance, so no router forward, UPnP mapping or container published-port list could have been set up for it.
+**`network.strandWsPort` is the one port every strand node of a cadre node publishes on.** A WebSocket upgrade request carries a path, which a TCP connection has no equivalent of. So the machine binds one HTTP server and hands each upgrade to the strand node whose peer id the path names, and each node publishes `/ip4/<host>/tcp/<shared>/ws/http-path/<peer id>`. One router entry then serves every strand, lifting a real ceiling: a home router's mapping table commonly holds 32 to 128 entries. A path no node holds is refused like a closed port.
 
-`network.strandPortRange` is an inclusive range each direct listen entry of each strand takes one port from, so a manager writing a child node's config can open the block before the child starts. A strand keeps the range port it has; a new one takes the lowest free port; an entry a full range cannot fit keeps the port it had, or takes an operating-system one (`strand-port-block.ts` carries the precedence).
+It replaces the port of the one plain WebSocket entry `network.listenAddrs` must name, keeping the operator's interface, and binds at node start before any strand opens, so a manager maps it once. A failed bind stops node start rather than publishing addresses nothing answers. Sharing is per cadre node, not per machine.
 
-The range is refused at node start, naming the field, when it is inverted, out of bounds, or overlapping a port `network.listenAddrs` names.
+The per-strand **TCP** port is never mapped on a router; its audience is the party's own machines. It comes from `network.strandPortRange` where the operator named one, otherwise from the operating system (`strand-port-block.ts` carries the range's rules and its refusals).
 
-A port is held for as long as this machine serves the strand, hibernating included: the record is dropped only where the saved network state is. **The range therefore bounds how many strands the machine can be reachable for, not how many it can run** — a hibernating strand's published address has to work when it wakes.
-
-`CadreNode.strandPortReport()` is what a manager reads — the bound ports, the range ports held, and how many entries went without; cadre-cli surfaces them on `/status` and `/metrics`.
+`CadreNode.strandPortReport()` names the ports a manager must keep reachable; cadre-cli surfaces them on `/status` and `/metrics`.
 
 ### The saved network state
 
@@ -235,6 +233,7 @@ A node whose own party was removed from the strand dials nobody. The strand keep
 - **A machine that configures no listen address at all is not covered.** With neither `network.listenAddrs` nor a relay configured, the strand node inherits Optimystic's default listener, which cadre-core never emitted: no key to remember a port under, and nothing for a range to assign to. `cadre init` and the Docker image both write one.
 - **Two direct listen entries sharing a protocol stack get no stable port**, range or not: neither bound port can be attributed to one entry, so nothing is remembered and the strand's address moves per restart. Guessing by entry order would swap the two interfaces' ports instead.
 - **A `/wss` listen entry takes a range port but does not keep it.** No bound address matches such an entry, so nothing is remembered and the next build may assign a different port. Harmless today: nothing in the repo gives that listener a certificate, so it serves no peer.
+- **A strand node's peer id is visible to a passive observer**, in the shared port's plaintext HTTP path, where Noise would have encrypted it. The strand id is not exposed: a peer id is derived from it and is not invertible.
 - **Another party cannot re-resolve a strand's current addresses.** The sibling address RPC answers authorized members of the asker's own cadre, so a joiner whose single-use invitation is spent has no way to ask where a moved strand node went. Stable ports remove the usual reason to ask; the decision on adding an invitation-authorized route is `decide-strand-reachability-behind-a-home-router`.
 - **A joiner behind a public relay is told only the addresses dialable from anywhere.** Its connection's remote address names the relay, not the joiner, so a joiner that does share a network with the responder is not recognised as doing so and loses the private addresses it could have dialed directly. It keeps the relayed address, so it still reaches the strand, just over a relay hop until FRET forwards a better record. Inferring more from a relayed connection would mean trusting what the joiner says about itself, which nothing verifies.
 - **A node vouches for its own public address without testing it.** A machine whose interface holds a public address behind a firewall that blocks the port now publishes one address that fails to dial. Relay addresses are ordered ahead of direct ones and the disclosed list is capped at sixteen, so the cost is one wasted dial attempt. A setting to turn the vouch off was declined rather than adding operator surface for a case nobody has reported; revisit if a deployment reports dial budget lost to it.

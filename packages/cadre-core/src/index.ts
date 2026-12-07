@@ -244,6 +244,16 @@ export {
   type StrandPortRange,
   type StrandPortReport
 } from './strand-port-block.js';
+// The ONE WebSocket port every strand node of a machine publishes on (`network.strandWsPort`),
+// routed by the node's peer id in the HTTP path: the interface a Node host implements, and the
+// two derivations node start reads. The server itself names `node:http` and lives behind the
+// '@serfab/cadre-core/strand-shared-ws' subpath.
+export {
+  isSharedStrandWsListenEntry,
+  resolveStrandWsPort,
+  sharedStrandWsListenAddr,
+  type StrandWsListener
+} from './strand-shared-ws-port.js';
 // The signed address records a running strand node's FRET table holds, as per-peer dial
 // addresses: what the periodic refresh re-merges into the node's address book, and a
 // diagnostic for "whom could this strand node redial right now?".

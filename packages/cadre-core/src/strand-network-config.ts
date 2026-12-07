@@ -10,6 +10,15 @@
  *   `/ip4/0.0.0.0/tcp/4001`. The control node binds it first; every strand node
  *   then tries to bind the same port and fails with `EADDRINUSE`, so a machine
  *   configured with a fixed port could not start any strand at all.
+ *
+ *   **One entry is the exception to that rewrite**: with `network.strandWsPort` set, the
+ *   operator's WebSocket entry carries the SHARED port rather than `0`. Every strand node is
+ *   given the same entry, and none of them binds it — the shared listener holds that port and
+ *   hands each upgrade to the strand its path names (`strand-shared-ws-port.ts`). The port is
+ *   substituted into the entry STRING rather than left to the remembered-port path because
+ *   nothing is remembered for it: its bound address is `…/ws/http-path/<peer id>`, whose
+ *   protocol stack does not match the listen entry's, so `boundListenPorts` attributes nothing
+ *   to it (`strand-listen-ports.ts` for the keying rules).
  * - **`announceAddrs` / `appendAnnounceAddrs`.** Any concrete announce entry names
  *   a port, and that port is the CONTROL node's. A strand node advertising it
  *   sends peers to the control node — and `announceAddrs` REPLACES the advertised
@@ -68,6 +77,8 @@ import {
 } from './relay-addrs.js';
 import { extractCircuitRelayTargets } from './delegate-admission.js';
 import { resolvePublicHosts } from './public-address.js';
+import { withListenPort } from './strand-listen-ports.js';
+import { isSharedStrandWsListenEntry, resolveStrandWsPort } from './strand-shared-ws-port.js';
 import type { StunServer } from './relay-stun.js';
 import type { NetworkConfig } from './types.js';
 
@@ -143,7 +154,10 @@ export interface StrandNodeAddrs {
  * fields.
  *
  * Validation is fail-fast exactly as it is for the control node — `relayCircuitAddrs`
- * throws here on a malformed `relayAddrs` entry.
+ * throws here on a malformed `relayAddrs` entry, and `resolveStrandWsPort` on an unusable
+ * `strandWsPort`. Node start resolves the same fields before any strand launches
+ * (`cadre-node.ts` → `buildControlNodeOptions`), so in production both have already been
+ * refused by the time this runs.
  *
  * NOTE: announce entries are no longer validated on this path at all; the CONTROL
  * node's own build (`cadre-node.ts`) is the only thing that parses them, and it runs
@@ -184,8 +198,9 @@ export function strandNodeAddrs(network: NetworkConfig | undefined): StrandNodeA
   // each empty slot still runs one peer-store scan plus a random walk that fails at once
   // (`NoPeerRoutersError`), measured on a node with no peer router. If strand nodes ever
   // get a peer router (a DHT), that walk turns into real dials on every relay loss.
+  const sharedWsPort = resolveStrandWsPort(network);
   const listenAddrs = [
-    ...dedupe(kept.map(ephemeralPortListenAddr)),
+    ...dedupe(kept.map((addr) => strandDirectListenAddr(addr, sharedWsPort))),
     ...relayAddrs.map(() => RELAY_SEARCH_LISTEN_ADDR)
   ];
   // Classified AFTER the ephemeral rewrite, so the check reads what this strand node
@@ -216,6 +231,20 @@ function strandRelayAddrs(network: NetworkConfig | undefined): string[] {
 /** Any `/p2p-circuit` listen entry — bare or configured; an unparsable entry is not one. */
 function isCircuitListenAddr(listenAddr: string): boolean {
   return listenAddr === RELAY_SEARCH_LISTEN_ADDR || isConfiguredCircuitListenAddr(listenAddr);
+}
+
+/**
+ * One listen entry as this strand node asks for it: the SHARED WebSocket port substituted in
+ * where the operator configured one and this is the entry that carries it, and the port zeroed
+ * otherwise.
+ *
+ * `resolveStrandWsPort` has already proved there is exactly one such entry, so the shared port
+ * lands on one entry however many the operator wrote.
+ */
+function strandDirectListenAddr(listenAddr: string, sharedWsPort: number | undefined): string {
+  return sharedWsPort !== undefined && isSharedStrandWsListenEntry(listenAddr)
+    ? withListenPort(listenAddr, sharedWsPort)
+    : ephemeralPortListenAddr(listenAddr);
 }
 
 /**

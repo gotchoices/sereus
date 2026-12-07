@@ -138,6 +138,23 @@ export interface CliConfig {
      * first) fails startup. See `NetworkConfig.strandPortRange` in `@serfab/cadre-core`.
      */
     strandPortRange?: { start: number; end: number };
+    /**
+     * The one WebSocket port every per-strand node of this machine publishes on, with the
+     * strand's node named in the web-address path.
+     *
+     * Absent, each strand node binds a WebSocket port of its own and a manager needs one router
+     * entry per strand. Set it — with a single router forward, UPnP mapping or published port for
+     * that number — and every strand this machine serves is reachable through it, however many
+     * come and go.
+     *
+     * It needs exactly one plain WebSocket entry in `listenAddrs` (`/ip4/0.0.0.0/tcp/4002/ws`):
+     * the shared port replaces that entry's port for the strand nodes, so the interface stays the
+     * one written here. The per-strand TCP port is unaffected. A port outside 1..65535, a port
+     * `listenAddrs` or `strandPortRange` already names, no WebSocket entry, more than one, or a
+     * `/wss` entry only, all fail startup. See `NetworkConfig.strandWsPort` in
+     * `@serfab/cadre-core`.
+     */
+    strandWsPort?: number;
     relayAddrs?: string[];
     /**
      * Offer a WebRTC address as well, so that a peer reaching this machine through a relay

@@ -1596,7 +1596,13 @@ export class StrandInstanceManager {
         // bare `/p2p-circuit` slots: otherwise a cohort seed running the relay server takes one as
         // soon as it connects (`relay-reservation.ts`, "WHY LIBP2P'S RELAY DISCOVERY IS SWITCHED
         // OFF").
-        ...nodeTransportsOption(config.network, listenTransports, relayDialAddrs.length > 0),
+        // The fourth argument is the strands' alone: with `network.strandWsPort` set, this node's
+        // WebSocket listener registers a path on the machine's one shared server instead of binding
+        // a port of its own, and publishes `…/ws/http-path/<peer id>`
+        // (`strand-shared-ws-port.ts`). The control node is never wrapped — it binds the ports the
+        // operator configured.
+        ...nodeTransportsOption(config.network, listenTransports, relayDialAddrs.length > 0,
+          config.network?.strandWsListener),
         ...(config.network?.noiseCrypto && { noiseCrypto: config.network.noiseCrypto }),
         // Unconditional, and the same default the control node takes: every node of
         // every party runs the monitor over its connection to a slow phone, so the
@@ -1981,8 +1987,11 @@ export class StrandInstanceManager {
    * Build the strand's libp2p node over `build`, retrying ONCE on the zeroed listen entries
    * when the first attempt asked for a remembered port and failed on a listen address
    * (`strand-listen-ports.ts` → `isListenAddrBindFailure`) — the shape of a remembered port
-   * another process has taken since. libp2p stops whatever it started before throwing, so
-   * the retry cannot leave a listener bound.
+   * another process has taken since. libp2p stops whatever it started before throwing
+   * (`Libp2p.start`'s catch calls `stop()`, which closes every listener the transport manager
+   * created), so the retry cannot leave a listener bound — and, since both builds derive the same
+   * peer id, cannot leave the discarded node's path claimed on the machine's shared WebSocket
+   * server either. The shared server's own bind happens at node start, long before any of this.
    *
    * Narrow on purpose: without an applied port, or on any other failure, the error is
    * rethrown as it was, so a genuinely broken build still fails once rather than twice.

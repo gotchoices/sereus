@@ -20,6 +20,7 @@ import type { TrustedOwnerStore, TrustSource } from './trusted-owner-store.js';
 import type { BootstrapPeerStore } from './bootstrap-peer-store.js';
 import type { StrandNetworkStateStore } from './strand-network-state.js';
 import type { StrandListenPortStore } from './strand-listen-port-store.js';
+import type { StrandWsListener } from './strand-shared-ws-port.js';
 import type { EnrolledMachineStore } from './enrolled-machine-store.js';
 import type { JoinedStrandStore } from './joined-strand-store.js';
 import type { PushNotifier } from './push-notifier.js';
@@ -384,6 +385,40 @@ export interface NetworkConfig {
    * one would fail to bind.
    */
   strandPortRange?: { start: number; end: number };
+  /**
+   * The ONE WebSocket port every strand node of this machine publishes on, routed by the
+   * node's peer id in the HTTP path. Unset: each strand node binds a WebSocket port of its
+   * own, which nothing outside the process can open in advance.
+   *
+   * One shared port is what lifts the ceiling on how many strands a machine behind a home
+   * router can be reachable for: one router entry, forwarded once, whatever strands come and
+   * go. The address a strand node then publishes is
+   * `/ip4/<host>/tcp/<shared>/ws/http-path/<peer id>/p2p/<peer id>` — one HTTP server reads
+   * the path of each upgrade request and hands the connection to that strand's node. See
+   * `docs/network/strand-addressing.md` → "Where the port comes from".
+   *
+   * Needs exactly one plain WebSocket entry in {@link listenAddrs} (the shared port replaces
+   * its port, so the interface is the operator's own), a transport list ({@link transports} or
+   * {@link defaultTransports}), and {@link strandWsListener}. Fail-fast at node start naming
+   * the field: a port outside 1..65535, a port {@link listenAddrs} or
+   * {@link strandPortRange} already names, no WebSocket entry or more than one, a `/wss`-only
+   * entry, or a missing listener or transport list.
+   *
+   * The per-strand TCP listener is unaffected: it is still bound, still assigned out of
+   * {@link strandPortRange} while that exists, and still never mapped on a router — its
+   * audience is the party's own machines on the LAN.
+   */
+  strandWsPort?: number;
+  /**
+   * Node-only, injected: the shared listener itself, from
+   * `@serfab/cadre-core/strand-shared-ws` (`createSharedStrandWsListener`). Required
+   * whenever {@link strandWsPort} is set.
+   *
+   * It is a separate field because the listener names `node:http`, which cadre-core's main
+   * module graph must not reach — the same split as {@link defaultTransports}. A React Native
+   * or browser embedder has nothing to inject here, and so cannot set {@link strandWsPort}.
+   */
+  strandWsListener?: StrandWsListener;
   /**
    * Circuit-relay servers this node reserves a slot on, so peers can reach it
    * from behind NAT. Each entry is the relay's DIRECT dial multiaddr ending in

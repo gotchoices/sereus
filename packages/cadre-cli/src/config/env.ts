@@ -56,6 +56,9 @@ export const ENV_MAPPINGS = {
   // own attribution when the validator rejects it.
   CADRE_STRAND_PORT_START: { path: 'network.strandPortRange.start', kind: 'number' },
   CADRE_STRAND_PORT_END: { path: 'network.strandPortRange.end', kind: 'number' },
+  // The one WebSocket port every strand node of this machine publishes on — one router entry for
+  // all of them, whatever strands come and go.
+  CADRE_STRAND_WS_PORT: { path: 'network.strandWsPort', kind: 'number' },
   CADRE_RELAY_ADDRS: { path: 'network.relayAddrs', kind: 'list' },
   CADRE_WEBRTC: { path: 'network.webrtc', kind: 'boolean' },
   // A comma-separated list of `stun:` URLs, kept as ONE string: `resolveStunServers` in

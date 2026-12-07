@@ -58,7 +58,15 @@ export interface StrandPortRange {
 
 /** What a manager needs to make this node's strands reachable (`CadreNode.strandPortReport`). */
 export interface StrandPortReport {
-  /** Direct listen ports the running strand nodes have bound, ascending. */
+  /**
+   * Direct listen ports the running strand nodes have bound, ascending.
+   *
+   * With `network.strandWsPort` set, the machine's one shared WebSocket port is in here too, once:
+   * each strand node's published address carries it (`…/tcp/<shared>/ws/http-path/<peer id>`), and
+   * `boundDirectPorts` reads a port out of that. A manager does have to keep that port reachable,
+   * so it belongs in this list — but nothing here yet says it is the shared one rather than one
+   * strand's own (`strand-port-report-names-the-shared-websocket-port`).
+   */
   readonly bound: number[];
   /**
    * Ports this node holds for one of its strands — running, hibernating, or recorded and not yet
@@ -212,12 +220,18 @@ export function assignStrandPorts(args: {
 }
 
 /**
- * The entries of `listenAddrs` that name a port of OURS — every direct entry, with circuit entries
- * and anything unparsable dropped. What {@link assignStrandPorts} assigns to, and what the caller
- * counts to know how many entries the range had no room for.
+ * The entries of `listenAddrs` this range may assign to — every direct entry whose port is still
+ * `0`, with circuit entries and anything unparsable dropped. What {@link assignStrandPorts} assigns
+ * to, and what the caller counts to know how many entries the range had no room for.
+ *
+ * The `0` filter is what keeps the range off an entry that already carries a port: `strandNodeAddrs`
+ * zeroes every direct port it rewrites, so a port still standing there was chosen deliberately —
+ * today that is the shared WebSocket entry, whose port is `network.strandWsPort` and which no
+ * strand node binds at all (`strand-shared-ws-port.ts`). Assigning a range port over it would
+ * replace the one address the machine's router entry reaches.
  */
 export function directListenEntries(listenAddrs: readonly string[]): string[] {
-  return listenAddrs.filter((entry) => localListenPort(entry) !== undefined);
+  return listenAddrs.filter((entry) => localListenPort(entry) === 0);
 }
 
 /** Those of `ports` that lie in `range`, ascending — what a report says this machine has taken. */

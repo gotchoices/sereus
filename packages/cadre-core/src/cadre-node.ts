@@ -262,6 +262,7 @@ import { resolveHostUnclaimedStrands, resolveNodeRoles, type NodeRoles } from '.
 import { replacesAdvertisedAddrs, resolveAnnounceAddrs } from './announce-addrs.js';
 import { resolvePublicHosts, vouchPublicAddrs } from './public-address.js';
 import { resolveStrandPortRange, type StrandPortRange, type StrandPortReport } from './strand-port-block.js';
+import { resolveStrandWsPort, sharedStrandWsListenAddr } from './strand-shared-ws-port.js';
 import {
   superviseRelayReservation,
   resolveRelayReservationState,
@@ -670,6 +671,14 @@ export class CadreNode implements SAppIdLookup {
    * config, and read by {@link strandPortReport}.
    */
   private strandPortRange: StrandPortRange | undefined;
+  /**
+   * The validated `network.strandWsPort` — the ONE WebSocket port every strand node of this
+   * machine publishes on (`strand-shared-ws-port.ts`). `undefined` when the operator configured
+   * none, in which case each strand node binds a WebSocket port of its own. Filled in
+   * {@link buildControlNodeOptions}, beside the rest of the address config, and read by
+   * {@link start} to decide whether the injected listener is bound.
+   */
+  private strandWsPort: number | undefined;
   private controlDatabase: ControlDatabase | null = null;
   /**
    * The CONTROL network's peer-join block catch-up — same module as the
@@ -1728,6 +1737,14 @@ export class CadreNode implements SAppIdLookup {
       // peer this node identifies with is told a usable address.
       vouchPublicAddrs(this.controlNode, this.publicHosts, 'control');
 
+      // The one WebSocket port every strand node of this machine publishes on, bound HERE — at
+      // node start, after the control node (which binds the operator's own ports first) and
+      // before any strand launches. Binding it now, rather than at the first strand build, is
+      // what lets a manager map the port once and have every strand that later opens be reachable
+      // immediately; a strand that opens on a mapped port needs no second mapping call.
+      // `buildControlNodeOptions` above has already validated the setting.
+      await this.startSharedStrandWsListener();
+
       // Extract coordinatedRepo from the node (attached by createLibp2pNode)
       const coordinatedRepo = (this.controlNode as Libp2pNodeWithRepo).coordinatedRepo;
       if (!coordinatedRepo) {
@@ -2520,6 +2537,25 @@ export class CadreNode implements SAppIdLookup {
   }
 
   /**
+   * Bind the machine's one shared strand WebSocket port, when the operator configured one.
+   *
+   * A no-op without `network.strandWsPort`; the listener itself is `network.strandWsListener`,
+   * which {@link buildControlNodeOptions}' resolution has already proved present. A bind failure
+   * propagates and fails node start, deliberately rather than degrading to per-strand ports: an
+   * operator who configured the port, and a manager that opened it, have both been told a number,
+   * and coming up on some other port would publish addresses that reach nothing.
+   */
+  private async startSharedStrandWsListener(): Promise<void> {
+    const listener = this.config.network?.strandWsListener;
+    if (this.strandWsPort === undefined || !listener) {
+      return;
+    }
+    const listenAddr = sharedStrandWsListenAddr(this.config.network);
+    await listener.start(listenAddr);
+    log('Shared strand WebSocket port bound at %s', listenAddr);
+  }
+
+  /**
    * Refuse non-members on every members-only protocol of the control node, at one seam
    * (`control-protocol-guard.ts`). Wake and strand-addr are judged by the live
    * {@link isAuthorizedMember}, bounded by the asker's own attempt deadline at this
@@ -2889,6 +2925,10 @@ export class CadreNode implements SAppIdLookup {
     // at a time once the strands launch. `strand-instance-manager.ts` resolves the same field per
     // build, so this is the fail-fast and not the only check (`strand-port-block.ts`).
     this.strandPortRange = resolveStrandPortRange(network);
+    // And the shared WebSocket port, for the same reason: a bad setting must refuse node start
+    // rather than fail one strand at a time. `strandNodeAddrs` resolves the same field per build
+    // (`strand-shared-ws-port.ts`), so this is the fail-fast and not the only check.
+    this.strandWsPort = resolveStrandWsPort(network);
 
     // The control node's own storage, opened once per runtime (see
     // {@link resolveControlStorage}) rather than per call, with the read cache already in
@@ -6567,6 +6607,15 @@ export class CadreNode implements SAppIdLookup {
 
     // Stop all strand instances
     await this.strandManager.stopAll();
+
+    // Then the shared WebSocket port they were published on — after them, so each strand's
+    // listener has already released its path and no upgrade can be routed to a node being torn
+    // down. Stopping it destroys the sockets of every strand at once, which is only sound here
+    // (`strand-shared-ws.ts` → `stop`). A failed start that never bound is a no-op.
+    if (this.config.network?.strandWsListener) {
+      await this.config.network.strandWsListener.stop()
+        .catch((error: unknown) => log('Stopping the shared strand WebSocket listener failed: %o', error));
+    }
 
     // Clear sApp configs, recorded launch refusals and the unclaimed-strand backlog
     this.sAppConfigs.clear();

@@ -287,8 +287,12 @@ function listenPort(addr: string): number | undefined {
  * `strand-network-config.ts` → `withEphemeralPort` is: a parsed component may carry a
  * `bytes` cache that `componentsToBytes` PREFERS over `value`, so a spread would re-encode
  * the old port.
+ *
+ * Exported because the SHARED WebSocket port is substituted into a listen entry the same way
+ * (`strand-shared-ws-port.ts`, `strand-network-config.ts`), and a second spelling of this would
+ * drift from the keying rules the rest of this module depends on.
  */
-function withListenPort(entry: string, port: number): string {
+export function withListenPort(entry: string, port: number): string {
   const components = parseComponents(entry);
   if (!components || localPortStack(entry) === undefined) {
     return entry;

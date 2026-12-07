@@ -6,7 +6,11 @@
  * and a node built from the stock list cannot dial one — it fails with `NoValidAddressesError`,
  * which on a published strand address is silent unreachability.
  *
- * On top of that widening, a node whose bare `/p2p-circuit` search entries cadre generated for
+ * On top of that widening, a STRAND node on a machine that configured `network.strandWsPort` gets
+ * its WebSocket listener redirected onto the machine's one shared server, so every strand it runs
+ * is published on one port (`strand-shared-ws-port.ts`).
+ *
+ * And a node whose bare `/p2p-circuit` search entries cadre generated for
  * configured relays gets two more wrappers: {@link withoutRelayDiscovery}, so libp2p's relay
  * discovery cannot hand those slots to some other relay-capable peer before the per-relay
  * supervisors fill them (see `relay-reservation.ts`, "WHY LIBP2P'S RELAY DISCOVERY IS SWITCHED
@@ -29,6 +33,7 @@ import { withHttpPathDialing } from './http-path-transport.js';
 import { withReservationCompletionBudget, withoutRelayDiscovery } from './relay-reservation.js';
 import { relayReservationBudgetMs } from './link-budget.js';
 import type { ListenTransportOptions } from './relay-addrs.js';
+import type { StrandWsListener } from './strand-shared-ws-port.js';
 import type { NetworkConfig } from './types.js';
 
 const log = debug('sereus:cadre:node-transports');
@@ -37,10 +42,11 @@ const log = debug('sereus:cadre:node-transports');
  * The `transports` option to spread into a node's `createLibp2pNode` options.
  *
  * Composition order is {@link withReservationCompletionBudget} over {@link withoutRelayDiscovery}
- * over {@link withHttpPathDialing}, innermost last. The order carries no meaning — each wrapper
- * writes different fields of the built transport — but it is fixed so there is one shape to read.
- * The path widening is applied to whichever list arm won, once, before the relay wrappers compose
- * onto it; the relay wrappers apply only to a supervised node, since with no cadre-generated
+ * over `StrandWsListener.wrap` over {@link withHttpPathDialing}, innermost last. The order carries
+ * no meaning — each wrapper writes different fields of the built transport — but it is fixed so
+ * there is one shape to read. The path widening is applied to whichever list arm won, once, before
+ * the others compose onto it; the shared-port wrap applies only to a strand node whose machine
+ * configured one, and the relay wrappers only to a supervised node, since with no cadre-generated
  * `/p2p-circuit` entry there is no slot for discovery to take and no supervisor driving a
  * reservation.
  *
@@ -49,17 +55,28 @@ const log = debug('sereus:cadre:node-transports');
  * @param relaySlotsSupervised whether cadre generated this node's bare `/p2p-circuit` entries for
  *   configured relays and runs a supervisor over them — `network.relayAddrs` on the control node,
  *   a non-empty relay list from `strandNodeAddrs` on a strand node.
+ * @param strandWsListener the machine's shared WebSocket listener, passed ONLY from
+ *   `strand-instance-manager.ts`: the shared port is the strands', so the control node's list is
+ *   never redirected onto it. Its `wrap` points this node's WebSocket listener at the shared
+ *   server (`strand-shared-ws-port.ts`).
  */
 export function nodeTransportsOption(
   network: NetworkConfig | undefined,
   listenTransports: ListenTransportOptions,
-  relaySlotsSupervised: boolean
+  relaySlotsSupervised: boolean,
+  strandWsListener?: StrandWsListener
 ): { transports?: Libp2pTransports } {
   const resolved = resolveTransportList(network, listenTransports);
   if (resolved === undefined) {
+    // No list to wrap, so no shared port either. `resolveStrandWsPort` refuses a
+    // `network.strandWsPort` on a node with no transport list for exactly this reason: skipping
+    // the wrap while still publishing a path-bearing address is the silent unreachability the
+    // mechanism exists to avoid. So a listener cannot reach here with a port configured.
     return {};
   }
-  const transports = withHttpPathDialing(resolved);
+  const transports = strandWsListener
+    ? strandWsListener.wrap(withHttpPathDialing(resolved))
+    : withHttpPathDialing(resolved);
   if (!relaySlotsSupervised) {
     return { transports };
   }

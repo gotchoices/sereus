@@ -56,6 +56,10 @@
       "types": "./dist/node-default-transports.d.ts",
       "import": "./dist/node-default-transports.js"
     },
+    "./strand-shared-ws": {
+      "types": "./dist/strand-shared-ws.d.ts",
+      "import": "./dist/strand-shared-ws.js"
+    },
     "./edge-node": {
       "react-native": {
         "types": "./dist/edge-node/index.d.ts",
@@ -110,6 +114,7 @@
     "@libp2p/peer-id": "^6.0.15",
     "@libp2p/peer-record": "^9.0.16",
     "@libp2p/tcp": "^11.0.28",
+    "@libp2p/utils": "^7.4.1",
     "@libp2p/webrtc": "6.0.33",
     "@libp2p/websockets": "^10.1.21",
     "@multiformats/multiaddr": "^13.0.3",

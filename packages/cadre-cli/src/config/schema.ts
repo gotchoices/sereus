@@ -173,7 +173,15 @@ function storageCrossFields(
   return value;
 }
 
-/** A whole number in 1..65535 — what both ends of `network.strandPortRange` must be. */
+/**
+ * A whole number in 1..65535 — what both ends of `network.strandPortRange`, and
+ * `network.strandWsPort`, must be.
+ *
+ * The cross-field rules for `strandWsPort` — the WebSocket entry it needs, the ports it must not
+ * collide with — are cadre-core's own (`resolveStrandWsPort`) and are not restated here: they
+ * also read `network.transports`, which no config file can write, so the refusal would differ
+ * from the one node start gives.
+ */
 const portNumber = numberWhere(
   (n) => Number.isSafeInteger(n) && n >= 1 && n <= 65535,
   'a whole port number in 1..65535',
@@ -193,6 +201,7 @@ const network = refine(
     appendAnnounceAddrs: arrayOf(stringValue),
     publicHosts: arrayOf(stringValue),
     strandPortRange,
+    strandWsPort: portNumber,
     relayAddrs: arrayOf(stringValue),
     webrtc: booleanValue,
     stunUrls: stringValue,
