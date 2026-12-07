@@ -25,6 +25,7 @@ import type {
   NodeRoles,
   SAppConfig,
   StorageConfig,
+  StrandListenPortStore,
   StrandNetworkStateStore,
   StrandOfflineConfig,
   StrandReactivityConfig,
@@ -253,6 +254,14 @@ export interface ControlNodeOpts {
    */
   strandNetworkStateStore?: StrandNetworkStateStore;
   /**
+   * Becomes `strandListenPorts.store` verbatim — the node-local record of the direct
+   * listen port each strand node last bound, which is what makes a restarted strand node
+   * come back where the addresses other parties hold for it already point. Left unset the
+   * node gets an in-memory store that dies with it, so a rebuilt node takes fresh ports.
+   * Same restart rule as {@link bootstrapPeerStore}: hand BOTH incarnations one instance.
+   */
+  strandListenPortStore?: StrandListenPortStore;
+  /**
    * Becomes `joinedStrands.store` verbatim — the record of strands this node joined from
    * ANOTHER party, re-offered as `strand:discovered` on every start. Left unset a node
    * built with `privateKey` (no `keyStore`) remembers joins in memory only.
@@ -364,6 +373,7 @@ export function controlNodeConfig(opts: ControlNodeOpts): CadreNodeConfig {
     ...(opts.pinnedOwnerKeys ? { trustedOwners: { pinnedKeys: opts.pinnedOwnerKeys } } : {}),
     ...(opts.bootstrapPeerStore ? { bootstrapPeers: { store: opts.bootstrapPeerStore } } : {}),
     ...(opts.strandNetworkStateStore ? { strandNetworkState: { store: opts.strandNetworkStateStore } } : {}),
+    ...(opts.strandListenPortStore ? { strandListenPorts: { store: opts.strandListenPortStore } } : {}),
     ...(opts.joinedStrandStore ? { joinedStrands: { store: opts.joinedStrandStore } } : {}),
     hibernation: { enabled: opts.hibernation ?? false },
   };

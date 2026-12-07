@@ -16,6 +16,8 @@ The joiner sent again only some time after the cadron was back:
 
 When no member of a strand is connected, `StrandPeerRedial` dials the strand's known members in rounds. After each failed round it waits a backoff that doubles from one per-address budget up to `STRAND_REDIAL_MAX_BACKOFF_MS` (5 minutes). A long outage therefore leaves the joiner in a long wait at the moment the peer returns. Nothing tells the joiner the peer is back except its next round.
 
+Stable strand listen ports have since landed (ticket `a-strand-node-rebinds-the-listen-port-it-last-used`, proved end to end by `write-after-always-on-restart.integration.ts`), so a returning machine is now at the address the joiner already holds and the write is no longer lost; this wait is the whole of what remains of the reported symptom.
+
 ## Options to weigh
 
 - **A lower cap**, for example 30–60 s. This is simple and bounds the delay after any outage, but costs a dial round per cap interval for as long as the peer is down. That is cheap on a server and not free on a phone.

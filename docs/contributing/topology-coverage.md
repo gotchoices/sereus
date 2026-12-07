@@ -149,6 +149,7 @@ Injected delay and the frame-rate cap (`harness/ws-latency.ts`) apply to every n
 | The relay-only pair at 100 ms delay; reads of every table, then with the joiner stopped | `strand-read-cost-over-relay.integration.ts` | The capped link, which runs only in an opt-in arm |
 | The relay-only pair; alternating read and write rounds at loopback speed, and on a frame-rate-capped link with a busy event loop | `strand-workload-on-a-phone-link.integration.ts` | The capped link runs only in an opt-in arm |
 | The relay-only pair, both also listening on `/webrtc`; formation, strand bring-up and a write with ICE that can never connect, then the same with ICE that can, where the strand connections must upgrade to WebRTC | `webrtc-ice-failure-falls-back-to-relay.integration.ts` | Link delay; a capped relay; a failed upgrade's backoff |
+| The inviting party's always-on machine restarts with the inviter's phone off, and a relay-only joiner writes again: the machine holding a relay reservation, and in public mode on direct addresses only, where the arm also asserts its strand node rebound the port it last bound | `write-after-always-on-restart.integration.ts` | Several strands on one machine; a remembered port taken by something else while the node is down; a hibernation wake rather than a process restart, which rebuilds through the same path |
 
 ## Offline mode and hibernation
 
