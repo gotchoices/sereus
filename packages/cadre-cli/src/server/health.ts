@@ -62,7 +62,7 @@ function healthState(isRunning: boolean, removal: CadreRemoval | undefined): Hea
 const MAX_SEED_BODY_BYTES = 256 * 1024;
 
 /** What `/status` and `/metrics` report about this machine's strand ports with no node attached. */
-const NO_STRAND_PORTS: StrandPortReport = { bound: [] };
+const NO_STRAND_PORTS: StrandPortReport = { bound: [], sharedWsPort: null };
 
 /** A listening server's real port, which differs from the requested one when port 0 was asked for. */
 function boundPort(server: http.Server | null, requested: number): number {
@@ -207,9 +207,10 @@ export interface HealthStatus {
      */
     connectionPaths: Omit<ConnectionPathSummary, 'paths'>;
     /**
-     * The direct ports this machine's running strand nodes are listening on, straight from
-     * `CadreNode.strandPortReport()`. Diagnostics: the port a manager opens is the configured
-     * `network.strandWsPort`.
+     * This machine's strand ports, straight from `CadreNode.strandPortReport()`.
+     * `sharedWsPort` is the one port a manager makes reachable from outside — the bound
+     * `network.strandWsPort`, or `null` when none is configured. `bound` is the direct ports the
+     * running strand nodes are listening on, diagnostics only.
      */
     strandPorts: StrandPortReport;
     /** cadre-host's join flow polls this to learn when its node has been claimed. */

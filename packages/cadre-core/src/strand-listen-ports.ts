@@ -61,20 +61,26 @@ const log = debug('sereus:cadre:strand-listen-ports');
 /**
  * The strand ports a manager reads off a running node (`CadreNode.strandPortReport`).
  *
- * Diagnostics, not a mapping instruction: the port a manager opens is the configured shared
- * WebSocket one (`strand-shared-ws-port.ts`), and the per-strand TCP port is never mapped.
+ * {@link sharedWsPort} is the one port to make reachable from outside; {@link bound} is
+ * diagnostics, and the per-strand TCP port is never mapped.
  */
 export interface StrandPortReport {
   /**
    * Direct listen ports the running strand nodes have bound, ascending.
    *
-   * With `network.strandWsPort` set, the machine's one shared WebSocket port is in here too,
+   * Diagnostics only. With `network.strandWsPort` set, {@link sharedWsPort} is in here too,
    * once: each strand node's published address carries it
    * (`…/tcp/<shared>/ws/http-path/<peer id>`), and {@link boundDirectPorts} reads a port out of
-   * that — but nothing here yet says it is the shared one rather than one strand's own
-   * (`strand-port-report-names-the-shared-websocket-port`).
+   * that — nothing in the list itself tells it from one strand's own TCP port, which is why a
+   * manager acts on {@link sharedWsPort} instead.
    */
   readonly bound: number[];
+  /**
+   * The ONE port every strand node of this machine publishes on, once the shared listener has
+   * bound it — what a manager makes reachable from outside. `null` with no
+   * `network.strandWsPort` configured, and `null` while the listener has not bound it.
+   */
+  readonly sharedWsPort: number | null;
 }
 
 /** libp2p's own error when a configured LISTEN address could not be bound (`libp2p/src/errors.ts`). */

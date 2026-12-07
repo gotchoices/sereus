@@ -2438,16 +2438,19 @@ export class CadreNode implements SAppIdLookup {
   }
 
   /**
-   * The direct listen ports this node's running strand nodes have bound — diagnostics for a
-   * manager, which opens the configured shared WebSocket port rather than any of these
+   * The strand ports a manager reads off this node: the shared WebSocket port it opens from
+   * outside, and the direct ports the running strand nodes have bound as diagnostics
    * (`docs/network/strand-addressing.md` → "Where the port comes from").
    *
    * Read by `cadre-cli`'s `/status` and `/metrics`, which is the one window a manager has onto a
    * child it runs. Answerable before {@link start}: nothing has bound anything then, so the
-   * list is empty.
+   * list is empty and the shared port is `null`.
    */
   strandPortReport(): StrandPortReport {
-    return this.strandManager.strandPortReport();
+    return {
+      ...this.strandManager.strandPortReport(),
+      sharedWsPort: this.config.network?.strandWsListener?.boundPort() ?? null
+    };
   }
 
   /**

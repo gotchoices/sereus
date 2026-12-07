@@ -1826,12 +1826,15 @@ export class StrandInstanceManager {
   }
 
   /**
-   * The strand ports a manager reads off this node (`CadreNode.strandPortReport`): the direct
-   * ports the RUNNING strand nodes have bound, which {@link recordBoundListenPorts} caches and
-   * `releaseRuntime` drops. A stopped or hibernating strand therefore contributes nothing,
-   * which is the fact: its node is not listening.
+   * The strand part of the report a manager reads off this node (`CadreNode.strandPortReport`):
+   * the direct ports the RUNNING strand nodes have bound, which
+   * {@link recordBoundListenPorts} caches and `releaseRuntime` drops. A stopped or hibernating
+   * strand therefore contributes nothing, which is the fact: its node is not listening.
+   *
+   * `sharedWsPort` is not here: it is a fact about the node's own listener rather than about
+   * any strand, so `CadreNode` composes it on.
    */
-  strandPortReport(): StrandPortReport {
+  strandPortReport(): Omit<StrandPortReport, 'sharedWsPort'> {
     const bound = new Set<number>();
     for (const ports of this.strandBoundPorts.values()) {
       for (const port of ports) {

@@ -473,7 +473,7 @@ Served on the health port without a credential.
 - `GET /ready`: 200 with `{ "ready": true }` while the node runs, else 503.
 - `GET /status`: 200 with the status object.
 
-The status object is `HealthStatus` in [`src/server/health.ts`](src/server/health.ts). Besides the node's addresses, its party, and its strand and connection counts, it carries under `node` the `claim` state (`none`, `awaiting` or `claimed`, with `claimedBy`) and the `invitation`, `ownerGrant` and `removed` records.
+The status object is `HealthStatus` in [`src/server/health.ts`](src/server/health.ts). Under `node`, besides the strand and connection counts, it carries `strandPorts.sharedWsPort`, the one strand port to open, the `claim` state (`none`, `awaiting` or `claimed`, with `claimedBy`) and the `invitation`, `ownerGrant` and `removed` records.
 
 ### Metrics
 

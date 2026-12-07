@@ -42,7 +42,7 @@ const HEALTH: HealthStatus = {
         unknown: 0,
       },
     },
-    strandPorts: { bound: [51386] },
+    strandPorts: { bound: [51386], sharedWsPort: 7891 },
     claim: 'none',
     removed: null,
   },

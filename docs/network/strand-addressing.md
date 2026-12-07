@@ -185,7 +185,7 @@ The node therefore remembers the port each listen entry bound and asks for it ag
 
 It replaces the port of the one plain WebSocket entry `network.listenAddrs` must name, keeping the operator's interface, and binds at node start before any strand opens, so a manager maps it once. A failed bind stops node start rather than publishing addresses nothing answers. Sharing is per cadre node, not per machine.
 
-The per-strand **TCP** port comes from the operating system; nothing names it and nothing maps it. Its audience is the party's own machines and peers on the same network, which reach it by address record rather than by a number known in advance — nothing dials a strand node over TCP across a party boundary. `CadreNode.strandPortReport()` lists the direct ports the running strand nodes bound, which cadre-cli surfaces on `/status` and `/metrics`.
+The per-strand **TCP** port comes from the operating system; nothing names it and nothing maps it. Its audience is the party's own machines and peers on the same network, which reach it by address record rather than by a number known in advance — nothing dials a strand node over TCP across a party boundary. `CadreNode.strandPortReport()` names the bound shared WebSocket port, which is the one a manager makes reachable, beside the direct ports the running strand nodes bound as diagnostics; cadre-cli surfaces both on `/status`, and the count of the second on `/metrics`.
 
 ### The saved network state
 
