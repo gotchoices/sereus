@@ -79,6 +79,15 @@ describe('boundListenPorts', () => {
     ])).toBeUndefined();
   });
 
+  it('is not confused by the repeated circuit entries a relay-configured node binds', () => {
+    // `strandNodeAddrs` emits one bare `/p2p-circuit` PER relay and deliberately does not
+    // dedupe them, so the production shape for a two-relay machine carries the same string
+    // twice. Neither names a local port, so the ambiguity guard above must not fire on them.
+    expect(boundListenPorts([TCP_ENTRY, CIRCUIT_ENTRY, CIRCUIT_ENTRY], [
+      '/ip4/192.168.1.9/tcp/4100'
+    ])).toEqual({ [TCP_ENTRY]: 4100 });
+  });
+
   it('remembers nothing when there is no direct entry, and nothing for a relayed address', () => {
     expect(boundListenPorts([CIRCUIT_ENTRY], ['/ip4/127.0.0.1/tcp/65052/ws'])).toBeUndefined();
     expect(boundListenPorts([WS_ENTRY], ['/ip4/1.2.3.4/tcp/4001/ws/p2p/12D3KooWRelay/p2p-circuit']))

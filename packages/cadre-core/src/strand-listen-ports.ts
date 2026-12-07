@@ -12,14 +12,18 @@
  * party's member redial dials those addresses and nothing else
  * (`docs/network/strand-addressing.md` → "A strand node rebinds the port it last bound").
  *
- * This module is the two pure transforms that close that, plus the predicate that decides
- * when a failed build is worth one retry:
+ * This module is the two pure transforms that close that, plus the three predicates the
+ * caller and the store decide by:
  *
  * - {@link applyRememberedListenPorts} puts the remembered port back into the listen
  *   entries before the node is built.
  * - {@link boundListenPorts} reads back what the node actually bound, to be remembered.
  * - {@link isListenAddrBindFailure} tells a refused LISTEN address — what a remembered
  *   port another process has taken looks like — from any other build failure.
+ * - {@link sameListenPorts} says that a save would change nothing, which is what keeps the
+ *   persisted snapshot from being rewritten once per build.
+ * - {@link isListenPort} is the one definition of a port worth remembering, shared with the
+ *   store's per-entry check.
  *
  * Kept out of `strand-network-config.ts` so that module stays the pure derivation it is,
  * and out of the build path so these rules are testable without a node. The storage is
@@ -83,7 +87,7 @@ export function applyRememberedListenPorts(
   const applied: string[] = [];
   const rebound = listenAddrs.map((entry) => {
     const port = remembered[entry];
-    if (port === undefined || !isPort(port)) {
+    if (!isListenPort(port)) {
       return entry;
     }
     const withPort = withListenPort(entry, port);
@@ -138,7 +142,7 @@ export function boundListenPorts(
     const stack = localPortStack(addr);
     const entry = stack === undefined ? undefined : byStack.get(stack);
     const port = entry === undefined ? undefined : listenPort(addr);
-    if (entry === undefined || port === undefined || !isPort(port)) {
+    if (entry === undefined || !isListenPort(port)) {
       continue;
     }
     const held = ports.get(entry);
@@ -188,9 +192,14 @@ export function isListenAddrBindFailure(error: unknown): boolean {
     || (typeof message === 'string' && message.includes('EADDRINUSE'));
 }
 
-/** A port a listener can be asked to bind, and so a port worth remembering. */
-function isPort(port: number): boolean {
-  return Number.isInteger(port) && port >= 1 && port <= 65535;
+/**
+ * A port a listener can be asked to bind, and so a port worth remembering. Exported because
+ * the store's per-entry check (`strand-listen-port-store.ts`) must refuse exactly what the
+ * substitution here refuses: one rule, so a persisted value cannot pass the load and then be
+ * dropped in silence at the apply.
+ */
+export function isListenPort(port: unknown): port is number {
+  return typeof port === 'number' && Number.isInteger(port) && port >= 1 && port <= 65535;
 }
 
 /**
@@ -201,6 +210,15 @@ function isPort(port: number): boolean {
  * - it does not parse, or names no `tcp`/`udp` port;
  * - it carries `/p2p-circuit`, whose port is the RELAY's;
  * - it names a destination (`/p2p/…`), so the port is not a bind of ours either.
+ *
+ * NOTE: the stack is compared verbatim, and `/wss` is a distinct protocol name from
+ * `/tls/ws` — the shape libp2p's WebSocket listener reports for a secure listener. A
+ * `/…/tcp/<port>/wss` listen entry therefore never matches its own bound address, so no port
+ * is remembered for it. Harmless today: nothing in this repo gives that listener a
+ * certificate (`relay-addrs.ts` → `resolveTransportOptions` accepts the spelling, and
+ * `webSockets()` is constructed with no `https` options anywhere), so a `/wss` strand
+ * listener serves no peer either way. If TLS options are ever plumbed through, fold `wss`
+ * into `tls/ws` here, or key on `listenTransportKind` instead of the raw names.
  */
 function localPortStack(addr: string): string | undefined {
   const components = parseComponents(addr);

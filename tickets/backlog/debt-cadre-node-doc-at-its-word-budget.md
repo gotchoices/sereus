@@ -31,7 +31,7 @@ It is the reference for one party's machine: node classes and what each turns on
 
 ## Third arm: `docs/network/strand-addressing.md` is now the same shape
 
-`a-strand-node-rebinds-the-listen-port-it-last-used` added a mechanism section and three limits items to `docs/network/strand-addressing.md`, taking it from 5,264 to **5,820** words of the 6,000 — about 180 words of headroom. The same ticket added a table row, a list item and five words of prose to `docs/cadre/node.md`, taking it from 5,864 to **5,915**, so the headroom this ticket last measured at 136 words is now about 85. Both were measured the way this ticket says to measure.
+`a-strand-node-rebinds-the-listen-port-it-last-used` added a mechanism section and three limits items to `docs/network/strand-addressing.md`, taking it from 5,264 to 5,820 words of the 6,000, and its review widened one of those limits items to **5,850** — about 150 words of headroom. The same ticket added a table row, a list item and five words of prose to `docs/cadre/node.md`, taking it from 5,864 to **5,915**, so the headroom this ticket last measured at 136 words is now about 85. All were measured the way this ticket says to measure.
 
 The strand-addressing document splits along the same kind of seam the two arms above did: relay delegate grants (`## Delegate grants` and its four subsections) are a different subject with a different reader from how a node finds and redials its peers, and nothing outside that block depends on it.
 ## Second arm, landed: `docs/strands/membership.md` was split

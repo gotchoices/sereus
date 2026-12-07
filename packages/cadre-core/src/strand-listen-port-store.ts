@@ -30,6 +30,7 @@
  */
 import debug from 'debug';
 import { NodeLocalSnapshot, type DurableSlot, type NodeLocalSnapshotSpec } from './node-local-snapshot.js';
+import { isListenPort } from './strand-listen-ports.js';
 
 const log = debug('sereus:cadre:strand-listen-ports');
 
@@ -116,7 +117,7 @@ const STRAND_LISTEN_PORTS_SNAPSHOT_SPEC: NodeLocalSnapshotSpec<StrandListenPorts
 			return undefined;
 		}
 		const ports = Object.entries(raw.ports);
-		if (!ports.every(([, port]) => typeof port === 'number' && Number.isInteger(port) && port >= 1 && port <= 65535)) {
+		if (!ports.every(([, port]) => isListenPort(port))) {
 			return undefined;
 		}
 		return { version: STRAND_LISTEN_PORTS_VERSION, ports: Object.fromEntries(ports) as Record<string, number> };

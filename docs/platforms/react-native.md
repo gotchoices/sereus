@@ -276,6 +276,7 @@ A phone node keeps state in two places. The **secure store** is the iOS Keychain
 | Bootstrap dial targets | Node-local LevelDB | `bootstrap-peers.<partyId>` | Party |
 | Enrolled-machine count | Node-local LevelDB | `enrolled-machines.<partyId>` | Party |
 | Strand network state | Node-local LevelDB | `strand-network.<partyId>` | Party |
+| Strand listen ports | Node-local LevelDB | `strand-ports.<partyId>` | Party |
 | Provider rentals | Node-local LevelDB | `rentals.<partyId>` | Party |
 | Control database and its blob pieces | Its own LevelDB database | `<storagePrefix><control scope>` | Party |
 | Strand data, blob pieces and offline queue | Its own LevelDB database | `<storagePrefix><strandId>` | Strand |

@@ -3,6 +3,7 @@ import { generatePrivateKey, getPublicKey } from '@optimystic/quereus-plugin-cry
 import { StrandInstanceManager } from '../src/strand-instance-manager.js';
 import { signSchema } from '../src/schema-verification.js';
 import { DEFAULT_CONNECTION_MONITOR } from '../src/types.js';
+import { MemoryStrandListenPortStore, STRAND_LISTEN_PORTS_VERSION } from '../src/strand-listen-port-store.js';
 import type { StrandRow, SAppConfig } from '../src/types.js';
 import type { StartStrandConfig } from '../src/strand-instance-manager.js';
 import { NODE_ROLE_PRESETS } from '../src/node-roles.js';
@@ -12,6 +13,10 @@ import { NODE_ROLE_PRESETS } from '../src/node-roles.js';
 // needed — which also keeps a bogus announce addr from ever reaching libp2p.
 const mocks = vi.hoisted(() => {
   const stop = vi.fn(async () => {});
+  // What the fake node's address manager reports it bound. Empty by default, so every
+  // assertion in this file that is only about the options sees a node that reports no
+  // address and nothing reads a port back off it; a test that is about the ports fills it.
+  const boundAddrs: string[] = [];
   // Unlike the sibling specs' double, this one declares its parameter: the assertions
   // below ask whether a key is ABSENT, which needs the recorded call indexable rather
   // than only matchable with `expect.objectContaining`.
@@ -21,7 +26,18 @@ const mocks = vi.hoisted(() => {
     peerId: { toString: () => 'strand-peer' },
     getConnections: () => [],
     addEventListener: () => {},
-    removeEventListener: () => {}
+    removeEventListener: () => {},
+    // The seam `public-address.ts` reaches past the `Libp2p` interface for: the addresses
+    // the transports reported, which is both what a public address is vouched for from and
+    // what the listen ports are read back off.
+    components: {
+      addressManager: {
+        // Only `.toString()` is read (`public-address.ts` → `transportAddrs`), so the entries
+        // need no parsed multiaddr — which also keeps this hoisted factory import-free.
+        getAddressesWithMetadata: () => boundAddrs.map((addr) => ({ type: 'transport', multiaddr: { toString: () => addr } })),
+        confirmObservedAddr: () => {}
+      }
+    }
   }));
   // The first-sync gate probes `Strand.Header` on every non-founder launch; this double
   // reports the row held, so every launch here is a machine that has synced before.
@@ -39,7 +55,7 @@ const mocks = vi.hoisted(() => {
     lastError: null,
     stop: vi.fn()
   }));
-  return { stop, createLibp2pNode, StrandDatabase, superviseRelayReservation };
+  return { stop, boundAddrs, createLibp2pNode, StrandDatabase, superviseRelayReservation };
 });
 
 // Partial mock: only `createLibp2pNode` is stubbed (see the backfill spec for why
@@ -88,6 +104,7 @@ describe('StrandInstanceManager network-addrs wiring', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.boundAddrs.length = 0;
     authorPrivateKey = generatePrivateKey('ed25519', 'base64url') as string;
     authorPublicKey = getPublicKey(authorPrivateKey, 'ed25519', 'base64url', 'base64url') as string;
   });
@@ -213,6 +230,55 @@ describe('StrandInstanceManager network-addrs wiring', () => {
    * `createLibp2pNode`, and that the relay dial addrs resolved beside the listen
    * entries do NOT.
    */
+  /**
+   * The remembered listen port reaches the node the manager BUILDS, not just the derivation.
+   * `strand-listen-ports.spec.ts` pins the substitution rule itself; what is pinned here is
+   * that the substituted list is the one handed to `createLibp2pNode` — without this wiring
+   * the entry would still arrive zeroed and the operating system would move the node again.
+   */
+  it('asks for the listen port this strand last bound, in place of the zeroed entry', async () => {
+    const listenPorts = new MemoryStrandListenPortStore('party-1');
+    await listenPorts.save('ports-1', { version: STRAND_LISTEN_PORTS_VERSION, ports: { '/ip4/0.0.0.0/tcp/0': 51386 } });
+
+    const manager = new StrandInstanceManager();
+    await manager.startStrand(createStartConfig('ports-1', {
+      network: { listenAddrs: ['/ip4/0.0.0.0/tcp/4001'] },
+      listenPorts
+    }));
+
+    expect(mocks.createLibp2pNode.mock.calls[0]![0].listenAddrs).toEqual(['/ip4/0.0.0.0/tcp/51386']);
+  });
+
+  /**
+   * The other two halves of the wiring, in the one scenario that tells them apart: a
+   * remembered port another socket has taken fails the build on its listen address, the node
+   * is rebuilt ONCE on the zeroed entries, and the fresh port it reports is saved under the
+   * ZEROED entry. Saving under the entries the node was BUILT with would file this port as
+   * `/ip4/0.0.0.0/tcp/51386` — a key no later build can look up — and every rule in
+   * `strand-listen-ports.ts` would still pass.
+   */
+  it('rebuilds on the zeroed entries when a remembered port cannot be bound, and remembers the fresh one', async () => {
+    const listenPorts = new MemoryStrandListenPortStore('party-1');
+    await listenPorts.save('ports-2', { version: STRAND_LISTEN_PORTS_VERSION, ports: { '/ip4/0.0.0.0/tcp/0': 51386 } });
+    mocks.createLibp2pNode.mockImplementationOnce(async () => {
+      const error = new Error('Some configured addresses failed to be listened on');
+      error.name = 'UnsupportedListenAddressesError';
+      throw error;
+    });
+    mocks.boundAddrs.push('/ip4/127.0.0.1/tcp/60000', '/ip4/192.168.1.9/tcp/60000');
+
+    const manager = new StrandInstanceManager();
+    await manager.startStrand(createStartConfig('ports-2', {
+      network: { listenAddrs: ['/ip4/0.0.0.0/tcp/4001'] },
+      listenPorts
+    }));
+
+    expect(mocks.createLibp2pNode).toHaveBeenCalledTimes(2);
+    expect(mocks.createLibp2pNode.mock.calls[0]![0].listenAddrs).toEqual(['/ip4/0.0.0.0/tcp/51386']);
+    expect(mocks.createLibp2pNode.mock.calls[1]![0].listenAddrs).toEqual(['/ip4/0.0.0.0/tcp/0']);
+    expect(listenPorts.load('ports-2')?.ports).toEqual({ '/ip4/0.0.0.0/tcp/0': 60000 });
+  });
+
   it('hands the strand node one bare /p2p-circuit per relay, and keeps the relay dial addrs out of the node options', async () => {
     const relay = '/ip4/1.2.3.4/tcp/4001/p2p/12D3KooWDpJ7As7BWAwRMfu1VU2WCqNjvq387JEYKDBj4kx6nXTN';
     const options = await strandOptions({ listenAddrs: ['/ip4/0.0.0.0/tcp/0'], relayAddrs: [relay] });
