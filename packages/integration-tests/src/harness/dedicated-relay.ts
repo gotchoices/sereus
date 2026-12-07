@@ -119,6 +119,10 @@ async function createRelayNode(
     // So `DEBUG='relay:libp2p:*'` picks this node's lines out of the cadre nodes' in the same process.
     logger: prefixLogger('relay'),
     addresses: { listen: [listenAddr] },
+    // The stock transport, deliberately NOT widened with `withHttpPathDialing`
+    // (`cadre-core/src/http-path-transport.ts`): a relay serves a circuit over the target's own
+    // reservation connection and never dials a strand node, and it listens on a plain `/ws`
+    // address of its own. Same for the deployed relay in `ops/docker/libp2p-infra`.
     transports: [webSockets()],
     connectionEncrypters: [noise()],
     streamMuxers: [yamux()],

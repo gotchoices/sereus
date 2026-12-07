@@ -1588,11 +1588,14 @@ export class StrandInstanceManager {
         // remembered-serving fallback); dropping `persistence` brings back the split
         // restart.
         ...(config.networkState && { persistence: strandNetworkStatePersistence(config.networkState, strandId) }),
-        // With relays configured, built with libp2p's relay discovery off (given a transport
-        // list to wrap — `node-transports.ts`), so the supervisors below are the only thing
-        // that fills the bare `/p2p-circuit` slots: otherwise a cohort seed running the relay
-        // server takes one as soon as it connects (`relay-reservation.ts`, "WHY LIBP2P'S
-        // RELAY DISCOVERY IS SWITCHED OFF").
+        // Every list cadre hands over admits a path-bearing `/ws/http-path` address, which the
+        // stock WebSocket transport refuses (`http-path-transport.ts`) — the dial side of one
+        // machine serving several strands on one port; a node that supplied no list at all keeps
+        // db-p2p's and cannot. On top of that, with relays configured the node is built with
+        // libp2p's relay discovery off, so the supervisors below are the only thing that fills the
+        // bare `/p2p-circuit` slots: otherwise a cohort seed running the relay server takes one as
+        // soon as it connects (`relay-reservation.ts`, "WHY LIBP2P'S RELAY DISCOVERY IS SWITCHED
+        // OFF").
         ...nodeTransportsOption(config.network, listenTransports, relayDialAddrs.length > 0),
         ...(config.network?.noiseCrypto && { noiseCrypto: config.network.noiseCrypto }),
         // Unconditional, and the same default the control node takes: every node of

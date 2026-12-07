@@ -185,10 +185,21 @@ export interface ListenTransportOptions {
  * is a db-p2p option has to be added here too or it is dropped in silence. Deliberate — the
  * opposite default would leak a cadre-only field into db-p2p's options, which is the failure the
  * function exists to prevent.
+ *
+ * NOTE: `wsPort` now matters to exactly ONE of the arms `node-transports.ts` serves — the node
+ * that supplied neither `network.transports` nor `network.defaultTransports`, where db-p2p builds
+ * the transport list and reads this as its switch. The other two arms pass an explicit list, which
+ * makes db-p2p ignore `wsPort` for transports, and its only other use — a synthesized
+ * `/ip4/<wsHost>/tcp/<wsPort>/ws` default listen address — needs `listenAddrs` to be omitted,
+ * while `wsPort` is set only when a resolved listen entry NAMED WebSocket, which means
+ * `listenAddrs` was passed. So it is load-bearing for one arm and inert for the rest; it can come
+ * out if that arm ever stops existing
+ * (`tickets/blocked/decide-cadre-node-with-no-transport-list`).
  */
 export function listenTransportNodeOptions({ wsPort }: ListenTransportOptions): { wsPort?: number } {
   return wsPort === undefined ? {} : { wsPort };
 }
+
 
 /**
  * The `wsPort` value passed purely to turn `@optimystic/db-p2p`'s WebSocket transport

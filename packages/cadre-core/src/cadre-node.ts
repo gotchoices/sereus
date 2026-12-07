@@ -2972,12 +2972,14 @@ export class CadreNode implements SAppIdLookup {
       // growth arm still re-sends.
       ...(controlBackfillStorage && { rebalance: { enabled: false } }),
       ...(identityKey && { privateKey: identityKey }),
-      // With `network.relayAddrs` set, built with libp2p's relay discovery off (given a
-      // transport list to wrap — `node-transports.ts`), so the supervisor
+      // Every list cadre hands over admits a path-bearing `/ws/http-path` address, which the
+      // stock WebSocket transport refuses (`http-path-transport.ts`); a node that supplied no
+      // list at all keeps db-p2p's and cannot. On top of that, with `network.relayAddrs` set the
+      // node is built with libp2p's relay discovery off, so the supervisor
       // `driveControlRelayReservation` starts is the only thing that fills the search slot:
-      // otherwise a member's control node running the relay server, which this node
-      // identifies (same party namespace), can take it first (`relay-reservation.ts`,
-      // "WHY LIBP2P'S RELAY DISCOVERY IS SWITCHED OFF").
+      // otherwise a member's control node running the relay server, which this node identifies
+      // (same party namespace), can take it first (`relay-reservation.ts`, "WHY LIBP2P'S RELAY
+      // DISCOVERY IS SWITCHED OFF").
       ...nodeTransportsOption(network, transportOptions, (network?.relayAddrs ?? []).length > 0),
       ...(network?.noiseCrypto && { noiseCrypto: network.noiseCrypto }),
       // Always present, unlike the conditional spreads around it: an absent

@@ -38,10 +38,9 @@ import type {
 	RedeemCadreInvitationResult,
 	RemoveOwnerOptions,
 } from '../types.js';
-import type { Libp2pTransports, NoiseCryptoInterface } from '@optimystic/db-p2p';
+import type { NoiseCryptoInterface } from '@optimystic/db-p2p';
 import type { StrandOfflineMode } from '../strand-offline.js';
-import { circuitRelayTransport } from '@libp2p/circuit-relay-v2';
-import { webSockets } from '@libp2p/websockets';
+import { defaultWebTransports } from '../http-path-transport.js';
 import { buildEdgeNodeConfig, requireOwnerKeyLabel, runOwnerGenesis, wireJoinedOwnerKey, type OwnerGenesisResult } from './config.js';
 import {
 	finishMarkedRemoval,
@@ -804,7 +803,13 @@ class EdgeNodeRuntime implements EdgeNode, JoinRuntime, OwnerGrantRuntime {
 			openStorage: (scope) => platform.storage.nodeStorage(scope),
 			...(platform.storage.allotmentBytes !== undefined && { allotmentBytes: platform.storage.allotmentBytes }),
 			offlineJournal: platform.storage.offlineJournal?.bind(platform.storage),
-			transports: (platform.transports ?? defaultTransports)(relayAddrs),
+			// Always SET, even when the app's platform hook supplies no list of its own, and not left
+			// for `cadre-core` to fill in: `resolveTransportOptions` keys its WebRTC derivation off
+			// `network.transports` being set, so an edge node that stopped setting it would have its
+			// `/webrtc` listen entry refused (`relay-addrs.ts`, "WebRTC is derived ONLY for a node
+			// that passed `network.defaultTransports`"). Setting it is also what gets the list
+			// widened for `/http-path` dialing (`node-transports.ts`).
+			transports: (platform.transports ?? defaultWebTransports)(relayAddrs),
 			listenAddrs: platform.listenAddrs?.(relayAddrs) ?? [],
 			allowPrivateDial: platform.allowPrivateDial ?? true,
 			trustedOwnerStore: await PersistentTrustedOwnerStore.open(this.trustedOwnerSlot(partyId), partyId),
@@ -1091,9 +1096,4 @@ function relayAbort(source: AbortSignal | undefined, target: AbortController): (
 	}
 	source.addEventListener('abort', abort, { once: true });
 	return () => source.removeEventListener('abort', abort);
-}
-
-/** WebSockets to dial the party's machines and relays, and circuit relay to be reachable through one. */
-function defaultTransports(): Libp2pTransports {
-	return [webSockets(), circuitRelayTransport()];
 }

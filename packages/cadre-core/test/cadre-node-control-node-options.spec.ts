@@ -50,6 +50,17 @@ function controlOptions(node: CadreNode): Promise<Parameters<typeof createLibp2p
 }
 
 /**
+ * The transports `options` would build, as libp2p does in its constructor. The list is not passed
+ * through by identity: every list cadre hands over is wrapped so the transports it builds admit a
+ * path-bearing `/ws/http-path` address (`node-transports.ts`), so what a passthrough test can
+ * assert is the member that comes out of the wrapper.
+ */
+function builtTransports(options: Parameters<typeof createLibp2pNode>[0]): unknown[] {
+  const factories = (options.transports ?? []) as unknown as Array<(components: unknown) => unknown>;
+  return factories.map((factory) => factory({}));
+}
+
+/**
  * `cleanup` is the teardown `stop()` delegates to (and `start()` calls on a failed
  * launch). Reached the same private-cast way as `buildControlNodeOptions`, so the
  * storage-lifecycle tests below stay in this file's pure-unit budget.
@@ -535,10 +546,11 @@ describe('CadreNode control-network node options', () => {
     });
 
     it('forwards a configured transports array', async () => {
-      const transports = [{ fake: 'transport' }] as unknown as NonNullable<CadreNodeConfig['network']>['transports'];
+      const transport = { fake: 'transport' };
+      const transports = [() => transport] as unknown as NonNullable<CadreNodeConfig['network']>['transports'];
       const options = await controlOptions(new CadreNode(createConfig({ network: { transports } })));
 
-      expect(options.transports).toBe(transports);
+      expect(builtTransports(options)).toEqual([transport]);
     });
 
     it('forwards a configured noiseCrypto', async () => {
@@ -616,14 +628,15 @@ describe('CadreNode control-network node options', () => {
 
     /** An embedder supplying its own factories owns transport policy — neither arm applies. */
     it('neither derives nor refuses when network.transports is set', async () => {
-      const transports = [{ fake: 'transport' }] as unknown as NonNullable<CadreNodeConfig['network']>['transports'];
+      const transport = { fake: 'transport' };
+      const transports = [() => transport] as unknown as NonNullable<CadreNodeConfig['network']>['transports'];
 
       const options = await controlOptions(new CadreNode(createConfig({
         network: { transports, listenAddrs: ['/ip4/0.0.0.0/tcp/4002/ws', '/ip4/0.0.0.0/udp/4001/quic-v1'] }
       })));
 
       expect('wsPort' in options).toBe(false);
-      expect(options.transports).toBe(transports);
+      expect(builtTransports(options)).toEqual([transport]);
     });
   });
 
