@@ -1,5 +1,5 @@
 description: The self-hosting manager picks the ports for each node it runs, but not the ports those nodes use for shared workspaces. Have it hand each node its own block of workspace ports out of one range the operator can forward, and notice when the address it told a node about has changed.
-prereq: strand-nodes-take-their-listen-ports-from-a-configured-block
+prereq: strand-nodes-take-their-listen-ports-from-a-configured-block, strand-nodes-share-one-websocket-port
 architecture: docs/hosting/cadre-host.md#ports
 files: packages/cadre-host/src/orchestrator/host-process-orchestrator.ts, packages/cadre-host/src/orchestrator/types.ts, packages/cadre-host/src/orchestrator/port-allocator.ts, packages/cadre-host/src/orchestrator/state-store.ts, packages/cadre-host/src/nat/address-watch.ts, packages/cadre-host/src/nat/nat-service.ts, packages/cadre-provider/src/service/port-allocator.ts, packages/cadre-host/src/__tests__/orchestrator-env-scrub.test.ts, docs/hosting/cadre-host.md
 difficulty: medium
