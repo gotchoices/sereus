@@ -146,8 +146,9 @@ function samePorts(a: NodePortPair, b: NodePortPair): boolean {
  *     every node a child runs expands against its own bound ports. `public`
  *     mode only.
  *   - `onNodeAddressesStale(listener)`: asked to restart a running node whose
- *     announced addresses no longer match `publicAddressesFor`, checked after
- *     every pass and every settings write (see `AddressWatch`).
+ *     announced addresses no longer match `publicAddressesFor`, or whose declared
+ *     hosts no longer match `publicHosts`, checked after every pass and every
+ *     settings write (see `AddressWatch`).
  *
  * One reconcile pass against the node source behind three triggers (start,
  * node state change, a 1-minute timer), plus one renewal pass for every lease
@@ -156,7 +157,7 @@ function samePorts(a: NodePortPair, b: NodePortPair): boolean {
  * port the other pass is mapping.
  *
  * NOTE: this file holds the settings/DDNS glue, the mapping table and the status
- * assembly together (about 890 lines; the stale-address check lives in
+ * assembly together (about 970 lines; the stale-address check lives in
  * `address-watch.ts` for that reason); when the next capability lands here, move
  * the mapping table (`NodeEntry` through `releaseUpnpRoutes`) into its own module.
  */
@@ -354,9 +355,12 @@ export class NatService {
   }
 
   /**
-   * Register a listener asked to restart a running node whose announced addresses
-   * (`ManagedNodeInfo.announcedAddrs`) differ from `publicAddressesFor` — at most
-   * once per node per `NAT_ADDRESS_RESTART_MIN_INTERVAL_MS`. Returns an unsubscribe fn.
+   * Register a listener asked to restart a running node that was started with addresses
+   * this service no longer hands out: `ManagedNodeInfo.announcedAddrs` against
+   * {@link publicAddressesFor}, or `ManagedNodeInfo.declaredHosts` against
+   * {@link publicHosts}. At most once per node per
+   * `NAT_ADDRESS_RESTART_MIN_INTERVAL_MS`, whichever of the two moved. Returns an
+   * unsubscribe fn.
    */
   onNodeAddressesStale(listener: NodeAddressesStaleListener): () => void {
     return this.addressWatch.subscribe(listener);
@@ -884,14 +888,20 @@ export class NatService {
   /**
    * The end of every pass and every settings write: tell the change listeners
    * when the snapshot moved, then ask for a restart of every running node whose
-   * announced addresses went stale. Running the check here rather than only on a
+   * spawn-time addresses went stale. Running the check here rather than only on a
    * change is what lets a difference deferred by the restart rate limit fire on the
    * first timer pass after the limit ends.
    */
   private publish(): void {
     this.notifyIfChanged();
     if (!this.started) return;
-    this.addressWatch.check(this.nodeSource.listNodes(), (node) => this.publicAddressesFor(node.id, node.ports));
+    // Read once, outside the per-node closure: the declared hosts name this MACHINE, so
+    // every node would be handed the same list.
+    const declaredHosts = this.publicHosts();
+    this.addressWatch.check(this.nodeSource.listNodes(), (node) => ({
+      announcedAddrs: this.publicAddressesFor(node.id, node.ports),
+      declaredHosts,
+    }));
   }
 
   /** Fire the change listeners when the snapshot differs (timestamps aside) from the last one they saw. */

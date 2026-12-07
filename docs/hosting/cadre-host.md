@@ -132,7 +132,13 @@ A child takes its configuration only from its own `cadre.json` and the variables
 
 ### Ports
 
-Every node holds four ports from the orchestrator's range (10000–20000): health, metrics, libp2p TCP and libp2p WebSocket. The libp2p ports listen on all IPv4 interfaces. The NAT layer maps only the TCP and WebSocket ports; the WebSocket port is the one a phone dials. The strand networks inside each child bind OS-assigned ports and are not mapped.
+Every node holds four ports from the orchestrator's range (10000–20000): health, metrics, libp2p TCP and libp2p WebSocket. The libp2p ports listen on all IPv4 interfaces. The NAT layer maps only the TCP and WebSocket ports; the WebSocket port is the one a phone dials.
+
+The strand networks inside each child take their ports from a second range (21000–21255), host-wide and contiguous so that one router rule can cover every node's strands whatever strands come and go. It is carved into one block of 64 ports per node, and the child assigns a port out of its own block per strand ([Where the port comes from](../network/strand-addressing.md#where-the-port-comes-from)). The NAT layer does not map them.
+
+- **The two ranges must not overlap.** The orchestrator refuses to start when they do: a node's control port and one of its own strand ports can never be the same number.
+- **A block survives a respawn.** It is persisted on the node's handle and reserved again at startup, so a node that comes back keeps the addresses its strands published.
+- **Both defaults are wide because width costs nothing here.** 64 ports is 32 strands per node, at two listen entries each; the range is four nodes. Both are enlargeable.
 
 ### Push credentials
 
@@ -275,6 +281,8 @@ In `public` mode the orchestrator therefore also passes `CADRE_PUBLIC_HOSTS`: th
 
 In `lan` mode nothing is passed, on purpose. A router forward or a UPnP mapping covers two fixed port numbers and says nothing about a port the operating system picks, so a declared host derived from it would advertise an address that cannot be dialed.
 
+The declared host a child was started with is recorded on its handle and compared on every NAT pass, exactly as the announced addresses above are, under the one rate limit — a node that differs in either is restarted once. Without that comparison a change of network mode would reach nothing already running, because the announced addresses can come out byte-identical across the switch: a forward commonly uses the same port number on both sides.
+
 ### What each network mode makes joinable
 
 "Joinable" below means another party's machine can reach this machine's strand nodes, which is what a strand formed by invitation needs.
@@ -343,6 +351,7 @@ The private half is kept offline and is never committed; `.gitignore` excludes `
 - **`auto` network mode counts any interface.** A machine behind a router with a public address on a second card or a tunnel reads as `public` until `lan` is set by hand.
 - **A crash-looping host restarts its nodes once per host start.** The respawn budget measures one host process, so a host that keeps dying keeps spawning children, bounded only by how often it restarts. Accepted against the alternative of stranding an always-on node on `error` after a few reboots.
 - **A lost `state.json` loses the ports.** A respawn with no surviving handle gets fresh ports, and a cadre whose only other device is a phone then cannot find its node.
+- **A full strand port range costs reachability, not the node.** A spawn that finds no free block starts the child without one, and its strand nodes take operating-system ports as they did before the range existed. Refusing to start an always-on node over a full port range would be the worse failure.
 - **On Windows the service does not run as the installing user.** `service/install-service.ps1` sets no service account, so NSSM's default, LocalSystem, applies. "The cadre-host user" is then LocalSystem, and a keychain entry written by a command run as the user is in a different vault from the one the service reads.
 - **An owner's removal is heard only if it arrives.** A node that the cadre stops talking to before the removal reaches it stays `joined` with `connected` false until the admin removes it.
 - **`claimAddresses.addrs` is host-wide.** Every node's code carries the same addresses, which works only with one node or a port per node.

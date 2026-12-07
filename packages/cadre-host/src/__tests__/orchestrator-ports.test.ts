@@ -15,6 +15,7 @@ import {
   releaseNodePorts,
   reserveNodePorts,
   reusedNodePorts,
+  reusedStrandPortBlock,
 } from '../orchestrator/port-allocator.js';
 import type { NodePorts } from '../orchestrator/types.js';
 
@@ -111,6 +112,35 @@ describe('reusedNodePorts', () => {
   it('takes the last handle when a state holding duplicates dropped several', () => {
     const older = { health: 10000, metrics: 10001, p2p: 10002, ws: 10003 };
     expect(reusedNodePorts([{ ports: older }, { ports: previous }])).toEqual(previous);
+  });
+});
+
+describe('reusedStrandPortBlock', () => {
+  const range = { start: 21000, end: 21255 };
+
+  it("returns the dropped handle's block so its strands keep their published addresses", () => {
+    const block = { start: 21064, end: 21127 };
+    expect(reusedStrandPortBlock([{ strandPortBlock: block }], range)).toEqual(block);
+    // The last handle wins, as it does for the node ports.
+    expect(reusedStrandPortBlock([{ strandPortBlock: { start: 21000, end: 21063 } }, { strandPortBlock: block }], range))
+      .toEqual(block);
+  });
+
+  // Each of these means "allocate fresh": a block that is not a whole run inside the current
+  // range is not this allocator's to hold, and reusing it would let the next node's fresh
+  // block overlap ports a running child already bound.
+  it('declines a block it cannot hold against the configured range', () => {
+    const cases = [
+      [],
+      [{}],
+      [{ strandPortBlock: { start: 20990, end: 21053 } }],
+      [{ strandPortBlock: { start: 21200, end: 21263 } }],
+      [{ strandPortBlock: { start: 21100, end: 21050 } }],
+      [{ strandPortBlock: { start: Number.NaN, end: 21063 } }],
+    ];
+    for (const dropped of cases) {
+      expect(reusedStrandPortBlock(dropped, range)).toBeUndefined();
+    }
   });
 });
 

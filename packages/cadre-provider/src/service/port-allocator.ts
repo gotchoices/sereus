@@ -2,7 +2,21 @@
  * Host-port tracking shared by the orchestrators that hand out ports from a
  * bounded range (this package's `DockerOrchestrator`, cadre-host's
  * `HostProcessOrchestrator`).
+ *
+ * Two grains, because the two things a node needs ports for differ in kind. Its own
+ * fixed listeners (health, metrics, libp2p TCP and WebSocket) are single ports this
+ * module hands out one at a time. The strand networks *inside* a node take their
+ * listen ports themselves, from a block it is given at start, so that something
+ * outside can open those numbers before the node has picked any of them — hence the
+ * block methods ({@link PortAllocator.allocateBlock} and friends), which serve the
+ * strand ports of both orchestrators.
  */
+
+/** An inclusive run of ports, `end >= start` — what one node's strand listeners are taken from. */
+export interface PortBlock {
+  start: number;
+  end: number;
+}
 
 /**
  * Range-based port tracker. Allocations are in-memory; on orchestrator
@@ -50,6 +64,53 @@ export class PortAllocator {
 
   has(port: number): boolean {
     return this.usedPorts.has(port);
+  }
+
+  /**
+   * The lowest contiguous run of `size` free ports in the range, marked used.
+   *
+   * Contiguous and not merely `size` free ports anywhere, because the block is handed
+   * to a node as two numbers (a start and an end) and reaches a router as one forwarded
+   * range: a set of scattered ports could be expressed as neither. Lowest-first keeps
+   * the blocks packed against the bottom of the range, so the ports a router has to
+   * cover stay as few as the number of nodes demands.
+   *
+   * @throws when the range holds no such run — which the caller is expected to handle:
+   * see cadre-host's `allocateStrandBlock`, where a full range costs a node its
+   * reachable strand ports and not its start.
+   */
+  allocateBlock(size: number): PortBlock {
+    if (!Number.isInteger(size) || size <= 0) {
+      throw new Error(`Invalid port block size: ${size}`);
+    }
+    // The lowest port of the run currently being measured. A used port cannot be part of
+    // any run, so meeting one restarts the measurement after it.
+    let runStart = this.start;
+    for (let port = this.start; port <= this.end; port++) {
+      if (this.usedPorts.has(port)) {
+        runStart = port + 1;
+        continue;
+      }
+      if (port - runStart + 1 < size) continue;
+      for (let held = runStart; held <= port; held++) this.usedPorts.add(held);
+      return { start: runStart, end: port };
+    }
+    throw new Error(`No run of ${size} contiguous ports in range ${this.start}..${this.end}`);
+  }
+
+  /** Give a block back, port by port. Releasing a port the used-set never held is a no-op. */
+  releaseBlock(block: PortBlock): void {
+    for (let port = block.start; port <= block.end; port++) this.release(port);
+  }
+
+  /**
+   * Hold a block during restart rehydration — the inverse of {@link releaseBlock}. Ports
+   * outside the range are skipped, as {@link markUsed} does, so a block persisted while a
+   * different range was configured reserves only the part that is still this allocator's
+   * to hand out. A block whose ends are not whole numbers reserves nothing.
+   */
+  reserveBlock(block: PortBlock): void {
+    for (let port = block.start; port <= block.end; port++) this.markUsed(port);
   }
 }
 

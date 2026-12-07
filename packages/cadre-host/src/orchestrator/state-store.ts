@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import debug from 'debug';
 
 import type { NodeClass } from '@serfab/cadre-core';
+import type { PortBlock } from '@serfab/cadre-provider';
 
 import type { NodePorts } from './types.js';
 
@@ -25,6 +26,19 @@ export interface PersistedHandle {
   nodeClass: NodeClass;
   /** The public addresses the child was started announcing. Absent in a file written before they existed. */
   announcedAddrs?: string[];
+  /**
+   * The declared hosts the child was started with. Absent in a file written before they
+   * existed, and read as none — so the first address check restarts that node once, which
+   * is what it takes to learn whether it should have one.
+   */
+  declaredHosts?: string[];
+  /**
+   * The strand ports the child's strands are taken from. Persisted beside the ports above
+   * for the same reason: a re-spawn is owed the same block, or every strand it serves
+   * publishes a new address at once. Absent for a child spawned while the host's strand
+   * range was full, and in a file written before blocks existed.
+   */
+  strandPortBlock?: PortBlock;
 }
 
 export interface PersistedState {

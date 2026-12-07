@@ -13,9 +13,11 @@
  * A fake CLI records the vars under test from its environment to a file so
  * the scrub is observable without a real cadre node.
  *
- * The same record carries `CADRE_LISTEN_ADDRS`, one of the vars the orchestrator
- * deliberately SETS: a child must be handed a WebSocket listener beside its TCP one,
- * on the ports its handle holds, or a phone cannot reach it.
+ * The same record carries the vars the orchestrator deliberately SETS and a child cannot
+ * work without: `CADRE_LISTEN_ADDRS`, because a child must be handed a WebSocket listener
+ * beside its TCP one on the ports its handle holds or a phone cannot reach it, and
+ * `CADRE_STRAND_PORT_START` / `CADRE_STRAND_PORT_END`, the block the child's strand nodes
+ * take their own listen ports from.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -41,6 +43,8 @@ if (tokenPath) {
     CADRE_STORAGE_PATH: process.env.CADRE_STORAGE_PATH ?? null,
     CADRE_ADMIN_PORT: process.env.CADRE_ADMIN_PORT ?? null,
     CADRE_LISTEN_ADDRS: process.env.CADRE_LISTEN_ADDRS ?? null,
+    CADRE_STRAND_PORT_START: process.env.CADRE_STRAND_PORT_START ?? null,
+    CADRE_STRAND_PORT_END: process.env.CADRE_STRAND_PORT_END ?? null,
     DEBUG: process.env.DEBUG ?? null,
   };
   // Write then rename: the test polls for the file's existence, and must never read it half-written.
@@ -82,13 +86,17 @@ afterEach(async () => {
   }
 });
 
-function makeOrchestrator(rootDir: string): HostProcessOrchestrator {
+function makeOrchestrator(
+  rootDir: string,
+  overrides: Partial<ConstructorParameters<typeof HostProcessOrchestrator>[0]> = {},
+): HostProcessOrchestrator {
   mkdirSync(rootDir, { recursive: true });
   const orch = new HostProcessOrchestrator({
     rootDir,
     portRange: { start: 18000, end: 18499 },
     stopTimeoutMs: 1500,
     spawn: { entrypoint: scriptPath },
+    ...overrides,
   });
   orchestrators.push(orch);
   return orch;
@@ -156,5 +164,44 @@ describe('HostProcessOrchestrator child env scrub', () => {
     const seen = JSON.parse(await waitForFile(join(rootDir, 'child-1', 'env-seen.json')));
     const ports = orch.getNode('child-1')!.ports;
     expect(seen.CADRE_LISTEN_ADDRS).toBe(`/ip4/0.0.0.0/tcp/${ports.p2p},/ip4/0.0.0.0/tcp/${ports.ws}/ws`);
+  });
+
+  it('hands each child the strand port block its handle holds', async () => {
+    const rootDir = join(tmpRoot, 'c');
+    const orch = makeOrchestrator(rootDir, { strandPortRange: { start: 21000, end: 21019 }, strandPortBlockSize: 8 });
+    await orch.init();
+
+    await orch.createContainer({ containerId: 'child-1', partyId: 'party-1', nodeClass: 'server' });
+    await orch.createContainer({ containerId: 'child-2', partyId: 'party-2', nodeClass: 'server' });
+
+    const seen1 = JSON.parse(await waitForFile(join(rootDir, 'child-1', 'env-seen.json')));
+    const seen2 = JSON.parse(await waitForFile(join(rootDir, 'child-2', 'env-seen.json')));
+
+    // Disjoint blocks out of one range, and each child is told exactly what its handle says
+    // it holds — the pair is what a router rule over the range has to cover.
+    expect([seen1.CADRE_STRAND_PORT_START, seen1.CADRE_STRAND_PORT_END]).toEqual(['21000', '21007']);
+    expect([seen2.CADRE_STRAND_PORT_START, seen2.CADRE_STRAND_PORT_END]).toEqual(['21008', '21015']);
+    expect(orch.getNode('child-1')!.strandPortBlock).toEqual({ start: 21000, end: 21007 });
+    expect(orch.getNode('child-2')!.strandPortBlock).toEqual({ start: 21008, end: 21015 });
+  });
+
+  // Fail-soft: a full range costs the child's strands their reachability, never its start.
+  // Without a block there is nothing for the child to assign from, so the vars must be
+  // absent rather than empty — an empty `CADRE_STRAND_PORT_START` would fail its config check.
+  it('starts a child with no strand port vars when the range has no room', async () => {
+    const rootDir = join(tmpRoot, 'd');
+    const orch = makeOrchestrator(rootDir, { strandPortRange: { start: 21000, end: 21007 }, strandPortBlockSize: 8 });
+    await orch.init();
+
+    await orch.createContainer({ containerId: 'child-1', partyId: 'party-1', nodeClass: 'server' });
+    await orch.createContainer({ containerId: 'child-2', partyId: 'party-2', nodeClass: 'server' });
+
+    const seen2 = JSON.parse(await waitForFile(join(rootDir, 'child-2', 'env-seen.json')));
+    expect(seen2.CADRE_STRAND_PORT_START).toBeNull();
+    expect(seen2.CADRE_STRAND_PORT_END).toBeNull();
+    expect(orch.getNode('child-2')!.strandPortBlock).toBeUndefined();
+    // The first child kept the whole range, and the second still started.
+    expect(orch.getNode('child-1')!.strandPortBlock).toEqual({ start: 21000, end: 21007 });
+    expect(orch.getNode('child-2')!.status).toBe('running');
   });
 });

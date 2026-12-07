@@ -100,6 +100,7 @@ export { DockerOrchestrator } from './service/docker-orchestrator.js';
 
 export {
   PortAllocator,
+  type PortBlock,
   allocatePortSet,
   reservePortSet,
   releasePortSet,

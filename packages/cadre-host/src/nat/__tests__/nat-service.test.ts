@@ -50,6 +50,8 @@ class FakeNodes implements NatNodeSource {
   private readonly listeners = new Set<NodeStateListener>();
   /** The orchestrator's announce hook, asked at every spawn; `rig` points it at the service. */
   announce: (id: string, ports: { p2p: number; ws?: number }) => string[] = () => [];
+  /** The orchestrator's public-hosts hook, asked at every spawn; `rig` points it at the service. */
+  declare: () => string[] = () => [];
   listNodes(): ManagedNodeInfo[] { return [...this.nodes.values()]; }
   onStateChange(listener: NodeStateListener): () => void {
     this.listeners.add(listener);
@@ -66,6 +68,7 @@ class FakeNodes implements NatNodeSource {
       workdir: `/w/${id}`,
       ports: { health: 1, metrics: 2, p2p: ports.p2p, ws: ports.ws as number },
       announcedAddrs: this.announce(id, ports),
+      declaredHosts: this.declare(),
     };
     this.nodes.set(id, info);
     this.emit(info);
@@ -164,6 +167,7 @@ function rig(opts: {
     ...(opts.fetch ? { fetch: opts.fetch } : {}),
   });
   nodes.announce = (id, ports) => svc.publicAddressesFor(id, ports);
+  nodes.declare = () => svc.publicHosts();
   return { svc, mapper, nodes };
 }
 
@@ -492,6 +496,29 @@ describe('NatService — stale announced addresses', () => {
     clock += 1;
     await svc.reconcile();
     expect(stale).toEqual(['a', 'a']);
+  });
+
+  // The declared host is passed in `public` mode and withheld in `lan` mode, while the
+  // announced addresses come out byte-identical across the switch — a UPnP identity mapping
+  // on the node's own ports is the same string the public mode produces. So this restart can
+  // only come from comparing the second value, which is the whole point of the comparison.
+  it('asks for a restart when the mode switch moves only the declared host', async () => {
+    const { svc, nodes } = rig();
+    await startAndSettle(svc);
+    const stale: string[] = [];
+    svc.onNodeAddressesStale((id) => { stale.push(id); });
+
+    nodes.add('a', { p2p: 10003, ws: 10004 });
+    await svc.reconcile();
+    const spawnedWith = nodes.listNodes().find((n) => n.id === 'a')!;
+    expect(spawnedWith.declaredHosts).toEqual([]);
+    expect(stale).toEqual([]);
+
+    await svc.putSettings({ network: 'public' });
+
+    expect(svc.publicAddressesFor('a', { p2p: 10003, ws: 10004 })).toEqual(spawnedWith.announcedAddrs);
+    expect(svc.publicHosts()).toEqual(['/ip4/203.0.113.10']);
+    expect(stale).toEqual(['a']);
   });
 });
 
