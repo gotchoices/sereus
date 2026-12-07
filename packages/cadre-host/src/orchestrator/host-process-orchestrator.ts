@@ -56,9 +56,10 @@ const log = debug('cadre:host:orchestrator');
 const DEFAULTS = {
   portRangeStart: 10000,
   portRangeEnd: 20000,
-  // Above the node port range, and wide enough that the range is never the first ceiling a
-  // deployment meets: what bites first is the router's mapping table, commonly 32 to 128
-  // entries (docs/hosting/cadre-host.md → "Ports").
+  // Above the node port range, and four blocks wide. The block size is what makes the
+  // number of strands per node a non-issue — the router's mapping table, commonly 32 to
+  // 128 entries, bites long before 32 strands on each of four nodes. The RANGE, though, is
+  // the ceiling on NODES: a fifth gets no block (docs/hosting/cadre-host.md → "Ports").
   strandPortRangeStart: 21000,
   strandPortRangeEnd: 21255,
   strandPortBlockSize: 64,
@@ -72,6 +73,16 @@ const CONFIG_FILE = 'cadre.json';
 const LIVENESS_POLL_MS = 100;
 
 const CADRE_ENV_PREFIX = 'CADRE_';
+
+/**
+ * What one node holds from the two port allocators — a handle, a persisted handle, or a
+ * part-finished allocation in `createContainer`'s unwind, where the node ports may have
+ * been taken and the block not. Both fields optional so that one call site covers all three.
+ */
+interface HeldPorts {
+  ports?: NodePorts | undefined;
+  strandPortBlock?: PortBlock | undefined;
+}
 
 /**
  * Manager's own `process.env` with every `CADRE_*` key removed. A child node
@@ -163,6 +174,13 @@ function childPortBindings(ports: Partial<NodePorts>): PortBinding[] {
  * A child whose log grows past `logMaxBytes` mid-run will keep appending
  * to the active file until it (or its successor) is restarted; v1 traffic
  * is low enough that this is acceptable.
+ *
+ * NOTE: this file holds the handle and port bookkeeping, the child's environment and
+ * config assembly, and the PID-liveness and log plumbing together (about 1,280 lines);
+ * when the next capability lands here, move the child-environment assembly
+ * (`scrubbedParentEnv`, `joinEnv`, `childListenAddrs`, `childPortBindings`,
+ * `buildChildConfig` and `launchChild`'s env block) into its own module — it is the one
+ * part with no reference to a handle or an allocator.
  */
 export class HostProcessOrchestrator implements Orchestrator {
   private readonly rootDir: string;
@@ -243,12 +261,10 @@ export class HostProcessOrchestrator implements Orchestrator {
       };
       handle.alive = isHandleLive(handle);
       this.handles.set(handle.dockerId, handle);
-      // Always reserve ports — even for dead handles, until the caller cleans them up
-      this.reservePorts(persisted.ports);
-      // Every persisted block is held before any new allocation is served, for the reason
-      // the ports above are: the child may still be running on it, and a re-spawn is owed
-      // the same block back.
-      if (handle.strandPortBlock) this.strandPortAllocator.reserveBlock(handle.strandPortBlock);
+      // Always reserve — even for dead handles, until the caller cleans them up. Every
+      // persisted block is held before any new allocation is served for the reason the node
+      // ports are: the child may still be running on it, and a re-spawn is owed it back.
+      this.reserveAllocations(persisted);
     }
     log('init: re-attached %d handles', state.handles.length);
   }
@@ -370,8 +386,7 @@ export class HostProcessOrchestrator implements Orchestrator {
       // Release BEFORE restoring: a re-spawn allocates the very ports the drop
       // just freed, so restoring first and releasing second would hand the
       // restored handle's own ports straight back to the allocator.
-      if (ports) this.releasePorts(ports);
-      if (strandPortBlock) this.strandPortAllocator.releaseBlock(strandPortBlock);
+      this.releaseAllocations({ ports, strandPortBlock });
       // A no-op for the failures that happen before the drop (`dropped` is
       // still empty).
       this.restoreDroppedHandles(dropped);
@@ -804,8 +819,7 @@ export class HostProcessOrchestrator implements Orchestrator {
     const dropped = this.handlesFor(containerId);
     for (const h of dropped) {
       log('dropping stale handle %s for container %s', h.dockerId, containerId);
-      this.releasePorts(h.ports);
-      if (h.strandPortBlock) this.strandPortAllocator.releaseBlock(h.strandPortBlock);
+      this.releaseAllocations(h);
       this.handles.delete(h.dockerId);
     }
     return dropped;
@@ -840,8 +854,7 @@ export class HostProcessOrchestrator implements Orchestrator {
     for (const h of dropped) {
       log('restoring dropped handle %s for container %s after failed launch', h.dockerId, h.containerId);
       this.handles.set(h.dockerId, h);
-      this.reservePorts(h.ports);
-      if (h.strandPortBlock) this.strandPortAllocator.reserveBlock(h.strandPortBlock);
+      this.reserveAllocations(h);
     }
   }
 
@@ -851,16 +864,23 @@ export class HostProcessOrchestrator implements Orchestrator {
   }
 
   /**
-   * Inverse of {@link releasePorts} — hold a handle's whole port set against
-   * the allocator. Used both to rehydrate on `init` and to undo a drop whose
-   * launch then failed.
+   * Inverse of {@link releaseAllocations} — hold everything a handle holds from the two
+   * port allocators. Used both to rehydrate on `init` and to undo a drop whose launch
+   * then failed.
+   *
+   * One call covers the node ports and the strand block deliberately. They are released
+   * and re-held at five sites between them, and a site that moved one without the other
+   * would either leak a block out of a bounded range or hand a running child's strand
+   * ports to the next node.
    */
-  private reservePorts(ports: NodePorts): void {
-    reserveNodePorts(this.portAllocator, ports);
+  private reserveAllocations(held: HeldPorts): void {
+    if (held.ports) reserveNodePorts(this.portAllocator, held.ports);
+    if (held.strandPortBlock) this.strandPortAllocator.reserveBlock(held.strandPortBlock);
   }
 
-  private releasePorts(ports: NodePorts): void {
-    releaseNodePorts(this.portAllocator, ports);
+  private releaseAllocations(held: HeldPorts): void {
+    if (held.ports) releaseNodePorts(this.portAllocator, held.ports);
+    if (held.strandPortBlock) this.strandPortAllocator.releaseBlock(held.strandPortBlock);
   }
 
   async stopContainer(dockerId: string): Promise<void> {
@@ -924,8 +944,7 @@ export class HostProcessOrchestrator implements Orchestrator {
       await this.stopContainer(dockerId);
     }
 
-    this.releasePorts(handle.ports);
-    if (handle.strandPortBlock) this.strandPortAllocator.releaseBlock(handle.strandPortBlock);
+    this.releaseAllocations(handle);
 
     // Longer retries than the other callers': this is the one path that has
     // just killed a child which held this directory as its cwd, and on Windows

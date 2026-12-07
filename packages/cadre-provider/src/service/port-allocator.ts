@@ -100,7 +100,9 @@ export class PortAllocator {
 
   /** Give a block back, port by port. Releasing a port the used-set never held is a no-op. */
   releaseBlock(block: PortBlock): void {
-    for (let port = block.start; port <= block.end; port++) this.release(port);
+    const held = this.heldPartOf(block);
+    if (!held) return;
+    for (let port = held.start; port <= held.end; port++) this.release(port);
   }
 
   /**
@@ -110,7 +112,26 @@ export class PortAllocator {
    * to hand out. A block whose ends are not whole numbers reserves nothing.
    */
   reserveBlock(block: PortBlock): void {
-    for (let port = block.start; port <= block.end; port++) this.markUsed(port);
+    const held = this.heldPartOf(block);
+    if (!held) return;
+    for (let port = held.start; port <= held.end; port++) this.markUsed(port);
+  }
+
+  /**
+   * The part of `block` this allocator's used-set could hold — the block clipped to the
+   * range — or `null` when that is nothing, which includes either end not being a whole
+   * number.
+   *
+   * Both block methods walk this rather than the block's own bounds. The bounds reach them
+   * from a record written by an earlier run (cadre-host's `state.json`), so a file that was
+   * corrupted or hand-edited to a vast `end` would otherwise drive a loop of that length
+   * through calls that are no-ops outside the range anyway.
+   */
+  private heldPartOf(block: PortBlock): PortBlock | null {
+    if (!Number.isInteger(block.start) || !Number.isInteger(block.end)) return null;
+    const start = Math.max(block.start, this.start);
+    const end = Math.min(block.end, this.end);
+    return end < start ? null : { start, end };
   }
 }
 

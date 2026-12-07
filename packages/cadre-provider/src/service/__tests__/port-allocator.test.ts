@@ -85,4 +85,17 @@ describe('PortAllocator blocks', () => {
     expect(a.has(100)).toBe(true);
     expect(a.allocateBlock(4)).toEqual({ start: 102, end: 105 });
   });
+
+  // The bounds come off a record an earlier run wrote (cadre-host's state.json), so a
+  // corrupt or hand-edited one can name a vast end. Both methods must do work bounded by
+  // their own range, not by what the record says: walking it would hang the host's startup.
+  it('does no work outside the range for a block that names a vast end', () => {
+    const a = new PortAllocator(100, 109);
+    a.reserveBlock({ start: 108, end: Number.MAX_SAFE_INTEGER });
+    expect(a.has(108)).toBe(true);
+    expect(a.allocateBlock(8)).toEqual({ start: 100, end: 107 });
+    a.releaseBlock({ start: 100, end: Number.MAX_SAFE_INTEGER });
+    expect(a.has(100)).toBe(false);
+    expect(a.has(108)).toBe(false);
+  });
 });

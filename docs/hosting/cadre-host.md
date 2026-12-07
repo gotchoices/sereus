@@ -138,7 +138,7 @@ The strand networks inside each child take their ports from a second range (2100
 
 - **The two ranges must not overlap.** The orchestrator refuses to start when they do: a node's control port and one of its own strand ports can never be the same number.
 - **A block survives a respawn.** It is persisted on the node's handle and reserved again at startup, so a node that comes back keeps the addresses its strands published.
-- **Both defaults are wide because width costs nothing here.** 64 ports is 32 strands per node, at two listen entries each; the range is four nodes. Both are enlargeable.
+- **The block is generous, the range is not.** 64 ports is 32 strands per node, at two listen entries each; 256 ports is four nodes, and a fifth gets no block ([Limits](#limits-and-accepted-tradeoffs)). Widen the range for a host meant to run more. Both are enlargeable.
 
 ### Push credentials
 
@@ -275,11 +275,11 @@ A restart is used because updating a running child would need a management chann
 
 ### The declared host every node inherits
 
-The addresses above name the two ports the host maps, which are the child's **control** node's. Each strand node the child runs binds a port the operating system chose, so no mapping and no announce entry can name it ([A node's own public address](../network/strand-addressing.md#a-nodes-own-public-address)).
+The addresses above name the two ports the host maps, which are the child's **control** node's. Each strand node the child runs binds a port out of the node's block ([Ports](#ports)), and nothing reads back which strand took which, so no announce entry can name one ([A node's own public address](../network/strand-addressing.md#a-nodes-own-public-address)).
 
 In `public` mode the orchestrator therefore also passes `CADRE_PUBLIC_HOSTS`: the same host part with **no port**. Every node the child runs expands it against the port that node bound itself, so the control node advertises the mapped port and each strand node advertises its own. This is what makes a hosted node's strands joinable from another party.
 
-In `lan` mode nothing is passed, on purpose. A router forward or a UPnP mapping covers two fixed port numbers and says nothing about a port the operating system picks, so a declared host derived from it would advertise an address that cannot be dialed.
+In `lan` mode nothing is passed, on purpose. A forward or a UPnP mapping covers the two control ports and opens nothing in the strand range, so every strand address a declared host produced would be one that cannot be dialed.
 
 The declared host a child was started with is recorded on its handle and compared on every NAT pass, exactly as the announced addresses above are, under the one rate limit — a node that differs in either is restarted once. Without that comparison a change of network mode would reach nothing already running, because the announced addresses can come out byte-identical across the switch: a forward commonly uses the same port number on both sides.
 
