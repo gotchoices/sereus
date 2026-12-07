@@ -299,6 +299,7 @@ const GRANT_REJECTION_LINE: Record<OwnerGrantRejectedError['code'], string> = {
 	'issuer-unknown': 'The machine asked does not know the owner who made this grant yet; try again shortly.',
 	busy: GRANT_TRY_AGAIN,
 	conflict: GRANT_TRY_AGAIN,
+	'control-data-unreachable': 'The machine asked is missing part of your cadre\'s records and cannot reach the machine that has them; try again when that machine is online.',
 	internal: GRANT_TRY_AGAIN,
 	unrecognized: GRANT_TRY_AGAIN,
 };

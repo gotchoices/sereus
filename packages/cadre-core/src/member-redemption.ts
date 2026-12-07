@@ -21,6 +21,7 @@
  */
 
 import debug from 'debug';
+import { BlockUnavailableError } from '@optimystic/db-core';
 import { multiaddr, type Multiaddr } from '@multiformats/multiaddr';
 import type { Connection, Libp2p } from '@libp2p/interface';
 import { type ControlStream, withDeadline, exchangeFrame, replyAndClose } from './control-stream.js';
@@ -29,7 +30,7 @@ import { relayedRequestBudgetMs } from './link-budget.js';
 import { IssuedRowNotHereYetError, parseNullableStoredDatetimeMs } from './control-database.js';
 import { requireEd25519PublicKeyB64 } from './ed25519-key.js';
 import { dialAddr, nextMacrotask, trailingPeerId } from './peer-dial.js';
-import { chainMessages } from './control-retry.js';
+import { causeChain, chainMessages } from './control-retry.js';
 import { isRetriableControlWriteFailure } from './control-write-retry.js';
 import { toError } from './describe-thrown.js';
 import type { CadreJoinProgress } from './types.js';
@@ -140,10 +141,24 @@ export function constraintRefusal<Code extends string>(error: unknown, table: Re
 }
 
 /**
- * A write failure that is not a refusal: this member cannot read the credential row the cadre
- * holds yet, or the retry gave up (`conflict`), or something else (`internal`).
+ * The reason behind `control-data-unreachable` in all three redemption protocols. One sentence for
+ * the state it names: a collection of this party's own control database has never reached this
+ * machine, and its only other holder is offline, so the read every redemption write does first
+ * cannot be answered here by anyone.
+ *
+ * Retryable on the wire in all three, and the retry that helps is the asker's NEXT MACHINE: a
+ * second attempt at this one answers the same until the holder returns. A final code would make a
+ * holder give up on a party whose other machines can answer.
  */
-export function writeFailureRefusal(error: unknown): RefusalCause<'conflict' | 'internal'> {
+const CONTROL_DATA_UNREACHABLE_REASON =
+  "Part of this party's control database has not reached this machine and the machine holding it cannot be asked; nothing was recorded";
+
+/**
+ * A write failure that is not a refusal: this member cannot read the credential row the cadre
+ * holds yet, or the retry gave up (`conflict`), or part of the party's own control database is
+ * unreadable here (`control-data-unreachable`), or something else (`internal`).
+ */
+export function writeFailureRefusal(error: unknown): RefusalCause<'conflict' | 'control-data-unreachable' | 'internal'> {
   if (error instanceof IssuedRowNotHereYetError) {
     return { code: 'conflict', reason: 'This member has not synced the credential yet; nothing was recorded' };
   }
@@ -151,9 +166,43 @@ export function writeFailureRefusal(error: unknown): RefusalCause<'conflict' | '
   // `internal`, not `conflict` (cadre-invite-redeemed-at-a-member-without-the-row). Both are
   // retryable, so the holder is unaffected; if the two codes ever diverge in retryability,
   // find which tear `isRetriableControlWriteFailure` does not recognise.
-  return isRetriableControlWriteFailure(error)
-    ? { code: 'conflict', reason: 'The redemption write failed transiently; nothing was recorded' }
-    : { code: 'internal', reason: 'Internal redemption error' };
+  if (isRetriableControlWriteFailure(error)) {
+    return { code: 'conflict', reason: 'The redemption write failed transiently; nothing was recorded' };
+  }
+  // AFTER the retriable check, deliberately. `isRetriableControlWriteFailure` already claims the
+  // two block-unavailability reasons another attempt can improve on — `peers-unreachable` and
+  // `cohort-unreachable`, via `reportsUnreachableCohort` — and those say the cohort was slow, not
+  // that this machine is missing part of the party's data; the write loop retried them for exactly
+  // that reason, so they must keep answering `conflict`. Reverse the two tests and every one of
+  // them reports itself as unreachable control data instead, which both mislabels a transient
+  // failure and leaves the reasons no retry can improve on (`named-by-log`, `claimed-elsewhere`,
+  // `unmaterializable`) sharing a code with them again.
+  if (reportsUnavailableBlock(causeChain(error))) {
+    return { code: 'control-data-unreachable', reason: CONTROL_DATA_UNREACHABLE_REASON };
+  }
+  return { code: 'internal', reason: 'Internal redemption error' };
+}
+
+/**
+ * Does any link of the `cause` chain report a block read nobody could answer — a
+ * `BlockUnavailableError`? Matched by TYPE over the whole chain, in the style of the retry
+ * classifiers' own block tests (`reportsUnreachableCohort` in `control-retry.ts` carries the
+ * argument: upstream builds this error on the node doing the read, never from a peer's error, and
+ * every rewrap on the way out of optimystic and Quereus keeps `cause`).
+ *
+ * NOTE: an error rebuilt as a plain `Error` from its text, or built by a second loaded copy of
+ * `@optimystic/db-core`, fails `instanceof` and falls through to `internal` — the direction
+ * `reportsUnreachableCohort` and `reportsCohortOutOfSpace` already accept.
+ *
+ * NOTE: a chain the write classifier vetoed as POSSIBLY STORED (a non-final torn write, a partial
+ * commit) that also carries a `BlockUnavailableError` reaches this test and answers
+ * `control-data-unreachable`, whose reason says nothing was recorded where part of it may have
+ * been. Only the sentence is wrong: all three codes are retryable, and every redemption is keyed
+ * by the holder's usage stamp, so no retry can write a second row. If such a chain is ever seen,
+ * let that veto run ahead of this test and keep `internal` for it.
+ */
+function reportsUnavailableBlock(links: readonly Error[]): boolean {
+  return links.some(link => link instanceof BlockUnavailableError);
 }
 
 // ── Member side (handler base) ───────────────────────────────────────────────

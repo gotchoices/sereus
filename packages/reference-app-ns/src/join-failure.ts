@@ -28,6 +28,7 @@ const REJECTION_TEXT: Record<CadreInviteRejectedError['code'], string> = {
 	'issuer-unknown': 'That member does not know the owner who issued this invitation yet; try again shortly',
 	busy: TRY_AGAIN,
 	conflict: TRY_AGAIN,
+	'control-data-unreachable': 'That member is missing part of your cadre\'s records and cannot reach the machine that has them; try again when that machine is online',
 	internal: TRY_AGAIN,
 	unrecognized: TRY_AGAIN,
 };
