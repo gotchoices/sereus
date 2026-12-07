@@ -55,8 +55,10 @@ export interface NodeRoutes {
 
 /**
  * Whether mappings are wanted at all, as the settings and the discovered
- * gateway stand right now. Read afresh at every port's turn, never cached: a
- * settings write lands between the awaits of a pass.
+ * gateway stand right now. Asked for inside each pass and never held on the
+ * table, because a settings write lands between the awaits of a pass: once per
+ * port in the reconcile pass, which decides per port, and once at the start of
+ * the renewal pass, which it either runs or skips whole.
  */
 export interface NatMappingPolicy {
   /** Ask the router for mappings at all: the UPnP toggle is on and the mode is `lan`. */
@@ -114,6 +116,12 @@ export function manualRoute(internalPort: number, externalPort: number): PortRou
 
 export function portsOf(ports: { p2p: number; ws?: number }): NodePortPair {
   // A handle read back from an older `state.json` lacks `ws` whatever the type says.
+  // NOTE: this accommodation is the only reason `ws` is nullable anywhere here —
+  // `NodePorts.ws` is required. Dropping it would let `NodeEntry.routes` be a total
+  // `Record<PortKind, PortRoute>` and retire `kindsOf`, every `entry.routes[kind]!`,
+  // and the `PortRoute | null` threaded through `NodeRoutes` into
+  // `NodeReachability.ws` and the UI. Worth doing once pre-release `state.json`
+  // files no longer have to be read.
   const ws = typeof ports.ws === 'number' ? ports.ws : null;
   return { tcp: ports.p2p, ws };
 }
@@ -195,12 +203,12 @@ export class NatMappingTable {
     this.started = true;
     this.unsubscribe = this.nodeSource.onStateChange(() => { this.queueEventPass(); });
     this.timers = [
-      setInterval(() => { this.sweep('reconcile', () => this.run((pass) => pass.reconcile({ mapMissing: true }))); }, NAT_RECONCILE_INTERVAL_MS),
-      setInterval(() => { this.sweep('renewal', () => this.run((pass) => pass.renew())); }, DEFAULT_REFRESH_MS),
+      setInterval(() => { this.sweep('reconcile', (pass) => pass.reconcile({ mapMissing: true })); }, NAT_RECONCILE_INTERVAL_MS),
+      setInterval(() => { this.sweep('renewal', (pass) => pass.renew()); }, DEFAULT_REFRESH_MS),
     ];
     for (const t of this.timers) t.unref();
 
-    this.sweep('startup', () => this.run((pass) => pass.reconcile({ mapMissing: true })));
+    this.sweep('startup', (pass) => pass.reconcile({ mapMissing: true }));
   }
 
   /** Clear the timers and the subscription; unmaps nothing. Idempotent. */
@@ -254,9 +262,9 @@ export class NatMappingTable {
     return next;
   }
 
-  /** Fire-and-forget pass for the timer / event / startup triggers. */
-  private sweep(trigger: string, run: () => Promise<void>): void {
-    void run().catch((err) => { log('%s pass failed: %s', trigger, describeThrown(err)); });
+  /** Fire-and-forget pass for the timer / event / startup triggers; serialized like any other. */
+  private sweep(trigger: string, fn: (passes: NatMappingPasses) => Promise<void>): void {
+    void this.run(fn).catch((err) => { log('%s pass failed: %s', trigger, describeThrown(err)); });
   }
 
   /**
@@ -268,10 +276,10 @@ export class NatMappingTable {
   private queueEventPass(): void {
     if (this.eventPassQueued) return;
     this.eventPassQueued = true;
-    void this.run((pass) => {
+    this.sweep('event', (pass) => {
       this.eventPassQueued = false;
       return pass.reconcile({ mapMissing: true });
-    }).catch((err) => { log('event pass failed: %s', describeThrown(err)); });
+    });
   }
 
   private async reconcilePass(opts: { mapMissing: boolean }): Promise<void> {
