@@ -81,11 +81,12 @@ It prints `Service installed: yes` and `Service running: yes`. If it is not runn
 
 The UI is at `http://127.0.0.1:8765/` (or the port you chose) on the host machine. `cadre-host ui` prints the URL and opens it.
 
-The UI listens on loopback only and has no login, so from another computer you reach it through an SSH forward. Use the same port number on both ends, because the server refuses requests addressed to any other port:
+The UI listens on loopback only and has no login, so from another computer you reach it through an SSH forward. The local port can be any free one, so you can have several hosts open at once:
 
 ```bash
 ssh -L 8765:127.0.0.1:8765 user@my-host
 # then open http://127.0.0.1:8765 on your own computer
+ssh -L 8766:127.0.0.1:8765 user@other-host   # a second host, at http://127.0.0.1:8766
 ```
 
 ### 3. Join with a QR code

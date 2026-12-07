@@ -330,7 +330,7 @@ The private half is kept offline and is never committed; `.gitignore` excludes `
 ### Binding and origin policy
 
 - **Loopback only.** The listener binds `127.0.0.1` and never `0.0.0.0`.
-- **Origin guard.** A request is refused with `403 forbidden_origin` unless its `Host` header is `127.0.0.1`, `localhost` or `[::1]`, alone or with the bound port, and its `Origin` header, when present, names the same. This stops a web page that resolves its own hostname to `127.0.0.1` from calling the API. An SSH forward must therefore use the same local port as the remote one.
+- **Origin guard.** A request is refused with `403 forbidden_origin` unless its `Host` header is `127.0.0.1`, `localhost` or `[::1]`, alone or with any port, and its `Origin` header, when present, names the same host and port. This stops a web page that resolves its own hostname to `127.0.0.1` from calling the API, and a page served on another local port. The port is not matched to the bound one, because a rebinding page cannot set `Host`, so an SSH forward may use any free local port.
 - **Port in use.** If `uiPort` is taken, the server tries the next nine ports and logs the one it bound. If all ten are taken it exits and names them.
 
 ## Limits and accepted tradeoffs

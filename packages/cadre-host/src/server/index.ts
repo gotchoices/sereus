@@ -131,10 +131,9 @@ export function createLocalUiServer(opts: LocalUiServerOptions): LocalUiServer {
     events,
     async start() {
       if (bound) return bound;
-      // Origin guard reads the port at request time via the getter so the
-      // post-fallback bound port is honoured. Registered here (not at
-      // factory time) so it lives in the same lifecycle as listen.
-      registerOriginGuard(app, { port: () => bound?.port ?? opts.uiPort });
+      // Registered here (not at factory time) so it lives in the same
+      // lifecycle as listen.
+      registerOriginGuard(app);
       const started = await startListening(app, {
         preferredPort: opts.uiPort,
         ...(opts.forcePort === 0 ? { forcePort: 0 as const } : {}),

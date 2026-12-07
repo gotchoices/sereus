@@ -8,7 +8,7 @@ describe('origin guard', () => {
 
   beforeEach(async () => {
     app = Fastify();
-    registerOriginGuard(app, { port: 8765 });
+    registerOriginGuard(app);
     app.get('/ping', async () => ({ ok: true, data: { pong: true } }));
   });
 
@@ -43,11 +43,32 @@ describe('origin guard', () => {
     expect(body.error.code).toBe('forbidden_origin');
   });
 
-  it('rejects host with wrong port', async () => {
+  it('accepts a loopback host on another port (an SSH forward)', async () => {
     const res = await app.inject({
       method: 'GET',
       url: '/ping',
-      headers: { host: '127.0.0.1:9999' },
+      headers: { host: '127.0.0.1:9999', origin: 'http://127.0.0.1:9999' },
+    });
+    expect(res.statusCode).toBe(200);
+  });
+
+  it('accepts [::1] with a port', async () => {
+    const res = await app.inject({ method: 'GET', url: '/ping', headers: { host: '[::1]:8766' } });
+    expect(res.statusCode).toBe(200);
+  });
+
+  it('rejects a loopback host with an invalid port', async () => {
+    for (const host of ['127.0.0.1:', '127.0.0.1:0', '127.0.0.1:65536', '127.0.0.1:80x', 'localhost.evil.com:8765']) {
+      const res = await app.inject({ method: 'GET', url: '/ping', headers: { host } });
+      expect(res.statusCode, host).toBe(403);
+    }
+  });
+
+  it('rejects an Origin on another loopback port (a different local site)', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/ping',
+      headers: { host: '127.0.0.1:8765', origin: 'http://127.0.0.1:3000' },
     });
     expect(res.statusCode).toBe(403);
   });
