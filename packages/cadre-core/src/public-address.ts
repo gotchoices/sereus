@@ -174,14 +174,7 @@ export function vouchPublicAddrs(node: Libp2p | null | undefined, hosts: readonl
     return none;
   }
   try {
-    // The addresses the transports reported, verified or not — `node.getMultiaddrs()` is no
-    // use here, since the withheld public address is exactly what it leaves out. An
-    // `announceAddrs` config replaces this list with the operator's own entries, typed
-    // `announce` and already advertised, so this finds nothing to vouch for and the
-    // operator's replacement stands (`announce-addrs.ts`).
-    const bound = addressManager.getAddressesWithMetadata()
-      .filter((address) => address.type === 'transport')
-      .map((address) => address.multiaddr.toString());
+    const bound = transportAddrs(addressManager);
     const vouch: PublicVouch = {
       transport: publicTransportAddrs(bound),
       observed: hosts.length === 0 ? [] : expandPublicHostAddrs(hosts, bound)
@@ -196,6 +189,50 @@ export function vouchPublicAddrs(node: Libp2p | null | undefined, hosts: readonl
     log('%s: vouching for public addresses failed (continuing): %o', label, error);
     return none;
   }
+}
+
+/**
+ * The addresses `node`'s own transports reported they bound, verified or not — the one place
+ * this package reaches past the `Libp2p` interface for them, so the feature check and the
+ * `type === 'transport'` filter have a single home.
+ *
+ * `[]` when libp2p exposes no address manager, or when reading it throws: a caller that
+ * cannot see its own bound addresses carries on with less, as {@link vouchPublicAddrs} does.
+ * `label` names the node in the log line (`'control'`, or a strand id).
+ *
+ * Two callers, both of which need what `node.getMultiaddrs()` leaves out: the vouching above,
+ * whose whole subject is the withheld public address, and `strand-listen-ports.ts`, which
+ * reads back the port a strand node bound so the next build can ask for it again.
+ */
+export function boundTransportAddrs(node: Libp2p | null | undefined, label: string): string[] {
+  const addressManager = addressManagerOf(node);
+  if (!addressManager) {
+    log('%s: libp2p exposes no address manager, so no bound address can be read', label);
+    return [];
+  }
+  try {
+    return transportAddrs(addressManager);
+  } catch (error) {
+    log('%s: reading the bound addresses failed (continuing): %o', label, error);
+    return [];
+  }
+}
+
+/**
+ * The address manager's `transport` addresses as strings — what the transports reported,
+ * verified or not.
+ *
+ * An `announceAddrs` config replaces this list with the operator's own entries, typed
+ * `announce` and already advertised, so a node configured with one reports NOTHING here: the
+ * operator's replacement stands rather than being vouched for again (`announce-addrs.ts`),
+ * and no listen port is remembered for it either. A strand node never has that config —
+ * `strand-network-config.ts` drops it, since the announce entries name the control node's
+ * port.
+ */
+function transportAddrs(addressManager: AddressManagerAccess): string[] {
+  return addressManager.getAddressesWithMetadata()
+    .filter((address) => address.type === 'transport')
+    .map((address) => address.multiaddr.toString());
 }
 
 /**

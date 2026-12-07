@@ -2,8 +2,9 @@
  * `@serfab/cadre-rn/node-local` — the phone's `DurableSlot` backends for cadre-core's
  * **node-local** records: the trusted-owner anchor (`PersistentTrustedOwnerStore`),
  * the cold-start bootstrap-peer store (`PersistentBootstrapPeerStore`), the
- * enrolled-machine count (`PersistentEnrolledMachineStore`) and the strand network
- * state (`PersistentStrandNetworkStateStore`), all from `@serfab/cadre-core` — and the
+ * enrolled-machine count (`PersistentEnrolledMachineStore`), the strand network
+ * state (`PersistentStrandNetworkStateStore`) and the strand listen ports
+ * (`PersistentStrandListenPortStore`), all from `@serfab/cadre-core` — and the
  * key each record is filed under, plus the key of the kit's own provider-rental record
  * ({@link rentalsKvKey}). The app chooses the databases and opens the
  * stores; `createPhoneNode` (`./phone-node`) does both for an app that uses it.
@@ -48,6 +49,11 @@
  * trust-bearing (FRET verifies each address record at import), and a routing table
  * would not fit the secure store either.
  *
+ * **Strand listen ports → the same app-private LevelDB**, its own key. Not
+ * trust-bearing either (a wrong port costs a failed bind and a fresh one), and
+ * normally empty on a phone, which binds no direct listener; the record is opened
+ * so every platform's node-local table has the same shape.
+ *
  * Use a LevelDB database of its own for these records, not a strand's, so clearing
  * it cannot disturb replicated strand data.
  *
@@ -72,6 +78,7 @@ export {
 	bootstrapPeersKvKey,
 	enrolledMachinesKvKey,
 	kvStoreSlot,
+	strandListenPortsKvKey,
 	strandNetworkKvKey,
 	type KvStoreApi,
 } from '@serfab/cadre-core/edge-node';

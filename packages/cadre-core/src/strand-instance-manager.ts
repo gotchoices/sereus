@@ -60,7 +60,15 @@ import type {
 } from './types.js';
 import { DEFAULT_CONNECTION_MONITOR, resolveStrandClusterSize, strandClusterPolicy } from './types.js';
 import { strandNodeAddrs } from './strand-network-config.js';
-import { vouchPublicAddrs } from './public-address.js';
+import { boundTransportAddrs, vouchPublicAddrs } from './public-address.js';
+import {
+  applyRememberedListenPorts,
+  boundListenPorts,
+  isListenAddrBindFailure,
+  sameListenPorts,
+  type RememberedListenPorts
+} from './strand-listen-ports.js';
+import { STRAND_LISTEN_PORTS_VERSION, type StrandListenPortStore } from './strand-listen-port-store.js';
 import { listenTransportNodeOptions } from './relay-addrs.js';
 import { nodeTransportsOption } from './node-transports.js';
 import { resolveRelayServer } from './relay-server.js';
@@ -665,6 +673,16 @@ export interface StartStrandConfig {
    * config, so a hibernation wake rebuilds the node over the same state.
    */
   networkState?: StrandNetworkStateStore;
+
+  /**
+   * The node-local strand listen ports (`strand-listen-port-store.ts`): the direct ports
+   * this strand's node last bound, asked for again when it is next built so every address
+   * another party holds for it keeps naming the place it is at. Absent ⇒ nothing is
+   * remembered and each build takes whatever port the operating system hands it.
+   * `CadreNode` passes its store. Retained with the launch config, so a hibernation wake
+   * rebinds the port the quiesced node had.
+   */
+  listenPorts?: StrandListenPortStore;
 }
 
 /**
@@ -1281,6 +1299,22 @@ export class StrandInstanceManager {
       ...listenTransports
     } = strandNodeAddrs(config.network);
 
+    // The direct listen ports this strand's node bound the last time it was built, put back
+    // into the zeroed entries above so it comes back where every other party already looks
+    // for it (`strand-listen-ports.ts`). The retry below is armed only by `applied`, so a
+    // strand with nothing remembered pays nothing for this.
+    //
+    // NOTE: `undefined` when the operator configured neither `network.listenAddrs` nor a
+    // relay — `strandNodeAddrs` emits no list there, the node inherits db-p2p's own default
+    // listener, and an entry cadre-core never emitted has no key to remember a port under.
+    // Such a node still takes a fresh port on every build. `cadre init` and the Docker image
+    // both write a listen address, so the uncovered config is hand-written only; substituting
+    // `DEFAULT_DIRECT_LISTEN_ADDR` here would close it at the cost of changing what every
+    // such node is built with (`docs/network/strand-addressing.md` → "Limits and accepted
+    // tradeoffs").
+    const rememberedPorts = listenAddrs
+      && applyRememberedListenPorts(listenAddrs, config.listenPorts?.load(strandId)?.ports);
+
     // Bound once, before anything is built — so, like the round-trip check above, a
     // rejected clusterSize fails the build with nothing to release. The breadth is also
     // the ceiling on the repair yardstick and the revocation enforcer's wide-strand
@@ -1395,7 +1429,10 @@ export class StrandInstanceManager {
 
     try {
       let t0 = performance.now();
-      const node = await createLibp2pNode({
+      // Taken as a builder rather than a single call so the listen entries can be replaced
+      // for one retry: a remembered port another process has taken fails the build on its
+      // listen address, and the fallback is the zeroed entries (see `createStrandNode`).
+      const buildNode = (entries: string[] | undefined) => createLibp2pNode({
         port: 0, // Random port
         bootstrapNodes: config.bootstrapNodes ?? [],
         networkName,
@@ -1537,7 +1574,10 @@ export class StrandInstanceManager {
         // supervisor below fills. That is what gives a NAT'd strand node a reachable relay
         // slot — and works against a party-run relay because the launch path announced
         // this strand's derived peerId to it first (delegate admission; see cadre-node.ts).
-        ...(listenAddrs && { listenAddrs }),
+        // `entries` is the zeroed list with any remembered port substituted back in; an
+        // explicitly EMPTY list (a device that names no listener of its own) is passed
+        // through as such, while `undefined` omits the option and inherits db-p2p's default.
+        ...(entries && { listenAddrs: entries }),
         ...listenTransportNodeOptions(listenTransports),
         // The raw configured gater (open strands), or the revocation-composed
         // gater plus the fail-closed per-stream revoked-peer gate (closed
@@ -1545,7 +1585,8 @@ export class StrandInstanceManager {
         ...revocationGateOptions,
         // `{}` unless the operator enabled change notifications for this strand (`strand-reactivity.ts`).
         ...reactivityOption
-      }) as Libp2pNodeWithRepo;
+      });
+      const node = await this.createStrandNode(strandId, buildNode, listenAddrs, rememberedPorts) as Libp2pNodeWithRepo;
       timing('[buildStrandRuntime:%s] createLibp2pNode: %dms', strandId, Math.round(performance.now() - t0));
 
       instance.libp2pNode = node;
@@ -1558,6 +1599,12 @@ export class StrandInstanceManager {
       // the relay supervisors below, so the first peer this node speaks to is told a usable
       // address.
       vouchPublicAddrs(node, publicHosts, `strand ${strandId}`);
+
+      // The ports it just bound, remembered for the next build of this strand — the same
+      // bound addresses the vouch above reads, which is why the two sit together. This is
+      // what keeps a declared host's advertised address, and every record FRET forwarded,
+      // naming the same place after a restart.
+      this.rememberBoundListenPorts(strandId, node, listenAddrs, config.listenPorts);
 
       // The in-band admission exchange, both halves, before anything reads or writes the
       // strand (`strand-admission-protocol.ts`). Closed strands only. The handler needs no
@@ -1758,6 +1805,66 @@ export class StrandInstanceManager {
       });
       throw error;
     }
+  }
+
+  /**
+   * Build the strand's libp2p node over `build`, retrying ONCE on the zeroed listen entries
+   * when the first attempt asked for a remembered port and failed on a listen address
+   * (`strand-listen-ports.ts` → `isListenAddrBindFailure`) — the shape of a remembered port
+   * another process has taken since. libp2p stops whatever it started before throwing, so
+   * the retry cannot leave a listener bound.
+   *
+   * Narrow on purpose: without an applied port, or on any other failure, the error is
+   * rethrown as it was, so a genuinely broken build still fails once rather than twice.
+   */
+  private async createStrandNode<T>(
+    strandId: string,
+    build: (listenAddrs: string[] | undefined) => Promise<T>,
+    zeroedListenAddrs: string[] | undefined,
+    remembered: RememberedListenPorts | undefined
+  ): Promise<T> {
+    try {
+      return await build(remembered?.listenAddrs ?? zeroedListenAddrs);
+    } catch (error) {
+      if (!remembered || remembered.applied.length === 0 || !isListenAddrBindFailure(error)) {
+        throw error;
+      }
+      log('strand %s: the remembered listen port(s) for %o could not be bound, so the node is rebuilt on a '
+        + 'fresh one: %s', strandId, remembered.applied, describeThrown(error));
+      return await build(zeroedListenAddrs);
+    }
+  }
+
+  /**
+   * Save the direct listen ports `node` bound, so the next build of this strand asks for the
+   * same ones (`strand-listen-ports.ts`). A no-op without a store, without a direct listen
+   * entry of our own, and when the ports already held are the ones just bound — a persisted
+   * save rewrites the party's whole snapshot, so an unchanged map must not write.
+   *
+   * Keyed on the ZEROED entries, not the ones the node was built with: that is what makes a
+   * remembered port findable on the next build (see the module doc's keying rules).
+   *
+   * Fire-and-log, like every node-local write on a bring-up path: the store's contract makes
+   * the value visible synchronously, and a failed persist costs this strand its port on the
+   * next restart rather than costing it its launch now.
+   */
+  private rememberBoundListenPorts(
+    strandId: string,
+    node: Libp2p,
+    zeroedListenAddrs: string[] | undefined,
+    store: StrandListenPortStore | undefined
+  ): void {
+    if (!store || !zeroedListenAddrs || zeroedListenAddrs.length === 0) {
+      return;
+    }
+    const ports = boundListenPorts(zeroedListenAddrs, boundTransportAddrs(node, `strand ${strandId}`));
+    if (!ports || sameListenPorts(store.load(strandId)?.ports, ports)) {
+      return;
+    }
+    log('strand %s: remembering the listen ports it bound: %o', strandId, ports);
+    void store.save(strandId, { version: STRAND_LISTEN_PORTS_VERSION, ports }).catch((error: unknown) => {
+      log('strand %s: saving the bound listen ports failed (continuing): %o', strandId, error);
+    });
   }
 
   /**

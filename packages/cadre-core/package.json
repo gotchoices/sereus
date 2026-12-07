@@ -44,6 +44,10 @@
       "types": "./dist/strand-network-state-file.d.ts",
       "import": "./dist/strand-network-state-file.js"
     },
+    "./strand-listen-port-store-file": {
+      "types": "./dist/strand-listen-port-store-file.d.ts",
+      "import": "./dist/strand-listen-port-store-file.js"
+    },
     "./push-node": {
       "types": "./dist/push-node.d.ts",
       "import": "./dist/push-node.js"

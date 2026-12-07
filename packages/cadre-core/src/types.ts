@@ -19,6 +19,7 @@ import type { KeyStore, KeyId } from './key-store.js';
 import type { TrustedOwnerStore, TrustSource } from './trusted-owner-store.js';
 import type { BootstrapPeerStore } from './bootstrap-peer-store.js';
 import type { StrandNetworkStateStore } from './strand-network-state.js';
+import type { StrandListenPortStore } from './strand-listen-port-store.js';
 import type { EnrolledMachineStore } from './enrolled-machine-store.js';
 import type { JoinedStrandStore } from './joined-strand-store.js';
 import type { PushNotifier } from './push-notifier.js';
@@ -1307,6 +1308,31 @@ export interface CadreNodeConfig {
      * `controlNetwork.partyId`; start() fails closed on a mismatch.
      */
     store?: StrandNetworkStateStore;
+  };
+
+  /**
+   * Node-local strand listen ports (see `strand-listen-port-store.ts`): per strand, the
+   * direct ports its libp2p node last bound. A strand node asks for the remembered port
+   * when it is next built, so every address another party already holds for it — the
+   * record FRET forwarded, the list a formation carried — keeps naming the place it is
+   * at. Without it a restart (or a hibernation wake) moves the strand node to a new port
+   * and the other party's redial reaches nothing. Sibling of {@link strandNetworkState} —
+   * same NON-replicated, per-party, injected-backend shape — and, like it, not
+   * trust-bearing: a wrong port costs a failed bind and a fresh one.
+   *
+   * Absent ⇒ an in-memory store is created at start() (ephemeral: a restarted process
+   * takes a fresh port, which is what every node did before this existed). A new platform
+   * needs no new store class: supply a `DurableSlot` and inject
+   * `PersistentStrandListenPortStore.open(slot, partyId)`.
+   */
+  strandListenPorts?: {
+    /**
+     * Injected store instance — e.g. a `FileStrandListenPortStore` from the Node-only
+     * subpath `@serfab/cadre-core/strand-listen-port-store-file`, persisted in the node's
+     * state directory. Its `partyId` must match `controlNetwork.partyId`; start() fails
+     * closed on a mismatch.
+     */
+    store?: StrandListenPortStore;
   };
 
   /**

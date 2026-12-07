@@ -162,12 +162,26 @@ A dedicated relay (`ops/docker/libp2p-infra`) has no membership check, needs no 
 A restarted strand node starts with an empty address book. It reaches its peers again through these steps.
 
 1. The node is built with the same peer id as before, because the id is derived from the identity key and the strand id. Addresses other nodes hold for it still name the right peer.
-2. Optimystic reads back the network state the node saved when it last ran and re-imports the FRET routing table in it. FRET verifies each peer's signed address record and hands it to the address book.
-3. The node's relay supervisors obtain its reservations, so its own circuit address is live again ([Relays](relay.md#strand-nodes-inherit-the-relay-configuration)).
-4. `resolveCohortSeed` asks connected siblings for their current strand addresses.
-5. FRET's maintenance redials the imported peers, and while no member is connected the [member redial](#redialed-by-cadre-core-while-no-member-is-connected) dials every member the node knows.
+2. The node asks for the direct listen port it bound last time, so those addresses name the right place as well ([A strand node rebinds the port it last bound](#a-strand-node-rebinds-the-port-it-last-bound)).
+3. Optimystic reads back the network state the node saved when it last ran and re-imports the FRET routing table in it. FRET verifies each peer's signed address record and hands it to the address book.
+4. The node's relay supervisors obtain its reservations, so its own circuit address is live again ([Relays](relay.md#strand-nodes-inherit-the-relay-configuration)).
+5. `resolveCohortSeed` asks connected siblings for their current strand addresses.
+6. FRET's maintenance redials the imported peers, and while no member is connected the [member redial](#redialed-by-cadre-core-while-no-member-is-connected) dials every member the node knows.
 
 The saved network state is the only one of these that can name another party's strand node. Formation-carried addresses do not survive a process restart, and the sibling RPC covers the node's own party only.
+
+### A strand node rebinds the port it last bound
+
+A strand node cannot inherit the machine's configured listen port, because the control node binds it first. Every configured direct port is rewritten to `0` and the operating system assigns a free one. With no record of which one it assigned, a restart or a hibernation wake moved the strand node to a different port, and every address another party held for it named the right peer at a place nothing answered.
+
+So the node remembers what it bound and asks for it again:
+
+- **The direct port of each listen entry is remembered**, keyed by that entry with its port zeroed (`/ip4/0.0.0.0/tcp/0/ws`). An operator who changes the configured port keeps the remembered one, because the port is zeroed before it is keyed; one who changes the interface or the transport gets a fresh port for that entry. A circuit entry is not remembered: the port in one is the relay's.
+- **A bound address is matched to a listen entry by its protocol stack** (`ip4/tcp/ws`), not by its host, because one entry on `0.0.0.0` reports one address per interface and they share a port. Two entries sharing a stack leave nothing remembered for that strand, since neither bound port can be attributed to one of them.
+- **A remembered port that cannot be bound** fails the build on its listen address, and the node is rebuilt once on the zeroed entries. It takes a fresh port and remembers that one.
+- **The record is node-local** and never replicated, one per party, keyed by strand id: `CadreNodeConfig.strandListenPorts.store`, forgotten wherever the saved network state is. The default keeps it in memory, so a node using the default takes a fresh port on every process start. [Node-local state](../cadre/node.md#node-local-state) lists where each platform keeps it.
+
+A machine that declares a host advertises that host carried onto the port its strand node bound ([A node's own public address](#a-nodes-own-public-address)), so a remembered port makes that advertised address stable across restarts too.
 
 ### The saved network state
 
@@ -209,6 +223,9 @@ A node whose own party was removed from the strand dials nobody. The strand keep
 
 ## Limits and accepted tradeoffs
 
+- **A port lost to another process moves the node once.** A remembered port another program took while the node was down cannot be bound, so that strand node comes back on a fresh port and is unreachable until the other party's next redial round reaches it some other way, or a formation is repeated. Holding the port open across a restart is not possible from inside the process.
+- **A machine that configures no listen address at all is not covered.** With neither `network.listenAddrs` nor a relay configured, the strand node inherits Optimystic's own default listener, which is not an entry cadre-core emitted and so has no key to remember a port under. `cadre init` and the Docker image both write a listen address, so this is a hand-written configuration only.
+- **Another party cannot re-resolve a strand's current addresses.** The sibling address RPC answers authorized members of the asker's own cadre, so a joiner whose single-use invitation is spent has no way to ask where a moved strand node went. Stable ports remove the usual reason to ask; the decision on adding an invitation-authorized route is `decide-strand-reachability-behind-a-home-router`.
 - **A joiner behind a public relay is told only the addresses dialable from anywhere.** Its connection's remote address names the relay, not the joiner, so a joiner that does share a network with the responder is not recognised as doing so and loses the private addresses it could have dialed directly. It keeps the relayed address, so it still reaches the strand, just over a relay hop until FRET forwards a better record. Inferring more from a relayed connection would mean trusting what the joiner says about itself, which nothing verifies.
 - **A node vouches for its own public address without testing it.** A machine whose interface holds a public address behind a firewall that blocks the port now publishes one address that fails to dial. Relay addresses are ordered ahead of direct ones and the disclosed list is capped at sixteen, so the cost is one wasted dial attempt. A setting to turn the vouch off was declined rather than adding operator surface for a case nobody has reported; revisit if a deployment reports dial budget lost to it.
 - **A declared host is not tested either.** A wrong `network.publicHosts` entry is published to every peer and costs the same failed dial, on every node the machine runs. The entry is validated as a port-less multiaddr at start, and nothing checks that it reaches this machine.

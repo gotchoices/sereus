@@ -53,6 +53,7 @@ export {
 	bootstrapPeersKvKey,
 	enrolledMachinesKvKey,
 	kvStoreSlot,
+	strandListenPortsKvKey,
 	strandNetworkKvKey,
 	trustedOwnersKvKey,
 	type KvStoreApi,

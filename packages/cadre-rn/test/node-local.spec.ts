@@ -28,6 +28,7 @@ import {
 	anchorSlotKey,
 	bootstrapPeersKvKey,
 	enrolledMachinesKvKey,
+	strandListenPortsKvKey,
 	strandNetworkKvKey,
 	type KvStoreApi,
 } from '../src/node-local.js';
@@ -128,6 +129,7 @@ describe('key-shape helpers', () => {
 		expect(bootstrapPeersKvKey('p')).toBe('bootstrap-peers.p');
 		expect(enrolledMachinesKvKey('p')).toBe('enrolled-machines.p');
 		expect(strandNetworkKvKey('p')).toBe('strand-network.p');
+		expect(strandListenPortsKvKey('p')).toBe('strand-ports.p');
 	});
 
 	it('escapes an arbitrary party id into the SecureStore key charset', () => {

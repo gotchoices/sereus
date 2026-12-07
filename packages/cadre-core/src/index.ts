@@ -220,6 +220,18 @@ export {
   strandNetworkStatePersistence,
   type StrandNetworkStateStore
 } from './strand-network-state.js';
+// Node-local strand listen ports: per strand, the direct ports its libp2p node last bound,
+// asked for again when it is next built so a restarted strand node is reachable where its
+// peers already look. Same cross-platform split as the two stores above — interface +
+// in-memory + slot-backed stores here, Node-only file backend behind
+// '@serfab/cadre-core/strand-listen-port-store-file'.
+export {
+  MemoryStrandListenPortStore,
+  PersistentStrandListenPortStore,
+  STRAND_LISTEN_PORTS_VERSION,
+  type StrandListenPortStore,
+  type StrandListenPorts
+} from './strand-listen-port-store.js';
 // The signed address records a running strand node's FRET table holds, as per-peer dial
 // addresses: what the periodic refresh re-merges into the node's address book, and a
 // diagnostic for "whom could this strand node redial right now?".

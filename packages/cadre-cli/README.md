@@ -501,7 +501,7 @@ The routes, all under `/admin`, are `GET identity`, `GET multiaddrs`, `GET membe
   - `claim.json`: the claim's party, owner key and time, never the secret.
   - `removed.<partyId>.json`: the removal on record.
   - `owner.key`: the owner key, created by `cadre start --owner`, an owner grant or `cadre owner-key import`.
-  - `trusted-owners.<partyId>.json`, `bootstrap-peers.<partyId>.json`, `enrolled-machines.<partyId>.json`, `strand-network.<partyId>.json`: the node's own stores ([Node-local state](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node.md#node-local-state)).
+  - `trusted-owners.<partyId>.json`, `bootstrap-peers.<partyId>.json`, `enrolled-machines.<partyId>.json`, `strand-network.<partyId>.json`, `strand-ports.<partyId>.json`: the node's own stores ([Node-local state](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node.md#node-local-state)).
 - **Under `storage.path`:** a directory per strand and one for the control database, each holding that database's blocks, the node-local records that must survive a restart, the blob pieces this machine holds (`optimystic-pieces/`) and a `store.lock` naming the process that has the directory open.
 
 Key and secret files are written with mode 600.

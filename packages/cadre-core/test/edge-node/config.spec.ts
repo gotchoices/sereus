@@ -4,6 +4,7 @@ import {
 	InMemoryKeyStore,
 	MemoryBootstrapPeerStore,
 	MemoryEnrolledMachineStore,
+	MemoryStrandListenPortStore,
 	MemoryStrandNetworkStateStore,
 	MemoryTrustedOwnerStore,
 	RELAY_SEARCH_LISTEN_ADDR,
@@ -45,6 +46,7 @@ function config(relayAddrs: string[] = [], allowPrivateDial = true) {
 		bootstrapPeerStore: new MemoryBootstrapPeerStore(partyId),
 		enrolledMachineStore: new MemoryEnrolledMachineStore(partyId),
 		strandNetworkStateStore: new MemoryStrandNetworkStateStore(partyId),
+		strandListenPortStore: new MemoryStrandListenPortStore(partyId),
 	});
 }
 

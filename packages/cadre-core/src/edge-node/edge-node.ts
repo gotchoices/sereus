@@ -20,6 +20,7 @@ import type { OwnerSigner } from '../owner-signer.js';
 import { PersistentBootstrapPeerStore } from '../bootstrap-peer-store.js';
 import { PersistentEnrolledMachineStore } from '../enrolled-machine-store.js';
 import { PersistentStrandNetworkStateStore } from '../strand-network-state.js';
+import { PersistentStrandListenPortStore } from '../strand-listen-port-store.js';
 import { PersistentTrustedOwnerStore } from '../trusted-owner-store.js';
 import { readStrandHoldings, type StrandMoveReport } from '../strand-move.js';
 import type { DurableSlot } from '../node-local-snapshot.js';
@@ -61,6 +62,7 @@ import {
 	bootstrapPeersKvKey,
 	enrolledMachinesKvKey,
 	kvStoreSlot,
+	strandListenPortsKvKey,
 	strandNetworkKvKey,
 	trustedOwnersKvKey,
 	type KvStoreApi,
@@ -809,6 +811,7 @@ class EdgeNodeRuntime implements EdgeNode, JoinRuntime, OwnerGrantRuntime {
 			bootstrapPeerStore: await PersistentBootstrapPeerStore.open(this.nodeLocalSlot(bootstrapPeersKvKey(partyId)), partyId),
 			enrolledMachineStore: await PersistentEnrolledMachineStore.open(this.nodeLocalSlot(enrolledMachinesKvKey(partyId)), partyId),
 			strandNetworkStateStore: await PersistentStrandNetworkStateStore.open(this.nodeLocalSlot(strandNetworkKvKey(partyId)), partyId),
+			strandListenPortStore: await PersistentStrandListenPortStore.open(this.nodeLocalSlot(strandListenPortsKvKey(partyId)), partyId),
 		});
 		return platform.configure ? platform.configure(config) : config;
 	}

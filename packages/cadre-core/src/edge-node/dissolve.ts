@@ -17,7 +17,7 @@ import type { StrandBundle, StrandHoldings } from '../strand-move.js';
 import { KeyStoreJoinedStrandStore } from '../joined-strand-store.js';
 import type { CadreNode } from '../cadre-node.js';
 import type { KeyStore } from '../key-store.js';
-import { bootstrapPeersKvKey, enrolledMachinesKvKey, strandNetworkKvKey, type NodeLocalKv } from './node-local.js';
+import { bootstrapPeersKvKey, enrolledMachinesKvKey, strandListenPortsKvKey, strandNetworkKvKey, type NodeLocalKv } from './node-local.js';
 import type { RemovableSlot } from './platform.js';
 import { parseSavedStart, serializeSavedStart, type EdgeNodeOptions } from './options.js';
 import type { PendingStrandMove, StrandMoveRecords } from './strand-move.js';
@@ -199,7 +199,8 @@ export async function finishRemovalAtStart(storage: PartyStorage): Promise<Remov
  */
 async function finishRemoving(storage: PartyStorage, partyId: string): Promise<void> {
 	await storage.destroyScope(controlStorageScope(partyId));
-	for (const key of [bootstrapPeersKvKey(partyId), enrolledMachinesKvKey(partyId), strandNetworkKvKey(partyId)]) {
+	for (const key of [bootstrapPeersKvKey(partyId), enrolledMachinesKvKey(partyId), strandNetworkKvKey(partyId),
+		strandListenPortsKvKey(partyId)]) {
 		await storage.nodeLocal.delete(key);
 	}
 	await storage.trustedOwnerSlot(partyId).remove();

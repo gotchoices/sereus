@@ -2,8 +2,9 @@
  * The edge node's node-local records: the key each of cadre-core's node-local records is filed
  * under in the platform's node-local key-value store (`EdgeNodeStorage.nodeLocal`), and the
  * `DurableSlot` over one such key, which the persistent stores (`PersistentBootstrapPeerStore`,
- * `PersistentEnrolledMachineStore`, `PersistentStrandNetworkStateStore`, and
- * `PersistentTrustedOwnerStore` on a platform with no anchor slot of its own) read through.
+ * `PersistentEnrolledMachineStore`, `PersistentStrandNetworkStateStore`,
+ * `PersistentStrandListenPortStore`, and `PersistentTrustedOwnerStore` on a platform with no
+ * anchor slot of its own) read through.
  *
  * Every record key is `<record>.<partyId>`, so a party's records never collide with another's,
  * and an app's own records in the same store stay clear of them by using a dot-free key. The
@@ -52,6 +53,16 @@ export function enrolledMachinesKvKey(partyId: string): string {
  */
 export function strandNetworkKvKey(partyId: string): string {
 	return `strand-network.${partyId}`;
+}
+
+/**
+ * Key of a party's strand listen ports (`PersistentStrandListenPortStore`): per strand, the
+ * direct ports its strand node last bound and asks for again when it is next built. An edge
+ * device usually binds no direct listener at all, so the record is normally empty; it is opened
+ * anyway so the node-local state table is the same on every platform.
+ */
+export function strandListenPortsKvKey(partyId: string): string {
+	return `strand-ports.${partyId}`;
 }
 
 /**

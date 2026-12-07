@@ -1,7 +1,7 @@
 ----
 description: One of the reference documents about a machine has grown to the size limit the documentation check enforces, so the next person who adds a sentence to it has their build fail on a rule that has nothing to do with what they were writing.
 architecture: docs/cadre/node.md
-files: docs/cadre/node.md, scripts/check-docs.mjs
+files: docs/cadre/node.md, docs/network/strand-addressing.md, scripts/check-docs.mjs
 difficulty: medium
 tradeoffs: Splitting a document people already know the shape of costs every inbound link and heading anchor a rewrite, and a maintainer may prefer to keep one place to read about a machine and trim prose instead — which buys headroom once and leaves the same wall a few edits later.
 ----
@@ -28,6 +28,12 @@ It is the reference for one party's machine: node classes and what each turns on
 - **One home per fact.** A split that leaves the same mechanism described in two documents is worse than the long document. Each topic moves whole, with a one-sentence item linking to it from wherever it was.
 - **The glossary's terms.** The split must not coin new names for things `docs/concepts.md` already names.
 
+
+## Third arm: `docs/network/strand-addressing.md` is now the same shape
+
+`a-strand-node-rebinds-the-listen-port-it-last-used` added a mechanism section and three limits items to `docs/network/strand-addressing.md`, taking it from 5,264 to **5,820** words of the 6,000 — about 180 words of headroom. The same ticket added a table row, a list item and five words of prose to `docs/cadre/node.md`, taking it from 5,864 to **5,915**, so the headroom this ticket last measured at 136 words is now about 85. Both were measured the way this ticket says to measure.
+
+The strand-addressing document splits along the same kind of seam the two arms above did: relay delegate grants (`## Delegate grants` and its four subsections) are a different subject with a different reader from how a node finds and redials its peers, and nothing outside that block depends on it.
 ## Second arm, landed: `docs/strands/membership.md` was split
 
 That arm is done and is kept here only as the worked example. `docs/strands/membership.md` had reached 5,993 of 6,000 words, and the ticket `closed-strand-refusal-leaves-no-trace` had a new mechanism to document in it, so it made the cut this ticket had proposed: `## Who the strand's machines will talk to` and its `### What removal does to the network`, plus the seven admission items of the limits list, moved whole into a new `docs/strands/admission.md`. Both headings kept their text, so every citation changed only in its file part. Measured after: membership.md 5,018 words, admission.md 1,394.

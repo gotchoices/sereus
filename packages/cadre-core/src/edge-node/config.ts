@@ -12,6 +12,7 @@ import type { CadreNodeConfig } from '../types.js';
 import type { BootstrapPeerStore } from '../bootstrap-peer-store.js';
 import type { EnrolledMachineStore } from '../enrolled-machine-store.js';
 import type { StrandNetworkStateStore } from '../strand-network-state.js';
+import type { StrandListenPortStore } from '../strand-listen-port-store.js';
 import type { TrustedOwnerStore } from '../trusted-owner-store.js';
 import type { IKVStore, Libp2pTransports, NodeStorage, NoiseCryptoInterface } from '@optimystic/db-p2p';
 import type { EdgeNodeOptions } from './options.js';
@@ -55,6 +56,7 @@ export interface EdgeNodeConfigInputs extends EdgeNodeOptions {
 	bootstrapPeerStore: BootstrapPeerStore;
 	enrolledMachineStore: EnrolledMachineStore;
 	strandNetworkStateStore: StrandNetworkStateStore;
+	strandListenPortStore: StrandListenPortStore;
 }
 
 /**
@@ -126,6 +128,7 @@ export function buildEdgeNodeConfig(inputs: EdgeNodeConfigInputs): CadreNodeConf
 		bootstrapPeers: { store: inputs.bootstrapPeerStore },
 		enrolledMachines: { store: inputs.enrolledMachineStore },
 		strandNetworkState: { store: inputs.strandNetworkStateStore },
+		strandListenPorts: { store: inputs.strandListenPortStore },
 	};
 }
 

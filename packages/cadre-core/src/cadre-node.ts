@@ -104,6 +104,7 @@ import { MemoryTrustedOwnerStore, type TrustedOwnerStore, type TrustSource } fro
 import { softwareOwnerSigner, withinOwnerApproval, type OwnerSign, type OwnerSigner, type OwnerSigningRequest } from './owner-signer.js';
 import { MemoryBootstrapPeerStore, type BootstrapPeerStore } from './bootstrap-peer-store.js';
 import { MemoryStrandNetworkStateStore, type StrandNetworkStateStore } from './strand-network-state.js';
+import { MemoryStrandListenPortStore, type StrandListenPortStore } from './strand-listen-port-store.js';
 import { MemoryEnrolledMachineStore, type EnrolledMachineStore } from './enrolled-machine-store.js';
 import {
   JoinedStrandSession,
@@ -1049,6 +1050,22 @@ export class CadreNode implements SAppIdLookup {
   private strandNetworkStateStore: StrandNetworkStateStore | null = null;
 
   /**
+   * Node-local strand listen ports (see `strand-listen-port-store.ts`): per strand, the
+   * direct ports its libp2p node last bound. Handed to every strand launch as
+   * `StartStrandConfig.listenPorts`; the strand node asks for the remembered port when it is
+   * built and saves what it actually bound, which is what keeps a restarted strand node
+   * reachable at the addresses other parties already hold for it.
+   *
+   * Constructed (or adopted from `config.strandListenPorts.store`) by
+   * {@link initializeStrandListenPortStore} during {@link start}, and like
+   * {@link strandNetworkStateStore} deliberately NOT cleared by {@link cleanup}, so it
+   * survives a stop()→start() cycle of the same node instance.
+   *
+   * A strand's ports are forgotten wherever its saved network state is ({@link forgetStrandPeers}).
+   */
+  private strandListenPortStore: StrandListenPortStore | null = null;
+
+  /**
    * PENDING strand membership invitations learned at formation, keyed by strandId — the
    * single-use `Strand.Invite` credential a closed-strand formation result carried back
    * ({@link FormStrandResult.membershipInvite}), waiting for this node's strand bring-up
@@ -1621,6 +1638,10 @@ export class CadreNode implements SAppIdLookup {
       // Each strand node's saved network state, which those joins are dialed from after
       // a restart. Same placement, same reason.
       this.initializeStrandNetworkStateStore();
+
+      // The port each strand node rebinds, read on every strand build beside that state.
+      // Same placement, same reason.
+      this.initializeStrandListenPortStore();
 
       // Read the party's enrolled-machine count out of its node-local record and
       // capture it for buildControlNodeOptions below. This MUST precede
@@ -2301,6 +2322,28 @@ export class CadreNode implements SAppIdLookup {
   }
 
   /**
+   * Construct (or adopt) the node-local strand listen ports (see
+   * {@link strandListenPortStore}). Synchronous, kept across stop()→start(), and fail-closed
+   * on a store scoped to a different party, for the reasons
+   * {@link initializeStrandNetworkStateStore} is all three — a foreign party's remembered
+   * ports would have this node's strand nodes bidding for another machine's listeners.
+   */
+  private initializeStrandListenPortStore(): void {
+    const partyId = this.config.controlNetwork.partyId;
+    if (this.strandListenPortStore) {
+      return;
+    }
+    const store = this.config.strandListenPorts?.store ?? new MemoryStrandListenPortStore(partyId);
+    if (store.partyId !== partyId) {
+      throw new Error(
+        `CadreNodeConfig: strandListenPorts.store is scoped to party ${store.partyId}, ` +
+        `but this node serves party ${partyId} — refusing to mix strand listen ports`
+      );
+    }
+    this.strandListenPortStore = store;
+  }
+
+  /**
    * The node-local enrolled-machine store (null before {@link start}) — what this
    * node last knew about its party's size. Exposed for diagnostics and for a host
    * that wants to show which repair yardstick the next launch will declare.
@@ -2327,6 +2370,15 @@ export class CadreNode implements SAppIdLookup {
    */
   getStrandNetworkStateStore(): StrandNetworkStateStore | null {
     return this.strandNetworkStateStore;
+  }
+
+  /**
+   * The node-local strand listen ports (null before {@link start}) — per strand, the direct
+   * ports its node last bound and will ask for again. Exposed for diagnostics and for a host
+   * that wants to show "where will this strand come back?".
+   */
+  getStrandListenPortStore(): StrandListenPortStore | null {
+    return this.strandListenPortStore;
   }
 
   /**
@@ -8139,6 +8191,10 @@ export class CadreNode implements SAppIdLookup {
       // before start(), and a strand cannot launch before start(), so this is belt and
       // braces.
       networkState: this.strandNetworkStateStore ?? undefined,
+      // The port the strand node asks for when it is built, and where it records the one it
+      // bound. Retained with the launch config like the state above, so a hibernation wake
+      // rebinds the port the quiesced node had. Same `?? undefined` for the same reason.
+      listenPorts: this.strandListenPortStore ?? undefined,
       onRejoinBlocked: (blockedStrandId) => this.emit('strand:rejoin-blocked', { strandId: blockedStrandId }),
       // The joiner's first-sync write gate (strand-first-sync-gate.ts): a launch that
       // comes up `'syncing'` announces the moment its database is published.
@@ -9126,15 +9182,20 @@ export class CadreNode implements SAppIdLookup {
 
   /**
    * Forget what this node holds about a strand's peers: the addresses its formation
-   * carried (see {@link formationStrandAddrs}) and its saved network state (see
-   * {@link strandNetworkStateStore}). The store write is fire-and-log — the removal is
-   * visible synchronously by the store's contract, and a failed persist only leaves the
-   * entry on disk for the next start.
+   * carried (see {@link formationStrandAddrs}), its saved network state (see
+   * {@link strandNetworkStateStore}) and the listen ports its node bound (see
+   * {@link strandListenPortStore}) — the last so a re-published strand id inherits no port
+   * claim of its predecessor's. Each store write is fire-and-log — the removal is visible
+   * synchronously by the store's contract, and a failed persist only leaves the entry on
+   * disk for the next start.
    */
   private forgetStrandPeers(strandId: string, caller: string): void {
     this.formationStrandAddrs.delete(strandId);
     void this.strandNetworkStateStore?.forget(strandId).catch((error: unknown) => {
       log('%s: forgetting strand %s network state failed (continuing): %o', caller, strandId, error);
+    });
+    void this.strandListenPortStore?.forget(strandId).catch((error: unknown) => {
+      log('%s: forgetting strand %s listen ports failed (continuing): %o', caller, strandId, error);
     });
   }
 
