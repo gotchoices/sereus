@@ -261,7 +261,14 @@ describe('resolvePublicReach', () => {
   });
 
   it('refuses a port that is not a whole number in 1..65535, naming the field', () => {
-    for (const publicPorts of [{ 4001: 70000 }, { 4001: 0 }, { 4001: 3.5 }, { 0: 30000 }, { 3.5: 30000 }]) {
+    // The last three are what a manager can send over a management API where the static type
+    // is only a claim: anything that is not a map of ports must throw rather than enumerate as
+    // no entries, which would read as "these hosts reach no port" and withdraw everything.
+    const bad = [
+      { 4001: 70000 }, { 4001: 0 }, { 4001: 3.5 }, { 0: 30000 }, { 3.5: 30000 }, { 4001: true },
+      30000, [30000], null
+    ] as unknown as Array<Record<number, number>>;
+    for (const publicPorts of bad) {
       expect(() => resolvePublicReach({ publicHosts: [DECLARED_HOST], publicPorts }))
         .toThrow(/network\.publicPorts/);
     }

@@ -221,12 +221,21 @@ function validatedHost(host: string): string {
 }
 
 /**
- * `ports` as a new map, having proved every key and every value is a whole number in
- * 1..{@link MAX_PORT}. Port `0` is refused on both sides: as a key it names no bound listener
- * (the operating system has already replaced it by the time anything is advertised), and as a
- * value it names no port a peer could dial.
+ * `ports` as a new map, having proved it IS a map and that every key and every value is a
+ * whole number in 1..{@link MAX_PORT}. Port `0` is refused on both sides: as a key it names no
+ * bound listener (the operating system has already replaced it by the time anything is
+ * advertised), and as a value it names no port a peer could dial.
+ *
+ * The shape is checked as well as the entries, for the reason the host list's `Array.isArray`
+ * is: a reach arrives from a manager over a management API, so the static type is a claim
+ * rather than a guarantee. Anything that is not a plain object — a number, an array, `null` —
+ * would otherwise enumerate as no entries at all and read as "these hosts reach no port",
+ * silently withdrawing every address the node had.
  */
 function validatedPorts(ports: Record<number, number>): Record<number, number> {
+  if (typeof ports !== 'object' || ports === null || Array.isArray(ports)) {
+    throw new Error(`${PUBLIC_PORTS_FIELD} must be an object of bound-port to outside-port entries`);
+  }
   const validated: Record<number, number> = {};
   for (const [key, value] of Object.entries(ports)) {
     validated[validatedPort(key, `key ${JSON.stringify(key)}`)] =
@@ -235,9 +244,15 @@ function validatedPorts(ports: Record<number, number>): Record<number, number> {
   return validated;
 }
 
-/** One port number, or a throw naming {@link PUBLIC_PORTS_FIELD} and `what`. */
-function validatedPort(port: string | number, what: string): number {
-  const value = typeof port === 'number' ? port : Number(port);
+/**
+ * One port number, or a throw naming {@link PUBLIC_PORTS_FIELD} and `what`.
+ *
+ * `unknown` rather than `string | number` on purpose: the keys arrive as strings and the
+ * values carry only the static type, so a boolean from a parsed JSON body must be refused
+ * rather than coerced — `Number(true)` is the valid-looking port 1.
+ */
+function validatedPort(port: unknown, what: string): number {
+  const value = typeof port === 'number' ? port : typeof port === 'string' ? Number(port) : NaN;
   if (!Number.isInteger(value) || value < 1 || value > MAX_PORT) {
     throw new Error(`${PUBLIC_PORTS_FIELD} ${what} must be a whole port number in 1..${MAX_PORT}`);
   }
@@ -425,6 +440,7 @@ function withdrawStaleDeclared(
     confirmedDeclared.set(node, [...current, ...stale]);
     return;
   }
+  const withdrawn: string[] = [];
   const kept: string[] = [];
   for (const addr of stale) {
     // One try per address, as `confirmEach` does for confirmations: an entry libp2p refuses
@@ -432,12 +448,15 @@ function withdrawStaleDeclared(
     try {
       withdrawal.removeObservedAddr(multiaddr(addr));
       removeIpMapping(withdrawal, addr);
+      withdrawn.push(addr);
     } catch (error) {
       log('%s: withdrawing %s failed (will retry): %o', label, addr, error);
       kept.push(addr);
     }
   }
-  log('%s: withdrew declared-host addresses the reach no longer produces (%o)', label, stale);
+  if (withdrawn.length > 0) {
+    log('%s: withdrew declared-host addresses the reach no longer produces (%o)', label, withdrawn);
+  }
   confirmedDeclared.set(node, [...current, ...kept]);
 }
 

@@ -87,7 +87,7 @@ One function builds the typed create request from the body (`packages/cadre-prov
 
 ### What a container is told about where it is
 
-Each container publishes five host ports. Health and metrics go on the host's loopback, where the provider is their only reader. The node's libp2p TCP and WebSocket ports go on every interface, at host ports from `docker.portRange`. The fifth is the one WebSocket port every strand the node serves answers on, and it alone is published at its own number — host port equal to container port — because a strand node derives the address it advertises by expanding its declared host against the port it bound itself, so a translated host port would advertise an address that reaches nothing.
+Each container publishes five host ports. Health and metrics go on the host's loopback, where the provider is their only reader. The node's libp2p TCP and WebSocket ports go on every interface, at host ports from `docker.portRange`. The fifth is the one WebSocket port every strand the node serves answers on, and it alone is published at its own number — host port equal to container port — because a strand node derives the address it advertises by expanding its declared host against the port it bound itself. A node does accept a translated number (`network.publicPorts`), but nothing sends it one, so a translated host port would advertise an address that reaches nothing (ticket `provider-tells-its-container-which-ports-are-published`).
 
 One port serves every strand the rented node holds, whatever the count: the strands share the listener and are told apart by the node's peer id in the upgrade request's path ([Where the port comes from](../network/strand-addressing.md#where-the-port-comes-from)).
 
