@@ -56,7 +56,9 @@ Each node in the NAT status has a verdict and a plain-language `reason`: for `un
 | Either control port is reached as-is (public mode) | `direct` |
 | Otherwise | `mapped` |
 
-The verdict is about the node's own two ports, which are what make it dialable. Its shared strand port can be unreachable while they are not, and that shortfall is a sentence appended to the `reason` instead of a changed verdict: what is missing and what to do about it (forward the strand range, turn UPnP on, or that carrier-grade NAT needs a relay). A node whose control ports already failed carries their remedy and no strand sentence, which would repeat it.
+The verdict is about the node's own two ports, which are what make it dialable. Its shared strand port can be unreachable while they are not, and that shortfall is a sentence appended to the `reason` instead of a changed verdict: what is missing and what to do about it. A node whose control ports already failed carries their remedy and no strand sentence, which would repeat it.
+
+Which remedy the strand sentence names follows where the shortfall is. A port the router has not opened gets the router remedy — forward the strand range, turn UPnP on, or that carrier-grade NAT needs a relay. A port the node itself has not confirmed binding gets no router remedy at all, because no router rule opens a port nothing is listening on: the sentence says how the node's report disagrees with the assignment and sends the operator to that node's configuration and log. A node with no assignment at all is told to widen the range.
 
 The host-level `directReachability` summarises the running nodes' verdicts as `reachable`, `unreachable`, `cgnat` or `unknown`; it is about this machine's route to the internet, which the strand ports do not change. Both rules are in `src/nat/reachability.ts`.
 

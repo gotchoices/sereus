@@ -118,7 +118,7 @@ export interface NatServiceOptions {
  * one promise tail every pass is serialized on.
  *
  * NOTE: this file holds the settings/DDNS glue and the status assembly together
- * (about 780 lines; the mapping table lives in `nat-mapping-table.ts` and the
+ * (about 800 lines; the mapping table lives in `nat-mapping-table.ts` and the
  * stale-address check in `address-watch.ts` for that reason).
  */
 export class NatService {
@@ -442,6 +442,7 @@ export class NatService {
     const next = this.store.update(patch);
     const wasUsingUpnp = this.usesUpnp();
     const modeBefore = this.networkMode();
+    const strandForwardedBefore = this.currentSettings.strandRangeForwarded;
     const ddnsChanged =
       next.ddns.providerId !== this.currentSettings.ddns.providerId ||
       next.ddns.hostname !== this.currentSettings.ddns.hostname ||
@@ -453,12 +454,22 @@ export class NatService {
       if (ddnsChanged && this.ddnsUpdater) {
         await this.ddnsUpdater.updateSettings(next.ddns);
       }
-      if (this.usesUpnp() !== wasUsingUpnp || this.networkMode() !== modeBefore) {
+      // Either change re-routes every node, but only the first can bring UPnP into use, and
+      // searching for a router costs the caller the 10 s discovery listen. A declared strand
+      // range needs no router at all — it is commonly declared *because* none answered — so
+      // its own arm never pays for a search.
+      const upnpOrModeMoved = this.usesUpnp() !== wasUsingUpnp || this.networkMode() !== modeBefore;
+      const strandForwardMoved = next.strandRangeForwarded !== strandForwardedBefore;
+      if (upnpOrModeMoved || strandForwardMoved) {
         // UPnP coming into use (turned on, or leaving public mode) with no gateway known yet:
         // look for one before the pass, so the pass can map. Going out of use: the pass
         // releases every `upnp` route and keeps the manual ones; public mode adds `direct` ones.
+        // A declared strand range turns every strand port into a `manual` route and releases
+        // its UPnP mapping; withdrawing the declaration asks the router for them again.
+        // Without the pass the snapshot this call returns — what the CLI and the Connectivity
+        // page print right after the save — would show the routes the old settings produced.
         await this.table.run(async (pass) => {
-          if (this.usesUpnp() && !this.gateway.found) await this.discoverGateway();
+          if (upnpOrModeMoved && this.usesUpnp() && !this.gateway.found) await this.discoverGateway();
           await pass.reconcile({ mapMissing: true });
         });
       }
@@ -631,12 +642,13 @@ export class NatService {
   // --- status assembly ---
 
   private describeNode(routes: NodeRoutes, cgnatDetected: boolean): NodeReachability {
-    const { tcp, ws, strandWsPort, strandWsPortAssigned } = routes;
+    const { tcp, ws, strandWsPort, strandWsPortAssigned, strandWsPortConfirmed } = routes;
     const { verdict, reason } = evaluateNodeReachability({
       tcp,
       ws,
       strandWsPort,
       strandWsPortAssigned,
+      strandWsPortConfirmed,
       strandRange: this.nodeSource.strandPortRange(),
       hostKnown: this.hostKnown(),
       cgnatDetected,

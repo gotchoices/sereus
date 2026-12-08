@@ -780,6 +780,48 @@ describe('NatService — the shared strand port', () => {
     expect(unbound.strandWsPort).toMatchObject({ internalPort: 21001, externalPort: null, source: null });
     expect(unbound.strandWsPort?.error).toContain('no shared strand port');
     expect(unbound.reason).toContain('no shared strand port');
+    // The remedy for an unconfirmed port is on the node, not the router: a forwarded range
+    // would not make cadre-host route a port the node never said it bound.
+    expect(unbound.reason).not.toContain('21000-21255');
+  });
+
+  // A node whose shared listener binds after its `/status` first answers reports no port
+  // and then reports one. The route recorded for the first answer must not survive into
+  // the second: left in place it reads as a router failure, and the reconcile pass then
+  // leaves the port unasked for until the 30-minute renewal pass.
+  it('maps the strand port as soon as the node corrects its report', async () => {
+    const strandPorts = new FakeStrandPorts();
+    const { svc, mapper, nodes } = rig({ strandPorts });
+    nodes.add('a', { p2p: 10003, ws: 10004 }, 'running', 21000);
+    strandPorts.report('a', null);
+    await startAndSettle(svc);
+    expect(mapper.mapCalls).not.toContain(21000);
+
+    strandPorts.report('a', 21000);
+    await svc.reconcile();
+
+    expect(mapper.mapCalls).toContain(21000);
+    expect(node(svc, 'a').strandWsPort).toMatchObject({ externalPort: 21000, source: 'upnp', error: null });
+    expect(node(svc, 'a').reason).toBeNull();
+  });
+
+  it('re-routes the strand ports for the snapshot the strand-range write returns', async () => {
+    const strandPorts = new FakeStrandPorts();
+    const { svc, mapper, nodes } = rig({ strandPorts });
+    nodes.add('a', { p2p: 10003, ws: 10004 }, 'running', 21000);
+    strandPorts.report('a', 21000);
+    await startAndSettle(svc);
+    expect(node(svc, 'a').strandWsPort).toMatchObject({ source: 'upnp' });
+
+    const snap = await svc.putSettings({ strandRangeForwarded: true });
+
+    // The declaration takes effect in the snapshot this call returns, which is what the CLI
+    // and the Connectivity page print, rather than waiting for the backstop pass.
+    const a = snap.nodes.find((n) => n.nodeId === 'a')!;
+    expect(a.strandWsPort).toMatchObject({ internalPort: 21000, externalPort: 21000, source: 'manual' });
+    expect(mapper.unmapCalls).toContain(21000);
+    // The control ports are forwarded per node and say nothing about the range.
+    expect(a.tcp).toMatchObject({ externalPort: 10003, source: 'upnp' });
   });
 });
 
@@ -800,13 +842,17 @@ describe('NatService — the declared host in LAN mode', () => {
     const noHost = rig({ detector: makeDetector({ router: null, pub: null }) });
     await startAndSettle(noHost.svc);
     expect(noHost.svc.publicHosts()).toEqual([]);
+  });
 
-    // UPnP off, but the operator forwarded the strand range by hand. Written last: this
-    // is the only case here that persists a setting into the shared `nat.json`.
-    const manual = rig({ mapper: Object.assign(new FakeMapper(), { gateway: null }) });
-    await startAndSettle(manual.svc);
-    expect(manual.svc.publicHosts()).toEqual([]);
-    await manual.svc.putSettings({ upnpEnabled: false, strandRangeForwarded: true });
-    expect(manual.svc.publicHosts()).toEqual(['/ip4/203.0.113.10']);
+  // The fourth way the condition can hold, in its own test because it writes the shared
+  // `nat.json` the rigs above read at construction.
+  it('declares a host with no router answering once the strand range is declared forwarded', async () => {
+    const { svc } = rig({ mapper: Object.assign(new FakeMapper(), { gateway: null }) });
+    await startAndSettle(svc);
+    expect(svc.publicHosts()).toEqual([]);
+
+    await svc.putSettings({ upnpEnabled: false, strandRangeForwarded: true });
+
+    expect(svc.publicHosts()).toEqual(['/ip4/203.0.113.10']);
   });
 });

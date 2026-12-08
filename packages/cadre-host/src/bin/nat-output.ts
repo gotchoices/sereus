@@ -116,6 +116,10 @@ function printHostLines(s: NatStatusLike): void {
  * The host-wide strand port range: one port per node, and the one thing to forward so
  * every strand of every node the host runs is reachable. Printed with the ports actually
  * in use, so an operator who would rather forward those by hand can narrow it.
+ *
+ * Unlike {@link forwardAdvice}, the forward is NOT offered under a detected CGNAT: a
+ * declared strand range is not believed there (`docs/hosting/cadre-host-nat.md` →
+ * "Limits and accepted tradeoffs"), so the command would change nothing.
  */
 function printStrandRange(s: NatStatusLike): void {
   const range = strandRangeText(s);
@@ -124,6 +128,10 @@ function printStrandRange(s: NatStatusLike): void {
   console.log(`Strand ports: ${range} (one per node)${s.strandRangeForwarded ? '  [declared forwarded]' : ''}`);
   console.log(`    ${'in use'.padEnd(FIELD_WIDTH)}${inUse.length > 0 ? inUse.join(', ') : 'none yet'}`);
   if (s.strandRangeForwarded) return;
+  if (s.cgnatDetected) {
+    console.log(`    ${'to forward'.padEnd(FIELD_WIDTH)}nothing: behind carrier-grade NAT a forward does not reach these ports; a relay is needed`);
+    return;
+  }
   const lan = s.gateway?.lanAddress ?? "this machine's LAN address";
   console.log(`    ${'to forward'.padEnd(FIELD_WIDTH)}TCP ${range} to ${lan} on your router, then run:`);
   console.log(`    ${''.padEnd(FIELD_WIDTH)}  cadre-host nat settings --strand-range-forwarded`);
@@ -194,9 +202,10 @@ function formatRoute(r: NatPortRouteLike | undefined): string {
  * reason already explains.
  *
  * NOTE: the UI builds the same sentence (`forwardInstruction` in
- * `ui/src/lib/reachability.ts`); if the rule for which ports to forward
- * changes, have the server send the port list in `NodeReachability` instead
- * of changing both copies.
+ * `ui/src/lib/reachability.ts`), and the strand range has its own pair of copies
+ * ({@link printStrandRange} here, `strandRangeInstruction` there); if the rule for which
+ * ports to forward changes, have the server send the ports to forward in
+ * `NodeReachability` and `NatStatusSnapshot` instead of changing all four.
  */
 function forwardAdvice(n: NatNodeLike, s: NatStatusLike): string[] {
   if (n.verdict !== 'unreachable') return [];

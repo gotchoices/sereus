@@ -18,6 +18,7 @@ const BASE: NodeVerdictInput = {
   ws: upnp(10004),
   strandWsPort: upnp(21000),
   strandWsPortAssigned: 21000,
+  strandWsPortConfirmed: true,
   strandRange: { start: 21000, end: 21255 },
   hostKnown: true,
   cgnatDetected: false,

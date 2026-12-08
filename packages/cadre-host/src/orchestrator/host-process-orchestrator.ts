@@ -624,8 +624,8 @@ export class HostProcessOrchestrator implements Orchestrator {
       ...(opts.strandWsPort !== undefined ? { CADRE_STRAND_WS_PORT: String(opts.strandWsPort) } : {}),
       // What a STRAND node can use, unlike the two entries above: a host with no port in
       // it, which each node the child runs expands against the port it bound itself. Set
-      // only in `public` network mode, where a node's port is reachable at its own number
-      // — see `NatService.publicHosts`, which decides that, and
+      // wherever the strand ports behind it are reachable at their own numbers — see
+      // `NatService.publicHosts`, which decides that, and
       // `docs/hosting/cadre-host-nat.md` → "What each network mode makes joinable" for the
       // deployments this still leaves needing a relay.
       ...(declaredHosts.length > 0 ? { CADRE_PUBLIC_HOSTS: declaredHosts.join(',') } : {}),

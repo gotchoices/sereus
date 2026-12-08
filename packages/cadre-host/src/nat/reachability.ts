@@ -20,6 +20,8 @@ export interface NodeVerdictInput {
   strandWsPort: PortRoute | null;
   /** The port the host assigned it out of the strand range; null when the range had no room. */
   strandWsPortAssigned: number | null;
+  /** Whether the node's own `/status` confirmed it bound that port — see `NodeRoutes`. */
+  strandWsPortConfirmed: boolean;
   /** The host-wide strand port range — what an operator forwards, rather than the port in use. */
   strandRange: { start: number; end: number };
   /** Whether a public host part exists: a DDNS hostname, or a public IPv4. */
@@ -160,7 +162,9 @@ function firewallReminder(ports: PortEntry[]): string {
  *
  * The remedy names the host-wide strand port RANGE rather than the one port in use. A node
  * added later takes another port out of the same range, and an operator should not have to
- * go back to the router for each one.
+ * go back to the router for each one — but only where the router is what is missing. A
+ * port the node never confirmed binding is not opened by any router rule, so that case
+ * gets the node's own disagreement and no router remedy ({@link unconfirmedStrand}).
  */
 function strandShortfall(input: NodeVerdictInput): string | null {
   const route = input.strandWsPort;
@@ -168,13 +172,25 @@ function strandShortfall(input: NodeVerdictInput): string | null {
     return `This node has no shared strand port: the host's strand port range (${rangeText(input)}) was full when it `
       + 'started, so the strands it serves cannot be reached from outside. Widen the range and restart the node.';
   }
-  if (route === null) {
-    return `Its shared strand port ${input.strandWsPortAssigned} is not open yet: the node has not reported binding it.`;
-  }
-  if (usable(route, input.cgnatDetected)) return null;
+  if (!input.strandWsPortConfirmed) return unconfirmedStrand(input.strandWsPortAssigned, route);
+  if (route === null || usable(route, input.cgnatDetected)) return null;
   const lead = `The strands this node serves answer on port ${route.internalPort}, which is not reachable from outside`;
   if (route.error) return `${lead} (${route.error}). ${strandRemedy(input)}`;
   return `${lead}. ${strandRemedy(input)}`;
+}
+
+/**
+ * A strand port the node has not confirmed binding. With a route, that route's `error`
+ * already says how its report disagrees with the assignment; without one the node has
+ * simply not answered yet, which is what a node that is still starting looks like.
+ * Neither is a router problem, so neither carries a router remedy.
+ */
+function unconfirmedStrand(assignedPort: number, route: PortRoute | null): string {
+  if (!route?.error) {
+    return `Its shared strand port ${assignedPort} is not open yet: the node has not reported binding it.`;
+  }
+  return `The strands this node serves are not reachable from outside: ${route.error}. No rule on your router `
+    + "opens it — check that node's own configuration and log.";
 }
 
 /** What to do about an unreachable strand port, by the one cause that outranks the others. */

@@ -86,6 +86,12 @@ export interface NodeRoutes {
   strandWsPort: PortRoute | null;
   /** The port the host assigned that node out of its strand range; null when the range had no room. */
   strandWsPortAssigned: number | null;
+  /**
+   * Whether the node's own `/status` confirmed it bound that port. False, the route above
+   * is the record of the disagreement rather than anything the router did, which is what
+   * separates a remedy on the router from one on the node.
+   */
+  strandWsPortConfirmed: boolean;
 }
 
 /**
@@ -313,6 +319,7 @@ export class NatMappingTable {
         ws: entry.routes.ws === null ? null : this.readRoute(entry.routes.ws),
         strandWsPort: entry.routes.strand === null ? null : this.readRoute(entry.routes.strand),
         strandWsPortAssigned: entry.strandAssigned,
+        strandWsPortConfirmed: strandConfirmed(entry),
       }));
   }
 
@@ -437,11 +444,16 @@ export class NatMappingTable {
    * all while the node has simply not answered yet.
    */
   private async refreshStrandSlot(entry: NodeEntry): Promise<void> {
+    const wasConfirmed = strandConfirmed(entry);
     entry.strandReported = this.strandPorts?.get(entry.nodeId)?.sharedWsPort;
     if (strandConfirmed(entry)) {
-      // The target is always the row's own assignment — a changed assignment rebuilds the
-      // row — so a slot already on it keeps whatever route it holds.
-      entry.routes.strand ??= noRoute(entry.strandAssigned!);
+      // A slot already confirmed keeps whatever route it holds: the target is always the
+      // row's own assignment, since a changed assignment rebuilds the row. One that was
+      // NOT confirmed starts over, because the only route it can hold is the record of
+      // the node's own disagreement ({@link unconfirmedStrandRoute}) — left in place that
+      // error reads like a router refusal to `reconcileRoutes`, which then declines to
+      // ask for the port until the 30-minute renewal pass.
+      if (!wasConfirmed) entry.routes.strand = noRoute(entry.strandAssigned!);
       return;
     }
     if (entry.routes.strand?.source === 'upnp') await this.unmapRoute(entry, 'strand');

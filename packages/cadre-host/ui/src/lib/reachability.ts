@@ -43,9 +43,10 @@ export function portsOf(node: NodeReachability): Array<{ kind: PortKind; route: 
  * the host is behind CGNAT, which the page explains on its own.
  *
  * NOTE: the CLI builds the same sentence (`forwardAdvice` in
- * `src/bin/nat-output.ts`); if the rule for which ports to forward changes,
- * have the server send the port list in `NodeReachability` instead of
- * changing both copies.
+ * `src/bin/nat-output.ts`), and the strand range has its own pair of copies
+ * ({@link strandRangeInstruction} here, `printStrandRange` there); if the rule for which
+ * ports to forward changes, have the server send the ports to forward in
+ * `NodeReachability` and `NatStatusSnapshot` instead of changing all four.
  */
 export function forwardInstruction(
 	node: NodeReachability,
