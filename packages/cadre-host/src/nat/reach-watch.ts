@@ -37,8 +37,8 @@ export class ReachWatch {
   private readonly reread: (nodeId: string) => void;
   /** Node ids with a request in flight. */
   private readonly inFlight = new Set<string>();
-  /** `dockerId`s already reported as answering `/status` with no reach at all. */
-  private readonly reachlessChildren = new Set<string>();
+  /** The complaint already made about each child PROCESS — see {@link firstComplaint}. */
+  private readonly reported = new Map<string, string>();
 
   constructor(opts: ReachWatchOptions) {
     this.send = opts.send;
@@ -68,7 +68,7 @@ export class ReachWatch {
       }
       const want = desired(node);
       if (samePublicReach(report.publicReach, want)) continue;
-      this.sendTo(node.id, want);
+      this.sendTo(node, want);
     }
   }
 
@@ -79,51 +79,79 @@ export class ReachWatch {
    * connections. If a router is ever seen flapping fast enough for the requests to matter,
    * coalesce per node over a short window rather than reinstating a per-node interval.
    */
-  private sendTo(nodeId: string, reach: PublicReach): void {
-    this.inFlight.add(nodeId);
-    log('telling node %s it is reachable at %j', nodeId, reach);
-    void this.send(nodeId, reach)
-      .then(() => { this.reread(nodeId); })
-      .catch((err: unknown) => { logSendFailure(nodeId, err); })
-      .finally(() => { this.inFlight.delete(nodeId); });
+  private sendTo(node: ManagedNodeInfo, reach: PublicReach): void {
+    this.inFlight.add(node.id);
+    log('telling node %s it is reachable at %j', node.id, reach);
+    void this.send(node.id, reach)
+      .then(() => { this.reread(node.id); })
+      .catch((err: unknown) => { this.reportSendFailure(node, err); })
+      .finally(() => { this.inFlight.delete(node.id); });
+  }
+
+  /**
+   * A failed request, worded by what it says about retrying. A status no retry can fix has to
+   * reach an operator; everything else — a 503 from a child started removed, a child that
+   * answered nothing — is retried by the next pass and belongs in the debug log.
+   */
+  private reportSendFailure(node: ManagedNodeInfo, err: unknown): void {
+    // Nothing here stops retrying — the next pass re-derives the value and asks again, which
+    // is right even for these, since a respawn or a settings edit can clear them. It is only
+    // the console line that is said once, and the debug log still records every attempt.
+    const message = err instanceof PublicReachRequestError ? permanentRefusal(node.id, err) : null;
+    if (message !== null && this.firstComplaint(node, message)) {
+      console.error(message);
+      return;
+    }
+    log('telling node %s where it is reachable failed (retried by the next pass): %s', node.id, describeThrown(err));
   }
 
   /**
    * A child whose `/status` carries no reach field is running a `cadre-cli` from before the
-   * route existed — children outlive a manager update. Reported once per child PROCESS
-   * rather than once per pass: a 60-second backstop pass would otherwise fill the log for
-   * as long as that child runs.
+   * route existed — children outlive a manager update. Debug rather than console: it is a
+   * consequence of a manager update, and the node's next respawn settles it.
    */
   private reportReachlessChild(node: ManagedNodeInfo): void {
-    if (this.reachlessChildren.has(node.dockerId)) return;
-    this.reachlessChildren.add(node.dockerId);
+    if (!this.firstComplaint(node, 'no-reach-field')) return;
     log('node %s answers /status with no public reach; it runs a cadre-cli from before that '
       + 'field existed and is not told which of its ports are reachable until it respawns', node.id);
+  }
+
+  /**
+   * Whether `complaint` is being made about this child for the FIRST time, so a caller can
+   * say it once rather than on every pass — a 60-second backstop pass would otherwise repeat
+   * it for as long as that child runs. Keyed by child PROCESS, so a respawn is complained
+   * about again, and by the complaint itself, so a child that starts failing differently is
+   * not silenced by an earlier one.
+   */
+  private firstComplaint(node: ManagedNodeInfo, complaint: string): boolean {
+    if (this.reported.get(node.dockerId) === complaint) return false;
+    this.reported.set(node.dockerId, complaint);
+    return true;
   }
 
   /** A terminated node, or a respawned one, owes nothing to the record kept for its old child. */
   private forgetMissing(nodes: ManagedNodeInfo[]): void {
     const live = new Set(nodes.map((n) => n.dockerId));
-    for (const dockerId of this.reachlessChildren) {
-      if (!live.has(dockerId)) this.reachlessChildren.delete(dockerId);
+    for (const dockerId of this.reported.keys()) {
+      if (!live.has(dockerId)) this.reported.delete(dockerId);
     }
   }
 }
 
 /**
- * A failed request, worded by what it says about retrying. A 401 means the token on the
- * node's record is not the one its child holds, which no retry fixes and an operator has to
- * see; everything else — a 503 from a child started removed, a child that answered nothing —
- * is retried by the next pass and belongs in the debug log.
+ * What to tell an operator about a status no retry will clear, or null when the next pass
+ * may well succeed. Both of these are a disagreement between the manager and the child that
+ * only a restart or a code fix settles, so both are worth one line on the console.
  */
-function logSendFailure(nodeId: string, err: unknown): void {
-  if (err instanceof PublicReachRequestError && err.status === 401) {
-    console.error(
-      `cadre-host could not tell node ${nodeId} which of its ports are reachable: ${err.message}. `
-      + 'Its record holds a startup token its child does not; the node keeps whatever reach it '
-      + `started with until it is restarted (\`cadre-host node remove ${nodeId}\` and re-join if it persists).`,
-    );
-    return;
+function permanentRefusal(nodeId: string, err: PublicReachRequestError): string | null {
+  const lead = `cadre-host could not tell node ${nodeId} which of its ports are reachable: ${err.message}.`;
+  if (err.status === 401) {
+    return `${lead} Its record holds a startup token its child does not; the node keeps whatever reach it `
+      + `started with until it is restarted (\`cadre-host node remove ${nodeId}\` and re-join if it persists).`;
   }
-  log('telling node %s where it is reachable failed (retried by the next pass): %s', nodeId, describeThrown(err));
+  if (err.status === 400) {
+    return `${lead} The child refused the value as malformed, so it keeps whatever reach it started with. `
+      + 'Check the dynamic-DNS hostname and the forwarded ports in `cadre-host nat status`; this is a bug if they look right.';
+  }
+  return null;
 }

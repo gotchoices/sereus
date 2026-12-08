@@ -72,13 +72,6 @@ const LIVENESS_POLL_MS = 100;
 
 const CADRE_ENV_PREFIX = 'CADRE_';
 
-/**
- * The reach of a child nothing can be made reachable for: no declared host, and a port map
- * that is present and empty, which `@serfab/cadre-core` reads as "these hosts reach no
- * port" rather than as "no restriction". Neither environment variable is set for it.
- */
-const NO_REACH: PublicReach = { hosts: [], ports: {} };
-
 /** The route a manager replaces a running child's public reach on (`cadre-cli`'s health server). */
 const PUBLIC_REACH_PATH = '/public-reach';
 
@@ -575,17 +568,42 @@ export class HostProcessOrchestrator implements Orchestrator {
   }
 
   /**
-   * The reach a child starts with, or none — same fail-soft contract as
-   * {@link announceAddrsFor}: a child that advertises no declared host is still reachable
-   * at whatever its own interfaces hold.
+   * The two reach variables a child starts with — `CADRE_PUBLIC_HOSTS` and
+   * `CADRE_PUBLIC_PORTS` — or neither. What a STRAND node can use, unlike
+   * `CADRE_APPEND_ANNOUNCE_ADDRS`: hosts with no port in them, which each node the child
+   * runs expands against the port it bound itself, and the map saying which of those ports
+   * work and under which outside number. `NatService.publicReachFor` decides both, and
+   * never names a host without a port or a port without a host, so the two are set together
+   * or not at all (`docs/hosting/cadre-host-nat.md` → "Public addresses per node").
+   *
+   * A child told neither reports an ABSENT port map on its `/status`, which cadre-core reads
+   * as "no restriction" rather than as the empty map the manager means. `ReachWatch`
+   * therefore writes the empty reach into it once, on the first comparison after its first
+   * answer, and is then quiet. Setting an empty `CADRE_PUBLIC_PORTS` here instead would save
+   * that one request at the cost of a variable that says nothing.
    */
-  private publicReachFor(containerId: string, ports: NodePorts, strandWsPort?: number): PublicReach {
-    if (!this.publicReach) return NO_REACH;
+  private publicReachEnv(containerId: string, ports: NodePorts, strandWsPort?: number): NodeJS.ProcessEnv {
+    const reach = this.askPublicReach(containerId, ports, strandWsPort);
+    const reachablePorts = reach?.ports ?? {};
+    if (reach === undefined || reach.hosts.length === 0 || Object.keys(reachablePorts).length === 0) return {};
+    return {
+      CADRE_PUBLIC_HOSTS: reach.hosts.join(','),
+      CADRE_PUBLIC_PORTS: JSON.stringify(reachablePorts),
+    };
+  }
+
+  /**
+   * The reach hook's answer, or undefined when there is no hook or it threw — same
+   * fail-soft contract as {@link announceAddrsFor}: a child that advertises no declared host
+   * is still reachable at whatever its own interfaces hold.
+   */
+  private askPublicReach(containerId: string, ports: NodePorts, strandWsPort?: number): PublicReach | undefined {
+    if (!this.publicReach) return undefined;
     try {
       return this.publicReach(containerId, ports, strandWsPort);
     } catch (err) {
       log('public-reach hook failed for %s; it starts with no declared host: %s', containerId, (err as Error).message);
-      return NO_REACH;
+      return undefined;
     }
   }
 
@@ -636,8 +654,6 @@ export class HostProcessOrchestrator implements Orchestrator {
     const heapBytes = parseMemoryLimit(memoryLimit);
     const heapMB = heapBytes !== undefined ? Math.max(64, Math.floor(heapBytes / (1024 * 1024))) : undefined;
     const announcedAddrs = this.announceAddrsFor(containerId, ports);
-    const reach = this.publicReachFor(containerId, ports, opts.strandWsPort);
-    const reachablePorts = reach.ports ?? {};
 
     const env: NodeJS.ProcessEnv = {
       // Scrubbed, not raw process.env: every CADRE_* config-override key is
@@ -667,25 +683,10 @@ export class HostProcessOrchestrator implements Orchestrator {
       // node binds a WebSocket port the operating system picks and nothing outside the child
       // can open the number in advance.
       ...(opts.strandWsPort !== undefined ? { CADRE_STRAND_WS_PORT: String(opts.strandWsPort) } : {}),
-      // What a STRAND node can use, unlike the two entries above: hosts with no port in
-      // them, which each node the child runs expands against the port it bound itself, and
-      // the map saying which of those ports actually work and under which outside number.
-      // `NatService.publicReachFor` decides both, and never names a host without a port or a
-      // port without a host — so these two are set together or not at all, and a child told
-      // neither advertises no declared host (`docs/hosting/cadre-host-nat.md` → "Public
-      // addresses per node").
-      //
-      // A child told neither reports an ABSENT port map on its `/status`, which cadre-core
-      // reads as "no restriction" rather than as the empty map the manager means. `ReachWatch`
-      // therefore writes the empty reach into it once, on the first comparison after its first
-      // answer, and is then quiet. Setting an empty `CADRE_PUBLIC_PORTS` here instead would
-      // save that one request at the cost of a variable that says nothing.
-      ...(reach.hosts.length > 0 && Object.keys(reachablePorts).length > 0
-        ? {
-            CADRE_PUBLIC_HOSTS: reach.hosts.join(','),
-            CADRE_PUBLIC_PORTS: JSON.stringify(reachablePorts),
-          }
-        : {}),
+      // Where this node is reachable from outside, as a pair set together or not at all —
+      // see {@link publicReachEnv}, which also says why a child told neither still costs
+      // one corrective request once it is running.
+      ...this.publicReachEnv(containerId, ports, opts.strandWsPort),
       // Pin each child's node-local state (trusted-owner anchor, retained
       // cold-start dial targets) to its OWN workdir. This is the same value the
       // cli would derive by default (the config file lives here too), but stated
