@@ -18,6 +18,45 @@
  * the SecretsStore (keytar, with a 0600 file fallback).
  */
 
+import type { PublicReach } from '@serfab/cadre-core';
+
+/**
+ * What one node's own `/status` last said about itself, as the hosted-node watcher read it.
+ * The NAT layer needs both halves: the port before it opens one on the router, and the reach
+ * to tell whether the node still holds the one the host would give it now.
+ *
+ * The number cadre-host put in the child's environment is not enough on its own. A child
+ * that failed its config check, or has not started, or whose port something else on the
+ * machine holds, is a child whose port must not be opened on the router.
+ */
+export interface NodeSelfReport {
+  /** The shared strand WebSocket port the node bound; `null` when it bound none. */
+  sharedWsPort: number | null;
+  /**
+   * Where the node says it is reachable from outside. `undefined` when its `/status` carries
+   * no such field at all, which means a child still running an older `cadre-cli` — children
+   * outlive a manager update.
+   */
+  publicReach: PublicReach | undefined;
+}
+
+/**
+ * Where the NAT layer reads each node's own report of itself, and asks for a fresh read:
+ * the hosted-node watcher's view of every node's `/status`. Absent, no strand port is
+ * mapped, no strand route is reported and no node is told its reach.
+ */
+export interface NodeReportSource {
+  /** Undefined until that node's `/status` has answered at all. */
+  get(nodeId: string): NodeSelfReport | undefined;
+  /** Fired when any node's report changed, so a pass runs without waiting for the backstop timer. */
+  subscribe(listener: () => void): () => void;
+  /**
+   * Ask for a fresh `/status` read of one node, so a value just written into it is read back
+   * rather than waited for. Fire-and-forget: the read lands as a {@link subscribe} change.
+   */
+  reread(nodeId: string): void;
+}
+
 /** Reachability roll-up across the host's running nodes — see `reachability.ts`. */
 export type DirectReachability = 'reachable' | 'unreachable' | 'unknown' | 'cgnat';
 

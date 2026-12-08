@@ -26,12 +26,6 @@ export interface PersistedHandle {
   /** The public addresses the child was started announcing. Absent in a file written before they existed. */
   announcedAddrs?: string[];
   /**
-   * The declared hosts the child was started with. Absent in a file written before they
-   * existed, and read as none — so the first address check restarts that node once, which
-   * is what it takes to learn whether it should have one.
-   */
-  declaredHosts?: string[];
-  /**
    * The one WebSocket port the child publishes its strands on. Persisted beside the ports
    * above for the same reason: a re-spawn is owed the same port, or every strand it serves
    * publishes a new address at once. Absent for a child spawned while the host's strand range

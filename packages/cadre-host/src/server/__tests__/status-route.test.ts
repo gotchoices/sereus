@@ -41,8 +41,7 @@ describe('GET /api/status', () => {
           workdir: '/tmp/alice',
           ports: { health: 1, metrics: 2, p2p: 3, ws: 5 },
           announcedAddrs: [],
-          declaredHosts: [],
-        },
+                  },
       ]),
       nat: fakeNat(SAMPLE_CONNECTIVITY),
     });

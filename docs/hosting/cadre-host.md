@@ -130,11 +130,13 @@ The storage limit an admin sets for a hosted node (`resources.storageQuotaBytes`
 
 A child takes its configuration only from its own `cadre.json` and the variables the orchestrator sets for it. `cadre-cli` lets `CADRE_*` environment variables override the config file, and a child inherits the manager's environment, so one `CADRE_PARTY_ID` set on the manager would reconfigure every node. `HostProcessOrchestrator` therefore removes every `CADRE_`-prefixed variable from the inherited environment before adding the per-child ones.
 
+Among those per-child variables are the ports the child binds and where it is reachable from outside: its listen addresses, its shared strand port, the public addresses its control node announces, and the hosts plus port map every node inside it vouches for itself with ([What each node is told it is reachable at](cadre-host-nat.md#what-each-node-is-told-it-is-reachable-at)). The reach is the only one of them a manager can replace on a running child; the rest are read once, at start.
+
 ### Ports
 
 Every node holds four ports from the orchestrator's range (10000–20000): health, metrics, libp2p TCP and libp2p WebSocket. The libp2p ports listen on all IPv4 interfaces. The NAT layer maps only the TCP and WebSocket ports; the WebSocket port is the one a phone dials.
 
-Each child also gets **one** port from a second range (21000–21255): the shared WebSocket port it publishes every strand it serves on, routed by each strand node's peer id in the request path ([Where the port comes from](../network/strand-addressing.md#where-the-port-comes-from)). The NAT layer maps it like the other two, under rules of its own ([The strand port has three rules of its own](cadre-host-nat.md#the-strand-port-has-three-rules-of-its-own)).
+Each child also gets **one** port from a second range (21000–21255): the shared WebSocket port it publishes every strand it serves on, routed by each strand node's peer id in the request path ([Where the port comes from](../network/strand-addressing.md#where-the-port-comes-from)). The NAT layer maps it like the other two, under rules of its own ([The strand port has two rules of its own](cadre-host-nat.md#the-strand-port-has-two-rules-of-its-own)).
 
 - **The two ranges must not overlap.** The orchestrator refuses to start when they do: a node's control port and its own strand port can never be the same number.
 - **The port survives a respawn.** It is persisted on the node's handle and reserved again at startup, so a node that comes back keeps the addresses its strands published, and its router entry with them.

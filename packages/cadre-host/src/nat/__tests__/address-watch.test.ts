@@ -1,12 +1,11 @@
 /**
- * AddressWatch compares TWO spawn-time values per node, not one.
+ * `AddressWatch` compares each spawn-time value as a SET, not as a list.
  *
- * A child is told where it is reachable in two ways: the public multiaddrs its control node
- * announces, and the port-less host every node inside it — strand nodes included — expands
- * against the port it bound itself. It reads both only at start. For as long as the check
- * compared only the first, a change that moved only the second reached nothing already
- * running: the two can come out byte-identical across a `lan` ↔ `public` switch, because a
- * router forward commonly uses the same port number on both sides.
+ * Whether a difference asks for a restart, and the rate limit that bounds how often, are
+ * driven end-to-end in `nat-service.test.ts`. What is only visible here is the comparison
+ * itself: the announced addresses come out of `buildPublicAddresses` in a fixed order today,
+ * so a list comparison would pass every test and still restart every node the day that order
+ * changes.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -27,7 +26,6 @@ function running(id: string, spawnedWith: ExpectedNodeAddresses): ManagedNodeInf
     workdir: `/w/${id}`,
     ports: { health: 1, metrics: 2, p2p: 10002, ws: 10003 },
     announcedAddrs: spawnedWith.announcedAddrs,
-    declaredHosts: spawnedWith.declaredHosts,
   };
 }
 
@@ -40,22 +38,11 @@ function watcher(): { watch: AddressWatch; restarted: string[] } {
 }
 
 describe('AddressWatch', () => {
-  it('asks for a restart when only the declared hosts differ', () => {
+  it('asks for nothing when the same addresses come back in another order', () => {
     const { watch, restarted } = watcher();
-    const node = running('a', { announcedAddrs: ADDRS, declaredHosts: [] });
+    const node = running('a', { announcedAddrs: ADDRS });
 
-    watch.check([node], () => ({ announcedAddrs: ADDRS, declaredHosts: ['/ip4/203.0.113.10'] }));
-
-    expect(restarted).toEqual(['a']);
-  });
-
-  it('asks for nothing when both expectations match', () => {
-    const { watch, restarted } = watcher();
-    const expected: ExpectedNodeAddresses = { announcedAddrs: ADDRS, declaredHosts: ['/ip4/203.0.113.10'] };
-    const node = running('a', expected);
-
-    // Order must not count: both are compared as sets.
-    watch.check([node], () => ({ announcedAddrs: [...ADDRS].reverse(), declaredHosts: expected.declaredHosts }));
+    watch.check([node], () => ({ announcedAddrs: [...ADDRS].reverse() }));
 
     expect(restarted).toEqual([]);
   });

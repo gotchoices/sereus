@@ -99,8 +99,7 @@ describe('publisher wiring', () => {
       workdir: '/tmp',
       ports: { health: 1, metrics: 2, p2p: 3, ws: 5 },
       announcedAddrs: [],
-      declaredHosts: [],
-    });
+          });
     expect(received).toContainEqual({
       type: 'node-state-changed',
       nodeId: 'alice',

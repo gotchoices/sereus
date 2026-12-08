@@ -1,7 +1,7 @@
 import debug from 'debug';
 
-import { describeThrown } from '@serfab/cadre-core';
-import type { PortKind, PortRoute } from './types.js';
+import { describeThrown, type PublicReach } from '@serfab/cadre-core';
+import type { NodeReportSource, PortKind, PortRoute } from './types.js';
 import { DEFAULT_REFRESH_MS, type PortMapper } from './port-mapper.js';
 import type { ManagedNodeInfo, NodeStateListener } from '../orchestrator/types.js';
 
@@ -27,22 +27,12 @@ export interface NatNodeSource {
   onStateChange(listener: NodeStateListener): () => void;
   /** The host-wide range every node's shared strand WebSocket port is taken from, one per node. */
   strandPortRange(): { start: number; end: number };
-}
-
-/**
- * Where the table learns whether a node actually bound the shared strand WebSocket port
- * the host assigned it: each node's own `/status`, as the hosted-node watcher last read
- * it. Absent, no strand port is mapped and no strand route is reported.
- *
- * The number cadre-host put in the child's environment is not enough on its own. A child
- * that failed its config check, or has not started, or whose port something else on the
- * machine holds, is a child whose port must not be opened on the router.
- */
-export interface StrandPortSource {
-  /** Undefined until that node's `/status` has answered; `sharedWsPort` null when it bound none. */
-  get(nodeId: string): { sharedWsPort: number | null } | undefined;
-  /** Fired when any node's report changed, so a pass runs without waiting for the backstop timer. */
-  subscribe(listener: () => void): () => void;
+  /**
+   * Put a public reach in force on one RUNNING node's child, so it advertises the ports the
+   * host has actually made reachable. The orchestrator owns the request because it owns the
+   * child's health port and startup token (`HostProcessOrchestrator.putPublicReach`).
+   */
+  putPublicReach(nodeId: string, reach: PublicReach): Promise<void>;
 }
 
 /** A node's two mapped control ports — `tcp` is `NodePorts.p2p`, `ws` is `NodePorts.ws`. */
@@ -57,7 +47,7 @@ export interface NodePortPair {
  * WebSocket port. `strand` is not a {@link PortKind} because no per-node manual forward
  * names it — the operator forwards the host-wide range instead.
  */
-type RouteSlot = PortKind | 'strand';
+export type RouteSlot = PortKind | 'strand';
 
 const ROUTE_SLOTS: ReadonlyArray<RouteSlot> = ['tcp', 'ws', 'strand'];
 
@@ -127,8 +117,8 @@ export interface NatMappingPasses {
 export interface NatMappingTableOptions {
   /** Where the hosted nodes and their ports come from. */
   nodeSource: NatNodeSource;
-  /** Whether each node bound the strand port it was assigned; absent, none is mapped. */
-  strandPorts?: StrandPortSource;
+  /** Each node's own report of itself, for the strand port it bound; absent, none is mapped. */
+  nodeReports?: NodeReportSource;
   /** The router. */
   portMapper: PortMapper;
   /** Clock; the unmap grace and every lease expiry are read from it. */
@@ -208,11 +198,7 @@ function unconfirmedStrandRoute(entry: NodeEntry): PortRoute | null {
  * The strand port is the only one of the three with rules of its own, and nothing here
  * changes how the two control ports behave:
  *   - It is mapped only once the node's own `/status` reports it bound the number
- *     cadre-host assigned it ({@link StrandPortSource}).
- *   - It is mapped **at its own number or not at all**: a strand node derives its
- *     advertised address by expanding the declared host against the port it bound
- *     itself, so a translated external port would advertise an address that reaches
- *     nothing (see {@link mapRoute}).
+ *     cadre-host assigned it ({@link NodeReportSource}).
  *   - A node's per-strand TCP ports are deliberately never mapped. Every platform that
  *     dials a strand node across a party boundary dials WebSocket; those ports stay
  *     bound for the party's own machines on the LAN, and only the router entry goes.
@@ -239,7 +225,7 @@ function unconfirmedStrandRoute(entry: NodeEntry): PortRoute | null {
  */
 export class NatMappingTable {
   private readonly nodeSource: NatNodeSource;
-  private readonly strandPorts: StrandPortSource | null;
+  private readonly nodeReports: NodeReportSource | null;
   private readonly portMapper: PortMapper;
   private readonly nowFn: () => Date;
   private readonly leaseTtlMs: number;
@@ -260,7 +246,7 @@ export class NatMappingTable {
 
   constructor(opts: NatMappingTableOptions) {
     this.nodeSource = opts.nodeSource;
-    this.strandPorts = opts.strandPorts ?? null;
+    this.nodeReports = opts.nodeReports ?? null;
     this.portMapper = opts.portMapper;
     this.nowFn = opts.now;
     this.leaseTtlMs = opts.leaseTtlMs;
@@ -325,13 +311,27 @@ export class NatMappingTable {
 
   /**
    * The route held for one of a node's ports. Null when there is no row for
-   * that node, no route of that kind, or the row holds that kind on another
+   * that node, no route in that slot, or the row holds that slot on another
    * internal port — a respawn moved the port and no pass has caught up yet.
    */
-  routeFor(nodeId: string, kind: PortKind, internalPort: number): PortRoute | null {
-    const route = this.rows.get(nodeId)?.routes[kind];
+  routeFor(nodeId: string, slot: RouteSlot, internalPort: number): PortRoute | null {
+    const route = this.rows.get(nodeId)?.routes[slot];
     if (!route || route.internalPort !== internalPort) return null;
     return this.readRoute(route);
+  }
+
+  /**
+   * The external port the operator says they forwarded for one slot, or undefined when
+   * none. A control port's forward is recorded per node and per kind; the strand port has
+   * no entry of its own — the operator declares the whole host-wide range forwarded, and
+   * every port in it is then reached at its own number.
+   *
+   * Public because `NatService` asks the same question of a port the table has no row for
+   * yet, when it predicts what a node about to spawn will be reachable at.
+   */
+  manualExternalPort(nodeId: string, slot: RouteSlot, internalPort: number): number | undefined {
+    if (slot !== 'strand') return this.manualForward(nodeId, slot);
+    return this.policyOf().strandRangeForwarded ? internalPort : undefined;
   }
 
   // --- passes ---
@@ -445,7 +445,7 @@ export class NatMappingTable {
    */
   private async refreshStrandSlot(entry: NodeEntry): Promise<void> {
     const wasConfirmed = strandConfirmed(entry);
-    entry.strandReported = this.strandPorts?.get(entry.nodeId)?.sharedWsPort;
+    entry.strandReported = this.nodeReports?.get(entry.nodeId)?.sharedWsPort;
     if (strandConfirmed(entry)) {
       // A slot already confirmed keeps whatever route it holds: the target is always the
       // row's own assignment, since a changed assignment rebuilds the row. One that was
@@ -498,17 +498,6 @@ export class NatMappingTable {
     }
   }
 
-  /**
-   * The external port the operator says they forwarded for one slot, or undefined when
-   * none. A control port's forward is recorded per node and per kind; the strand port has
-   * no entry of its own — the operator declares the whole host-wide range forwarded, and
-   * every port in it is then reached at its own number.
-   */
-  private manualExternalPort(nodeId: string, slot: RouteSlot, internalPort: number): number | undefined {
-    if (slot !== 'strand') return this.manualForward(nodeId, slot);
-    return this.policyOf().strandRangeForwarded ? internalPort : undefined;
-  }
-
   private async renewPass(): Promise<void> {
     if (!this.started) return;
     const policy = this.policyOf();
@@ -526,15 +515,10 @@ export class NatMappingTable {
   }
 
   /**
-   * Ask the router for one port. A refusal records `error` on that port only.
-   *
-   * A strand port granted an external number other than its own is released again and
-   * records an error instead: the control ports tolerate a translated grant because the
-   * host tells the child its external port directly (`CADRE_APPEND_ANNOUNCE_ADDRS`),
-   * while a strand node derives its own advertised address by expanding the declared host
-   * against the port it bound itself. No channel could tell it a different number, so a
-   * translated mapping would advertise an address that reaches nothing. The host picks the
-   * port out of its own range, so a conflict on the router is the rare case.
+   * Ask the router for one port. A refusal records `error` on that port only. A port the
+   * router grants under another external number records that number, strand port included:
+   * `NatService.publicReachFor` carries it to the node, which advertises the granted number
+   * rather than the one it bound.
    *
    * NOTE: a router that stops answering costs each attempt its 10 s timeout, so a
    * pass over N mapped ports can take 10 s × N; passes are serialized, so they queue
@@ -546,10 +530,6 @@ export class NatMappingTable {
     const internalPort = previous.internalPort;
     try {
       const result = await this.portMapper.map({ internalPort, protocol: 'tcp', ttlMs: this.leaseTtlMs });
-      if (slot === 'strand' && result.externalPort !== internalPort) {
-        await this.releaseTranslatedStrandPort(entry, internalPort, result.externalPort);
-        return;
-      }
       entry.routes[slot] = {
         internalPort,
         externalPort: result.externalPort,
@@ -566,31 +546,6 @@ export class NatMappingTable {
       entry.routes[slot] = live ? { ...previous, error: message } : { ...noRoute(internalPort), error: message };
       log('mapping %s %s port %d failed: %s', entry.nodeId, slot, internalPort, message);
     }
-  }
-
-  /**
-   * Give up a strand mapping the router put on another external port. The router call goes
-   * direct rather than through {@link unmapRoute}, which resets the route and would drop
-   * the error this records.
-   *
-   * NOTE: the delete only asks. `UpnpPortMapper.unmap` names the internal port as the
-   * external one, so a mapping the router granted elsewhere is not actually deleted and
-   * lingers until its one-hour lease ends; the renewal pass then asks for the port again
-   * every 30 minutes, which is right (the conflict can clear) but costs one map/unmap pair
-   * per node and can keep that router entry alive. If a persistently translating router
-   * ever matters, stop re-requesting until the node reports a different port.
-   */
-  private async releaseTranslatedStrandPort(entry: NodeEntry, internalPort: number, externalPort: number): Promise<void> {
-    const error = `the router mapped strand port ${internalPort} to external port ${externalPort} instead of ${internalPort}; `
-      + 'a strand node can only advertise the port it bound itself, so this mapping is not used '
-      + '(it expires with its one-hour lease)';
-    try {
-      await this.portMapper.unmap(internalPort, 'tcp');
-    } catch (err) {
-      log('releasing translated strand port %d of %s failed: %s', internalPort, entry.nodeId, describeThrown(err));
-    }
-    entry.routes.strand = { ...noRoute(internalPort), error };
-    log('%s: %s', entry.nodeId, error);
   }
 
   private async unmapRoute(entry: NodeEntry, slot: RouteSlot): Promise<void> {

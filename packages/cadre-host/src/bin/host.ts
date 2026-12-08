@@ -44,7 +44,7 @@ import {
   HOSTED_NODE_REAP_SWEEP_MS,
   HOSTED_NODE_SPAWNING_TTL_MS,
 } from '../hosted/index.js';
-import { effectiveNetworkMode, NatService, NatStore, publicInterfaceAddress } from '../nat/index.js';
+import { effectiveNetworkMode, NatService, NatStore, noPublicReach, publicInterfaceAddress } from '../nat/index.js';
 import type { ManualForwardPatch } from '../nat/types.js';
 import { createSecretsStore } from '../nat/secrets/index.js';
 import {
@@ -294,7 +294,8 @@ program
         rootDir: join(cfg.dataDir, 'orchestrator'),
         pushResolver: () => resolvePushCredentials(pushSecrets, readHostConfig(cfgPath).push),
         announceAddrs: (id, ports) => addresses.source?.publicAddressesFor(id, ports) ?? [],
-        publicHosts: () => addresses.source?.publicHosts() ?? [],
+        publicReach: (id, ports, strandWsPort) =>
+          addresses.source?.publicReachFor(id, ports, strandWsPort) ?? noPublicReach(),
       });
       await orchestrator.init();
 
@@ -306,16 +307,17 @@ program
       // for re-attached nodes land in the background. Best-effort: a failure
       // here leaves the management API up.
       //
-      // The strand-port reports come from the hosted-node service, which takes this
+      // Each node's report of itself comes from the hosted-node service, which takes this
       // service as its address source — so each reaches the other late-bound, and the
       // hosted-node service is built before `start()` subscribes to its changes.
-      const strandPorts: { source?: HostedNodeService } = {};
+      const reports: { source?: HostedNodeService } = {};
       const natService = new NatService({
         rootDir: cfg.dataDir,
         nodeSource: orchestrator,
-        strandPorts: {
-          get: (nodeId) => strandPorts.source?.strandPortsOf(nodeId),
-          subscribe: (listener) => strandPorts.source?.onChange(() => listener()) ?? (() => {}),
+        nodeReports: {
+          get: (nodeId) => reports.source?.nodeReportOf(nodeId),
+          subscribe: (listener) => reports.source?.onChange(() => listener()) ?? (() => {}),
+          reread: (nodeId) => { reports.source?.rereadStatus(nodeId); },
         },
       });
       addresses.source = natService;
@@ -331,7 +333,7 @@ program
         // Re-read per claim code so a Settings edit (or a hand edit) applies to the next code shown.
         claimAddressSettings: () => readHostConfig(cfgPath).claimAddresses,
       });
-      strandPorts.source = hostedNodes;
+      reports.source = hostedNodes;
 
       try {
         await natService.start();
@@ -352,9 +354,10 @@ program
       // Follows each node's /status: the claim, and whether it holds a connection.
       hostedNodes.startWatching();
 
-      // A node learns its public addresses only at start, so one whose addresses
+      // A node learns the addresses it announces only at start, so one whose addresses
       // changed (a mapping on another port, a forward, the DDNS hostname, the external
-      // IP) is restarted, at most once per node per 10 minutes.
+      // IP) is restarted, at most once per node per 10 minutes. Where the node is
+      // reachable needs no restart: the NAT layer writes that into the running child.
       natService.onNodeAddressesStale((id) => hostedNodeSupervisor.restart(id));
 
       // Reap records stuck in `spawning`: a host that died between writing the

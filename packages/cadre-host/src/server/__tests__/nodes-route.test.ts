@@ -35,8 +35,7 @@ const SAMPLE_NODE: ManagedNodeInfo = {
   workdir: '',
   ports: { health: 11, metrics: 12, p2p: 13, ws: 15 },
   announcedAddrs: [],
-  declaredHosts: [],
-};
+  };
 
 describe('/api/nodes routes', () => {
   let app: ReturnType<typeof Fastify>;

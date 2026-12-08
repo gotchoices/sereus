@@ -64,11 +64,15 @@ export function isDnsHostname(s: string): boolean {
 }
 
 /**
- * Under CGNAT a UPnP route produces nothing: the router's mapping is on a
- * carrier-private address. A manual route still does, since the user asserted
- * the forward (the CGNAT check can misfire).
+ * The port one route is reached at from outside, or null when it is reached at none: a
+ * route with no source or no external port is not reachable, and under CGNAT neither is a
+ * UPnP route, whose mapping is on a carrier-private address. A manual route still is, since
+ * the user asserted the forward (the CGNAT check can misfire).
+ *
+ * The one rule for "this port works from outside, under this number", so that the addresses
+ * built here and the port map `NatService.publicReachFor` hands each node cannot disagree.
  */
-function routedPort(route: PortRoute, cgnatDetected: boolean): number | null {
+export function routedPort(route: PortRoute, cgnatDetected: boolean): number | null {
   if (route.externalPort === null || route.source === null) return null;
   if (cgnatDetected && route.source === 'upnp') return null;
   return route.externalPort;

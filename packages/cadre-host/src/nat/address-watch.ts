@@ -27,18 +27,16 @@ export type NodeAddressesStaleListener = (nodeId: string) => void | Promise<void
 export interface ExpectedNodeAddresses {
   /** `CADRE_APPEND_ANNOUNCE_ADDRS`: the public multiaddrs the node's control node announces. */
   announcedAddrs: string[];
-  /**
-   * `CADRE_PUBLIC_HOSTS`: the port-less hosts every node inside the child — its strand nodes
-   * included — expands against the port it bound itself.
-   */
-  declaredHosts: string[];
 }
 
 /**
- * Notices a running node whose idea of where it is reachable differs from what the host
- * would hand out now, and asks its listeners to restart that node. A child reads both
- * values only at start, so a restart is how a changed mapping, forward, DDNS hostname,
- * external IP or network mode reaches it.
+ * Notices a running node whose announced addresses differ from what the host would hand out
+ * now, and asks its listeners to restart that node. A child reads them only at start, so a
+ * restart is how a changed mapping, forward, DDNS hostname, external IP or network mode
+ * reaches them.
+ *
+ * Where the node is reachable is NOT here: `ReachWatch` replaces that on the running child
+ * instead, since `PUT /public-reach` can.
  */
 export class AddressWatch {
   private readonly listeners = new Set<NodeAddressesStaleListener>();
@@ -54,11 +52,10 @@ export class AddressWatch {
   }
 
   /**
-   * Compare every running node's spawn-time addresses with `expected(node)`, each as a set,
-   * and ask for a restart of each node that differs in either and was not restarted within
-   * {@link NAT_ADDRESS_RESTART_MIN_INTERVAL_MS}. One restart covers both differences, and
-   * both share the one rate limit — a flapping router still costs at most one restart per
-   * node per window.
+   * Compare every running node's spawn-time addresses with `expected(node)`, as a set, and
+   * ask for a restart of each node that differs and was not restarted within
+   * {@link NAT_ADDRESS_RESTART_MIN_INTERVAL_MS} — so a flapping router costs at most one
+   * restart per node per window.
    */
   check(nodes: ManagedNodeInfo[], expected: (node: ManagedNodeInfo) => ExpectedNodeAddresses): void {
     this.forgetMissing(nodes);
@@ -104,15 +101,12 @@ export class AddressWatch {
 
 /**
  * Which of a running node's spawn-time address values no longer match what the host would
- * hand out, as a phrase for the log, or `null` when both match. Naming the difference is
- * what tells an operator reading the log whether the restart came from a changed router
- * mapping or a changed network mode.
+ * hand out, as a phrase for the log, or `null` when they match. Naming the difference is
+ * what tells an operator reading the log what the restart came from, and is why this stays a
+ * phrase rather than a boolean while {@link ExpectedNodeAddresses} holds one field.
  */
 function staleFields(node: ManagedNodeInfo, expected: ExpectedNodeAddresses): string | null {
-  const stale: string[] = [];
-  if (!sameAddressSet(node.announcedAddrs, expected.announcedAddrs)) stale.push('announced addresses');
-  if (!sameAddressSet(node.declaredHosts, expected.declaredHosts)) stale.push('declared hosts');
-  return stale.length === 0 ? null : stale.join(' and ');
+  return sameAddressSet(node.announcedAddrs, expected.announcedAddrs) ? null : 'announced addresses';
 }
 
 function sameAddressSet(a: readonly string[], b: readonly string[]): boolean {

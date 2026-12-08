@@ -25,14 +25,11 @@ The `network` setting in `nat.json` says where the machine sits.
 - **Shutdown unmaps nothing.** Hosted children keep running across a restart of the service, so their mappings must outlive it.
 - **Turning UPnP off** releases every UPnP route and keeps the manual ones.
 
-### The strand port has three rules of its own
+### The strand port has two rules of its own
 
 One router entry per node covers every strand it serves, however many come and go, which is the point of the shared port: a home router's mapping table commonly holds 32 to 128 entries, and a host running four nodes spends four of them on strands rather than two per open strand.
 
 - **Only once the node confirms it.** The port is mapped when the node's own `/status` reports it bound the number cadre-host assigned it. The number the manager put in the child's environment does not prove it was bound: a child that failed its config check, has not started, or whose port something else on the machine holds must not have that port opened. A port reported as another number is not mapped either — the child's configuration and the manager's record disagree, and the route records both numbers. Because the shared listener binds at node start rather than when a strand opens, there is no window where a strand is open and its port is not yet mapped.
-- **At its own number or not at all.** A router that grants a different external port has the mapping given up and the route records why. The control ports tolerate a translated grant because the host tells the child its external port directly (`CADRE_APPEND_ANNOUNCE_ADDRS`), while a strand node derives its advertised address by expanding the declared host against the port it bound itself. A node does take a translated number — `network.publicPorts` and `CadreNode.setPublicReach` carry one ([A node's own public address](../network/strand-addressing.md#a-nodes-own-public-address)) — but cadre-host does not yet send it, so a translated mapping would advertise an address that reaches nothing.
-
-  cadre-host picks the port out of its own range, so a conflict on the router is the rare case, and the error beats a dead address. Giving the mapping up only asks: a mapping granted elsewhere is one the library's delete cannot name, so it expires with its lease. (ticket `cadre-host-tells-each-node-which-strand-ports-are-reachable`)
 - **The per-strand TCP ports are never mapped.** Each strand node also binds a TCP port the operating system picks. Every platform that dials a strand node across a party boundary dials WebSocket, and the one pair that would have used TCP — two always-on machines in different parties — runs a WebSocket listener too. Those ports stay bound so the party's own machines keep using them on the LAN, where per-message overhead matters most; only the router entry goes. They are not counted against a node's reachability either: they are unmapped on purpose.
 
 Renewal costs one more SOAP call per node per cycle than the two control ports did, so a four-node host renews twelve mappings every 30 minutes whatever its strand count.
@@ -84,37 +81,33 @@ A hostname given for a provider is stored as that provider's full name (`foo` be
 
 ## Public addresses per node
 
-`NatService.publicAddressesFor` builds the addresses through which one node is reachable from outside: `<host>/tcp/<externalPort>` and `<host>/tcp/<externalPort>/ws`, one per routed **control** port. The host part is `/dns4/<hostname>` when a DDNS hostname is set and otherwise `/ip4/<ip>`: the interface's public address in public mode, else the detected external IP. With neither, the list is empty. A strand node's address is not here: it comes from the declared host below, expanded against the port that node bound itself.
+`NatService.publicAddressesFor` builds the addresses through which one node is reachable from outside: `<host>/tcp/<externalPort>` and `<host>/tcp/<externalPort>/ws`, one per routed **control** port. The host part is `/dns4/<hostname>` when a DDNS hostname is set and otherwise `/ip4/<ip>`: the interface's public address in public mode, else the detected external IP. With neither, the list is empty. A strand node's address is not here: it is produced inside the node, from the reach below.
 
 - **Under CGNAT** a UPnP route produces nothing, since the router's mapping is on a carrier-private address. A manual route still produces an address.
 - **Prediction at spawn.** When UPnP is on and a router was found, a port with no route yet is assumed to map to the same external number, so a new node starts with the addresses it will most likely have.
 
+### What each node is told it is reachable at
+
+`NatService.publicReachFor` answers, for one node, the pair of values every node inside that child vouches for itself with — its control node and each of its strand nodes alike:
+
+- **The hosts**, port-less: the same host part as above, with no port in it. Naming no port is what makes the value usable by a node whose port the operating system chose.
+- **The port map**: each of THAT node's three ports — its two control ports and its one shared strand port — against the number it is reached at from outside, for those that are reachable at all. The two numbers differ whenever the router granted a port under another number. A port with no route is left out, so nothing is advertised on a port no router rule covers.
+
+Each node expands the hosts against the ports it bound itself and keeps only the ones the map names, which is how a strand node produces its own address ([A node's own public address](../network/strand-addressing.md#a-nodes-own-public-address)). A strand node's direct TCP port is never in the map and so is never advertised.
+
+The two are inseparable: a host with no reachable port and a reachable port with no host both answer as the empty reach, and a node told the empty reach advertises no declared host at all. An empty port map is not the same as no port map — no map means "every bound port, at its own number", which is what a standalone `cadre-cli` gets and what a manager must never say.
+
 ## Public addresses reach the node
 
-A node learns its public addresses once, at start, and is restarted when they change.
+Both values above reach a node at spawn, through its environment. Afterwards the two part ways: the reach is written into the running child, and the announced addresses still cost a restart.
 
-- **At spawn** the orchestrator passes the list as `CADRE_APPEND_ANNOUNCE_ADDRS`. libp2p adds these to the addresses it reports itself, so the node's `CadrePeer` row and the invitations it mints carry both. The replacing form, `CADRE_ANNOUNCE_ADDRS`, would drop the LAN addresses a phone at home dials.
-- **Recorded.** The list is persisted on the node's handle, so a node re-attached after a host restart is compared against what it was started with.
-- **Compared and restarted.** After every NAT pass and settings change, `NatService` compares each running node's announced addresses with the current ones. A difference restarts that node through the supervisor, with the same peer id and ports.
-- **Rate-limited** to one address restart per node per 10 minutes, which bounds what an unstable router costs.
+- **At spawn** the orchestrator passes the announced addresses as `CADRE_APPEND_ANNOUNCE_ADDRS`, and the reach as `CADRE_PUBLIC_HOSTS` and `CADRE_PUBLIC_PORTS`. libp2p adds the announced addresses to the ones it reports itself, so the node's `CadrePeer` row and the invitations it mints carry both; the replacing form, `CADRE_ANNOUNCE_ADDRS`, would drop the LAN addresses a phone at home dials. The two reach variables are set together or not at all, and a child told neither advertises no declared host — one on the open internet still publishes the public address its own interface holds.
+- **The reach is corrected while the node runs.** After every NAT pass and settings change, `NatService` compares each running node's reported reach — read from its own `/status` — with the one it should hold, and writes the difference to the child through `PUT /public-reach` on its health port, authenticated with the startup token that spawn generated. One request at a time per node; cadre-host then re-reads that node's `/status`, so its report catches up and the comparison settles. A failed request is retried by the next pass, and the backstop pass runs every 60 seconds.
+- **The announced addresses still restart the node.** The same two triggers compare each running node's announced addresses, persisted on its handle, with the current ones, and a difference restarts that node through the supervisor with the same peer id and ports — at most one such restart per node per 10 minutes, which bounds what an unstable router costs. A restart is used because `CADRE_APPEND_ANNOUNCE_ADDRS` has no route of its own into a running child.
 
-A restart is used because updating a running child would need a management channel into every hosted node, which does not exist. With a DDNS hostname a change of external IP restarts nothing; without one it restarts every node that has a public address.
+A node that has not answered `/status` yet holds whatever its environment gave it and is left alone; its first answer is what brings on the comparison. A node a manager update has outlived — one whose `/status` carries no reach at all, from a `cadre-cli` older than the route — is not corrected, and is logged once per child process rather than once per pass.
 
-## The declared host every node inherits
-
-The addresses above name the two ports the host maps, which are the child's **control** node's. Each strand node the child runs answers behind the node's one shared strand port and binds a TCP port of its own, and nothing reads back which strand took which TCP port, so no announce entry can name one ([A node's own public address](../network/strand-addressing.md#a-nodes-own-public-address)).
-
-The orchestrator therefore also passes `CADRE_PUBLIC_HOSTS`: the same host part with **no port**. Every node the child runs expands it against the port that node bound itself, so the control node advertises the mapped port and each strand node the shared strand port. This is what makes a hosted node's strands joinable from another party.
-
-A host is declared in `public` mode, where every port is reached at its own number, and in `lan` mode when all three of these hold:
-
-- Carrier-grade NAT was not detected. Under it the external address, and any dynamic-DNS name pointing at it, reach the carrier rather than this machine, and a relay is the only route (ticket `feat-cadre-host-children-reserve-on-a-relay`).
-- A public host part resolves at all: a dynamic-DNS name, else a public external IPv4.
-- The strand range is reachable: UPnP is on and a router answered, or the operator declared the range forwarded.
-
-Short of that, nothing is passed and a child on the open internet still publishes the public address its own interface holds. Two addresses that fail to dial are the accepted cost of declaring a host in `lan` mode, both listed under [Limits](#limits-and-accepted-tradeoffs).
-
-The declared host a child was started with is recorded on its handle and compared on every NAT pass, exactly as the announced addresses above are, under the one rate limit — a node that differs in either is restarted once. Without that comparison a change that moves only the declared host would reach nothing already running, because the announced addresses can come out byte-identical across it: a forward commonly uses the same port number on both sides.
+Because the reach and the announced addresses share a host part, a changed router mapping or dynamic-DNS name commonly moves both: the node is corrected at once and also restarted within the next ten minutes. Redundant and harmless.
 
 ## What each network mode makes joinable
 
@@ -132,9 +125,9 @@ The last row needs a circuit relay reservation per strand node, which cadre-host
 ## Limits and accepted tradeoffs
 
 - **No relay under carrier-grade NAT.** cadre-host sets no `CADRE_RELAY_ADDRS` on its children, so no hosted node holds a relay reservation ([Which nodes can be reached through a relay](../network/relay.md#which-nodes-can-be-reached-through-a-relay)). Behind carrier-grade NAT neither UPnP nor a forward reaches a node, so a relay is the only route and such a host cannot make its nodes reachable from outside its own network. Nodes listen and announce on IPv4 only, so IPv6 is not an alternative. (ticket `feat-cadre-host-children-reserve-on-a-relay`)
-- **A declared host in `lan` mode publishes two addresses that fail to dial.** A strand node expands the host against *every* port it bound, so it publishes an entry on its own unmapped TCP port beside the working one; the control node expands it too, producing an entry on its internal control port, which is wrong whenever the router translated that port. Both are failed dials rather than wrong behaviour: the working addresses are published beside them, relay addresses first, and the disclosed list is capped. Removing them needs cadre-host to tell each child which of its ports are reachable, which a node now accepts and nothing yet sends. (ticket `cadre-host-tells-each-node-which-strand-ports-are-reachable`)
+- **A node keeps the last reach it was given while cadre-host is down.** Children are detached and keep running across a restart of the manager, so a router mapping that expires in that window is still advertised — a dial that fails — until cadre-host comes back and corrects the node. The same holds for a changed external IP. Bounded by how long the manager stays down, and the alternative (a node that forgets where it is reachable the moment its manager stops answering) would cost every hosted node its public address on every manager update.
 - **A forward is trusted, never verified.** Neither a per-node forward nor `strandRangeForwarded` can be tested from inside the network, so a wrong assertion costs addresses that fail to dial rather than an error anyone sees.
-- **A wrongly detected CGNAT cannot be overridden for strands.** A per-node forward is believed under a detected CGNAT, because the detection can misfire; a declared strand range is not — no host is declared at all, so the strands of every node stay unjoinable until the detection clears. Keeping the two consistent would mean believing an assertion that is usually wrong under real CGNAT, which costs every strand node a dead address instead of none.
+- **A wrongly detected CGNAT cannot be overridden for strands.** A per-node forward is believed under a detected CGNAT, because the detection can misfire; a declared strand range is not — the strand port is left out of every node's reach, so the strands of every node stay unjoinable until the detection clears. Keeping the two consistent would mean believing an assertion that is usually wrong under real CGNAT, which costs every strand node a dead address instead of none.
 - **UPnP only, and only version 2 gateways.** NAT-PMP is not implemented (ticket `feat-cadre-host-nat-pmp-mapping`). The mapping library searches for `InternetGatewayDevice:2`, so a router that implements only version 1 reads as not found.
 - **Stale router mappings expire instead of being deleted.** The library deletes only mappings the current process made, and only where the external port equals the internal one. Any other unwanted mapping lasts until its one-hour lease ends.
 - **The reachability verdict is a heuristic.** Nothing dials the node from outside, and a node with both control ports forwarded by hand reads `manual` whether or not the router rule exists.

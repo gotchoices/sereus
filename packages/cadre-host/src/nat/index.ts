@@ -9,6 +9,7 @@
 export {
   NatService,
   createNatHandlers,
+  noPublicReach,
   NAT_IP_REDETECT_INTERVAL_MS,
 } from './nat-service.js';
 export type { NatServiceOptions, NatChangeListener } from './nat-service.js';
@@ -33,6 +34,8 @@ export type {
   NatErrorCode,
   DirectReachability,
   NodeReachability,
+  NodeReportSource,
+  NodeSelfReport,
   NodeVerdict,
   PortKind,
   PortRoute,

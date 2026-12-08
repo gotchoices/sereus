@@ -10,6 +10,7 @@ import type { ClaimAddressSettings } from '../installer/config.js';
 import { buildClaimDetails, claimLanAddress, type ClaimDetails, type HostedNodeAddressSource } from './claim-details.js';
 import type { HostedNodeStore } from './hosted-node-store.js';
 import { HostedNodeWatcher } from './hosted-node-watcher.js';
+import type { NodeSelfReport } from '../nat/types.js';
 import { PLACEHOLDER_PARTY, readNodeStatus, statusUrlFor } from './node-status.js';
 import type {
   HostedNode,
@@ -226,13 +227,23 @@ export class HostedNodeService {
   }
 
   /**
-   * The shared strand WebSocket port one node last reported having bound, as the status
-   * watcher read it; undefined while that node's `/status` has never answered. This is
-   * the NAT layer's `StrandPortSource`: it opens that port on the router only for a node
-   * that confirms it bound the number cadre-host assigned it.
+   * What one node's `/status` last said about itself, as the status watcher read it;
+   * undefined while that node has never answered. Half of the NAT layer's
+   * `NodeReportSource`: it opens the node's strand port on the router only for a node that
+   * confirms it bound the number cadre-host assigned it, and corrects a node whose reported
+   * reach is not the one the host would give it now.
    */
-  strandPortsOf(id: string): { sharedWsPort: number | null } | undefined {
-    return this.watcher.strandPortsOf(id);
+  nodeReportOf(id: string): NodeSelfReport | undefined {
+    return this.watcher.reportOf(id);
+  }
+
+  /**
+   * Read one node's `/status` ahead of its cadence — the rest of `NodeReportSource`, for the
+   * NAT layer to read back a reach it has just written into the child. Fire-and-forget: the
+   * answer lands as a change event like any other poll's.
+   */
+  rereadStatus(id: string): void {
+    this.watcher.poke(id);
   }
 
   /**

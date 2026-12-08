@@ -15,8 +15,10 @@
  *
  * The same record carries the vars the orchestrator deliberately SETS and a child cannot
  * work without: `CADRE_LISTEN_ADDRS`, because a child must be handed a WebSocket listener
- * beside its TCP one on the ports its handle holds or a phone cannot reach it, and
- * `CADRE_STRAND_WS_PORT`, the one port the child publishes every strand it serves on.
+ * beside its TCP one on the ports its handle holds or a phone cannot reach it;
+ * `CADRE_STRAND_WS_PORT`, the one port the child publishes every strand it serves on; and
+ * the `CADRE_PUBLIC_HOSTS` / `CADRE_PUBLIC_PORTS` pair, which together say where the node is
+ * reachable from outside and are set together or not at all.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -43,6 +45,8 @@ if (tokenPath) {
     CADRE_ADMIN_PORT: process.env.CADRE_ADMIN_PORT ?? null,
     CADRE_LISTEN_ADDRS: process.env.CADRE_LISTEN_ADDRS ?? null,
     CADRE_STRAND_WS_PORT: process.env.CADRE_STRAND_WS_PORT ?? null,
+    CADRE_PUBLIC_HOSTS: process.env.CADRE_PUBLIC_HOSTS ?? null,
+    CADRE_PUBLIC_PORTS: process.env.CADRE_PUBLIC_PORTS ?? null,
     DEBUG: process.env.DEBUG ?? null,
   };
   // Write then rename: the test polls for the file's existence, and must never read it half-written.
@@ -181,6 +185,46 @@ describe('HostProcessOrchestrator child env scrub', () => {
     expect(seen2.CADRE_STRAND_WS_PORT).toBe('21001');
     expect(orch.getNode('child-1')!.strandWsPort).toBe(21000);
     expect(orch.getNode('child-2')!.strandWsPort).toBe(21001);
+  });
+
+  it('hands each child the hosts it is reachable at and the outside number of each of its ports', async () => {
+    const rootDir = join(tmpRoot, 'e');
+    const orch = makeOrchestrator(rootDir, {
+      strandPortRange: { start: 21000, end: 21019 },
+      // What `NatService.publicReachFor` produces for a node behind a router that translated
+      // its WebSocket port: the strand port is this child's own, so the hook is handed it.
+      publicReach: (_id, ports, strandWsPort) => ({
+        hosts: ['/dns4/host.example.org'],
+        ports: { [ports.p2p]: ports.p2p, [ports.ws]: 40004, ...(strandWsPort ? { [strandWsPort]: 31000 } : {}) },
+      }),
+    });
+    await orch.init();
+
+    await orch.createContainer({ containerId: 'child-1', partyId: 'party-1', nodeClass: 'server' });
+
+    const seen = JSON.parse(await waitForFile(join(rootDir, 'child-1', 'env-seen.json')));
+    const { ports, strandWsPort } = orch.getNode('child-1')!;
+    expect(seen.CADRE_PUBLIC_HOSTS).toBe('/dns4/host.example.org');
+    expect(JSON.parse(seen.CADRE_PUBLIC_PORTS)).toEqual({
+      [ports.p2p]: ports.p2p,
+      [ports.ws]: 40004,
+      [strandWsPort!]: 31000,
+    });
+  });
+
+  // A host with no reachable port and a reachable port with no host both reach the child as
+  // neither variable: an absent port map means "no restriction" to cadre-core, which is the
+  // one thing a manager must never say.
+  it('sets neither public-reach var when the reach is empty', async () => {
+    const rootDir = join(tmpRoot, 'f');
+    const orch = makeOrchestrator(rootDir, { publicReach: () => ({ hosts: [], ports: {} }) });
+    await orch.init();
+
+    await orch.createContainer({ containerId: 'child-1', partyId: 'party-1', nodeClass: 'server' });
+
+    const seen = JSON.parse(await waitForFile(join(rootDir, 'child-1', 'env-seen.json')));
+    expect(seen.CADRE_PUBLIC_HOSTS).toBeNull();
+    expect(seen.CADRE_PUBLIC_PORTS).toBeNull();
   });
 
   // Fail-soft: a full range costs the child's strands their reachability, never its start.

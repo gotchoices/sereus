@@ -1,6 +1,6 @@
 import debug from 'debug';
 
-import { describeThrown } from '@serfab/cadre-core';
+import { describeThrown, type PublicReach } from '@serfab/cadre-core';
 import {
   NatError,
   type DdnsProviderInfo,
@@ -12,7 +12,7 @@ import {
   type NatStatusSnapshot,
   type NetworkMode,
   type NodeReachability,
-  type PortKind,
+  type NodeReportSource,
   type PortRoute,
 } from './types.js';
 import { NatStore } from './nat-store.js';
@@ -32,15 +32,16 @@ import {
   portsOf,
   type NatNodeSource,
   type NodeRoutes,
-  type StrandPortSource,
+  type RouteSlot,
 } from './nat-mapping-table.js';
 import { evaluateHostReachability, evaluateNodeReachability } from './reachability.js';
 import { DdnsUpdater } from './ddns/updater.js';
 import { getProvider, listProviders } from './ddns/index.js';
-import { buildPublicAddresses, isPublicIpv4, publicHost } from './address-resolver.js';
+import { buildPublicAddresses, isPublicIpv4, publicHost, routedPort } from './address-resolver.js';
 import { effectiveNetworkMode, publicInterfaceAddress } from './network-mode.js';
 import { createSecretsStore, ddnsAccount, type SecretsStore } from './secrets/index.js';
 import { AddressWatch, type NodeAddressesStaleListener } from './address-watch.js';
+import { ReachWatch } from './reach-watch.js';
 
 const log = debug('cadre:host:nat-service');
 
@@ -59,10 +60,11 @@ export interface NatServiceOptions {
   /** Where the hosted nodes and their ports come from. */
   nodeSource: NatNodeSource;
   /**
-   * The shared strand WebSocket port each hosted node has bound, as its own `/status` last
-   * reported it. Absent, no strand port is mapped and none is reported.
+   * What each hosted node's own `/status` last said about itself — the strand port it bound
+   * and the reach it holds. Absent, no strand port is mapped, none is reported, and no node
+   * is told which of its ports are reachable.
    */
-  strandPorts?: StrandPortSource;
+  nodeReports?: NodeReportSource;
   /** Clock override for tests. */
   now?: () => Date;
   /** Fetch override for tests. */
@@ -81,6 +83,11 @@ export interface NatServiceOptions {
   publicInterfaceAddress?: () => string | null;
 }
 
+/** The reach of a node cadre-host can make nothing reachable for — see {@link NatService.publicReachFor}. */
+export function noPublicReach(): PublicReach {
+  return { hosts: [], ports: {} };
+}
+
 /**
  * NatService — what the host knows about its own connectivity: the settings in
  * `nat.json`, router discovery, external-IP detection and the CGNAT flag,
@@ -91,8 +98,8 @@ export interface NatServiceOptions {
  * every node the host runs, and the passes that map, renew and release them, live in
  * `nat-mapping-table.ts`. This file hands that table its inputs (the node
  * source, the router, the clock, the lease TTL, whether mappings are wanted at
- * all, the manual forwards, each node's own report of the strand port it bound) and reads
- * it back through `listRoutes` and `routeFor`.
+ * all, the manual forwards, each node's own report of itself) and reads it back through
+ * `listRoutes`, `routeFor` and `manualExternalPort`.
  *
  * Lifecycle:
  *   - `start()`: load settings, discover the router (bounded), detect the
@@ -104,12 +111,13 @@ export interface NatServiceOptions {
  *   - `publicAddressesFor(nodeId, ports)`: a node's public multiaddrs, also
  *     from cached state, predicting the identity mapping for a port that has
  *     no route yet.
- *   - `publicHosts()`: the port-less hosts the machine is reachable at, which
- *     every node a child runs expands against its own bound ports.
+ *   - `publicReachFor(nodeId, ports, strandWsPort)`: where one node should say it is
+ *     reachable — the machine's port-less hosts plus which of that node's own ports
+ *     work, and under which outside number. Handed to a node at spawn and written into
+ *     it while it runs (`ReachWatch`).
  *   - `onNodeAddressesStale(listener)`: asked to restart a running node whose
- *     announced addresses no longer match `publicAddressesFor`, or whose declared
- *     hosts no longer match `publicHosts`, checked after every pass and every
- *     settings write (see `AddressWatch`).
+ *     announced addresses no longer match `publicAddressesFor`, checked after every
+ *     pass and every settings write (see `AddressWatch`).
  *
  * The 5-minute probe is this file's own trigger: it re-reads the interfaces,
  * searches again for a router that had not answered, and re-detects the
@@ -123,7 +131,7 @@ export interface NatServiceOptions {
  */
 export class NatService {
   private readonly nodeSource: NatNodeSource;
-  private readonly strandPorts: StrandPortSource | null;
+  private readonly nodeReports: NodeReportSource | null;
   private readonly store: NatStore;
   private readonly nowFn: () => Date;
   private readonly fetchImpl: typeof fetch;
@@ -147,16 +155,17 @@ export class NatService {
 
   private started = false;
   private probeTimer: NodeJS.Timeout | null = null;
-  /** Unsubscribe from {@link NatServiceOptions.strandPorts}; null while not started. */
-  private strandPortsUnsubscribe: (() => void) | null = null;
+  /** Unsubscribe from {@link NatServiceOptions.nodeReports}; null while not started. */
+  private nodeReportsUnsubscribe: (() => void) | null = null;
 
   private readonly changeListeners = new Set<NatChangeListener>();
   private lastSignature: string | null = null;
   private readonly addressWatch: AddressWatch;
+  private readonly reachWatch: ReachWatch;
 
   constructor(opts: NatServiceOptions) {
     this.nodeSource = opts.nodeSource;
-    this.strandPorts = opts.strandPorts ?? null;
+    this.nodeReports = opts.nodeReports ?? null;
     this.store = opts.store ?? new NatStore(opts.rootDir);
     this.nowFn = opts.now ?? (() => new Date());
     this.fetchImpl = opts.fetch ?? fetch;
@@ -167,9 +176,13 @@ export class NatService {
     this.readInterfaces = opts.publicInterfaceAddress ?? (() => publicInterfaceAddress());
     this.currentSettings = this.store.load();
     this.addressWatch = new AddressWatch(() => this.nowFn().getTime());
+    this.reachWatch = new ReachWatch({
+      send: (nodeId, reach) => this.nodeSource.putPublicReach(nodeId, reach),
+      reread: (nodeId) => { this.nodeReports?.reread(nodeId); },
+    });
     this.table = new NatMappingTable({
       nodeSource: this.nodeSource,
-      ...(this.strandPorts ? { strandPorts: this.strandPorts } : {}),
+      ...(this.nodeReports ? { nodeReports: this.nodeReports } : {}),
       portMapper: this.portMapper,
       now: this.nowFn,
       leaseTtlMs: opts.leaseTtlMs ?? DEFAULT_LEASE_TTL_MS,
@@ -219,9 +232,10 @@ export class NatService {
     this.probeTimer.unref();
 
     // A node that has just reported the port it bound must not wait for the backstop
-    // timer to have it opened; subscribed before the first pass, so no report is missed.
-    this.strandPortsUnsubscribe = this.strandPorts?.subscribe(() => {
-      void this.reconcile().catch((err) => { log('strand-port pass failed: %s', describeThrown(err)); });
+    // timer to have it opened, and one that has just reported a reach must not wait for it
+    // to be corrected; subscribed before the first pass, so no report is missed.
+    this.nodeReportsUnsubscribe = this.nodeReports?.subscribe(() => {
+      void this.reconcile().catch((err) => { log('node-report pass failed: %s', describeThrown(err)); });
     }) ?? null;
 
     // Last, so the table's first pass has a router and an external IP to work from.
@@ -242,8 +256,8 @@ export class NatService {
     if (!this.started) return;
     this.started = false;
     this.table.stop();
-    this.strandPortsUnsubscribe?.();
-    this.strandPortsUnsubscribe = null;
+    this.nodeReportsUnsubscribe?.();
+    this.nodeReportsUnsubscribe = null;
     if (this.probeTimer) clearInterval(this.probeTimer);
     this.probeTimer = null;
     try {
@@ -301,50 +315,59 @@ export class NatService {
   }
 
   /**
-   * The hosts this MACHINE is reachable at, as port-less multiaddr prefixes — the
-   * `network.publicHosts` a child is started with, which every node it runs (its strand
-   * nodes included) expands against the ports it bound itself. Empty when there is no host
-   * to declare, or no route to the strand ports a declared host would be expanded against
-   * (`docs/hosting/cadre-host-nat.md` → "What each network mode makes joinable").
+   * Where ONE node should say it is reachable from outside: the port-less hosts this machine
+   * answers at, plus the outside port number each of that node's three ports is reached at —
+   * its two control ports and its one shared strand WebSocket port. Every node inside the
+   * child expands those hosts against the port it bound itself and keeps only the ports the
+   * map names, so nothing is advertised on a port no router rule covers.
    *
-   * NOTE: a declared host costs two addresses that fail to dial, both of them unavoidable
-   * without a channel from here into each node's own address derivation, and both of them
-   * failed dials rather than wrong behaviour (ticket
-   * `cadre-host-tells-each-node-which-strand-ports-are-reachable`):
-   *   - A strand node expands the host against EVERY port it bound, so it publishes one
-   *     entry on its own unmapped TCP port beside the working shared-port one.
-   *   - The control node expands it too, producing an entry on its INTERNAL control port,
-   *     which is wrong whenever the router translated that port. The correct external
-   *     address is published beside it as `CADRE_APPEND_ANNOUNCE_ADDRS`.
+   * Read from cached state, as {@link publicAddressesFor} is, so a spawn and a running node
+   * are answered the same way. A port with no route yet is predicted; one whose mapping
+   * failed, and one the node reported differently from its assignment, is not
+   * ({@link routeOrPrediction}).
+   *
+   * Canonical shape: a host with no reachable port and a reachable port with no host both
+   * answer `{ hosts: [], ports: {} }` — an empty map rather than an absent one, because an
+   * absent map means "no restriction" to `@serfab/cadre-core` and a node cadre-host runs is
+   * always told exactly which of its ports work.
    */
-  publicHosts(): string[] {
-    if (!this.declaresHost()) return [];
+  publicReachFor(nodeId: string, ports: { p2p: number; ws?: number }, strandWsPort?: number): PublicReach {
     const host = publicHost({
       ddnsHostname: this.currentSettings.ddns.hostname,
       externalIp: this.publicIpv4(),
     });
-    return host === null ? [] : [host];
+    if (host === null) return noPublicReach();
+    const reachable = this.reachablePortsOf(nodeId, ports, strandWsPort);
+    return Object.keys(reachable).length === 0 ? noPublicReach() : { hosts: [host], ports: reachable };
   }
 
   /**
-   * Whether this machine declares a port-less host at all. In `public` mode always: every
-   * port is reached at its own number. In `lan` mode only when the strand ports a node
-   * would expand the host against are actually reachable — UPnP found a router, or the
-   * operator declared the strand range forwarded — and not behind carrier-grade NAT,
-   * where the external address and any dynamic-DNS name pointing at it reach the carrier
-   * rather than this machine and a relay is the only route (ticket
-   * `feat-cadre-host-children-reserve-on-a-relay`).
+   * One node's bound ports that work from outside, each mapped to the number it is reached
+   * at. The rule is `routedPort`'s, the same one {@link publicAddressesFor} builds its
+   * addresses with, so the two cannot disagree about a port.
    *
-   * NOTE: the CGNAT check outranks `strandRangeForwarded`, unlike the per-node forwards,
-   * which are believed under a detected CGNAT because the detection can misfire. Believing
-   * this one would cost every strand node of every node a dead address whenever the
-   * detection is right, which is the usual case; see
-   * `docs/hosting/cadre-host-nat.md` → "Limits and accepted tradeoffs".
+   * The strand port has one difference: under a detected carrier-grade NAT it never counts,
+   * not even as the `manual` route a declared strand range produces. A per-node forward IS
+   * believed there, because the detection can misfire; believing a declared range would cost
+   * every strand node of every node a dead address whenever the detection is right, which is
+   * the usual case (`docs/hosting/cadre-host-nat.md` → "Limits and accepted tradeoffs").
    */
-  private declaresHost(): boolean {
-    if (this.networkMode() === 'public') return true;
-    if (this.cgnatDetected()) return false;
-    return this.currentSettings.strandRangeForwarded || (this.usesUpnp() && this.gateway.found);
+  private reachablePortsOf(
+    nodeId: string,
+    ports: { p2p: number; ws?: number },
+    strandWsPort?: number,
+  ): Record<number, number> {
+    const cgnatDetected = this.cgnatDetected();
+    const pair = portsOf(ports);
+    const out: Record<number, number> = {};
+    const keep = (internalPort: number, slot: RouteSlot): void => {
+      const external = routedPort(this.routeOrPrediction(nodeId, slot, internalPort), cgnatDetected);
+      if (external !== null) out[internalPort] = external;
+    };
+    keep(pair.tcp, 'tcp');
+    if (pair.ws !== null) keep(pair.ws, 'ws');
+    if (strandWsPort !== undefined && !cgnatDetected) keep(strandWsPort, 'strand');
+    return out;
   }
 
   /**
@@ -358,12 +381,12 @@ export class NatService {
   }
 
   /**
-   * Register a listener asked to restart a running node that was started with addresses
-   * this service no longer hands out: `ManagedNodeInfo.announcedAddrs` against
-   * {@link publicAddressesFor}, or `ManagedNodeInfo.declaredHosts` against
-   * {@link publicHosts}. At most once per node per
-   * `NAT_ADDRESS_RESTART_MIN_INTERVAL_MS`, whichever of the two moved. Returns an
-   * unsubscribe fn.
+   * Register a listener asked to restart a running node that was started with addresses this
+   * service no longer hands out: `ManagedNodeInfo.announcedAddrs` against
+   * {@link publicAddressesFor}. At most once per node per
+   * `NAT_ADDRESS_RESTART_MIN_INTERVAL_MS`. Where the node is reachable needs no restart —
+   * {@link publicReachFor} is written into the running child instead. Returns an unsubscribe
+   * fn.
    */
   onNodeAddressesStale(listener: NodeAddressesStaleListener): () => void {
     return this.addressWatch.subscribe(listener);
@@ -683,11 +706,18 @@ export class NatService {
     });
   }
 
-  private routeOrPrediction(nodeId: string, kind: PortKind, internalPort: number): PortRoute {
-    const forward = this.currentSettings.forwards[nodeId]?.[kind];
+  /**
+   * The route one of a node's ports holds, or the one it will most likely get when the table
+   * has none for it yet — which is the case at every spawn, before the node exists to be
+   * mapped. A port whose last attempt recorded a failure, and a strand port whose row holds
+   * the node's own disagreement with its assignment, keeps that route rather than being
+   * predicted: both are reasons to advertise nothing.
+   */
+  private routeOrPrediction(nodeId: string, slot: RouteSlot, internalPort: number): PortRoute {
+    const forward = this.table.manualExternalPort(nodeId, slot, internalPort);
     if (forward !== undefined) return manualRoute(internalPort, forward);
     if (this.networkMode() === 'public') return directRoute(internalPort);
-    const held = this.table.routeFor(nodeId, kind, internalPort);
+    const held = this.table.routeFor(nodeId, slot, internalPort);
     if (held && (held.source !== null || held.error !== null)) return held;
     if (this.usesUpnp() && this.gateway.found) {
       return { internalPort, externalPort: internalPort, source: 'upnp', leaseExpiresAt: null, error: null };
@@ -709,22 +739,24 @@ export class NatService {
   // --- change notification ---
 
   /**
-   * The end of every pass and every settings write: tell the change listeners
-   * when the snapshot moved, then ask for a restart of every running node whose
-   * spawn-time addresses went stale. Running the check here rather than only on a
-   * change is what lets a difference deferred by the restart rate limit fire on the
-   * first timer pass after the limit ends.
+   * The end of every pass and every settings write: tell the change listeners when the
+   * snapshot moved, then bring every running node's idea of where it is reachable back in
+   * line — the reach replaced on the running child, the announced addresses by a restart.
+   * Running both checks here rather than only on a change is what lets a difference deferred
+   * by the restart rate limit, or by a request already in flight, settle on the next pass.
    */
   private publish(): void {
     this.notifyIfChanged();
     if (!this.started) return;
-    // Read once, outside the per-node closure: the declared hosts name this MACHINE, so
-    // every node would be handed the same list.
-    const declaredHosts = this.publicHosts();
-    this.addressWatch.check(this.nodeSource.listNodes(), (node) => ({
+    const nodes = this.nodeSource.listNodes();
+    this.addressWatch.check(nodes, (node) => ({
       announcedAddrs: this.publicAddressesFor(node.id, node.ports),
-      declaredHosts,
     }));
+    this.reachWatch.check(
+      nodes,
+      (node) => this.publicReachFor(node.id, node.ports, node.strandWsPort),
+      (nodeId) => this.nodeReports?.get(nodeId),
+    );
   }
 
   /** Fire the change listeners when the snapshot differs (timestamps aside) from the last one they saw. */

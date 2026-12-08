@@ -1,4 +1,5 @@
 export { HostProcessOrchestrator } from './host-process-orchestrator.js';
+export { PublicReachRequestError } from './types.js';
 export type {
   HostProcessConfig,
   HostedSpawnRequest,

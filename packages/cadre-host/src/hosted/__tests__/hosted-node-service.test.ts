@@ -23,7 +23,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { decodeNodeClaimPayload } from '@serfab/cadre-core';
+import { decodeNodeClaimPayload, type PublicReach } from '@serfab/cadre-core';
 
 import type { ClaimAddressSettings } from '../../installer/config.js';
 import type { NetworkMode, NodeReachability } from '../../nat/types.js';
@@ -94,6 +94,8 @@ interface StatusAnswer {
   removed?: { stampId: string; signerKey: string | null; at: number };
   /** The shared strand WebSocket port the node reports having bound; default none. */
   sharedWsPort?: number | null;
+  /** Where the node says it is reachable; default nowhere, as a child told no hosts answers. */
+  publicReach?: PublicReach;
 }
 
 function statusBody(answer: StatusAnswer): unknown {
@@ -109,6 +111,7 @@ function statusBody(answer: StatusAnswer): unknown {
       nodeClass: 'server',
       strands: { total: 0, syncing: 0, active: 0, idle: 0, hibernating: 0 },
       strandPorts: { bound: [], sharedWsPort: answer.sharedWsPort ?? null },
+      publicReach: answer.publicReach ?? { hosts: [], ports: {} },
       connectionPaths: { total: answer.connections ?? 0, relayed: 0, direct: answer.connections ?? 0, stuckOnRelay: 0, byTransport: {} },
       claim: answer.claim ?? 'awaiting',
       ...(answer.claimedBy ? { claimedBy: answer.claimedBy } : {}),
@@ -353,6 +356,25 @@ describe('HostedNodeService.claimDetails', () => {
 });
 
 describe('HostedNodeService status watcher', () => {
+  // The NAT layer compares each node's reported reach with the one the host would give it,
+  // and nothing but this event tells it a node is now holding a value worth comparing. A
+  // node that bound no strand port used to raise nothing at all on its first answer.
+  it('publishes a first /status answer even when it reports no strand port', async () => {
+    const { svc, changes } = makeHarness();
+    const view = await svc.join();
+    changes.length = 0;
+
+    stubStatusFetch({ sharedWsPort: null });
+    await svc.pollStatuses();
+    expect(changes).toEqual([{ kind: 'changed', id: view.id }]);
+    expect(svc.nodeReportOf(view.id)).toEqual({ sharedWsPort: null, publicReach: { hosts: [], ports: {} } });
+
+    // Nothing moved, so the next answer publishes nothing.
+    changes.length = 0;
+    await svc.pollStatuses();
+    expect(changes).toEqual([]);
+  });
+
   it('writes joined with the party and owner the claim named, once the node is in that party', async () => {
     const { store, svc, changes } = makeHarness();
     const view = await svc.join();
@@ -363,7 +385,10 @@ describe('HostedNodeService status watcher', () => {
     stubStatusFetch({ claim: 'claimed', claimedBy: OWNER_KEY, partyId: 'unclaimed' });
     await svc.pollStatuses();
     expect(requireNode(store, view.id).status).toBe('unclaimed');
-    expect(changes).toEqual([]);
+    // The one change is the node's first report of itself (below); the claim in progress is
+    // not a change of record.
+    expect(changes).toEqual([{ kind: 'changed', id: view.id }]);
+    changes.length = 0;
 
     stubStatusFetch({ claim: 'claimed', claimedBy: OWNER_KEY, partyId: 'party-P', connections: 1 });
     await svc.pollStatuses();
@@ -397,7 +422,10 @@ describe('HostedNodeService status watcher', () => {
 
     expect(store.get(view.id)).toBeUndefined();
     expect(orch.removed).toEqual(['dock_1']);
-    expect(changes).toEqual([{ kind: 'removed', id: view.id }]);
+    // The removal landed inside the `/status` round-trip, so it is published first; the
+    // poll then publishes the answer's own report, for a node already gone. Harmless noise:
+    // the next pass drops the report, and a listener re-reads a list that no longer has it.
+    expect(changes).toEqual([{ kind: 'removed', id: view.id }, { kind: 'changed', id: view.id }]);
   });
 
   it('writes error, not retryable, for a joined node an owner removed, and stops its child', async () => {
@@ -490,7 +518,9 @@ describe('HostedNodeService join by invitation', () => {
     expect(requireNode(store, view.id)).toMatchObject({
       status: 'joined', partyId: 'party-P', ownerKey: ISSUER_KEY, memberPeerId: MEMBER_PEER_ID, peerId: PEER_ID, connected: true,
     });
-    expect(changes.map((c) => c.kind)).toEqual(['added', 'changed', 'changed', 'changed', 'joined']);
+    // The extra `changed` is the first child's own report of itself; the second child's
+    // report says the same thing and raises none.
+    expect(changes.map((c) => c.kind)).toEqual(['added', 'changed', 'changed', 'changed', 'changed', 'joined']);
   });
 });
 

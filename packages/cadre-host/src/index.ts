@@ -21,7 +21,7 @@ export type {
   ContainerResources,
 } from '@serfab/cadre-provider';
 
-export { HostProcessOrchestrator } from './orchestrator/index.js';
+export { HostProcessOrchestrator, PublicReachRequestError } from './orchestrator/index.js';
 export type {
   HostProcessConfig,
   HostedSpawnRequest,
@@ -165,6 +165,7 @@ export {
   FileSecretsStore,
   createSecretsStore,
   ddnsAccount,
+  noPublicReach,
   KEYTAR_SERVICE,
   DEFAULT_LEASE_TTL_MS,
   DEFAULT_REFRESH_MS,
@@ -185,6 +186,8 @@ export type {
   NatErrorCode,
   DirectReachability,
   NodeReachability,
+  NodeReportSource,
+  NodeSelfReport,
   NodeVerdict,
   PortKind,
   PortRoute,

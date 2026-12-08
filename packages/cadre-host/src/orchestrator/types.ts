@@ -3,7 +3,7 @@
  */
 
 import type { ChildProcess } from 'node:child_process';
-import type { NodeClass, PushCredentials } from '@serfab/cadre-core';
+import type { NodeClass, PublicReach, PushCredentials } from '@serfab/cadre-core';
 import type { OrchestratorCreateRequest } from '@serfab/cadre-provider';
 
 /**
@@ -71,17 +71,37 @@ export interface HostProcessConfig {
    */
   announceAddrs?: (containerId: string, ports: NodePorts) => string[];
   /**
-   * The port-less hosts this MACHINE is reachable at (`CADRE_PUBLIC_HOSTS`), which every
-   * node the child runs — its strand nodes included — expands against the ports it bound
-   * itself. Takes no container id or ports precisely because it names none: that is what
-   * makes it inheritable by a node whose port the operating system chose.
+   * Where the node about to spawn is reachable from outside (`CADRE_PUBLIC_HOSTS` and
+   * `CADRE_PUBLIC_PORTS`): the port-less hosts this MACHINE answers at, plus the outside
+   * port number each of THIS node's ports is reached at. Every node the child runs — its
+   * strand nodes included — expands those hosts against the ports it bound itself, keeping
+   * only the ones the map names, so a port nothing on the router covers is not advertised.
+   *
+   * Takes the container id, the ports just allocated and the shared strand port: the map
+   * names this child's own numbers, which is what a port-less host prefix cannot carry.
    *
    * Synchronous and fail-soft for the same reasons as {@link announceAddrs}. Absent, or
    * empty, no node advertises a declared host and a child on the open internet still
    * publishes the public address its own interface holds (`@serfab/cadre-core`'s
    * `public-address.ts`).
    */
-  publicHosts?: () => string[];
+  publicReach?: (containerId: string, ports: NodePorts, strandWsPort?: number) => PublicReach;
+}
+
+/**
+ * A `PUT /public-reach` a child answered with something other than 200, carrying that status
+ * so the caller can tell the cases apart: 401 means the record's startup token is not the
+ * child's and no retry will fix it, 503 a child that is running no node (one started
+ * removed), anything else a failure the next pass retries.
+ */
+export class PublicReachRequestError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'PublicReachRequestError';
+    this.status = status;
+  }
 }
 
 /**
@@ -124,13 +144,6 @@ export interface Handle {
   /** The public addresses the child was started announcing ({@link HostProcessConfig.announceAddrs}). */
   announcedAddrs: string[];
   /**
-   * The declared hosts the child was started with ({@link HostProcessConfig.publicHosts},
-   * reaching it as `CADRE_PUBLIC_HOSTS`). Recorded for the same reason as
-   * `announcedAddrs`: a child reads it only at start, so the host compares it against what
-   * it would hand out now and restarts the node when they differ (`AddressWatch`).
-   */
-  declaredHosts: string[];
-  /**
    * The one WebSocket port every strand this node serves is published on — its share of
    * {@link HostProcessConfig.strandPortRange}, reaching the child as `CADRE_STRAND_WS_PORT`.
    * Absent when the range had no room, and then the child's strand nodes each bind a WebSocket
@@ -162,11 +175,6 @@ export interface ManagedNodeInfo {
    * a restart when they differ.
    */
   announcedAddrs: string[];
-  /**
-   * The declared hosts the node was started with — learned only at start and compared on
-   * the same terms as `announcedAddrs` (see `AddressWatch`).
-   */
-  declaredHosts: string[];
   /**
    * The one WebSocket port this node's strands are published on, or absent when the host's
    * strand port range had no room. See {@link Handle.strandWsPort}.

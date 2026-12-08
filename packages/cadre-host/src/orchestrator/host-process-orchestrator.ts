@@ -36,11 +36,12 @@ import {
 import { StateStore, type PersistedHandle, type PersistedState } from './state-store.js';
 import { bootTimeMs, isPidAlive, procNames } from './pid-liveness.js';
 import { assertPortFree, type PortBinding } from './port-probe.js';
-import type { NodeClass, PushCredentials } from '@serfab/cadre-core';
+import type { NodeClass, PublicReach, PushCredentials } from '@serfab/cadre-core';
 // The child's `cadre.json` is typed against the CLI's own config schema, so a key the CLI stops
 // accepting (or starts requiring) is a compile error here rather than a child that fails to start.
 import { strandFilterConfigFromText, type CliConfig } from '@serfab/cadre-cli';
 import {
+  PublicReachRequestError,
   encodeDockerId,
   type Handle,
   type HostProcessConfig,
@@ -70,6 +71,16 @@ const CONFIG_FILE = 'cadre.json';
 const LIVENESS_POLL_MS = 100;
 
 const CADRE_ENV_PREFIX = 'CADRE_';
+
+/**
+ * The reach of a child nothing can be made reachable for: no declared host, and a port map
+ * that is present and empty, which `@serfab/cadre-core` reads as "these hosts reach no
+ * port" rather than as "no restriction". Neither environment variable is set for it.
+ */
+const NO_REACH: PublicReach = { hosts: [], ports: {} };
+
+/** The route a manager replaces a running child's public reach on (`cadre-cli`'s health server). */
+const PUBLIC_REACH_PATH = '/public-reach';
 
 /**
  * What one node holds from the two port allocators — a handle, a persisted handle, or a
@@ -201,8 +212,8 @@ export class HostProcessOrchestrator implements Orchestrator {
   private readonly pushResolver?: PushCredentialsResolver;
   /** The public addresses a node announces, asked at every spawn (see HostProcessConfig). */
   private readonly announceAddrs?: HostProcessConfig['announceAddrs'];
-  /** The port-less hosts the machine is reachable at, asked at every spawn (see HostProcessConfig). */
-  private readonly publicHosts?: HostProcessConfig['publicHosts'];
+  /** Where each node is reachable from outside, asked at every spawn (see HostProcessConfig). */
+  private readonly publicReach?: HostProcessConfig['publicReach'];
   /** State-change listeners — invoked when a handle's alive state changes. */
   private readonly stateListeners = new Set<NodeStateListener>();
 
@@ -228,7 +239,7 @@ export class HostProcessOrchestrator implements Orchestrator {
     this.cliEntrypoint = cfg.spawn?.entrypoint ?? resolveCadreCliBin();
     this.pushResolver = cfg.pushResolver;
     this.announceAddrs = cfg.announceAddrs;
-    this.publicHosts = cfg.publicHosts;
+    this.publicReach = cfg.publicReach;
     log('HostProcessOrchestrator rootDir=%s cli=%s', this.rootDir, this.cliEntrypoint);
   }
 
@@ -251,7 +262,6 @@ export class HostProcessOrchestrator implements Orchestrator {
         partyId: persisted.partyId,
         nodeClass: persisted.nodeClass,
         announcedAddrs: persisted.announcedAddrs ?? [],
-        declaredHosts: persisted.declaredHosts ?? [],
         strandWsPort: persisted.strandWsPort,
         alive: false,
       };
@@ -281,6 +291,40 @@ export class HostProcessOrchestrator implements Orchestrator {
    */
   strandPortRange(): { start: number; end: number } {
     return { ...this.strandRange };
+  }
+
+  /**
+   * Put `reach` in force on one running child: `PUT /public-reach` at its health port, over
+   * loopback, carrying the startup token this orchestrator generated for that spawn.
+   *
+   * The request is made here rather than by the NAT layer that decides the value, because
+   * the token is the credential the route accepts and this class is the only holder of it —
+   * `ManagedNodeInfo` deliberately does not carry it.
+   *
+   * Throws {@link PublicReachRequestError} when the child answers anything but 200, and
+   * whatever `fetch` throws when it answers nothing. Nothing is lost by a failure: a reach is
+   * a value the next NAT pass re-derives and re-sends.
+   */
+  async putPublicReach(containerId: string, reach: PublicReach): Promise<void> {
+    const dockerId = this.resolveDockerId(containerId);
+    const handle = dockerId === undefined ? undefined : this.handles.get(dockerId);
+    if (!handle) throw new Error(`no managed node with id "${containerId}"`);
+    const url = `http://127.0.0.1:${handle.ports.health}${PUBLIC_REACH_PATH}`;
+    const res = await fetch(url, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${handle.startupToken}` },
+      body: JSON.stringify(reach),
+    });
+    if (!res.ok) {
+      // The body names the field at fault on a 400 and is the only thing that tells a
+      // malformed reach from a reach cadre-core refuses.
+      const detail = await res.text().catch(() => '');
+      throw new PublicReachRequestError(
+        `PUT ${PUBLIC_REACH_PATH} on container ${containerId} answered ${res.status}${detail ? `: ${detail}` : ''}`,
+        res.status,
+      );
+    }
+    log('container %s took public reach %j', containerId, reach);
   }
 
   /**
@@ -531,17 +575,17 @@ export class HostProcessOrchestrator implements Orchestrator {
   }
 
   /**
-   * The `CADRE_PUBLIC_HOSTS` a child starts with, or none — same fail-soft contract as
+   * The reach a child starts with, or none — same fail-soft contract as
    * {@link announceAddrsFor}: a child that advertises no declared host is still reachable
    * at whatever its own interfaces hold.
    */
-  private publicHostsFor(containerId: string): string[] {
-    if (!this.publicHosts) return [];
+  private publicReachFor(containerId: string, ports: NodePorts, strandWsPort?: number): PublicReach {
+    if (!this.publicReach) return NO_REACH;
     try {
-      return this.publicHosts();
+      return this.publicReach(containerId, ports, strandWsPort);
     } catch (err) {
-      log('public-hosts hook failed for %s; it starts with no declared host: %s', containerId, (err as Error).message);
-      return [];
+      log('public-reach hook failed for %s; it starts with no declared host: %s', containerId, (err as Error).message);
+      return NO_REACH;
     }
   }
 
@@ -592,7 +636,8 @@ export class HostProcessOrchestrator implements Orchestrator {
     const heapBytes = parseMemoryLimit(memoryLimit);
     const heapMB = heapBytes !== undefined ? Math.max(64, Math.floor(heapBytes / (1024 * 1024))) : undefined;
     const announcedAddrs = this.announceAddrsFor(containerId, ports);
-    const declaredHosts = this.publicHostsFor(containerId);
+    const reach = this.publicReachFor(containerId, ports, opts.strandWsPort);
+    const reachablePorts = reach.ports ?? {};
 
     const env: NodeJS.ProcessEnv = {
       // Scrubbed, not raw process.env: every CADRE_* config-override key is
@@ -622,13 +667,25 @@ export class HostProcessOrchestrator implements Orchestrator {
       // node binds a WebSocket port the operating system picks and nothing outside the child
       // can open the number in advance.
       ...(opts.strandWsPort !== undefined ? { CADRE_STRAND_WS_PORT: String(opts.strandWsPort) } : {}),
-      // What a STRAND node can use, unlike the two entries above: a host with no port in
-      // it, which each node the child runs expands against the port it bound itself. Set
-      // wherever the strand ports behind it are reachable at their own numbers — see
-      // `NatService.publicHosts`, which decides that, and
-      // `docs/hosting/cadre-host-nat.md` → "What each network mode makes joinable" for the
-      // deployments this still leaves needing a relay.
-      ...(declaredHosts.length > 0 ? { CADRE_PUBLIC_HOSTS: declaredHosts.join(',') } : {}),
+      // What a STRAND node can use, unlike the two entries above: hosts with no port in
+      // them, which each node the child runs expands against the port it bound itself, and
+      // the map saying which of those ports actually work and under which outside number.
+      // `NatService.publicReachFor` decides both, and never names a host without a port or a
+      // port without a host — so these two are set together or not at all, and a child told
+      // neither advertises no declared host (`docs/hosting/cadre-host-nat.md` → "Public
+      // addresses per node").
+      //
+      // A child told neither reports an ABSENT port map on its `/status`, which cadre-core
+      // reads as "no restriction" rather than as the empty map the manager means. `ReachWatch`
+      // therefore writes the empty reach into it once, on the first comparison after its first
+      // answer, and is then quiet. Setting an empty `CADRE_PUBLIC_PORTS` here instead would
+      // save that one request at the cost of a variable that says nothing.
+      ...(reach.hosts.length > 0 && Object.keys(reachablePorts).length > 0
+        ? {
+            CADRE_PUBLIC_HOSTS: reach.hosts.join(','),
+            CADRE_PUBLIC_PORTS: JSON.stringify(reachablePorts),
+          }
+        : {}),
       // Pin each child's node-local state (trusted-owner anchor, retained
       // cold-start dial targets) to its OWN workdir. This is the same value the
       // cli would derive by default (the config file lives here too), but stated
@@ -696,7 +753,6 @@ export class HostProcessOrchestrator implements Orchestrator {
       partyId: opts.partyId,
       nodeClass: opts.nodeClass,
       announcedAddrs,
-      declaredHosts,
       strandWsPort: opts.strandWsPort,
       child,
       alive: true,
@@ -1081,7 +1137,6 @@ export class HostProcessOrchestrator implements Orchestrator {
       partyId: h.partyId,
       nodeClass: h.nodeClass,
       announcedAddrs: h.announcedAddrs,
-      declaredHosts: h.declaredHosts,
       strandWsPort: h.strandWsPort,
     };
   }
@@ -1098,7 +1153,6 @@ function toNodeInfo(h: Handle): ManagedNodeInfo {
     workdir: h.workdir,
     ports: { ...h.ports },
     announcedAddrs: [...h.announcedAddrs],
-    declaredHosts: [...h.declaredHosts],
     ...(h.strandWsPort !== undefined ? { strandWsPort: h.strandWsPort } : {}),
   };
 }

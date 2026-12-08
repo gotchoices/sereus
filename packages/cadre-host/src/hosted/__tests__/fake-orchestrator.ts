@@ -260,6 +260,5 @@ function toNodeInfo(dockerId: string, child: FakeChild): ManagedNodeInfo {
     workdir: `/fake/${child.containerId}`,
     ports: { ...child.ports },
     announcedAddrs: [],
-    declaredHosts: [],
-  };
+      };
 }
