@@ -87,11 +87,15 @@ One function builds the typed create request from the body (`packages/cadre-prov
 
 ### What a container is told about where it is
 
-Each container publishes five host ports. Health and metrics go on the host's loopback, where the provider is their only reader. The node's libp2p TCP and WebSocket ports go on every interface, at host ports from `docker.portRange`. The fifth is the one WebSocket port every strand the node serves answers on, and it alone is published at its own number — host port equal to container port — because a strand node derives the address it advertises by expanding its declared host against the port it bound itself. A node does accept a translated number (`network.publicPorts`), but the provider sends none, so a translated host port would advertise an address that reaches nothing (ticket `provider-tells-its-container-which-ports-are-published`).
+Each container publishes five host ports. Health and metrics go on the host's loopback, where the provider is their only reader. The node's libp2p TCP and WebSocket ports go on every interface, at host ports from `docker.portRange`. The fifth is the one WebSocket port every strand the node serves answers on, and it alone is published at its own number — host port equal to container port — so the port map below names it as the identity and a strand node needs no translation for the port it bound itself.
 
 One port serves every strand the rented node holds, whatever the count: the strands share the listener and are told apart by the node's peer id in the upgrade request's path ([Where the port comes from](../network/strand-addressing.md#where-the-port-comes-from)).
 
-With `docker.publicHost` set, each container is also given that host with no port on it, which every node in the container expands against the ports it bound — naming no port is what makes a strand node inherit it, where an announced address does not. Without a public host nothing is declared, and a tenant's strands are reachable only from other containers on the same Docker network.
+With `docker.publicHost` set, each container is also given that host with no port on it, which every node in the container expands against the ports it bound — naming no port is what makes a strand node inherit it, where an announced address does not. Without a public host neither it nor the port map below is given, and a tenant's strands are reachable only from other containers on the same Docker network.
+
+Alongside the host, the container is told which of its ports that host is reachable on and under which outside number, so the host is advertised on those ports only: the node's libp2p TCP and WebSocket ports at the host ports they were published at, and the shared strand port at its own number. Every other port a node inside binds — a strand node's operating-system TCP port above all — is published at no number and so advertised at no public address.
+
+The provider never has to update a running container with either value. Docker fixes a container's published ports when it creates it and they do not change while it lives, so a container's reach is settled at create; a changed `docker.publicHost` reaches existing containers only when they are recreated.
 
 ## Renting a node from an app
 

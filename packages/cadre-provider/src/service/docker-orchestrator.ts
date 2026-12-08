@@ -119,10 +119,10 @@ function exposedPortsFor(strandWsPort: number | undefined): Docker.ContainerCrea
  * publish them to the network. The libp2p TCP (4001) and WebSocket (4002) ports and the shared
  * strand WebSocket port intentionally stay on all interfaces — peers must reach them remotely.
  *
- * The strand port alone is published at its OWN number, host port equal to container port, which
- * is what makes it usable: the strand nodes inside expand the host they were declared at against
- * the port they bound themselves, so a translated host port would advertise an address that
- * reaches nothing (`docs/hosting/provider.md` → "What a container is told about where it is").
+ * The strand port alone is published at its OWN number, host port equal to container port, so its
+ * entry in the port map the container is told (`CADRE_PUBLIC_PORTS`) is the identity and the
+ * strand nodes inside need no translation for the port they bound themselves
+ * (`docs/hosting/provider.md` → "What a container is told about where it is").
  */
 function portBindingsFor(ports: ContainerHostPorts, strandWsPort: number | undefined): Docker.PortMap {
   return {
@@ -433,13 +433,16 @@ export class DockerOrchestrator implements RecoverableOrchestrator {
         Image: this.config.image,
         // NOTE: `Env` is fixed at create, so a container keeps announcing the
         // `publicHost` it was created under until it is recreated; changing the
-        // config between provider restarts does not reach existing containers.
+        // config between provider restarts does not reach existing containers. Its PORTS need
+        // no such update: Docker fixes a container's published ports when it creates it, and
+        // they do not change while it lives.
         Env: buildNodeEnv({
           request,
           resources,
           appendAnnounceAddrs: this.announceAddrsFor(ports),
           strandWsPort,
           declaredHost: this.declaredHostFor(),
+          hostPorts: ports,
         }),
         ExposedPorts: exposedPortsFor(strandWsPort),
         HostConfig: {

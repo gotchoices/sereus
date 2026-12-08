@@ -87,6 +87,23 @@ async function captureOrchestratorCreate(
 
 const dockerConfig: DockerConfig = { image: 'test-image', portRange: { start: 15000, end: 15099 } };
 
+/** The parsed `CADRE_PUBLIC_PORTS` of an env, or `undefined` when the variable is absent. */
+function publicPortsOf(env: string[]): Record<string, number> | undefined {
+  const entry = env.find(e => e.startsWith('CADRE_PUBLIC_PORTS='));
+  return entry === undefined ? undefined : JSON.parse(entry.slice('CADRE_PUBLIC_PORTS='.length));
+}
+
+/**
+ * The host ports Docker published the control node's two libp2p listeners at, read back out of
+ * `CADRE_APPEND_ANNOUNCE_ADDRS` rather than predicted from the range, so the test says nothing
+ * about allocation order.
+ */
+function publishedHostPorts(env: string[]): { p2p: number; ws: number } {
+  const addrs = env.find(e => e.startsWith('CADRE_APPEND_ANNOUNCE_ADDRS='))?.split('=')[1]?.split(',') ?? [];
+  const portOf = (addr: string | undefined) => Number(addr?.split('/tcp/')[1]?.split('/')[0]);
+  return { p2p: portOf(addrs[0]), ws: portOf(addrs[1]) };
+}
+
 describe('buildNodeEnv matches what DockerOrchestrator actually sends', () => {
   it('produces the exact Env array DockerOrchestrator passes to docker.createContainer', async () => {
     const request: OrchestratorCreateRequest = {
@@ -135,11 +152,36 @@ describe('what a provider-hosted container is told about where it is', () => {
     expect(env).toContain('CADRE_PUBLIC_HOSTS=/dns4/provider.example.com');
   });
 
+  it('names the published ports the declared host is reachable on, and no others', async () => {
+    const config: DockerConfig = { ...dockerConfig, publicHost: 'provider.example.com' };
+
+    const withStrand = await captureOrchestratorCreate(base, config);
+    const hostPorts = publishedHostPorts(withStrand.env);
+
+    // The control node binds 4001/4002 inside the container; Docker published them at other
+    // numbers, so those are what it must advertise the public host on.
+    expect(publicPortsOf(withStrand.env)).toEqual({
+      '4001': hostPorts.p2p,
+      '4002': hostPorts.ws,
+      // Published at its own number, so its entry is the identity.
+      [String(withStrand.strandWsPort)]: withStrand.strandWsPort,
+    });
+
+    // A full port range leaves the container no strand port: its strand nodes bind WebSocket
+    // ports of their own, which are in no entry and so advertised at no public address.
+    const fullRange: DockerConfig = { ...config, portRange: { start: 15000, end: 15003 } };
+    const noStrand = await captureOrchestratorCreate(base, fullRange);
+    expect(noStrand.strandWsPort).toBeUndefined();
+    expect(Object.keys(publicPortsOf(noStrand.env) ?? {})).toEqual(['4001', '4002']);
+  });
+
   it('declares no host at all without docker.publicHost, and still names the strand port', async () => {
     const { env, strandWsPort } = await captureOrchestratorCreate(base, dockerConfig);
 
     expect(env).toContain(`CADRE_STRAND_WS_PORT=${strandWsPort}`);
     expect(env.some(e => e.startsWith('CADRE_PUBLIC_HOSTS='))).toBe(false);
     expect(env.some(e => e.startsWith('CADRE_APPEND_ANNOUNCE_ADDRS='))).toBe(false);
+    // A port map for a host nobody advertises would say nothing, so none is emitted.
+    expect(publicPortsOf(env)).toBeUndefined();
   });
 });
