@@ -98,18 +98,17 @@ describe('DockerOrchestrator port-leak on provisioning failure', () => {
     expect(portAllocator.has(10001)).toBe(false);
   });
 
-  it('records ports and returns endpoints on success without any cleanup', async () => {
+  it('records ports and returns endpoints on success, and rents the node when no strand port is left', async () => {
     const removeSpy = vi.fn(async () => {});
-    const fakeDocker = {
-      createContainer: vi.fn(async () => ({
-        id: 'cid-1',
-        start: vi.fn(async () => {}),
-        remove: removeSpy,
-      })),
-      getContainer: vi.fn(),
-      ...daemonStubs(),
-    } as unknown as Docker;
+    const createSpy = vi.fn(async (_opts: CreateOpts) => ({
+      id: 'cid-1',
+      start: vi.fn(async () => {}),
+      remove: removeSpy,
+    }));
+    const fakeDocker = { createContainer: createSpy, getContainer: vi.fn(), ...daemonStubs() } as unknown as Docker;
 
+    // Exactly the four fixed ports: the strand port cannot be had, which is logged and never
+    // fatal — refusing to rent an always-on node over a full port range would be worse.
     const orch = new DockerOrchestrator(config(10000, 10003), fakeDocker);
 
     const result = await orch.createContainer(request);
@@ -117,8 +116,14 @@ describe('DockerOrchestrator port-leak on provisioning failure', () => {
     expect(result.healthEndpoint).toMatch(/^http:\/\/localhost:\d+\/health$/);
     expect(removeSpy).not.toHaveBeenCalled();
 
+    // The container runs with the four published ports and is told no strand port, so each of
+    // its strand nodes binds one of its own inside the container instead.
+    const opts = createSpy.mock.calls[0]![0];
+    expect(Object.keys(opts.HostConfig.PortBindings)).toEqual(['8080/tcp', '9090/tcp', '4001/tcp', '4002/tcp']);
+    expect(opts.Labels['sereus.strand-ws-port']).toBeUndefined();
+    expect(opts.Env.some(e => e.startsWith('CADRE_STRAND_WS_PORT='))).toBe(false);
+
     // The four fixed ports are now held/recorded — the range is exhausted on the next create.
-    // (This container got no strand port either, which is logged and never fatal.)
     await expect(orch.createContainer(request)).rejects.toThrow('No available ports in range');
   });
 
@@ -191,9 +196,27 @@ const strandSurvivorInfo = {
 };
 
 /**
+ * A container from a build whose `docker.portRange` covered the image's own in-container ports:
+ * its libp2p host ports ARE 4001 and 4002. Config validation accepts such a range.
+ */
+const imagePortSurvivorInfo = {
+  Id: 'old-1',
+  Config: { Labels: { 'sereus.container-id': 'ctr_old' } },
+  Mounts: [],
+  HostConfig: {
+    PortBindings: {
+      '8080/tcp': [{ HostIp: '127.0.0.1', HostPort: '4000' }],
+      '9090/tcp': [{ HostIp: '127.0.0.1', HostPort: '4003' }],
+      '4001/tcp': [{ HostPort: '4001' }],
+      '4002/tcp': [{ HostPort: '4002' }],
+    },
+  },
+};
+
+/**
  * A freshly started orchestrator over a daemon that still holds `survivor` as `old-1`. `held`
- * names the host ports that survivor occupies, and `range` is wide enough for them plus the five
- * a create takes.
+ * names the host ports that survivor occupies, and `range` covers them plus at least the four
+ * fixed ports a create takes — widen it past that when the test is about the strand port too.
  */
 function restartedOver(
   survivor: { inspect: unknown },
@@ -251,6 +274,32 @@ describe('DockerOrchestrator port bookkeeping after a provider restart', () => {
     // Given back: the label is what lets a restarted provider release the fifth port too.
     await orch.removeContainer('old-1');
     expect(survivorPortsHeld()).toEqual([false, false, false, false, false]);
+  });
+
+  it("never hands out the image's own in-container ports, even once a container that held one is removed", async () => {
+    // A range that covers 4001/4002. A strand port is bound INSIDE the container as well as on
+    // the host, so one of those numbers would collide with the image's own listener and
+    // `resolveStrandWsPort` fails node start outright — the rented node would never come up.
+    const { orch, createSpy, survivorPortsHeld } = restartedOver(
+      { inspect: vi.fn(async () => imagePortSurvivorInfo) },
+      [4001, 4002],
+      { start: 4000, end: 4014 },
+    );
+
+    await orch.createContainer(request);
+    // Held back at construction, so the first create cannot have taken either.
+    expect(survivorPortsHeld()).toEqual([true, true]);
+
+    // The survivor's removal gives its other host ports back but not these two: the hold belongs
+    // to the process, not to whichever container happened to be bound at those numbers.
+    await orch.removeContainer('old-1');
+    expect(survivorPortsHeld()).toEqual([true, true]);
+
+    await orch.createContainer(request);
+    const strandPorts = createSpy.mock.calls.map(call => call[0].Labels['sereus.strand-ws-port']);
+    expect(strandPorts).toHaveLength(2);
+    expect(strandPorts).not.toContain('4001');
+    expect(strandPorts).not.toContain('4002');
   });
 
   // The pass listed `old-1` before the removal and records its ports after it:

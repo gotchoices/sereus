@@ -13,7 +13,7 @@ import type {
   RecoverableOrchestrator,
 } from './orchestrator.js';
 import { CONTAINER_PORTS, buildNodeEnv, hostComponent, publicNodeAddrs } from './container-env.js';
-import { PortAllocator, allocatePortSet, releasePortSet } from './port-allocator.js';
+import { PortAllocator, allocatePortSet } from './port-allocator.js';
 import { parseCpuLimit, parseMemoryLimit } from './resource-limits.js';
 
 const log = debug('cadre:provider:docker');
@@ -67,6 +67,23 @@ function parseDockerFinishedAt(finishedAt: string | undefined): Date | undefined
  */
 const CONTAINER_PORT_KEYS = ['health', 'metrics', 'p2p', 'ws'] as const;
 type ContainerHostPorts = Record<(typeof CONTAINER_PORT_KEYS)[number], number>;
+
+/**
+ * The image's own in-container ports, held back from the host-port range for the life of the
+ * process.
+ *
+ * A container's strand port is published at its own number and is therefore bound INSIDE the
+ * container too, where the image already binds these four — and `resolveStrandWsPort` fails node
+ * start rather than degrading, so a `docker.portRange` that happens to cover one of them would
+ * otherwise rent a node that never comes up. `markUsed` ignores a port outside the range, so the
+ * default 10000..20000 loses nothing.
+ *
+ * The hold has to be permanent, which reserving at construction alone does not make it: a
+ * container inherited across a provider restart may hold one of these numbers as its own host
+ * port, and releasing that on removal would hand it out again. {@link
+ * DockerOrchestrator.releasePort} is where that is refused.
+ */
+const IMAGE_PORTS: ReadonlySet<number> = new Set(Object.values(CONTAINER_PORTS));
 
 /**
  * Everything `createContainer` took from the host-port range for one container — what
@@ -190,12 +207,7 @@ export class DockerOrchestrator implements RecoverableOrchestrator {
       config.portRange?.start ?? 10000,
       config.portRange?.end ?? 20000
     );
-    // A container's strand port is published at its own number and is therefore bound INSIDE the
-    // container too, where the image already binds these four. Holding them back keeps a port
-    // range that happens to cover one of them from producing a container whose node cannot bind
-    // its health, metrics or libp2p listener. `markUsed` ignores a port outside the range, so the
-    // default 10000..20000 loses nothing.
-    for (const port of Object.values(CONTAINER_PORTS)) this.portAllocator.markUsed(port);
+    for (const port of IMAGE_PORTS) this.portAllocator.markUsed(port);
     log('DockerOrchestrator initialized with socket: %s', config.socketPath);
   }
 
@@ -367,10 +379,19 @@ export class DockerOrchestrator implements RecoverableOrchestrator {
     }
   }
 
+  /**
+   * Give one host port back, unless it is one of {@link IMAGE_PORTS}, whose hold outlives every
+   * container. `undefined` is a key the container bound nothing for.
+   */
+  private releasePort(port: number | undefined): void {
+    if (port === undefined || IMAGE_PORTS.has(port)) return;
+    this.portAllocator.release(port);
+  }
+
   /** Give a container's whole holding back to the allocator — the inverse of its create. */
   private releaseHeldPorts(held: HeldPorts): void {
-    releasePortSet(this.portAllocator, CONTAINER_PORT_KEYS, held.fixed);
-    if (held.strandWs !== undefined) this.portAllocator.release(held.strandWs);
+    for (const key of CONTAINER_PORT_KEYS) this.releasePort(held.fixed[key]);
+    this.releasePort(held.strandWs);
   }
 
   async createContainer(request: OrchestratorCreateRequest): Promise<OrchestratorCreateResult> {

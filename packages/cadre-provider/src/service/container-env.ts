@@ -132,10 +132,12 @@ export function buildNodeEnv(spec: NodeEnvSpec): string[] {
     announce.length ? `CADRE_APPEND_ANNOUNCE_ADDRS=${announce.join(',')}` : '',
     // Port-less, which is what makes a STRAND node inherit it: each one expands it against the
     // shared port above, published at that same number.
-    // NOTE: the control node expands it against the ports it bound INSIDE the container
-    // (4001/4002), which Docker published at other numbers, so it also advertises two addresses
-    // that reach nothing — harmless beside the pair it gets right from
-    // CADRE_APPEND_ANNOUNCE_ADDRS above, and narrowed to the published ports by ticket
+    // NOTE: a node expands it against the ports it bound INSIDE the container, which are not the
+    // numbers Docker published them at — the control node's 4001/4002, and each strand node's
+    // operating-system TCP port, which is published at no number at all. So every node also
+    // advertises an address or two that reach nothing, beside the ones it gets right (the control
+    // node from CADRE_APPEND_ANNOUNCE_ADDRS above, a strand node from the shared port).
+    // Narrowed to the published ports by ticket
     // `provider-tells-its-container-which-ports-are-published`.
     declaredHost ? `CADRE_PUBLIC_HOSTS=${declaredHost}` : '',
     request.strandFilter ? `CADRE_STRAND_FILTER=${request.strandFilter}` : '',
