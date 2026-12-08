@@ -109,6 +109,7 @@ export {
 export {
   type NodeEnvPorts,
   type NodeEnvSpec,
+  type PublishedHostPorts,
   CONTAINER_PORTS,
   buildNodeEnv,
   publicNodeAddrs,

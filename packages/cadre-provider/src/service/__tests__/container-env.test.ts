@@ -60,16 +60,30 @@ describe('buildNodeEnv join', () => {
   });
 });
 
+/** What `createContainer` was sent, of the options these tests read. */
+type Sent = {
+  Env: string[];
+  Labels: Record<string, string>;
+  HostConfig: { PortBindings: Record<string, { HostPort: string }[]> };
+};
+
+/** One capture: the environment, the strand port published, and the two libp2p host ports. */
+interface Created {
+  env: string[];
+  strandWsPort: number | undefined;
+  hostPorts: { p2p: number; ws: number };
+}
+
 /**
- * Drive a real `DockerOrchestrator` against a fake dockerode, capturing the `Env` it sends and
- * the strand port it published. The port is read back from the label rather than predicted from
- * the range, so these tests say nothing about allocation order.
+ * Drive a real `DockerOrchestrator` against a fake dockerode and read back what it published.
+ * Both port answers come from the create options themselves — the strand port from the label,
+ * the libp2p host ports from the `PortBindings` that publish them — rather than being predicted
+ * from the range, so these tests say nothing about allocation order.
  */
 async function captureOrchestratorCreate(
   request: OrchestratorCreateRequest,
   config: DockerConfig
-): Promise<{ env: string[]; strandWsPort: number | undefined }> {
-  type Sent = { Env: string[]; Labels: Record<string, string> };
+): Promise<Created> {
   let sent: Sent | undefined;
   const fakeDocker = {
     createContainer: vi.fn(async (opts: Sent) => {
@@ -82,7 +96,13 @@ async function captureOrchestratorCreate(
 
   await new DockerOrchestrator(config, fakeDocker).createContainer(request);
   const label = sent?.Labels['sereus.strand-ws-port'];
-  return { env: sent?.Env ?? [], strandWsPort: label === undefined ? undefined : Number(label) };
+  const bindings = sent?.HostConfig.PortBindings ?? {};
+  const published = (containerPort: number) => Number(bindings[`${containerPort}/tcp`]?.[0]?.HostPort);
+  return {
+    env: sent?.Env ?? [],
+    strandWsPort: label === undefined ? undefined : Number(label),
+    hostPorts: { p2p: published(4001), ws: published(4002) },
+  };
 }
 
 const dockerConfig: DockerConfig = { image: 'test-image', portRange: { start: 15000, end: 15099 } };
@@ -91,17 +111,6 @@ const dockerConfig: DockerConfig = { image: 'test-image', portRange: { start: 15
 function publicPortsOf(env: string[]): Record<string, number> | undefined {
   const entry = env.find(e => e.startsWith('CADRE_PUBLIC_PORTS='));
   return entry === undefined ? undefined : JSON.parse(entry.slice('CADRE_PUBLIC_PORTS='.length));
-}
-
-/**
- * The host ports Docker published the control node's two libp2p listeners at, read back out of
- * `CADRE_APPEND_ANNOUNCE_ADDRS` rather than predicted from the range, so the test says nothing
- * about allocation order.
- */
-function publishedHostPorts(env: string[]): { p2p: number; ws: number } {
-  const addrs = env.find(e => e.startsWith('CADRE_APPEND_ANNOUNCE_ADDRS='))?.split('=')[1]?.split(',') ?? [];
-  const portOf = (addr: string | undefined) => Number(addr?.split('/tcp/')[1]?.split('/')[0]);
-  return { p2p: portOf(addrs[0]), ws: portOf(addrs[1]) };
 }
 
 describe('buildNodeEnv matches what DockerOrchestrator actually sends', () => {
@@ -156,13 +165,12 @@ describe('what a provider-hosted container is told about where it is', () => {
     const config: DockerConfig = { ...dockerConfig, publicHost: 'provider.example.com' };
 
     const withStrand = await captureOrchestratorCreate(base, config);
-    const hostPorts = publishedHostPorts(withStrand.env);
 
     // The control node binds 4001/4002 inside the container; Docker published them at other
     // numbers, so those are what it must advertise the public host on.
     expect(publicPortsOf(withStrand.env)).toEqual({
-      '4001': hostPorts.p2p,
-      '4002': hostPorts.ws,
+      '4001': withStrand.hostPorts.p2p,
+      '4002': withStrand.hostPorts.ws,
       // Published at its own number, so its entry is the identity.
       [String(withStrand.strandWsPort)]: withStrand.strandWsPort,
     });
@@ -172,7 +180,10 @@ describe('what a provider-hosted container is told about where it is', () => {
     const fullRange: DockerConfig = { ...config, portRange: { start: 15000, end: 15003 } };
     const noStrand = await captureOrchestratorCreate(base, fullRange);
     expect(noStrand.strandWsPort).toBeUndefined();
-    expect(Object.keys(publicPortsOf(noStrand.env) ?? {})).toEqual(['4001', '4002']);
+    expect(publicPortsOf(noStrand.env)).toEqual({
+      '4001': noStrand.hostPorts.p2p,
+      '4002': noStrand.hostPorts.ws,
+    });
   });
 
   it('declares no host at all without docker.publicHost, and still names the strand port', async () => {

@@ -37,6 +37,18 @@ export interface NodeEnvPorts {
 export const CONTAINER_PORTS: NodeEnvPorts = { health: 8080, metrics: 9090, p2p: 4001, ws: 4002 };
 
 /**
+ * The host ports Docker published a container's two libp2p listeners at — its TCP and its
+ * WebSocket port, as seen from off the machine. ONE type because the addresses a container
+ * announces ({@link publicNodeAddrs}) and the ports its declared host is advertised on
+ * ({@link NodeEnvSpec.hostPorts}) must name the same numbers, and a shape spelled twice is a
+ * shape two callers can be handed differently.
+ */
+export interface PublishedHostPorts {
+  p2p: number;
+  ws: number;
+}
+
+/**
  * The multiaddr host component for a DNS name or IP address: `/ip4/…` or
  * `/ip6/…` for an address, `/dns4/…` for a name (every published-address example
  * in this repo and the phone apps uses `/dns4`). Not validated here: config
@@ -53,7 +65,7 @@ export function hostComponent(host: string): string {
  * provider's public host with the container's published TCP and WebSocket host
  * ports. libp2p appends `/p2p/<peerId>` itself when it announces them.
  */
-export function publicNodeAddrs(publicHost: string, hostPorts: { p2p: number; ws: number }): string[] {
+export function publicNodeAddrs(publicHost: string, hostPorts: PublishedHostPorts): string[] {
   const host = hostComponent(publicHost);
   return [`${host}/tcp/${hostPorts.p2p}`, `${host}/tcp/${hostPorts.ws}/ws`];
 }
@@ -98,7 +110,7 @@ export interface NodeEnvSpec {
    * at all (a test running a real `@serfab/cadre-cli` child): there the container's ports ARE the
    * host's, so the map is the identity.
    */
-  hostPorts?: { p2p: number; ws: number };
+  hostPorts?: PublishedHostPorts;
 }
 
 /**

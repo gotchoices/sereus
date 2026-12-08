@@ -386,6 +386,10 @@ export class ProviderProcessOrchestrator implements RecoverableOrchestrator {
 		// as Docker's container-Env-over-image-ENV precedence. There is no host
 		// port mapping here, so the allocated host ports go in as the container
 		// ports the provider writes into the env.
+		// NOTE: no `declaredHost` is passed, so the children get neither reach variable and the
+		// identity default for `NodeEnvSpec.hostPorts` is never exercised here. A scenario that
+		// ever wants a declared host can rely on that default as-is — with no port mapping these
+		// container ports ARE the host's — rather than passing `hostPorts` of its own.
 		const appendAnnounceAddrs = this.publicHost === undefined ? [] : publicNodeAddrs(this.publicHost, ports);
 		for (const entry of buildNodeEnv({ request, ports, appendAnnounceAddrs })) {
 			const eq = entry.indexOf('=');
