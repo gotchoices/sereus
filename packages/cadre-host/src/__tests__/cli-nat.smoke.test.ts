@@ -23,7 +23,12 @@ const binPath = resolve(here, '../../dist/bin/host.js');
 // These smoke tests cold-start the built CLI as a child process (Node boot +,
 // for some, an HTTP server). That comfortably exceeds vitest's 5s default under
 // heavy parallel load, so give the subprocess generous headroom.
-vi.setConfig({ testTimeout: 30000 });
+// NOTE: on Windows the cold start alone is about 9 s with the file alone, nearly all of
+// it module resolution for the `@serfab/cadre-core` import graph. Under `yarn check`'s
+// parallel load one run went past 30 s, so the headroom is 60 s. If the start time grows
+// again, shrink the CLI's import graph (lazy-load what `nat` never touches) rather than
+// raising this further.
+vi.setConfig({ testTimeout: 60_000 });
 
 interface StubServer {
   server: Server;
