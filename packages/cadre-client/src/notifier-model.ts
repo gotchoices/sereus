@@ -1,0 +1,158 @@
+/**
+ * `createNotifierModel`: a `NotifierModel` over one small device-local value and the cadre's
+ * machine list. Stack-free, so an app's mock can use it as is.
+ *
+ * Where the registration goes: INTERIM. sereus's design (`docs/design/notifier.md`) keeps each
+ * device's registration in the party's control database, where the machines that send notices
+ * read it, with the presence marks beside it. Until cadre-core has that, the registration lives
+ * here, on this device only, behind `NotifierBackend`, so swapping in cadre-core's changes
+ * nothing above it. With the local backend nothing is sent on its own; `test` works end to end.
+ */
+import type { CadreMachine } from './model.js';
+import { cadronPresence } from './model.js';
+import {
+	describeNotifier, notifierHandover, notifierSettings, NOTIFIER_PROVIDERS, sendNotice,
+	type Notice, type NotifierModel, type NotifierOffer, type NotifierSettings, type NotifierStatus,
+} from './notifier.js';
+import { cadreOk, type CadreResult } from './result.js';
+
+/** Where a device's registration lives: this device for now, the control database later. */
+export interface NotifierBackend {
+	register(settings: NotifierSettings): Promise<CadreResult<void>>;
+	unregister(): Promise<CadreResult<void>>;
+	/** The person was here at `at` (epoch ms): the next notice waits for something newer. */
+	seen(at: number): Promise<void>;
+	/** What the senders last did for this device, when the backend knows. */
+	delivery(): Promise<{ lastSentAt: number | null; lastFailure: { at: number; message: string } | null }>;
+}
+
+/** A device-local value: one small text. */
+export interface NotifierSlot {
+	load(): Promise<string | undefined>;
+	save(text: string): Promise<void>;
+}
+
+type State = {
+	settings?: NotifierSettings;
+	seenAt?: number;
+	offers?: Partial<Record<NotifierOffer, number>>;
+	lastTest?: { at: number; ok: boolean; message?: string };
+};
+
+export interface NotifierModelOptions {
+	/** This device's notifier value (registration, presence, offers made). Absent: the session only. */
+	slot?: NotifierSlot;
+	/** The app's notice: its name, a fixed line, an `https` link that opens it. */
+	notice: Notice;
+	/** The cadre's machines, for whether one that stays awake is up; null when unknown. */
+	machines?: () => Promise<CadreMachine[] | null>;
+	/** Where the registration goes; the local one (this device's slot) when absent. */
+	backend?: NotifierBackend;
+	/** Presence marks are written at most this often while present (ms). */
+	presenceEveryMs?: number;
+	onChange?: () => void;
+}
+
+export function createNotifierModel(opts: NotifierModelOptions): NotifierModel {
+	let cached: State | null = null;
+	let memory = '';
+	const slot: NotifierSlot = opts.slot ?? { load: async () => memory || undefined, save: async (t) => { memory = t; } };
+	const read = async (): Promise<State> => {
+		if (cached) return cached;
+		try { cached = JSON.parse((await slot.load()) ?? '{}') as State; } catch { cached = {}; }
+		return cached;
+	};
+	const write = async (change: (s: State) => void): Promise<void> => {
+		const s = { ...(await read()) };
+		change(s);
+		cached = s;
+		await slot.save(JSON.stringify(s));
+		opts.onChange?.();
+	};
+	const backend: NotifierBackend = opts.backend ?? {
+		register: async (settings) => { await write((s) => { s.settings = settings; }); return cadreOk(); },
+		unregister: async () => { await write((s) => { delete s.settings; }); return cadreOk(); },
+		seen: async (at) => { await write((s) => { s.seenAt = at; }); },
+		delivery: async () => ({ lastSentAt: null, lastFailure: null }),
+	};
+	const presenceEveryMs = opts.presenceEveryMs ?? 5 * 60_000;
+	let presentSince: number | null = null;
+	let lastMark = 0;
+	const mark = (): void => {
+		const now = Date.now();
+		if (now - lastMark < presenceEveryMs) return;
+		lastMark = now;
+		void backend.seen(now).catch(() => {});
+	};
+	let ticker: unknown = null;
+	const tick = (): void => {
+		if (presentSince === null) return;
+		mark();
+		ticker = setTimeout(tick, presenceEveryMs);
+	};
+
+	return {
+		providers: () => NOTIFIER_PROVIDERS,
+		prepare: (provider, input) => notifierSettings(provider, input),
+		handover: (settings) => notifierHandover(settings, opts.notice.title),
+		async test(settings) {
+			const result = await sendNotice(settings, { ...opts.notice, text: `Test: ${opts.notice.text}` });
+			await write((s) => { s.lastTest = { at: Date.now(), ok: result.ok, ...(result.ok ? {} : { message: result.error.message }) }; });
+			return result;
+		},
+		async save(settings) {
+			const done = await backend.register(settings);
+			if (done.ok && opts.backend) await write((s) => { s.settings = settings; });
+			return done;
+		},
+		async clear() {
+			const done = await backend.unregister();
+			if (done.ok && opts.backend) await write((s) => { delete s.settings; });
+			return done;
+		},
+		async status(): Promise<CadreResult<NotifierStatus>> {
+			const s = await read();
+			const delivery = await backend.delivery();
+			let machineAwake: boolean | null = null;
+			try {
+				const machines = await opts.machines?.();
+				if (machines) {
+					machineAwake = machines.some((m) => !m.thisDevice && m.alwaysOn !== false
+						&& ['connected', 'recent'].includes(cadronPresence(m)));
+				}
+			} catch { /* unknown */ }
+			const lastFailure = delivery.lastFailure && (!delivery.lastSentAt || delivery.lastFailure.at > delivery.lastSentAt)
+				? delivery.lastFailure : null;
+			return cadreOk({
+				enabled: !!s.settings,
+				provider: s.settings?.provider ?? null,
+				description: s.settings ? describeNotifier(s.settings) : null,
+				lastSentAt: delivery.lastSentAt,
+				lastFailure,
+				machineAwake,
+			});
+		},
+		present(present) {
+			if (present) {
+				if (presentSince !== null) return;
+				presentSince = Date.now();
+				lastMark = 0;
+				tick();
+			} else {
+				if (presentSince === null) return;
+				presentSince = null;
+				if (ticker) clearTimeout(ticker);
+				ticker = null;
+				lastMark = 0;
+				mark();
+			}
+		},
+		async shouldOffer(offer) {
+			const s = await read();
+			return !s.settings && !s.offers?.[offer];
+		},
+		async offered(offer) {
+			await write((s) => { s.offers = { ...s.offers, [offer]: Date.now() }; });
+		},
+	};
+}

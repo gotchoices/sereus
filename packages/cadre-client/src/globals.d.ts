@@ -24,3 +24,10 @@ declare class TextDecoder {
 
 /** Random bytes (a link request's nonce). React Native gets it from `react-native-get-random-values`. */
 declare const crypto: { getRandomValues<T extends Uint8Array>(array: T): T };
+
+/** HTTP, for a notice sent straight to a notification service (`notifier.ts`). */
+declare function fetch(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<{
+	ok: boolean;
+	status: number;
+	text(): Promise<string>;
+}>;

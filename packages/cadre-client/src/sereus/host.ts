@@ -48,6 +48,12 @@ export interface CadreHost {
 	 */
 	preferences?: { load(): Promise<string | undefined>; save(text: string): Promise<void> };
 	/**
+	 * Where this device keeps its notifier value (its registration until cadre-core holds it,
+	 * presence marks, offers made): one small text value. Absent, it lasts for the session only.
+	 * It holds the notification service's secret.
+	 */
+	notifierState?: { load(): Promise<string | undefined>; save(text: string): Promise<void> };
+	/**
 	 * The owner key's private half, for an app that keeps it its own way (not in a key store's owner
 	 * slot, say derived from the node's identity). Used by `exportOwnerKey` instead of
 	 * `ownerKeyStore`; null when there is none to export. Never log what it returns.
