@@ -1308,11 +1308,11 @@ export class CadreNode implements SAppIdLookup {
   private selfPeerUpdateHandler: ((event: CustomEvent<PeerUpdate>) => void) | null = null;
   /**
    * The reconcile pass's schedule (see {@link reconcileControlCohort}): single-flight
-   * runs on `table-change-watch.ts`'s rule, with no table subscription of its own — the
-   * gate watch ({@link membershipGateWatch}), the control connection listeners,
-   * `self:peer:update`, and the pass's own wake ({@link armReconcileWake}) `trigger` it,
-   * and its backstop (`network.controlCohort.reconcileMs`, default
-   * `DEFAULT_CONTROL_COHORT_RECONCILE_MS`) runs it when nothing has. Built alongside
+   * runs on `table-change-watch.ts`'s rule, with no table subscription of its own —
+   * everything that starts a pass `trigger`s it, and its backstop
+   * (`network.controlCohort.reconcileMs`, default `DEFAULT_CONTROL_COHORT_RECONCILE_MS`)
+   * runs it when nothing has. The triggers are enumerated once, on
+   * {@link reconcileControlCohort}, so a new one needs no second edit. Built alongside
    * {@link recordRefreshTimer} in {@link startRecordRefresh}, about 1 s after start, and
    * disposed in {@link stopRecordRefresh}; its timers never keep the loop alive.
    */
@@ -4520,6 +4520,15 @@ export class CadreNode implements SAppIdLookup {
    * Cost is one pass per launch at most: the schedule is single-flight with a 50 ms
    * coalescing window and folds triggers raised during a run into one follow-up run, so a
    * node launching several strands at once pays two passes, not one per strand.
+   *
+   * NOTE: a hibernation check-in is a full resume, so it comes through here too, and
+   * check-ins are spread out by their backoff rather than coalesced. A node holding many
+   * hibernating strands therefore pays about one extra pass per check-in. That is wanted
+   * while the window is open — the climbing ladder is what lets a check-in reach a sibling
+   * whose node only just came up — but if check-in volume ever shows up as control-network
+   * load, pass the reason in and raise the strand-address work alone on a check-in resume.
+   * A landed `hibernation-control-network-pending-precheck` removes the resume, and this
+   * pass with it, for the check-ins a sibling can answer.
    */
   private reconcileForStartedStrandNode(strandId: string): void {
     log('Strand %s is listening; triggering a reconcile pass to resolve its sibling addresses', strandId);

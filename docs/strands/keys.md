@@ -159,7 +159,7 @@ The node's reconcile pass for its control cohort ([Cohort auto-connect](../cadre
 - **The machine holds a control connection.** A control write committed while alone stays local and can diverge from the party's copy ([Writes made while alone](../cadre/control-convergence.md#writes-made-while-alone)).
 - **The machine is an owner machine.** The row is owner-signed, because every always-on machine of the party downloads the strands it names. A machine with no enrolled owner key never publishes; its joins stay local and are offered on that machine only.
 
-Recording a join does not start a pass. The join is published on the next one: when the party's machines change, when a sibling connects, or within the pass's 2-minute interval. If another machine of the party published the same strand first, the local record is deleted and the existing row stands.
+Recording a join does not itself start a pass, but the `addStrand` that normally follows it does, because a strand node starting to listen starts one ([What starts a pass](../cadre/control-convergence.md#what-starts-a-pass)). A join with no launch behind it waits for the next pass: when the party's machines change, when a sibling connects, or within the pass's 2-minute interval. If another machine of the party published the same strand first, the local record is deleted and the existing row stands.
 
 A party with one machine publishes once that machine holds any control connection, since the check counts connections without asking whose they are. Moving a party's strands into another party exports both kinds of record ([Moving the app's strands](../cadre/apps.md#moving-the-apps-strands)).
 
