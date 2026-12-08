@@ -85,6 +85,14 @@ Both are stored on the container record so that a provider restart reproduces th
 
 One function builds the typed create request from the body (`packages/cadre-provider/src/server/create-request-validation.ts`), so a field reaches a container only after it has been checked, and a malformed request is answered `400` instead of producing a container that fails at boot.
 
+### What a container is told about where it is
+
+Each container publishes five host ports. Health and metrics go on the host's loopback, where the provider is their only reader. The node's libp2p TCP and WebSocket ports go on every interface, at host ports from `docker.portRange`. The fifth is the one WebSocket port every strand the node serves answers on, and it alone is published at its own number — host port equal to container port — because a strand node derives the address it advertises by expanding its declared host against the port it bound itself, so a translated host port would advertise an address that reaches nothing.
+
+One port serves every strand the rented node holds, whatever the count: the strands share the listener and are told apart by the node's peer id in the upgrade request's path ([Where the port comes from](../network/strand-addressing.md#where-the-port-comes-from)).
+
+With `docker.publicHost` set, each container is also given that host with no port on it, which every node in the container expands against the ports it bound — naming no port is what makes a strand node inherit it, where an announced address does not. Without a public host nothing is declared, and a tenant's strands are reachable only from other containers on the same Docker network.
+
 ## Renting a node from an app
 
 cadre-core's `provider/` module (`packages/cadre-core/src/provider/`, exported from the package root) is the app's side: the provider descriptor, sign-in, a typed HTTP client, and `rentNode` / `finishRental`. It loads on Node, React Native and in the browser. cadre-core persists nothing about a rental; the app records which container belongs to which cadre.
@@ -219,6 +227,8 @@ For the same reason a `DELETE` of a container that Docker no longer knows succee
 - **Two `rentNode` calls at once on one node are not serialized.** Both create a container, or both create an invitation. The app prevents the second call, as it does for two `claimNode` calls.
 - **The quota is generous, not exact.** A terminate whose stop or removal fails writes `error`, which frees the plan slot while the container may still be running.
 - **A lapse can leave containers running.** The provider marks the subscription lapsed before it stops the containers. If the provider dies partway, the remaining containers keep running for a lapsed customer and nothing retries.
-- **The provider puts no TLS proxy in front of containers.** Containers announce plain `/ws` on published host ports. A provider that terminates `/wss` on port 443 would announce the proxy's address and need a path or port per container on it; the reference provider does not do this.
+- **A container's control node also announces addresses that reach nothing.** With `docker.publicHost` set it expands that host against the ports it bound inside the container, which Docker published at other numbers, so a phone claiming a node can spend part of its dial budget on an address that cannot answer. The pair the container announces correctly is beside them. Narrowed to the published ports by ticket `provider-tells-its-container-which-ports-are-published`.
+- **A full port range rents a node whose strands cannot be reached.** The create succeeds with the four fixed ports and no strand port: refusing to rent an always-on node because a port range filled up would be the worse failure. Each strand node then binds a WebSocket port of its own inside the container, which nothing outside it can dial — where they sit on a provider with no public host at all. The exhaustion is logged with the range.
+- **The provider puts no TLS proxy in front of containers.** Containers announce plain `/ws` on published host ports. A provider that terminates `/wss` on port 443 would announce the proxy's address and need a path or port per container on it; the reference provider does not do this. A declared host does not fit that deployment either, since the proxy terminates the connection and no port a node bound is where a peer connects, so such a provider leaves `docker.publicHost` unset and its tenants' strands are reached through a relay instead.
 - **Where an app gets provider descriptors from is undecided.** `GET /descriptor` is what any directory would point to (ticket `decide-provider-directory`).
 - **Stored bytes are not metered or limited.** The node receives its storage quota but does not enforce it, and usage records report zero storage (ticket `5-quota-enforcement`).

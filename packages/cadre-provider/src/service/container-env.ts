@@ -1,7 +1,8 @@
 /**
  * The environment a provider-hosted node is started with — the entire
  * contract between the provider and the node it spawns: party id, node class,
- * listen and announced addresses, health/metrics ports, and how the node joins
+ * listen and announced addresses, the shared strand WebSocket port and the host
+ * the container declares itself at, health/metrics ports, and how the node joins
  * its cadre: the claim secret (`CADRE_CLAIM_SECRET`) or the invitation bundle
  * (`CADRE_INVITATION`) of a `join`. No `CADRE_SEED_TOKEN`, so the node registers
  * no seed route, and no `CADRE_OWNER_KEYS`: the claim names the owner and the
@@ -68,6 +69,26 @@ export interface NodeEnvSpec {
    * only its in-container addresses.
    */
   appendAnnounceAddrs?: readonly string[];
+  /**
+   * The ONE WebSocket port every strand node in the container publishes on, which the
+   * provider published on the host at this SAME number: a strand node derives the address it
+   * advertises by expanding {@link declaredHost} against the port it bound itself, so a
+   * translated host port would advertise an address that reaches nothing.
+   *
+   * Absent (the provider's port range was full): each strand node binds a WebSocket port of
+   * its own inside the container, which nothing outside it can dial.
+   */
+  strandWsPort?: number;
+  /**
+   * The port-less host every node in the container advertises itself at — a
+   * {@link hostComponent} prefix such as `/dns4/host.example.com`, which each node expands
+   * against the ports it bound. Naming no port is what makes a STRAND node inherit it, which
+   * {@link appendAnnounceAddrs} is not.
+   *
+   * Absent (no `docker.publicHost`): the container's nodes advertise their in-container
+   * addresses only.
+   */
+  declaredHost?: string;
 }
 
 /**
@@ -83,7 +104,7 @@ function joinEnv(request: OrchestratorCreateRequest): string {
 
 /** `KEY=value` entries, empty ones already dropped — Docker `Env` order preserved. */
 export function buildNodeEnv(spec: NodeEnvSpec): string[] {
-  const { request } = spec;
+  const { request, strandWsPort, declaredHost } = spec;
   const ports = spec.ports ?? CONTAINER_PORTS;
   const resources = spec.resources ?? {};
   const announce = spec.appendAnnounceAddrs ?? [];
@@ -96,12 +117,27 @@ export function buildNodeEnv(spec: NodeEnvSpec): string[] {
     `CADRE_HEALTH_PORT=${ports.health}`,
     `CADRE_METRICS_PORT=${ports.metrics}`,
     `CADRE_LISTEN_ADDRS=/ip4/0.0.0.0/tcp/${ports.p2p},/ip4/0.0.0.0/tcp/${ports.ws}/ws`,
+    // The one port every strand of this node answers on, told apart by the node's peer id in
+    // the upgrade request's path (docs/network/strand-addressing.md → "Where the port comes
+    // from"). One port however many strands the rented node holds.
+    strandWsPort === undefined ? '' : `CADRE_STRAND_WS_PORT=${strandWsPort}`,
     // The append form, not CADRE_ANNOUNCE_ADDRS: the in-container addresses stay
     // advertised, so containers on one Docker network still reach each other directly.
     // NOTE: a provider that fronts tenants with a TLS proxy (`/wss` on 443) would announce
     // the proxy's address here instead of the published ports, and would need a
-    // per-container path or port on that proxy to tell tenants apart.
+    // per-container path or port on that proxy to tell tenants apart. The declared host below
+    // does not fit that deployment either: the proxy terminates the connection, so no port a
+    // node bound is where a peer connects. Such a provider leaves `docker.publicHost` unset,
+    // and its tenants' strands are reached through a relay instead.
     announce.length ? `CADRE_APPEND_ANNOUNCE_ADDRS=${announce.join(',')}` : '',
+    // Port-less, which is what makes a STRAND node inherit it: each one expands it against the
+    // shared port above, published at that same number.
+    // NOTE: the control node expands it against the ports it bound INSIDE the container
+    // (4001/4002), which Docker published at other numbers, so it also advertises two addresses
+    // that reach nothing — harmless beside the pair it gets right from
+    // CADRE_APPEND_ANNOUNCE_ADDRS above, and narrowed to the published ports by ticket
+    // `provider-tells-its-container-which-ports-are-published`.
+    declaredHost ? `CADRE_PUBLIC_HOSTS=${declaredHost}` : '',
     request.strandFilter ? `CADRE_STRAND_FILTER=${request.strandFilter}` : '',
     // The tenant's quota reaches the container's node as its storage ALLOTMENT, which bounds each
     // network that node serves rather than the container's total; the Docker volume's size is what

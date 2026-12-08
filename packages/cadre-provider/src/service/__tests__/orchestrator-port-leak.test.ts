@@ -25,6 +25,8 @@ function config(start: number, end: number): DockerConfig {
 /** The subset of dockerode's create options this test asserts on. */
 type CreateOpts = {
   Env: string[];
+  ExposedPorts: Record<string, unknown>;
+  Labels: Record<string, string>;
   HostConfig: { PortBindings: Record<string, Array<{ HostIp?: string; HostPort: string }>> };
 };
 
@@ -40,12 +42,13 @@ describe('DockerOrchestrator port-leak on provisioning failure', () => {
       ...daemonStubs(),
     } as unknown as Docker;
 
-    // Exactly 4 ports: a leak from the first attempt would exhaust the range.
+    // Exactly the four fixed ports, with none to spare for a strand port: a leak from the
+    // first attempt would exhaust the range.
     const orch = new DockerOrchestrator(config(10000, 10003), fakeDocker);
 
     await expect(orch.createContainer(request)).rejects.toThrow('docker create failed');
 
-    // Ports were freed — a second (non-failing) create still finds 4 ports.
+    // Ports were freed — a second (non-failing) create still finds the four it must have.
     fail = false;
     const result = await orch.createContainer(request);
     expect(result.dockerId).toBe('cid-ok');
@@ -82,7 +85,7 @@ describe('DockerOrchestrator port-leak on provisioning failure', () => {
     const createSpy = vi.fn();
     const fakeDocker = { createContainer: createSpy, getContainer: vi.fn(), ...daemonStubs() } as unknown as Docker;
 
-    // Only 2 ports available, but createContainer needs 4.
+    // Only 2 ports available, but the four fixed ports are not optional.
     const orch = new DockerOrchestrator(config(10000, 10001), fakeDocker);
 
     await expect(orch.createContainer(request)).rejects.toThrow('No available ports in range');
@@ -114,11 +117,12 @@ describe('DockerOrchestrator port-leak on provisioning failure', () => {
     expect(result.healthEndpoint).toMatch(/^http:\/\/localhost:\d+\/health$/);
     expect(removeSpy).not.toHaveBeenCalled();
 
-    // The 4 ports are now held/recorded — the range is exhausted on the next create.
+    // The four fixed ports are now held/recorded — the range is exhausted on the next create.
+    // (This container got no strand port either, which is logged and never fatal.)
     await expect(orch.createContainer(request)).rejects.toThrow('No available ports in range');
   });
 
-  it('confines the health and metrics ports to loopback', async () => {
+  it('confines health and metrics to loopback and publishes the strand port at its own number', async () => {
     const createSpy = vi.fn(async (_opts: CreateOpts) => ({
       id: 'cid-secure',
       start: vi.fn(async () => {}),
@@ -126,16 +130,26 @@ describe('DockerOrchestrator port-leak on provisioning failure', () => {
     }));
     const fakeDocker = { createContainer: createSpy, getContainer: vi.fn(), ...daemonStubs() } as unknown as Docker;
 
-    const orch = new DockerOrchestrator(config(10000, 10003), fakeDocker);
+    // Five ports: the four fixed listeners and the strand port, which is therefore 10004.
+    const orch = new DockerOrchestrator(config(10000, 10004), fakeDocker);
     await orch.createContainer(request);
 
-    const bindings = createSpy.mock.calls[0]![0].HostConfig.PortBindings;
+    const opts = createSpy.mock.calls[0]![0];
+    const bindings = opts.HostConfig.PortBindings;
     // Health and metrics are loopback-only; the libp2p TCP and WebSocket ports stay
     // reachable on all interfaces.
     expect(bindings['8080/tcp']![0]!.HostIp).toBe('127.0.0.1');
     expect(bindings['9090/tcp']![0]!.HostIp).toBe('127.0.0.1');
     expect(bindings['4001/tcp']![0]!.HostIp).toBeUndefined();
     expect(bindings['4002/tcp']![0]!.HostIp).toBeUndefined();
+    // The strand port is published on every interface at its OWN number — host port equals
+    // container port, which is what makes the address its strand nodes derive reach them — is
+    // declared exposed, since the Engine API does not add a bound port to the exposed set, and
+    // is named by a label, the only thing that tells a restarted provider which binding it is.
+    expect(bindings['10004/tcp']).toEqual([{ HostPort: '10004' }]);
+    expect(opts.ExposedPorts).toHaveProperty('10004/tcp');
+    expect(opts.Labels['sereus.strand-ws-port']).toBe('10004');
+    expect(opts.Env).toContain('CADRE_STRAND_WS_PORT=10004');
   });
 });
 
@@ -156,8 +170,36 @@ const survivorInfo = {
   },
 };
 
-/** A freshly started orchestrator over a daemon that still holds `survivor` as `old-1`. */
-function restartedOver(survivor: { inspect: unknown }) {
+/**
+ * A container created WITH a strand port: the four fixed bindings on 10000–10003, the strand
+ * port published at its own number, and the label that is the only thing naming which of the
+ * five it is.
+ */
+const strandSurvivorInfo = {
+  Id: 'old-1',
+  Config: { Labels: { 'sereus.container-id': 'ctr_old', 'sereus.strand-ws-port': '10004' } },
+  Mounts: [],
+  HostConfig: {
+    PortBindings: {
+      '8080/tcp': [{ HostIp: '127.0.0.1', HostPort: '10000' }],
+      '9090/tcp': [{ HostIp: '127.0.0.1', HostPort: '10001' }],
+      '4001/tcp': [{ HostPort: '10002' }],
+      '4002/tcp': [{ HostPort: '10003' }],
+      '10004/tcp': [{ HostPort: '10004' }],
+    },
+  },
+};
+
+/**
+ * A freshly started orchestrator over a daemon that still holds `survivor` as `old-1`. `held`
+ * names the host ports that survivor occupies, and `range` is wide enough for them plus the five
+ * a create takes.
+ */
+function restartedOver(
+  survivor: { inspect: unknown },
+  held: readonly number[] = [10000, 10001, 10002],
+  range: { start: number; end: number } = { start: 10000, end: 10006 },
+) {
   const createSpy = vi.fn(async (_opts: CreateOpts) => ({
     id: 'cid-new',
     start: vi.fn(async () => {}),
@@ -170,9 +212,9 @@ function restartedOver(survivor: { inspect: unknown }) {
     ...daemonStubs(),
     listContainers,
   } as unknown as Docker;
-  const orch = new DockerOrchestrator(config(10000, 10006), fakeDocker);
+  const orch = new DockerOrchestrator(config(range.start, range.end), fakeDocker);
   const { portAllocator } = orch as unknown as OrchestratorInternal;
-  const survivorPortsHeld = () => [10000, 10001, 10002].map(port => portAllocator.has(port));
+  const survivorPortsHeld = () => held.map(port => portAllocator.has(port));
   return { orch, createSpy, listContainers, survivorPortsHeld };
 }
 
@@ -191,6 +233,24 @@ describe('DockerOrchestrator port bookkeeping after a provider restart', () => {
 
     await orch.removeContainer('old-1');
     expect(survivorPortsHeld()).toEqual([false, false, false]);
+  });
+
+  it("reserves a surviving container's strand port, named by its label, and frees it on removal", async () => {
+    // The survivor holds 10000–10004, so the create's own five come after it.
+    const { orch, createSpy, survivorPortsHeld } = restartedOver(
+      { inspect: vi.fn(async () => strandSurvivorInfo) },
+      [10000, 10001, 10002, 10003, 10004],
+      { start: 10000, end: 10009 },
+    );
+
+    await orch.createContainer(request);
+
+    // Reserved: the new container's strand port is the next free number, not the survivor's.
+    expect(createSpy.mock.calls[0]![0].Labels['sereus.strand-ws-port']).toBe('10009');
+
+    // Given back: the label is what lets a restarted provider release the fifth port too.
+    await orch.removeContainer('old-1');
+    expect(survivorPortsHeld()).toEqual([false, false, false, false, false]);
   });
 
   // The pass listed `old-1` before the removal and records its ports after it:

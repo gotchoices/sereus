@@ -60,15 +60,20 @@ describe('buildNodeEnv join', () => {
   });
 });
 
-/** Drive a real `DockerOrchestrator` against a fake dockerode, capturing the `Env` it sends. */
-async function captureOrchestratorEnv(
+/**
+ * Drive a real `DockerOrchestrator` against a fake dockerode, capturing the `Env` it sends and
+ * the strand port it published. The port is read back from the label rather than predicted from
+ * the range, so these tests say nothing about allocation order.
+ */
+async function captureOrchestratorCreate(
   request: OrchestratorCreateRequest,
   config: DockerConfig
-): Promise<string[]> {
-  let env: string[] = [];
+): Promise<{ env: string[]; strandWsPort: number | undefined }> {
+  type Sent = { Env: string[]; Labels: Record<string, string> };
+  let sent: Sent | undefined;
   const fakeDocker = {
-    createContainer: vi.fn(async (opts: { Env: string[] }) => {
-      env = opts.Env;
+    createContainer: vi.fn(async (opts: Sent) => {
+      sent = opts;
       return { id: 'cid', start: vi.fn(async () => {}), remove: vi.fn(async () => {}) };
     }),
     getContainer: vi.fn(),
@@ -76,7 +81,8 @@ async function captureOrchestratorEnv(
   } as unknown as Docker;
 
   await new DockerOrchestrator(config, fakeDocker).createContainer(request);
-  return env;
+  const label = sent?.Labels['sereus.strand-ws-port'];
+  return { env: sent?.Env ?? [], strandWsPort: label === undefined ? undefined : Number(label) };
 }
 
 const dockerConfig: DockerConfig = { image: 'test-image', portRange: { start: 15000, end: 15099 } };
@@ -91,27 +97,49 @@ describe('buildNodeEnv matches what DockerOrchestrator actually sends', () => {
       join: { kind: 'claim', secret: 's3cret' },
     };
 
-    const env = await captureOrchestratorEnv(request, dockerConfig);
+    const { env, strandWsPort } = await captureOrchestratorCreate(request, dockerConfig);
 
-    expect(env).toEqual(buildNodeEnv({ request, resources: request.resources }));
+    expect(env).toEqual(buildNodeEnv({ request, resources: request.resources, strandWsPort }));
   });
 
   it('carries the config default resources when the request omits its own', async () => {
     const config: DockerConfig = { ...dockerConfig, defaultResources: { storageQuotaBytes: 4096 } };
 
-    const env = await captureOrchestratorEnv(base, config);
+    const { env, strandWsPort } = await captureOrchestratorCreate(base, config);
 
     expect(env).toContain('CADRE_STORAGE_ALLOTMENT=4096');
-    expect(env).toEqual(buildNodeEnv({ request: base, resources: config.defaultResources }));
+    expect(env).toEqual(buildNodeEnv({ request: base, resources: config.defaultResources, strandWsPort }));
   });
 
   it('lets the request resources override the config default', async () => {
     const config: DockerConfig = { ...dockerConfig, defaultResources: { storageQuotaBytes: 4096 } };
     const request: OrchestratorCreateRequest = { ...base, resources: { storageQuotaBytes: 1024 } };
 
-    const env = await captureOrchestratorEnv(request, config);
+    const { env } = await captureOrchestratorCreate(request, config);
 
     expect(env).toContain('CADRE_STORAGE_ALLOTMENT=1024');
     expect(env.some(e => e === 'CADRE_STORAGE_ALLOTMENT=4096')).toBe(false);
+  });
+});
+
+describe('what a provider-hosted container is told about where it is', () => {
+  it('names the published strand port and the provider public host with no port on it', async () => {
+    const config: DockerConfig = { ...dockerConfig, publicHost: 'provider.example.com' };
+
+    const { env, strandWsPort } = await captureOrchestratorCreate(base, config);
+
+    // The strand nodes expand the declared host against the port they bound, so the port they
+    // are told to bind has to be the one the provider published them at.
+    expect(strandWsPort).toBeTypeOf('number');
+    expect(env).toContain(`CADRE_STRAND_WS_PORT=${strandWsPort}`);
+    expect(env).toContain('CADRE_PUBLIC_HOSTS=/dns4/provider.example.com');
+  });
+
+  it('declares no host at all without docker.publicHost, and still names the strand port', async () => {
+    const { env, strandWsPort } = await captureOrchestratorCreate(base, dockerConfig);
+
+    expect(env).toContain(`CADRE_STRAND_WS_PORT=${strandWsPort}`);
+    expect(env.some(e => e.startsWith('CADRE_PUBLIC_HOSTS='))).toBe(false);
+    expect(env.some(e => e.startsWith('CADRE_APPEND_ANNOUNCE_ADDRS='))).toBe(false);
   });
 });

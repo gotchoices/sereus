@@ -12,14 +12,24 @@ import type {
   OrchestratorStats,
   RecoverableOrchestrator,
 } from './orchestrator.js';
-import { CONTAINER_PORTS, buildNodeEnv, publicNodeAddrs } from './container-env.js';
-import { PortAllocator, allocatePortSet, releasePortSet, reservePortSet } from './port-allocator.js';
+import { CONTAINER_PORTS, buildNodeEnv, hostComponent, publicNodeAddrs } from './container-env.js';
+import { PortAllocator, allocatePortSet, releasePortSet } from './port-allocator.js';
 import { parseCpuLimit, parseMemoryLimit } from './resource-limits.js';
 
 const log = debug('cadre:provider:docker');
 
 /** Label carrying the provider's container id on both containers and volumes. */
 const CONTAINER_ID_LABEL = 'sereus.container-id';
+
+/**
+ * Label carrying the container's shared strand WebSocket port.
+ *
+ * Containers outlive the provider process (`unless-stopped`) and Docker is the only record of
+ * their ports, so a restart reads them back from the daemon. The four fixed ports are found by
+ * their in-container number; this one is the container's own number, so there is nothing to look
+ * it up by — hence the label.
+ */
+const STRAND_WS_PORT_LABEL = 'sereus.strand-ws-port';
 
 /** Path inside the image that holds all durable node-local state (see the Dockerfile's `DATA_DIR`). */
 const DATA_MOUNT_TARGET = '/data';
@@ -59,13 +69,53 @@ const CONTAINER_PORT_KEYS = ['health', 'metrics', 'p2p', 'ws'] as const;
 type ContainerHostPorts = Record<(typeof CONTAINER_PORT_KEYS)[number], number>;
 
 /**
+ * Everything `createContainer` took from the host-port range for one container — what
+ * `removeContainer` gives back, and what a restart rebuilds from the daemon.
+ */
+interface HeldPorts {
+  /** The four fixed listeners' host ports, by key. */
+  fixed: Partial<ContainerHostPorts>;
+  /** The shared strand WebSocket port, `undefined` when the range was full at create. */
+  strandWs: number | undefined;
+}
+
+/**
  * Every in-container port, declared exposed on create. The Engine API, unlike
  * `docker run -p`, does not add a bound port to the exposed set, so without this
  * publishing would depend on the operator's image declaring `EXPOSE`.
+ *
+ * The strand port is a parameter rather than part of a module constant because, alone among the
+ * five, its in-container number differs per container. Nothing about it is baked into the image.
  */
-const EXPOSED_PORTS: Docker.ContainerCreateOptions['ExposedPorts'] = Object.fromEntries(
-  CONTAINER_PORT_KEYS.map(key => [`${CONTAINER_PORTS[key]}/tcp`, {}]),
-);
+function exposedPortsFor(strandWsPort: number | undefined): Docker.ContainerCreateOptions['ExposedPorts'] {
+  return {
+    ...Object.fromEntries(CONTAINER_PORT_KEYS.map(key => [`${CONTAINER_PORTS[key]}/tcp`, {}])),
+    ...(strandWsPort === undefined ? {} : { [`${strandWsPort}/tcp`]: {} }),
+  };
+}
+
+/**
+ * Which host port each of a container's ports is published at, and on which interface.
+ *
+ * Health and metrics are bound to the host's loopback only: the provider, which reads them via
+ * `http://localhost:<port>`, is their only reader, and a bare `HostPort` would bind `0.0.0.0` and
+ * publish them to the network. The libp2p TCP (4001) and WebSocket (4002) ports and the shared
+ * strand WebSocket port intentionally stay on all interfaces — peers must reach them remotely.
+ *
+ * The strand port alone is published at its OWN number, host port equal to container port, which
+ * is what makes it usable: the strand nodes inside expand the host they were declared at against
+ * the port they bound themselves, so a translated host port would advertise an address that
+ * reaches nothing (`docs/hosting/provider.md` → "What a container is told about where it is").
+ */
+function portBindingsFor(ports: ContainerHostPorts, strandWsPort: number | undefined): Docker.PortMap {
+  return {
+    [`${CONTAINER_PORTS.health}/tcp`]: [{ HostIp: '127.0.0.1', HostPort: String(ports.health) }],
+    [`${CONTAINER_PORTS.metrics}/tcp`]: [{ HostIp: '127.0.0.1', HostPort: String(ports.metrics) }],
+    [`${CONTAINER_PORTS.p2p}/tcp`]: [{ HostPort: String(ports.p2p) }],
+    [`${CONTAINER_PORTS.ws}/tcp`]: [{ HostPort: String(ports.ws) }],
+    ...(strandWsPort === undefined ? {} : { [`${strandWsPort}/tcp`]: [{ HostPort: String(strandWsPort) }] }),
+  };
+}
 
 /**
  * The host ports `createContainer` bound, read back from an inspect's
@@ -85,13 +135,52 @@ function hostPortsOf(info: Docker.ContainerInspectInfo): Partial<ContainerHostPo
 }
 
 /**
+ * Every host port a container binds, whatever in-container port it is bound to — the superset
+ * {@link hostPortsOf} cannot express, because a container's strand WebSocket port is its own
+ * number and so has no fixed key to look up. What a live container holds must not be handed out
+ * again, whichever of its ports it is.
+ *
+ * A binding Docker was left to fill in itself carries no host port and reads as `NaN` or `0`,
+ * neither of which the allocator holds: it keeps nothing below its range.
+ */
+function boundHostPortsOf(info: Docker.ContainerInspectInfo): number[] {
+  const bindings: Docker.PortMap = info.HostConfig.PortBindings ?? {};
+  return Object.values(bindings)
+    .flatMap(entries => entries ?? [])
+    .map(binding => Number(binding.HostPort))
+    .filter(port => Number.isInteger(port));
+}
+
+/**
+ * The shared strand WebSocket port a container was created with, from its
+ * {@link STRAND_WS_PORT_LABEL} label. `undefined` for a container created before containers had
+ * one, and for a label that does not read as a whole port.
+ *
+ * An unreadable label is logged and ignored rather than fatal: the alternative is a create that
+ * fails because of a label somebody else wrote on a container wearing our container-id label.
+ * {@link boundHostPortsOf} reserves the port either way, so the only cost is that it is never
+ * given back.
+ */
+function strandWsPortLabelOf(info: Docker.ContainerInspectInfo): number | undefined {
+  const label = info.Config?.Labels?.[STRAND_WS_PORT_LABEL];
+  if (label === undefined) return undefined;
+  const port = Number(label);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    log('Container %s carries an unreadable %s label (%s); its strand port stays reserved for the life of this process',
+      info.Id, STRAND_WS_PORT_LABEL, label);
+    return undefined;
+  }
+  return port;
+}
+
+/**
  * Docker orchestrator using dockerode.
  */
 export class DockerOrchestrator implements RecoverableOrchestrator {
   private readonly docker: Docker;
   private readonly config: DockerConfig;
   private readonly portAllocator: PortAllocator;
-  private readonly containerPorts = new Map<string, Partial<ContainerHostPorts>>();
+  private readonly containerPorts = new Map<string, HeldPorts>();
   private portsRehydrated: Promise<void> | undefined;
 
   constructor(config: DockerConfig, docker?: Docker) {
@@ -101,6 +190,12 @@ export class DockerOrchestrator implements RecoverableOrchestrator {
       config.portRange?.start ?? 10000,
       config.portRange?.end ?? 20000
     );
+    // A container's strand port is published at its own number and is therefore bound INSIDE the
+    // container too, where the image already binds these four. Holding them back keeps a port
+    // range that happens to cover one of them from producing a container whose node cannot bind
+    // its health, metrics or libp2p listener. `markUsed` ignores a port outside the range, so the
+    // default 10000..20000 loses nothing.
+    for (const port of Object.values(CONTAINER_PORTS)) this.portAllocator.markUsed(port);
     log('DockerOrchestrator initialized with socket: %s', config.socketPath);
   }
 
@@ -168,6 +263,10 @@ export class DockerOrchestrator implements RecoverableOrchestrator {
    * only record of their ports across a restart — no separate ledger is kept.
    * Filling `containerPorts` too lets `removeContainer` release a pre-restart
    * container's ports the same way as a fresh one's.
+   *
+   * Reserving reads the bindings, which name every published port including the strand one;
+   * which of them IS the strand port comes from the label, and only the recorded one is ever
+   * given back.
    */
   private async rehydratePorts(): Promise<void> {
     // The bare label key matches every container wearing it, whatever its value.
@@ -177,9 +276,8 @@ export class DockerOrchestrator implements RecoverableOrchestrator {
     const inspected = await Promise.all(listed.map(({ Id }) => this.inspectIfPresent(Id)));
     for (const info of inspected) {
       if (!info) continue;
-      const ports = hostPortsOf(info);
-      reservePortSet(this.portAllocator, CONTAINER_PORT_KEYS, ports);
-      this.containerPorts.set(info.Id, ports);
+      for (const port of boundHostPortsOf(info)) this.portAllocator.markUsed(port);
+      this.containerPorts.set(info.Id, { fixed: hostPortsOf(info), strandWs: strandWsPortLabelOf(info) });
     }
     log('Rehydrated ports for %d existing container(s)', this.containerPorts.size);
   }
@@ -241,6 +339,40 @@ export class DockerOrchestrator implements RecoverableOrchestrator {
     return this.config.publicHost === undefined ? [] : publicNodeAddrs(this.config.publicHost, ports);
   }
 
+  /**
+   * The port-less host a container's nodes declare themselves at, or `undefined` unless
+   * `docker.publicHost` is set. Unlike {@link announceAddrsFor} it names no port, which is what
+   * makes a strand node inherit it (`container-env.ts` → `NodeEnvSpec.declaredHost`).
+   */
+  private declaredHostFor(): string | undefined {
+    return this.config.publicHost === undefined ? undefined : hostComponent(this.config.publicHost);
+  }
+
+  /**
+   * The shared strand WebSocket port the container about to be created publishes, or `undefined`
+   * when the range is full.
+   *
+   * Exhaustion is logged and never fatal: the container comes up with no `CADRE_STRAND_WS_PORT`,
+   * and each of its strand nodes then binds a WebSocket port of its own inside the container,
+   * unreachable from outside — which is exactly where they sit on a provider that configured no
+   * public host at all. Refusing to rent a node because a port range filled up would be the worse
+   * failure. `PortAllocator.allocate`'s message names the range.
+   */
+  private allocateStrandWsPort(containerId: string): number | undefined {
+    try {
+      return this.portAllocator.allocate();
+    } catch (err) {
+      log('Container %s publishes no strand port: %s', containerId, (err as Error).message);
+      return undefined;
+    }
+  }
+
+  /** Give a container's whole holding back to the allocator — the inverse of its create. */
+  private releaseHeldPorts(held: HeldPorts): void {
+    releasePortSet(this.portAllocator, CONTAINER_PORT_KEYS, held.fixed);
+    if (held.strandWs !== undefined) this.portAllocator.release(held.strandWs);
+  }
+
   async createContainer(request: OrchestratorCreateRequest): Promise<OrchestratorCreateResult> {
     log('Creating container for %s', request.containerId);
 
@@ -255,6 +387,10 @@ export class DockerOrchestrator implements RecoverableOrchestrator {
 
     // Allocate ports atomically (releases partial allocations on failure).
     const ports = allocatePortSet(this.portAllocator, CONTAINER_PORT_KEYS);
+    // One more, published at its own number, so another party can reach the strands this node
+    // serves at all. One port however many strands it ends up holding.
+    const strandWsPort = this.allocateStrandWsPort(request.containerId);
+    const held: HeldPorts = { fixed: ports, strandWs: strandWsPort };
 
     const resources = request.resources ?? this.config.defaultResources ?? {};
 
@@ -277,20 +413,16 @@ export class DockerOrchestrator implements RecoverableOrchestrator {
         // NOTE: `Env` is fixed at create, so a container keeps announcing the
         // `publicHost` it was created under until it is recreated; changing the
         // config between provider restarts does not reach existing containers.
-        Env: buildNodeEnv({ request, resources, appendAnnounceAddrs: this.announceAddrsFor(ports) }),
-        ExposedPorts: EXPOSED_PORTS,
+        Env: buildNodeEnv({
+          request,
+          resources,
+          appendAnnounceAddrs: this.announceAddrsFor(ports),
+          strandWsPort,
+          declaredHost: this.declaredHostFor(),
+        }),
+        ExposedPorts: exposedPortsFor(strandWsPort),
         HostConfig: {
-          // Health and metrics are bound to the host's loopback only: the provider,
-          // which reads them via `http://localhost:<port>`, is their only reader, and a
-          // bare `HostPort` would bind `0.0.0.0` and publish them to the network. The
-          // libp2p TCP (4001) and WebSocket (4002) ports intentionally stay on all
-          // interfaces — peers must reach them remotely.
-          PortBindings: {
-            [`${CONTAINER_PORTS.health}/tcp`]: [{ HostIp: '127.0.0.1', HostPort: String(ports.health) }],
-            [`${CONTAINER_PORTS.metrics}/tcp`]: [{ HostIp: '127.0.0.1', HostPort: String(ports.metrics) }],
-            [`${CONTAINER_PORTS.p2p}/tcp`]: [{ HostPort: String(ports.p2p) }],
-            [`${CONTAINER_PORTS.ws}/tcp`]: [{ HostPort: String(ports.ws) }],
-          },
+          PortBindings: portBindingsFor(ports, strandWsPort),
           // Durable per-tenant state (identity key, generated config,
           // bootstrap-peer store, trusted-owner anchor, storage) all live under
           // /data. `Mounts` rather than `Binds`: no host path to configure and
@@ -311,13 +443,16 @@ export class DockerOrchestrator implements RecoverableOrchestrator {
           [CONTAINER_ID_LABEL]: request.containerId,
           'sereus.party-id': request.partyId,
           'sereus.node-class': request.nodeClass,
+          // Which of the published ports is the strand one, for a provider that restarts: the
+          // bindings alone cannot say, since its in-container number is this container's own.
+          ...(strandWsPort === undefined ? {} : { [STRAND_WS_PORT_LABEL]: String(strandWsPort) }),
         },
       });
 
       // Start container
       await container.start();
     } catch (err) {
-      releasePortSet(this.portAllocator, CONTAINER_PORT_KEYS, ports);
+      this.releaseHeldPorts(held);
       if (container) {
         // Free the reserved name + labels left by a created-but-unstarted container.
         try {
@@ -333,7 +468,7 @@ export class DockerOrchestrator implements RecoverableOrchestrator {
     }
 
     const dockerId = container.id;
-    this.containerPorts.set(dockerId, ports);
+    this.containerPorts.set(dockerId, held);
 
     log('Container %s started as %s', request.containerId, dockerId);
 
@@ -366,9 +501,9 @@ export class DockerOrchestrator implements RecoverableOrchestrator {
     for (const name of volumes) await this.removeVolume(name);
 
     await this.settlePortRehydration();
-    const ports = this.containerPorts.get(dockerId);
-    if (ports) {
-      releasePortSet(this.portAllocator, CONTAINER_PORT_KEYS, ports);
+    const held = this.containerPorts.get(dockerId);
+    if (held) {
+      this.releaseHeldPorts(held);
       this.containerPorts.delete(dockerId);
     }
   }

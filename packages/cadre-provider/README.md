@@ -163,7 +163,7 @@ A block with no children (`server:` on its own line) counts as absent. Values un
 | `docker.defaultResources.memoryLimit` | `512M` | Memory limit: a size such as `512M` or `2G`. |
 | `docker.defaultResources.cpuLimit` | `"0.5"` | CPU count as a quoted string. |
 | `docker.defaultResources.storageQuotaBytes` | 10 GB | Passed to the node as its storage quota. |
-| `docker.portRange.start`, `.end` | `10000`, `20000` | Host ports for containers, four each, so the default range holds 2,500 containers. |
+| `docker.portRange.start`, `.end` | `10000`, `20000` | Host ports for containers, five each, so the default range holds 2,000 containers. |
 | `docker.publicHost` | unset | DNS name or IP address at which the port range is reachable from outside ([Phones dial containers at the public host](#phones-dial-containers-at-the-public-host)). |
 | `billing.enabled` | `false` | Turns on the quota check and the billing tick ([Billing](#billing)). |
 | `billing.defaultPlanId` | `starter` | Plan of a billing record created without one. |
@@ -575,6 +575,10 @@ A phone has no TCP transport and listens on nothing, so it reaches a container o
 - **In-container addresses are still announced**, so containers on one Docker network reach each other directly.
 - **The host is fixed when a container is created.** A changed `publicHost` reaches only containers created afterwards.
 - **There is no TLS proxy.** Containers announce plain `/ws`.
+
+Each container also publishes a fifth port, taken from the same range: the one WebSocket port every strand the node serves answers on. It is published at its own number — the host port equals the port inside the container — and the number is recorded on the container as the label `sereus.strand-ws-port`, which is how a restarted provider knows which of the five bindings it is. With `docker.publicHost` set, the container is also given that host with no port on it, which each of its strand nodes expands against that port. Why one port serves every strand, and what a provider without a public host leaves unreachable, are in [What a container is told about where it is](https://github.com/gotchoices/sereus/blob/master/docs/hosting/provider.md#what-a-container-is-told-about-where-it-is).
+
+A container created while the port range is full publishes the four fixed ports only; it runs, but nothing outside the Docker network can reach the strands it serves. Run `cadre-provider` with `DEBUG=cadre:provider:docker` to see that logged.
 
 ### Per-tenant durable state
 
