@@ -341,8 +341,6 @@ Prints the enrolled approver keys, one per line, or a JSON array under `--json`.
 
 `cadre start` reads one YAML or JSON file; [`example.cadre.yaml`](https://github.com/gotchoices/sereus/blob/master/packages/cadre-cli/example.cadre.yaml) is a commented example. Every key is checked at start, after the environment variables have been written over the file. An unknown key, a wrong type or a missing required key stops the node, with one error that lists every problem and its source: the file, or a `CADRE_*` variable.
 
-**Upgrading:** `network.strandPortRange` no longer exists, and nor do `CADRE_STRAND_PORT_START` and `CADRE_STRAND_PORT_END`. A config file that still names the key stops the node with `unknown key network.strandPortRange`, and either variable stops it as an unknown `CADRE_*` name — remove all three. Strand nodes now answer behind the one shared `network.strandWsPort`, and their TCP ports are the operating system's as they were before the range existed.
-
 | Key | Variable | Meaning |
 |---|---|---|
 | `controlNetwork.partyId` | `CADRE_PARTY_ID` | Required. The party's ID; a placeholder on a node waiting to be claimed |
