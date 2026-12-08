@@ -83,6 +83,17 @@ const ENTRYPOINT_ENV: NodeJS.ProcessEnv = {
   CADRE_BOOTSTRAP_NODES: '/ip4/127.0.0.1/tcp/4001',
 };
 
+/** The bound on one run of the entrypoint under `sh`. */
+const ENTRYPOINT_RUN_TIMEOUT_MS = 15_000;
+
+/**
+ * Each test's own timeout: a test runs the entrypoint at most twice, plus room for its
+ * assertions. Vitest's 5 s default sat below a single run's bound, so a run that is slow to
+ * spawn (Windows under the parallel `yarn check` load) failed as a test timeout while its
+ * `spawnSync` was still inside its own bound.
+ */
+const ENTRYPOINT_TEST_TIMEOUT_MS = 2 * ENTRYPOINT_RUN_TIMEOUT_MS + 5_000;
+
 /** Run the real entrypoint.sh's `start` branch against the fake node stub. */
 function runEntrypointStart(): { status: number | null; stdout: string; stderr: string } {
   const tmpPosix = toPosixPath(tmpRoot);
@@ -96,7 +107,7 @@ function runEntrypointStart(): { status: number | null; stdout: string; stderr: 
   ].join('\n');
   const result = spawnSync('sh', ['-c', outerScript, 'sh', tmpPosix, entryPosix], {
     encoding: 'utf8',
-    timeout: 15000,
+    timeout: ENTRYPOINT_RUN_TIMEOUT_MS,
   });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
@@ -104,7 +115,7 @@ function runEntrypointStart(): { status: number | null; stdout: string; stderr: 
 // NOTE: a runner without `sh` skips this suite silently rather than failing, so the
 // entrypoint's identity wiring would go unguarded there. If CI ever moves to a shell-less
 // (plain Windows) runner, make the skip loud — assert `sh` is present on Linux runners.
-describe.skipIf(!shAvailable())('cadre-cli docker entrypoint identity wiring', () => {
+describe.skipIf(!shAvailable())('cadre-cli docker entrypoint identity wiring', { timeout: ENTRYPOINT_TEST_TIMEOUT_MS }, () => {
   it('creates the identity before the config, exports it to the started child, and records it in cadre.yaml', async () => {
     const result = runEntrypointStart();
     expect(result.status, `entrypoint failed: ${result.stderr}`).toBe(0);
