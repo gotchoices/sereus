@@ -645,6 +645,11 @@ export class HealthServer {
     if (body === undefined) return;
 
     try {
+      // NOTE: a field the reach does not name is dropped, not refused — `{"port":…}` for
+      // `ports` reads as "no restriction" rather than as an error. The 200 echoes the value
+      // actually in force, which is what a caller has to compare against; a manager that
+      // instead assumes its body took would re-send on every poll. If that is ever seen,
+      // refuse an unknown key here rather than silently narrowing the body.
       const applied = this.options.applyPublicReach(JSON.parse(body) as PublicReach);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ publicReach: applied }));

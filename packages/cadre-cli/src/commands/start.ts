@@ -243,22 +243,6 @@ function describePublicReach({ hosts, ports }: PublicReach): string {
   return `${where}, ${entries.length > 0 ? entries.join(', ') : 'no port reachable'}`;
 }
 
-/**
- * Write `reach` back into the `network` block later nodes are built from, so the node
- * `restartIntoClaimedParty` builds after a claim starts with what a manager set rather than
- * with what the config file said.
- *
- * `ports` is deleted rather than set to `{}` when the reach carries none: absent means no
- * restriction and empty means the declared hosts reach no port, and the two must not be
- * conflated on the way back into the config.
- */
-function writeBackPublicReach(config: ResolvedConfig, reach: PublicReach): void {
-  if (!config.network) config.network = {};
-  config.network.publicHosts = reach.hosts;
-  if (reach.ports === undefined) delete config.network.publicPorts;
-  else config.network.publicPorts = reach.ports;
-}
-
 /** The `cadre start` options the health server is built from. */
 interface HealthServerFlags {
   healthServer?: boolean;
@@ -494,18 +478,18 @@ export const startCommand = new Command('start')
 
       /**
        * Put a reach a manager sent in force: validated and applied by the node that holds the
-       * machine's addresses, then kept here and written back into the config.
+       * machine's addresses, then kept here, which is what carries it across the claim restart
+       * (`restartIntoClaimedParty` re-applies `reachInForce` to the node it builds). A request
+       * that lands while the old node is stopping applies to that node and is lost with it,
+       * but the kept value is not, so the node built a moment later still advertises it.
        *
-       * The write-back is unconditional, so a request that lands during the claim restart —
-       * after the old node stopped and before the new one is built — still reaches the node
-       * built a moment later, which reads the config. One line per accepted CHANGE, not per
-       * request: a manager re-sending a reach the node already holds must not fill the log.
+       * One line per accepted CHANGE, not per request: a manager re-sending a reach the node
+       * already holds must not fill the log.
        */
       const applyPublicReach = (reach: PublicReach): PublicReach => {
         const applied = node.setPublicReach(reach);
         const changed = !samePublicReach(applied, reachInForce);
         reachInForce = applied;
-        writeBackPublicReach(config, applied);
         if (changed) console.log(`• Public reach set: ${describePublicReach(applied)}`);
         return applied;
       };
@@ -548,6 +532,10 @@ export const startCommand = new Command('start')
         await node.stop();
         await storage.close();
         node = await buildClaimedNode(config, storage, accepted, claimConfig, dialTargets);
+        // The public reach belongs to the MACHINE, not to the node object: carry whatever is in
+        // force onto the node built here, which otherwise starts from what the config file said
+        // and would withdraw a mapping a manager has already told this process about.
+        node.setPublicReach(reachInForce);
         stopWhenRemoved(node, config.nodeStateDir, noteRemoval);
         healthServer?.attach(node);
         adminServer?.attach(node);
