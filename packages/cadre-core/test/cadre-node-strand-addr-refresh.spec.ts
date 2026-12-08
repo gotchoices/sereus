@@ -816,6 +816,45 @@ describe('CadreNode strand launch/resume seed merge', () => {
     expect(strand.merges).toEqual([{ peerId: sibStrand, addrs: [addr] }]);
   });
 
+  it('leaves a reconcile pass scheduled, so a sibling asked too early is asked again', async () => {
+    const [self, sib, ownStrand] = await Promise.all(Array.from({ length: 3 }, () => freshPeerId()));
+    const strand = fakeStrandNode(ownStrand);
+    // The sibling answers EMPTY for s1: its own node for the strand is not listening yet,
+    // which is the race two machines launching the same strand at once both land in.
+    const harness = injectRefresh({
+      selfPeerId: self,
+      members: [{ peerId: self, multiaddr: null }, { peerId: sib, multiaddr: null }],
+      connections: [sib],
+      replies: new Map([[sib, { 's1': [] }]])
+    });
+    const privates = harness.node as unknown as Record<string, unknown>;
+    // The map is empty when the launch reads it (so the launch takes the fresh-start
+    // path) and holds the launched instance from then on, as the real manager does.
+    privates.strandManager = {
+      getInstance: (strandId: string) => harness.instances.get(strandId),
+      getInstances: () => harness.instances,
+      startStrand: async () => {
+        const instance = strandInstance('s1', strand.node);
+        harness.instances.set('s1', instance);
+        return instance;
+      }
+    };
+    privates.hibernationManager = { trackStrand: () => {} };
+    const triggered: number[] = [];
+    privates.controlReconcileRuns = { trigger: (delayMs: number) => triggered.push(delayMs), dispose: () => {} };
+
+    await (harness.node as unknown as {
+      launchStrand(row: StrandRow, sApp: SAppConfig): Promise<StrandInstance>;
+    }).launchStrand({ Id: 's1' } as StrandRow, {} as SAppConfig);
+
+    // The launch's own ask found nothing and stamped no due time, so without the pass the
+    // launch schedules here there would be no second ask until an unrelated trigger.
+    expect(triggered).toEqual([0]);
+    harness.asked.length = 0;
+    await refresh(harness.node, T0);
+    expect(harness.asked).toEqual([{ peerId: sib, strandId: 's1' }]);
+  });
+
   it('merges the re-resolved seed into a resumed strand node', async () => {
     const [self, sib, sibStrand, relay, ownStrand] = await Promise.all(
       Array.from({ length: 5 }, () => freshPeerId())

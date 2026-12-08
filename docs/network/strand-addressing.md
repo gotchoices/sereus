@@ -88,7 +88,7 @@ The waits climb for these reasons:
 
 ### The first node up
 
-The first machine of a party to run a strand finds no sibling running it, so its sibling list is empty and it runs the strand alone. It answers the RPC for that strand from then on. A sibling that launches later asks it, receives its address and dials in. If no connected sibling runs the strand yet, the launch proceeds with an empty list and the periodic refresh fills it in later.
+The first machine of a party to run a strand finds no sibling running it, so it launches with an empty list and runs the strand alone. It answers the RPC for that strand from then on, and a sibling that launches later asks it, receives its address and dials in. A sibling only a moment behind is re-asked by the pass this node's own strand start triggers, seconds later, not at the backstop.
 
 ### Another party's nodes: addresses carried by formation
 

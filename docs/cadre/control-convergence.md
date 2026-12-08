@@ -27,6 +27,7 @@ A pass runs when something it acts on changes, and otherwise at a backstop:
 - when the node's own addresses change (libp2p's `self:peer:update`);
 - when any of the seven membership tables changes, by local commit or by replication (the membership gate watch under [Consumers](#consumers));
 - when an authorized sibling becomes reachable ([Why identify, not a connection](#why-identify-not-a-connection)) or one of its connections closes;
+- when a strand node of this machine starts listening, launched or woken from hibernation, because its launch-time address resolution is a single shot that schedules no retry of its own ([Asked again while the strand runs](../network/strand-addressing.md#asked-again-while-the-strand-runs));
 - on the wakes a pass arms for itself ([Retries a pass arms](#retries-a-pass-arms));
 - at the backstop, `network.controlCohort.reconcileMs` after the last pass settled (default `DEFAULT_CONTROL_COHORT_RECONCILE_MS`, 2 minutes).
 

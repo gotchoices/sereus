@@ -4497,6 +4497,35 @@ export class CadreNode implements SAppIdLookup {
     this.controlReconcileRuns?.trigger(0);
   }
 
+  /**
+   * A strand node of this machine has just started listening — a launch
+   * ({@link startOrFoundStrand}) or a hibernation wake's rebuild
+   * ({@link resumeStrandRuntime}) — so start a reconcile pass for it.
+   *
+   * Without this the launch's own sibling ask ({@link resolveSiblingSeed}) is the ONLY ask:
+   * it records no due time, so an empty answer schedules no retry and arms no wake, and a
+   * strand coming up is otherwise not among the things that start a pass. Two machines of
+   * one party launching the same strand within a second of each other can each ask while
+   * the other's node is still coming up — both get "no addresses", neither asks again, and
+   * neither holds an address for the other until something unrelated starts a pass, in the
+   * worst case the two-minute backstop. A strand move makes that likely, because both
+   * machines launch off the same control row arriving.
+   *
+   * Everything after the trigger is existing machinery: a strand that just came up has no
+   * (sibling, strand) due time, so every connected sibling is asked, each answer is
+   * scheduled by `nextStrandAddrAsk`, and the pass arms its own wake for the earliest retry
+   * ({@link armReconcileWake}) — which is what starts the 1 s, 2 s, 4 s … ladder. See
+   * `docs/network/strand-addressing.md` → "Asked again while the strand runs".
+   *
+   * Cost is one pass per launch at most: the schedule is single-flight with a 50 ms
+   * coalescing window and folds triggers raised during a run into one follow-up run, so a
+   * node launching several strands at once pays two passes, not one per strand.
+   */
+  private reconcileForStartedStrandNode(strandId: string): void {
+    log('Strand %s is listening; triggering a reconcile pass to resolve its sibling addresses', strandId);
+    this.controlReconcileRuns?.trigger(0);
+  }
+
   /** Tear down the self-record refresh timers, the reconcile schedule and the listeners (see {@link cleanup}). */
   private stopRecordRefresh(): void {
     if (this.selfRegistrationTimer) {
@@ -4756,8 +4785,10 @@ export class CadreNode implements SAppIdLookup {
    * ({@link controlReconcileRuns}): once after start; on `self:peer:update`; when a
    * membership table changes, local commit or replicated ({@link membershipGateWatch});
    * when a control connection to an authorized sibling opens or closes
-   * ({@link onControlSiblingConnectionChange}); on the redial and strand-address wakes
-   * a pass arms for itself ({@link armReconcileWake}); and at the backstop,
+   * ({@link onControlSiblingConnectionChange}); when a strand node of this machine
+   * starts listening, launched or woken ({@link reconcileForStartedStrandNode}); on the
+   * redial and strand-address wakes a pass arms for itself ({@link armReconcileWake});
+   * and at the backstop,
    * `network.controlCohort.reconcileMs` (default `DEFAULT_CONTROL_COHORT_RECONCILE_MS`,
    * 2 minutes) after the last pass settled. A connection to a relay, a bootstrap node or
    * another party's machine starts no pass: the pass acts on none of them, beyond
@@ -4928,9 +4959,10 @@ export class CadreNode implements SAppIdLookup {
       // Publish this machine's unpublished cross-party joins party-wide and remove the rows a
       // self-revocation queued (JoinedStrandSession.syncWithParty). Behind the reap's gate,
       // for its reason; owner-only by the session's own signer check. Nothing is urgent:
-      // a join recorded locally starts no pass, so it reaches the party on the next pass
-      // while a sibling is reachable — a membership change, a sibling connecting, or the
-      // backstop, 2 minutes at most.
+      // a join recorded locally starts no pass of its own. In practice the launch that
+      // follows the join starts one, because a strand node coming up does
+      // ({@link reconcileForStartedStrandNode}); failing that it reaches the party at a
+      // membership change, a sibling connecting, or the backstop, 2 minutes at most.
       try {
         await this.joinedStrands?.syncWithParty();
       } catch (error) {
@@ -6968,6 +7000,7 @@ export class CadreNode implements SAppIdLookup {
     // book through @libp2p/bootstrap discovery, so merge it directly as well.
     if (instance.libp2pNode) {
       await this.mergeStrandPeerAddrs(instance.libp2pNode, bootstrapNodes, strandId);
+      this.reconcileForStartedStrandNode(strandId);
     }
     void this.recordReplicaSAppId(strandId);
     void this.driveRotationIfPending(strandId, 'strand resumed');
@@ -8381,6 +8414,7 @@ export class CadreNode implements SAppIdLookup {
     const strandNode = instance.libp2pNode;
     if (strandNode) {
       await timed('mergeStrandPeerAddrs', () => this.mergeStrandPeerAddrs(strandNode, bootstrapNodes, strand.Id));
+      this.reconcileForStartedStrandNode(strand.Id);
     }
 
     this.hibernationManager.trackStrand(instance);
@@ -8535,7 +8569,10 @@ export class CadreNode implements SAppIdLookup {
     // looks up a sibling key, so recording one would only be dead weight. The
     // siblings' refresh due times are deliberately left alone too: stamping here
     // would race the refresh pass's pruning while the strand node is still coming
-    // up, and all it would save is one extra RPC per sibling on the first tick.
+    // up. That leaves this ask a single shot which schedules no retry of its own, so
+    // the strand node coming up triggers a pass instead
+    // ({@link reconcileForStartedStrandNode}) — the one thing that starts the climbing
+    // retry for a sibling whose answer here was empty.
     this.recordDelegateAnnounces(relays.map((r) => r.relayPeerId), strandId, outcomes);
     return addrs;
   }

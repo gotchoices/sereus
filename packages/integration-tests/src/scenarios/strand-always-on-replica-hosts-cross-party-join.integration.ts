@@ -287,8 +287,9 @@ describe('Always-on machine hosts a strand joined from another party', () => {
 			// reconnecting). The one that does occur on loopback, the always-on machine's
 			// boot-time record write, is awaited in enrollAlwaysOn so the pass it starts is
 			// drained here; the formation connection to the host (another party's machine)
-			// and the local join record start none. If step 1 flakes on "join recorded on the
-			// phone", look there.
+			// and the local join record start none. The phone's own `addStrand` DOES start one
+			// (a strand node coming up triggers a pass), which is why step 1 reads before it.
+			// If step 1 flakes on "join recorded on the phone", look there.
 			await freshReconcilePass(phone.node);
 
 			// ── Step 1: the phone joins; the join is recorded on the phone only ──
@@ -298,6 +299,11 @@ describe('Always-on machine hosts a strand joined from another party', () => {
 			});
 			expect(formResult.strandId).toBe(strandId);
 			expect(formResult.strandAddrs.length).toBeGreaterThan(0);
+			// Read the staged join before `addStrand`: the strand node it launches starts a
+			// reconcile pass, and that is the pass step 2 then observes publishing the join.
+			expect((await phone.joinedStore.list()).map((record) => record.Id), 'join recorded on the phone').toEqual([strandId]);
+			expect(await phoneControl.queryJoinedStrand(strandId), 'no party-wide row before any reconcile pass').toBeNull();
+			expect(alwaysOn.node.getStrand(strandId), 'always-on machine runs nothing before publication').toBeUndefined();
 			const phoneStrand = await phone.node.addStrand({
 				strandRow: { Id: strandId, MemberPrivateKey: null, Type: 'o', FounderOwnerKey: null, FounderPeerId: null },
 				sAppConfig: host.sApp,
@@ -312,11 +318,9 @@ describe('Always-on machine hosts a strand joined from another party', () => {
 				},
 			);
 			const phoneDb = phoneStrand.database!.getDatabase();
+			// Written while the replica may already be launching; step 3 waits on coverage of
+			// every block the phone holds, so the phase name is a row label, not an ordering.
 			await writeRows(phoneDb, 'before-publication');
-
-			expect((await phone.joinedStore.list()).map((record) => record.Id), 'join recorded on the phone').toEqual([strandId]);
-			expect(await phoneControl.queryJoinedStrand(strandId), 'no party-wide row before the reconcile pass').toBeNull();
-			expect(alwaysOn.node.getStrand(strandId), 'always-on machine runs nothing before publication').toBeUndefined();
 
 			// ── Step 2: the phone's connected owner reconcile pass publishes the join ──
 			expect(connectionsTo(phone.node, alwaysOn.peerId).length, 'phone holds a control connection to its always-on machine')
