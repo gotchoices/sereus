@@ -18,15 +18,30 @@
  *
  * - **Arm 1, {@link publicTransportAddrs}** — a bound address whose host is a public IP
  *   is vouched for as-is. No configuration, and it alone fixes a VPS that holds its
- *   public address on an interface.
- * - **Arm 2, {@link expandPublicHostAddrs}** — {@link NetworkConfig.publicHosts}, host-only
+ *   public address on an interface. The port map below does not narrow this arm: such a
+ *   machine is on the open internet, and its ports are reached at their own numbers.
+ * - **Arm 2, {@link expandPublicHostAddrs}** — {@link PublicReach.hosts}, host-only
  *   multiaddr prefixes such as `/dns4/server.example.com`, expanded against the ports
  *   this node's own transports bound. Covers what arm 1 cannot see: a DNS name, and a
  *   machine reached at an address no interface of it holds (one-to-one NAT, as on EC2).
  *   Naming no port is what makes the setting inheritable by every node on the machine,
  *   which `announceAddrs` / `appendAnnounceAddrs` are not (`strand-network-config.ts`).
  *
- * ### How an address gets published
+ * ### Which ports a declared host actually reaches
+ *
+ * A declared host alone says nothing about PORTS, and expanding it against every bound
+ * port advertises addresses nothing outside can dial: a strand node's direct TCP port is
+ * chosen by the operating system, so no router entry and no published container port ever
+ * covers it. {@link PublicReach.ports} is how a manager says which of them are reachable
+ * and under which outside number — the one thing a router's port translation and Docker's
+ * `-p 30000:4001` both need, and the one thing a port-less host prefix cannot carry.
+ *
+ * Absent means "no restriction", which is every configuration that declares no map: a
+ * standalone `cadre-cli`, a browser, a React Native embedder. An empty map means "these
+ * hosts reach no port", so nothing is expanded — a manager that has not mapped anything yet
+ * says so, rather than advertising addresses it knows are dead.
+ *
+ * ### How an address gets published, and unpublished
  *
  * libp2p has no public API for adding an advertised address after start, and a strand
  * node's ports are only known once it has bound them, so the announce options a node is
@@ -36,16 +51,39 @@
  * reported (which lifts the withholding rather than inventing an entry), `observed` for a
  * declared host, the channel that accepts an address no transport reports.
  *
+ * A reach can be REPLACED on a running node, so the addresses it no longer produces have to
+ * come back off. Each node is remembered in {@link confirmedDeclared} — what arm 2 last
+ * confirmed on it — and the difference is withdrawn before the new set is confirmed. Only
+ * arm 2 is remembered: libp2p's observed list also holds addresses peers reported, which
+ * AutoNAT may confirm on its own, and withdrawing one of those would undo a confirmation
+ * this module never made.
+ *
+ * **Withdrawal is two calls, not one.** Confirming an `observed` address whose host is a
+ * public IPv4 does not leave it in the observed list: on a node with exactly one listener of
+ * that transport, libp2p's `maybeUpgradeToIPMapping` turns it into an "IP mapping" instead
+ * (`address-manager/index.js` and `address-manager/ip-mappings.js` in `libp2p@3.3.11`).
+ * `removeObservedAddr` only marks such a mapping unverified, and `IPMappings.confirm` matches
+ * on the external IP ALONE — so the next confirmation of any address at that IP, which the
+ * reconcile pass issues at least every two minutes, re-verifies the stale mapping and the old
+ * port is advertised again. `removePublicAddressMapping` deletes by external IP, port and
+ * protocol, which is what actually retires it; a `/dns4/` host is never upgraded and needs
+ * only `removeObservedAddr`.
+ *
  * `components` is a field on libp2p's concrete node class, not on the `Libp2p` interface
  * `@libp2p/interface` exports and `types.ts` declares, so this reaches past the declared
  * type through {@link NodeWithAddressManager} and feature-checks what it finds: a future
  * libp2p that drops it gets one log line and today's behaviour, not a failed node start.
+ * The two withdrawal methods are checked SEPARATELY from the two confirmation ones, so a
+ * libp2p that can confirm but not withdraw keeps publishing and loses only the withdrawal.
  * Asking `@optimystic/db-p2p` to expose the address manager instead is not an option —
  * `../optimystic` is a read-only sibling repository (`tickets/rules/sibling-repos.md`).
  *
- * Confirming an address fires libp2p's own peer-store update, which re-signs the node's
- * self record; FRET forwards that record through the strand, so a vouched address reaches
- * members this node never met rather than only the party that formed with it.
+ * Confirming or withdrawing an address fires libp2p's own peer-store update, which re-signs
+ * the node's self record; FRET forwards that record through the strand, so the change reaches
+ * members this node never met rather than only the party that formed with it. On the control
+ * node it also raises `self:peer:update`, which republishes the `CadrePeer` row and triggers
+ * a reconcile pass (`cadre-node.ts` → `startRecordRefresh`), so a replaced reach reaches the
+ * party's other machines with no wiring of its own.
  *
  * Re-applying is idempotent and cheap, and the control-cohort reconcile pass does it
  * beside `refreshStrandPeerAddrs`. That is insurance against AutoNAT: once a
@@ -61,45 +99,149 @@ import type { NetworkConfig } from './types.js';
 
 const log = debug('sereus:cadre:public-address');
 
-/** The config field named in every validation failure, so an operator can find it. */
+/** The config field named in every host validation failure, so an operator can find it. */
 const PUBLIC_HOSTS_FIELD = 'network.publicHosts';
+
+/** The config field named in every port-map validation failure, for the same reason. */
+const PUBLIC_PORTS_FIELD = 'network.publicPorts';
+
+/** The highest port number a {@link PublicReach.ports} key or value may name. */
+const MAX_PORT = 65535;
 
 /**
  * The multiaddr components that name a HOST and nothing else — what a
- * {@link NetworkConfig.publicHosts} entry may consist of, and what is stripped off a bound
+ * {@link PublicReach.hosts} entry may consist of, and what is stripped off a bound
  * address to leave its port-and-transport suffix.
  */
 const HOST_COMPONENTS = new Set(['ip4', 'ip6', 'ip6zone', 'dns', 'dns4', 'dns6', 'dnsaddr']);
+
+/**
+ * Where this machine is reachable from outside — the one value every node on it vouches for
+ * itself with, and the one value a manager replaces when the machine's reachability changes
+ * (`CadreNode.setPublicReach`).
+ */
+export interface PublicReach {
+  /**
+   * Host-only multiaddr prefixes naming NO port — `/dns4/server.example.com`,
+   * `/ip4/198.18.7.4`. What `network.publicHosts` holds; empty means the machine declares
+   * none, and then only arm 1 of the module doc runs.
+   */
+  hosts: string[];
+  /**
+   * Which bound ports those hosts reach: key = the port this machine bound, value = the
+   * port number seen from outside. The two differ whenever a router or a container
+   * publishes an inside port under another number.
+   *
+   * **Absent and empty differ.** Absent means no restriction — every bound port, at its own
+   * number, which is what every configuration that declares no map gets. Present but empty
+   * means the hosts reach NO port, so nothing is expanded.
+   */
+  ports?: Record<number, number>;
+}
 
 /** The addresses {@link vouchPublicAddrs} confirms, split by the channel each is confirmed in. */
 export interface PublicVouch {
   /** Arm 1: bound transport addresses whose host is a public IP, confirmed as `transport`. */
   transport: string[];
-  /** Arm 2: declared hosts expanded against the bound ports, confirmed as `observed`. */
+  /** Arm 2: declared hosts expanded against the reachable bound ports, confirmed as `observed`. */
   observed: string[];
 }
 
 /**
- * The validated {@link NetworkConfig.publicHosts} entries, or `undefined` when the operator
- * configured none — empty means unset, matching `announce-addrs.ts`.
+ * The validated {@link PublicReach} a node built from `network` starts with:
+ * `network.publicHosts` and `network.publicPorts` together.
  *
- * Fail-fast at node start, as `relayCircuitAddrs` and `resolveAnnounceAddrs` already are:
- * an entry that does not parse, names nothing, or names anything but a host (a port above
- * all — the whole point of the field is that it names none) throws here rather than
- * silently contributing no address at first use.
+ * Fail-fast at node start, as `relayCircuitAddrs` and `resolveAnnounceAddrs` already are. A
+ * host entry that does not parse, names nothing, or names anything but a host (a port above
+ * all — the whole point of the field is that it names none) throws here rather than silently
+ * contributing no address at first use, and so does a port-map key or value that is not a
+ * whole number in 1..{@link MAX_PORT}.
+ *
+ * An empty `publicHosts` is "unset" and resolves to `[]`, matching `announce-addrs.ts`. An
+ * empty `publicPorts` is NOT unset — see {@link PublicReach.ports}.
  */
-export function resolvePublicHosts(network: NetworkConfig | undefined): string[] | undefined {
-  const hosts = network?.publicHosts;
-  if (!hosts || hosts.length === 0) {
-    return undefined;
+export function resolvePublicReach(network: NetworkConfig | undefined): PublicReach {
+  return validatePublicReach({
+    hosts: network?.publicHosts ?? [],
+    ...(network?.publicPorts !== undefined && { ports: network.publicPorts })
+  });
+}
+
+/**
+ * `reach` validated on the same terms as {@link resolvePublicReach}, as a NEW value — so no
+ * caller keeps a handle on what a node has in force, and an already-valid reach passes
+ * through this as a copy.
+ *
+ * Throws before anything is stored, which is what lets `CadreNode.setPublicReach` leave the
+ * value in force untouched when a replacement is malformed.
+ */
+export function validatePublicReach(reach: PublicReach): PublicReach {
+  if (!Array.isArray(reach?.hosts)) {
+    throw new Error(`${PUBLIC_HOSTS_FIELD} must be an array of host-only multiaddrs`);
   }
-  return hosts.map(validatedHost);
+  return {
+    hosts: reach.hosts.map(validatedHost),
+    ...(reach.ports !== undefined && { ports: validatedPorts(reach.ports) })
+  };
+}
+
+/**
+ * Whether `a` and `b` say the same thing: the same hosts in any order, and the same port map
+ * entry for entry. An ABSENT map equals only another absent one — it means "no restriction",
+ * which an empty map is the opposite of.
+ *
+ * One definition because two programs compare reaches to decide whether to re-apply one
+ * (`cadre-cli` and `cadre-host`), and two spellings of "same" would disagree.
+ */
+export function samePublicReach(a: PublicReach, b: PublicReach): boolean {
+  return sameHosts(a.hosts, b.hosts) && samePorts(a.ports, b.ports);
+}
+
+/** Set equality: the order hosts are declared in changes nothing about reachability. */
+function sameHosts(a: readonly string[], b: readonly string[]): boolean {
+  const left = new Set(a);
+  const right = new Set(b);
+  return left.size === right.size && [...left].every((host) => right.has(host));
+}
+
+/** Entry-for-entry equality, with absent unequal to every present map, the empty one included. */
+function samePorts(a: Record<number, number> | undefined, b: Record<number, number> | undefined): boolean {
+  if (a === undefined || b === undefined) {
+    return a === b;
+  }
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length
+    && keys.every((key) => a[Number(key)] === b[Number(key)]);
 }
 
 /** `host` unchanged, having proved {@link hostPrefixComponents} accepts it. */
 function validatedHost(host: string): string {
   hostPrefixComponents(host);
   return host;
+}
+
+/**
+ * `ports` as a new map, having proved every key and every value is a whole number in
+ * 1..{@link MAX_PORT}. Port `0` is refused on both sides: as a key it names no bound listener
+ * (the operating system has already replaced it by the time anything is advertised), and as a
+ * value it names no port a peer could dial.
+ */
+function validatedPorts(ports: Record<number, number>): Record<number, number> {
+  const validated: Record<number, number> = {};
+  for (const [key, value] of Object.entries(ports)) {
+    validated[validatedPort(key, `key ${JSON.stringify(key)}`)] =
+      validatedPort(value, `value ${JSON.stringify(value)} for key ${JSON.stringify(key)}`);
+  }
+  return validated;
+}
+
+/** One port number, or a throw naming {@link PUBLIC_PORTS_FIELD} and `what`. */
+function validatedPort(port: string | number, what: string): number {
+  const value = typeof port === 'number' ? port : Number(port);
+  if (!Number.isInteger(value) || value < 1 || value > MAX_PORT) {
+    throw new Error(`${PUBLIC_PORTS_FIELD} ${what} must be a whole port number in 1..${MAX_PORT}`);
+  }
+  return value;
 }
 
 /**
@@ -118,21 +260,29 @@ export function publicTransportAddrs(bound: readonly string[]): string[] {
 
 /**
  * Arm 2: every declared host carried onto every port-and-transport suffix this node's
- * transports bound — `/dns4/server.example.com` plus a bound `/ip4/192.168.1.9/tcp/54321/ws`
- * gives `/dns4/server.example.com/tcp/54321/ws`.
+ * transports bound, at the port number that suffix is reachable at from outside —
+ * `/dns4/server.example.com` plus a bound `/ip4/192.168.1.9/tcp/54321/ws` gives
+ * `/dns4/server.example.com/tcp/54321/ws`.
+ *
+ * `ports` narrows and renumbers that; see {@link reachableSuffix}. Absent, every bound port
+ * contributes at its own number.
  *
  * Suffixes are deduplicated before the expansion, so the several interfaces a
  * `/ip4/0.0.0.0/tcp/0` listener reports — which share one port — yield one entry per host
  * rather than one per interface. A bound address that carries no local port of ours
  * contributes nothing: see {@link portSuffix}.
  *
- * `hosts` is expected to have been through {@link resolvePublicHosts}; an entry that has not
+ * `hosts` is expected to have been through {@link resolvePublicReach}; an entry that has not
  * and does not parse throws, naming the field.
  */
-export function expandPublicHostAddrs(hosts: readonly string[], bound: readonly string[]): string[] {
+export function expandPublicHostAddrs(
+  hosts: readonly string[],
+  bound: readonly string[],
+  ports?: Record<number, number>
+): string[] {
   const suffixes = new Map<string, Component[]>();
   for (const addr of bound) {
-    const suffix = portSuffix(addr);
+    const suffix = reachableSuffix(portSuffix(addr), ports);
     if (suffix) {
       suffixes.set(suffixKey(suffix), suffix);
     }
@@ -148,10 +298,58 @@ export function expandPublicHostAddrs(hosts: readonly string[], bound: readonly 
 }
 
 /**
+ * `suffix` as the declared hosts reach it from outside, or `undefined` when they do not reach
+ * it at all.
+ *
+ * With no map, every bound port is reachable at its own number — today's behaviour, and what
+ * every configuration that declares no map gets. With one, the suffix's port must be a key,
+ * and that key's VALUE replaces it: what a peer dials is the outside number, not the one this
+ * machine bound.
+ *
+ * NOTE: the map is keyed by port number alone, not by (protocol, port). Every listener a
+ * cadre node binds is TCP, so there is nothing to tell apart. If a UDP transport (QUIC) is
+ * ever bound, a TCP and a UDP listener that happened to share a number would share one entry
+ * — key the map by protocol as well at that point.
+ */
+function reachableSuffix(
+  suffix: Component[] | undefined,
+  ports: Record<number, number> | undefined
+): Component[] | undefined {
+  if (!suffix || !ports) {
+    return suffix;
+  }
+  const port = suffix[0];
+  const outside = ports[Number(port.value)];
+  return outside === undefined ? undefined : [withPortValue(port, outside), ...suffix.slice(1)];
+}
+
+/**
+ * `component` with its port set to `port`.
+ *
+ * Rebuilt field by field rather than spread, for the reason `strand-network-config.ts` →
+ * `withEphemeralPort` documents: a parsed component may carry a `bytes` cache that
+ * `componentsToBytes` PREFERS over `value`, so a spread would re-encode the old port.
+ */
+function withPortValue(component: Component, port: number): Component {
+  return { code: component.code, name: component.name, value: String(port) };
+}
+
+/**
+ * Per libp2p node, the declared-host (arm 2) addresses {@link vouchPublicAddrs} last
+ * confirmed on it — the record a withdrawal is computed against.
+ *
+ * A `WeakMap` keyed by the node object covers the control node and every strand node with no
+ * caller state and no lifecycle to manage: a rebuilt strand node is a new object, so it
+ * starts with nothing remembered, and a stopped node's entry goes with the node.
+ */
+const confirmedDeclared = new WeakMap<object, readonly string[]>();
+
+/**
  * Confirm, on `node`, every address {@link publicTransportAddrs} and
- * {@link expandPublicHostAddrs} produce for it, so `getMultiaddrs()` publishes them.
- * Returns what was confirmed; `{ transport: [], observed: [] }` when there was nothing to
- * confirm or the address manager could not be reached.
+ * {@link expandPublicHostAddrs} produce for it under `reach`, so `getMultiaddrs()` publishes
+ * them — and withdraw every declared-host address an earlier call confirmed that `reach` no
+ * longer produces. Returns what was confirmed; `{ transport: [], observed: [] }` when there
+ * was nothing to confirm or the address manager could not be reached.
  *
  * Safe to call repeatedly — a re-confirmation only pushes the address's verification
  * deadline out — and never throws: a node that cannot publish its public address is worse
@@ -159,17 +357,17 @@ export function expandPublicHostAddrs(hosts: readonly string[], bound: readonly 
  *
  * `label` names the node in the log line (`'control'`, or a strand id).
  *
- * NOTE: a declared host adds one advertised address per port-and-transport this node bound,
- * so the count is (hosts × suffixes) — two or three in every configuration seen so far, and
- * libp2p's own cap on observed addresses does not apply to a confirmed one. A formation
- * discloses at most sixteen strand addresses, relayed ones first, so a machine declaring
- * many hosts would start crowding the direct addresses out of that disclosure. If an
- * operator ever needs more than a handful, cap the expansion here.
+ * NOTE: a declared host adds one advertised address per reachable port-and-transport, so the
+ * count is (hosts × reachable suffixes) — two or three in every configuration seen so far,
+ * and libp2p's own cap on observed addresses does not apply to a confirmed one. A formation
+ * discloses at most sixteen strand addresses, relayed ones first, so a machine declaring many
+ * hosts would start crowding the direct addresses out of that disclosure. If an operator ever
+ * needs more than a handful, cap the expansion here.
  */
-export function vouchPublicAddrs(node: Libp2p | null | undefined, hosts: readonly string[], label: string): PublicVouch {
+export function vouchPublicAddrs(node: Libp2p | null | undefined, reach: PublicReach, label: string): PublicVouch {
   const none: PublicVouch = { transport: [], observed: [] };
-  const addressManager = addressManagerOf(node);
-  if (!addressManager) {
+  const addressManager = node ? addressManagerOf(node) : undefined;
+  if (!node || !addressManager) {
     log('%s: libp2p exposes no address manager, so no public address is vouched for', label);
     return none;
   }
@@ -177,8 +375,19 @@ export function vouchPublicAddrs(node: Libp2p | null | undefined, hosts: readonl
     const bound = transportAddrs(addressManager);
     const vouch: PublicVouch = {
       transport: publicTransportAddrs(bound),
-      observed: hosts.length === 0 ? [] : expandPublicHostAddrs(hosts, bound)
+      observed: reach.hosts.length === 0 ? [] : expandPublicHostAddrs(reach.hosts, bound, reach.ports)
     };
+    // BEFORE the confirmations, not after: an IP-mapped address is re-verified by the
+    // confirmation of ANY address at the same external IP, so a stale mapping left in place
+    // here would come straight back (module doc → "Withdrawal is two calls, not one").
+    //
+    // NOTE: the withdrawal is computed from `bound`, so a pass that read an empty transport
+    // list would withdraw every declared-host address and the next pass would re-confirm
+    // them. libp2p reports an empty list only for a node configured with `announceAddrs`,
+    // which confirms nothing to begin with, and for one whose transports have closed. If a
+    // running node is ever seen reporting none transiently, skip the withdrawal on an empty
+    // `bound` rather than treating it as "nothing is reachable".
+    withdrawStaleDeclared(addressManager, node, vouch.observed, label);
     confirmEach(addressManager, vouch.transport, 'transport', label);
     confirmEach(addressManager, vouch.observed, 'observed', label);
     if (vouch.transport.length > 0 || vouch.observed.length > 0) {
@@ -189,6 +398,67 @@ export function vouchPublicAddrs(node: Libp2p | null | undefined, hosts: readonl
     log('%s: vouching for public addresses failed (continuing): %o', label, error);
     return none;
   }
+}
+
+/**
+ * Take off `node` every declared-host address this module confirmed on it that `current` no
+ * longer holds, and remember `current` as what it now carries.
+ *
+ * An address that could not be withdrawn stays remembered, so the next pass tries it again
+ * rather than leaving it advertised with nothing left that knows about it.
+ */
+function withdrawStaleDeclared(
+  addressManager: AddressManagerAccess,
+  node: object,
+  current: readonly string[],
+  label: string
+): void {
+  const held = new Set(current);
+  const stale = (confirmedDeclared.get(node) ?? []).filter((addr) => !held.has(addr));
+  if (stale.length === 0) {
+    confirmedDeclared.set(node, current);
+    return;
+  }
+  const withdrawal = withdrawalOf(addressManager);
+  if (!withdrawal) {
+    log('%s: libp2p exposes no address withdrawal, so %o stay advertised', label, stale);
+    confirmedDeclared.set(node, [...current, ...stale]);
+    return;
+  }
+  const kept: string[] = [];
+  for (const addr of stale) {
+    // One try per address, as `confirmEach` does for confirmations: an entry libp2p refuses
+    // must cost neither the rest of the withdrawal nor the vouch that follows it.
+    try {
+      withdrawal.removeObservedAddr(multiaddr(addr));
+      removeIpMapping(withdrawal, addr);
+    } catch (error) {
+      log('%s: withdrawing %s failed (will retry): %o', label, addr, error);
+      kept.push(addr);
+    }
+  }
+  log('%s: withdrew declared-host addresses the reach no longer produces (%o)', label, stale);
+  confirmedDeclared.set(node, [...current, ...kept]);
+}
+
+/**
+ * Delete the IP mapping libp2p may have turned `addr` into, when its host is an IP.
+ *
+ * `IPMappings.remove` keys on the EXTERNAL ip, port and protocol and ignores the internal
+ * pair entirely, so the external values stand in for both — this module never learns which
+ * local listener libp2p paired the mapping with. A host that is a DNS name is never upgraded
+ * to a mapping and needs nothing here.
+ */
+function removeIpMapping(withdrawal: AddressWithdrawal, addr: string): void {
+  const [host, port] = multiaddr(addr).getComponents();
+  if (host?.name !== 'ip4' && host?.name !== 'ip6') {
+    return;
+  }
+  if ((port?.name !== 'tcp' && port?.name !== 'udp') || host.value === undefined || port.value === undefined) {
+    return;
+  }
+  const outside = Number(port.value);
+  withdrawal.removePublicAddressMapping(host.value, outside, host.value, outside, port.name);
 }
 
 /**
@@ -257,32 +527,55 @@ function confirmEach(
 }
 
 /**
+ * The address shape libp2p's address manager reads off its argument.
+ *
+ * Spelled structurally rather than as a `Multiaddr`: libp2p carries its own nested copy of
+ * `@multiformats/multiaddr`, structurally a different type from this package's (see
+ * `backlog/reference-app-web-libp2p-interface-dedup`), and an address built here has to pass
+ * into it. The addresses this module confirms and withdraws carry no `/p2p/` suffix, so
+ * libp2p's own `stripPeerId` reads their components and hands them back untouched.
+ */
+interface ManagedAddr {
+  toString(): string;
+  getComponents(): ReadonlyArray<{ code: number }>;
+}
+
+/** The two methods {@link vouchPublicAddrs} needs to publish an address at all. */
+interface AddressManagerAccess {
+  getAddressesWithMetadata: () => Array<{ multiaddr: { toString(): string }; type: string }>;
+  confirmObservedAddr: (addr: ManagedAddr, options?: { type?: string; ttl?: number }) => void;
+}
+
+/**
+ * The two methods it needs to take one back off. Kept apart from {@link AddressManagerAccess}
+ * because the two pairs are feature-checked separately: a libp2p that can confirm but not
+ * withdraw keeps publishing and loses only the withdrawal.
+ */
+interface AddressWithdrawal {
+  removeObservedAddr: (addr: ManagedAddr, options?: { ttl?: number }) => void;
+  removePublicAddressMapping: (
+    internalIp: string,
+    internalPort: number,
+    externalIp: string,
+    externalPort?: number,
+    protocol?: 'tcp' | 'udp'
+  ) => void;
+}
+
+/**
  * The slice of libp2p's internals this module needs, named structurally because
  * `components` is not on the `Libp2p` interface — see the module doc for why that is
  * reached for and why db-p2p cannot be asked to expose it instead.
- *
- * `confirmObservedAddr`'s parameter is spelled as the surface libp2p reads off an address
- * rather than as a `Multiaddr`: libp2p carries its own nested copy of
- * `@multiformats/multiaddr`, structurally a different type from this package's (see
- * `backlog/reference-app-web-libp2p-interface-dedup`), and an address built here has to pass
- * into it. The addresses this module confirms carry no `/p2p/` suffix, so libp2p's own
- * `stripPeerId` reads their components and hands them back untouched.
  */
 interface NodeWithAddressManager {
   components?: {
-    addressManager?: {
-      getAddressesWithMetadata?: () => Array<{ multiaddr: { toString(): string }; type: string }>;
-      confirmObservedAddr?: (addr: { toString(): string; getComponents(): ReadonlyArray<{ code: number }> }, options?: { type?: string; ttl?: number }) => void;
-    };
+    addressManager?: Partial<AddressManagerAccess> & Partial<AddressWithdrawal>;
   };
 }
 
-/** The same shape with both methods proved present, which is what {@link vouchPublicAddrs} uses. */
-type AddressManagerAccess = Required<NonNullable<NonNullable<NodeWithAddressManager['components']>['addressManager']>>;
-
 /**
- * `node`'s address manager, or `undefined` when this libp2p does not expose one with both
- * methods. Feature-checked rather than cast: the whole point of reaching past the declared
+ * `node`'s address manager, or `undefined` when this libp2p does not expose one that can
+ * confirm. Feature-checked rather than cast: the whole point of reaching past the declared
  * interface is that a future libp2p may move or drop it, and the caller logs and carries on.
  */
 function addressManagerOf(node: unknown): AddressManagerAccess | undefined {
@@ -294,13 +587,27 @@ function addressManagerOf(node: unknown): AddressManagerAccess | undefined {
 }
 
 /**
+ * The same manager's withdrawal half, or `undefined` when it exposes neither method or only
+ * one of them — withdrawal needs both, since an address that was upgraded to an IP mapping is
+ * retired by the second alone (module doc → "Withdrawal is two calls, not one").
+ */
+function withdrawalOf(addressManager: AddressManagerAccess): AddressWithdrawal | undefined {
+  const withdrawal = addressManager as Partial<AddressWithdrawal>;
+  return typeof withdrawal.removeObservedAddr === 'function'
+    && typeof withdrawal.removePublicAddressMapping === 'function'
+    ? withdrawal as AddressWithdrawal
+    : undefined;
+}
+
+/**
  * `host` as multiaddr components, having proved it names a host and only a host. Throws —
  * naming {@link PUBLIC_HOSTS_FIELD} and the entry — when it does not parse, names nothing
  * (`''` and `'/'` both parse into a component-less multiaddr), or carries any non-host
  * component.
  *
  * The non-host refusal is what keeps the field's promise: a port here would be one node's,
- * and the setting is read by every node on the machine.
+ * and the setting is read by every node on the machine. Which of those ports the hosts
+ * actually reach, and under which outside number, is {@link PublicReach.ports}' job.
  */
 function hostPrefixComponents(host: string): Component[] {
   let components: Component[];
@@ -315,7 +622,7 @@ function hostPrefixComponents(host: string): Component[] {
   const extra = components.find((component) => !HOST_COMPONENTS.has(component.name));
   if (extra) {
     throw new Error(`${PUBLIC_HOSTS_FIELD} entry must name a host only, with no /${extra.name}: ${host}`
-      + ' — every node on this machine expands it against the ports it bound itself');
+      + ` — which bound ports those hosts reach is ${PUBLIC_PORTS_FIELD}`);
   }
   return components;
 }

@@ -1124,13 +1124,18 @@ export { withHttpPathDialing } from './http-path-transport.js';
 export { defaultWebTransports } from './default-web-transports.js';
 // What a node advertises as its OWN public address, which libp2p otherwise withholds until
 // AutoNAT confirms it. Exported beside the listen derivations for the same reason: an
-// embedder can assert on what its `network.publicHosts` resolves to, and a host that builds
-// libp2p nodes outside cadre-core can apply the same vouch to them.
+// embedder can assert on what its `network.publicHosts` and `network.publicPorts` resolve to,
+// and a host that builds libp2p nodes outside cadre-core can apply the same vouch to them.
+// `samePublicReach` is exported because two programs compare reaches to decide whether to
+// re-apply one (`cadre-cli`, `cadre-host`), and two spellings of "same" would disagree.
 export {
-  resolvePublicHosts,
+  resolvePublicReach,
+  validatePublicReach,
+  samePublicReach,
   publicTransportAddrs,
   expandPublicHostAddrs,
   vouchPublicAddrs,
+  type PublicReach,
   type PublicVouch
 } from './public-address.js';
 // STUN for an embedder's WebRTC transport, derived from the relays it already uses: each

@@ -120,18 +120,18 @@ A machine's control node and all of its strand nodes are built from the same `Ne
 | `relayAddrs` | one bare `/p2p-circuit` listener for the whole list; whichever relay answers first fills it | one bare `/p2p-circuit` listener per relay, each with its own supervisor |
 | `listenAddrs: []` | binds nothing | binds nothing |
 | `announceAddrs`, `appendAnnounceAddrs` | advertised | dropped |
-| `publicHosts` | expanded against the ports it bound | expanded against the ports it bound |
+| `publicHosts`, `publicPorts` | expanded against the reachable ports it bound | expanded against the reachable ports it bound |
 
 The reasons for the two rewrites:
 
 - **Ports.** The control node binds the configured port first. A strand node that tried the same port would fail with `EADDRINUSE`, so a machine configured with a fixed port could start no strand.
-- **Announce addresses.** A configured announce entry names the control node's port. A strand node advertising it would send peers to the wrong node, and because `announceAddrs` replaces the advertised set, that would be the only address the strand node published. `publicHosts` names no port, which is exactly what lets every node take it ([A node's own public address](strand-addressing.md#a-nodes-own-public-address)).
+- **Announce addresses.** A configured announce entry names the control node's port. A strand node advertising it would send peers to the wrong node, and because `announceAddrs` replaces the advertised set, that would be the only address the strand node published. `publicHosts` names no port, which is exactly what lets every node take it, and `publicPorts` is keyed by the port a node bound rather than by which node bound it ([A node's own public address](strand-addressing.md#a-nodes-own-public-address)).
 
 Every other field (`transports`, `noiseCrypto`, `connectionMonitor`, `connectionGater`, `enableRelay`, `linkRoundTripMs`) is inherited as written. On a closed strand the node adds its refusal of revoked peers to the inherited gater.
 
 ### A strand node is not separately dialable at a published fixed address
 
-A strand node is reached through its own direct listener — the machine's one shared WebSocket port where `network.strandWsPort` names one, plus a TCP port the operating system picks ([Where the port comes from](strand-addressing.md#where-the-port-comes-from)) — and the addresses peers observe for it, or through a relay. It advertises no configured address that carries a port, because that port is the control node's. It does advertise the port-less hosts `network.publicHosts` declares for the machine, carrying the port it bound itself: see [A node's own public address](strand-addressing.md#a-nodes-own-public-address). No setting names a port *per strand*: the shared port is shared by every strand of the node.
+A strand node is reached through its own direct listener — the machine's one shared WebSocket port where `network.strandWsPort` names one, plus a TCP port the operating system picks ([Where the port comes from](strand-addressing.md#where-the-port-comes-from)) — and the addresses peers observe for it, or through a relay. It advertises no configured address that carries a port, because that port is the control node's. It does advertise the port-less hosts `network.publicHosts` declares for the machine, carrying whichever of its bound ports `network.publicPorts` says are reachable: see [A node's own public address](strand-addressing.md#a-nodes-own-public-address). No setting names a port *per strand*: the shared port is shared by every strand of the node.
 
 Peers learn a strand node's current addresses from the node itself, never from configuration: see [How a strand's nodes find each other](strand-addressing.md).
 

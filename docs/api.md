@@ -93,6 +93,7 @@ The node connects to the party's other machines itself ([Cohort auto-connect](ca
 
 - `hasReachableControlSibling()`: Whether a control write made now would reach another machine. With none, the write commits here and is sent again when a machine becomes reachable ([Writes made while alone](cadre/control-convergence.md#writes-made-while-alone)).
 - `reserveRelays(addrs, opts?)`, `getRelayReservationState()`: For a node that learns its relay at run time: request a reservation, which the node renews whenever it is lost, and read its state. `reserveRelays` never throws. See [Reservations are requested explicitly](network/relay.md#reservations-are-requested-explicitly).
+- `setPublicReach(reach)`, `getPublicReach()`: For a manager that learns at run time where its machine is reachable from outside — the declared hosts (`network.publicHosts`) and which of this machine's bound ports they reach, under which outside number (`network.publicPorts`). `setPublicReach` validates the value, returns it, and applies it at once to the control node and every running strand node; addresses the new value no longer produces are withdrawn. It throws on a malformed value, leaving the value in force untouched, and may be called before `start()` or while stopped, in which case the next start uses it. See [A node's own public address](network/strand-addressing.md#a-nodes-own-public-address).
 
 ## Strands
 

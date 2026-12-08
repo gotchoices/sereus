@@ -336,14 +336,15 @@ export interface NetworkConfig {
   /**
    * The hosts this machine is reachable at from outside, as host-only multiaddr prefixes
    * naming NO port — `/dns4/server.example.com`, `/ip4/198.18.7.4`. Read as "this machine
-   * is reachable from outside at these hosts, on the same port numbers it binds locally".
+   * is reachable from outside at these hosts", with {@link publicPorts} saying on which
+   * ports and under which outside numbers.
    *
    * **Every node on the machine**, unlike {@link announceAddrs} and
-   * {@link appendAnnounceAddrs}: each node expands each entry against the ports its own
-   * transports bound, so the control node publishes the configured port and each strand
-   * node publishes the one the operating system gave it. Naming no port is what makes that
-   * possible, and it is the only announce-shaped setting a strand node inherits
-   * (`strand-network-config.ts`).
+   * {@link appendAnnounceAddrs}: each node expands each entry against the ports it bound
+   * that {@link publicPorts} says are reachable, so the control node publishes its
+   * configured port and each strand node the one the operating system gave it. Naming no
+   * port is what makes that possible, and it is the only announce-shaped setting a strand
+   * node inherits (`strand-network-config.ts`).
    *
    * What it buys: libp2p withholds a node's public address until AutoNAT confirms it, which
    * takes four independent peers dialing it back and so never happens in a small strand. A
@@ -354,15 +355,37 @@ export interface NetworkConfig {
    *
    * Entries ADD to what the node advertises; nothing is dropped. An entry is ignored while
    * a non-empty {@link announceAddrs} replaces the advertised set, which is libp2p's own
-   * precedence. A machine behind ordinary NAT is not made reachable by this: a router
-   * forward covers the fixed ports a control node binds, not the port a strand node is
-   * given (`docs/hosting/cadre-host-nat.md` → "What each network mode makes joinable").
+   * precedence. A machine behind ordinary NAT is made reachable by this only for the ports
+   * {@link publicPorts} names: a router forward covers the fixed ports a control node
+   * binds, not the port a strand node is given
+   * (`docs/hosting/cadre-host-nat.md` → "What each network mode makes joinable").
    *
    * An empty array means "unset". An entry that does not parse, names nothing, or carries
    * anything but a host — a port above all — throws at node start, naming the field, on the
    * same terms as a malformed {@link announceAddrs} entry.
    */
   publicHosts?: string[];
+  /**
+   * Which of the ports this machine bound the hosts in {@link publicHosts} actually reach,
+   * and under which number from outside: key = the port bound here, value = the port a peer
+   * dials. The two differ whenever a router or a container publishes an inside port under
+   * another number (`-p 30000:4001`, or a router entry that translates).
+   *
+   * **Absent and empty mean different things**, unlike {@link publicHosts} where empty means
+   * unset. Absent means no restriction: every bound port is advertised at its own number,
+   * which is what a standalone node, a browser and a React Native embedder all get. Present
+   * but empty means the declared hosts reach NO port, so no declared-host address is
+   * advertised at all — what a manager says before it has mapped anything.
+   *
+   * Set by a manager that knows the machine's real port mapping, not by hand: a strand
+   * node's direct port is chosen by the operating system, so a map written in a config file
+   * cannot name it. A running node's value is replaced through
+   * `CadreNode.setPublicReach` rather than by restarting it.
+   *
+   * A key or value that is not a whole number in 1..65535 throws at node start, naming the
+   * field and the entry.
+   */
+  publicPorts?: Record<number, number>;
   /**
    * The ONE WebSocket port every strand node of this machine publishes on, routed by the
    * node's peer id in the HTTP path. Unset: each strand node binds a WebSocket port of its

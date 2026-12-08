@@ -60,7 +60,7 @@ import type {
 } from './types.js';
 import { DEFAULT_CONNECTION_MONITOR, resolveStrandClusterSize, strandClusterPolicy } from './types.js';
 import { strandNodeAddrs } from './strand-network-config.js';
-import { boundTransportAddrs, vouchPublicAddrs } from './public-address.js';
+import { boundTransportAddrs, vouchPublicAddrs, type PublicReach } from './public-address.js';
 import {
   applyRememberedListenPorts,
   boundDirectPorts,
@@ -1021,7 +1021,14 @@ export class StrandInstanceManager {
   private readonly strandBoundPorts = new Map<string, readonly number[]>();
   private stopping = false;
 
-  constructor() {
+  /**
+   * @param publicReach where this MACHINE is reachable from outside, read at the moment each
+   * strand node vouches rather than captured per build — a manager can replace it while a
+   * strand is being built, and the newest value is the one that must be advertised
+   * (`public-address.ts`, `CadreNode.setPublicReach`). Defaults to "no declared host", which
+   * is what a manager-less test gets and what the self-vouching arm needs nothing for.
+   */
+  constructor(private readonly publicReach: () => PublicReach = () => ({ hosts: [] })) {
     log('StrandInstanceManager created');
   }
 
@@ -1298,12 +1305,12 @@ export class StrandInstanceManager {
     // spreading it would hand db-p2p a key it does not know. `listenTransports` is split out
     // for the same reason — `wsPort` is db-p2p's switch but the WebRTC ICE servers beside it
     // are read only by `network.defaultTransports` (`listenTransportNodeOptions` drops them).
-    // `publicHosts` too, and for a reason of its own: an advertised address can only be
-    // derived once this node has bound its ports, so it is applied AFTER the node starts
-    // (`vouchPublicAddrs` below).
+    // The machine's public reach is deliberately NOT among them: an advertised address can
+    // only be derived once this node has bound its ports, and the reach can be replaced while
+    // this build runs, so it is read from {@link publicReach} after the node starts
+    // (`vouchPublicAddrs` below) rather than resolved here.
     const {
       relayAddrs: relayDialAddrs = [],
-      publicHosts = [],
       listenAddrs,
       ...listenTransports
     } = strandNodeAddrs(config.network);
@@ -1616,7 +1623,7 @@ export class StrandInstanceManager {
       // has nothing it can dial (`public-address.ts`). Before the admission exchange and
       // the relay supervisors below, so the first peer this node speaks to is told a usable
       // address.
-      vouchPublicAddrs(node, publicHosts, `strand ${strandId}`);
+      vouchPublicAddrs(node, this.publicReach(), `strand ${strandId}`);
 
       // The ports it just bound, remembered for the next build of this strand and cached for the
       // report a manager reads — off the same bound addresses the vouch above reads, which is why

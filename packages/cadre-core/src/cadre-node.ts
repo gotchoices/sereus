@@ -261,7 +261,7 @@ import { nodeTransportsOption } from './node-transports.js';
 import { resolveRelayServer, type ResolvedRelayServer } from './relay-server.js';
 import { resolveHostUnclaimedStrands, resolveNodeRoles, type NodeRoles } from './node-roles.js';
 import { replacesAdvertisedAddrs, resolveAnnounceAddrs } from './announce-addrs.js';
-import { resolvePublicHosts, vouchPublicAddrs } from './public-address.js';
+import { resolvePublicReach, validatePublicReach, vouchPublicAddrs, type PublicReach } from './public-address.js';
 import { resolveStrandWsPort, sharedStrandWsListenAddr } from './strand-shared-ws-port.js';
 import {
   superviseRelayReservation,
@@ -656,13 +656,28 @@ export class CadreNode implements SAppIdLookup {
   private trustedOwnerStore: TrustedOwnerStore | null = null;
   private controlNode: Libp2p | null = null;
   /**
-   * The validated `network.publicHosts` entries — the hosts this MACHINE is reachable at
-   * from outside, which every node it runs expands against its own bound ports
-   * (`public-address.ts`). Empty when the operator configured none, in which case only the
-   * self-vouching arm runs. Filled in {@link buildControlNodeOptions}, where the rest of
-   * the address config is validated, and read again on every reconcile pass.
+   * Where this MACHINE is reachable from outside — the declared hosts and which of this
+   * machine's bound ports they reach, which every node it runs expands against its own bound
+   * ports (`public-address.ts`). The ONE home for the value: read at control-node start, at
+   * each strand build, on every reconcile pass ({@link vouchPublicAddrsEverywhere}) and by
+   * {@link getPublicReach}.
+   *
+   * Starts as the configured value, resolved in {@link buildControlNodeOptions} where the
+   * rest of the address config is validated; {@link setPublicReach} replaces it, and a
+   * replacement outlives a stop()->start() cycle ({@link publicReachReplaced}).
    */
-  private publicHosts: string[] = [];
+  private publicReach: PublicReach = { hosts: [] };
+  /**
+   * Whether {@link setPublicReach} has replaced {@link publicReach}, so node start keeps the
+   * replacement instead of reverting to `network.publicHosts` / `network.publicPorts`.
+   *
+   * A manager that knows the machine's real port mapping may set the reach before `start()`
+   * or while the node is stopped, and that value is what the next start must advertise — the
+   * config block cannot carry it, since a strand node's direct port is chosen by the
+   * operating system. The configured value is still VALIDATED on every start, so a malformed
+   * config still refuses to start a node whose reach was replaced.
+   */
+  private publicReachReplaced = false;
   /**
    * The validated `network.strandWsPort` — the ONE WebSocket port every strand node of this
    * machine publishes on (`strand-shared-ws-port.ts`). `undefined` when the operator configured
@@ -1490,7 +1505,10 @@ export class CadreNode implements SAppIdLookup {
     this.config = config;
     this.roles = resolveNodeRoles(config.nodeClass, config.roles);
     this.hostUnclaimedStrands = resolveHostUnclaimedStrands(config.hostUnclaimedStrands, this.roles);
-    this.strandManager = new StrandInstanceManager();
+    // The accessor, not the value: a strand build reads the machine's public reach at the
+    // moment it vouches, so a replacement that lands mid-build is the one that takes effect
+    // (`public-address.ts`).
+    this.strandManager = new StrandInstanceManager(() => this.publicReach);
     this.enrollmentService = new EnrollmentService();
     this.relayServer = resolveRelayServer(config.network, this.roles);
     this.unauthorizedRelayReservations = new UnauthorizedReservationBudget(
@@ -1727,7 +1745,7 @@ export class CadreNode implements SAppIdLookup {
       // Now the node has bound its ports, so the addresses this machine is reachable at can
       // be derived and published. Done here rather than later in start() so the very first
       // peer this node identifies with is told a usable address.
-      vouchPublicAddrs(this.controlNode, this.publicHosts, 'control');
+      vouchPublicAddrs(this.controlNode, this.publicReach, 'control');
 
       // The one WebSocket port every strand node of this machine publishes on, bound HERE — at
       // node start, after the control node (which binds the operator's own ports first) and
@@ -2909,11 +2927,14 @@ export class CadreNode implements SAppIdLookup {
     // being silently dropped at bring-up. See `relay-addrs.ts`.
     const transportOptions = resolveTransportOptions(network, listenAddrs);
     // Validated here, beside the other address fields, so a malformed entry refuses node
-    // start rather than going unreported until the first address is advertised. Not a
-    // `createLibp2pNode` option: a declared host only becomes an address once a node has
-    // bound its ports, so it is applied to the STARTED node instead
-    // ({@link vouchPublicAddrsEverywhere}).
-    this.publicHosts = resolvePublicHosts(network) ?? [];
+    // start rather than going unreported until the first address is advertised — on every
+    // start, even when a manager has already replaced the value. Not a `createLibp2pNode`
+    // option: a declared host only becomes an address once a node has bound its ports, so it
+    // is applied to the STARTED node instead ({@link vouchPublicAddrsEverywhere}).
+    const configuredReach = resolvePublicReach(network);
+    if (!this.publicReachReplaced) {
+      this.publicReach = configuredReach;
+    }
     // The shared WebSocket port is validated here too, and for the same reason: a bad setting
     // must refuse node start rather than fail one strand at a time once the strands launch.
     // `strandNodeAddrs` resolves the same field per build (`strand-shared-ws-port.ts`), so this
@@ -8753,11 +8774,12 @@ export class CadreNode implements SAppIdLookup {
    * right posture for a node that is otherwise healthy.
    */
   private vouchPublicAddrsEverywhere(): void {
-    vouchPublicAddrs(this.controlNode, this.publicHosts, 'control');
+    vouchPublicAddrs(this.controlNode, this.publicReach, 'control');
     for (const [strandId, instance] of this.strandManager.getInstances()) {
-      // A hibernating or quiescing strand has no node to publish for.
+      // A hibernating or quiescing strand has no node to publish for. One being built has no
+      // node yet either; its own vouch reads {@link publicReach} when it has one.
       if (instance.libp2pNode) {
-        vouchPublicAddrs(instance.libp2pNode, this.publicHosts, `strand ${strandId}`);
+        vouchPublicAddrs(instance.libp2pNode, this.publicReach, `strand ${strandId}`);
       }
     }
   }
@@ -9740,6 +9762,48 @@ export class CadreNode implements SAppIdLookup {
       supervisor?.driving ?? false,
       supervisor?.retryAtMs ?? null
     );
+  }
+
+  /**
+   * Replace where this MACHINE is reachable from outside: the declared hosts, and which of
+   * the ports this machine bound they reach and under which outside number. Returns the
+   * validated value now in force.
+   *
+   * For a manager that learns the mapping at run time and whose knowledge of it changes — a
+   * router entry that lands or lapses, a container's published ports, a `cadre-host` NAT pass
+   * that re-maps a strand port. The config block cannot carry it: a strand node's direct port
+   * is chosen by the operating system, so only something watching the running machine knows
+   * which ports are actually reachable and under which numbers
+   * (`docs/network/strand-addressing.md` → "A node's own public address").
+   *
+   * Applied at once while the node runs — to the control node and to every running strand
+   * node — and the addresses the new value no longer produces are withdrawn, so a port that
+   * moved stops being advertised at the old number. Callable before {@link start} and while
+   * stopped, in which case the value is simply what the next start advertises.
+   *
+   * Throws on a malformed value, leaving the value in force untouched; the terms are
+   * `network.publicHosts` and `network.publicPorts`' own (`public-address.ts`).
+   */
+  setPublicReach(reach: PublicReach): PublicReach {
+    // Validated into a value of its own BEFORE anything is stored, so a throw changes nothing
+    // and the caller keeps no handle on what the node advertises.
+    this.publicReach = validatePublicReach(reach);
+    this.publicReachReplaced = true;
+    // Unconditional: with no control node and no running strand this is a no-op, which is the
+    // same thing as "the next start uses it".
+    this.vouchPublicAddrsEverywhere();
+    return this.getPublicReach();
+  }
+
+  /**
+   * Where this machine is currently advertising itself as reachable from outside — the value
+   * {@link setPublicReach} last put in force, else what `network.publicHosts` and
+   * `network.publicPorts` resolved to at the last start.
+   *
+   * A copy: mutating it changes nothing about what the node advertises.
+   */
+  getPublicReach(): PublicReach {
+    return validatePublicReach(this.publicReach);
   }
 
   /**
