@@ -59,6 +59,10 @@ export interface NodeReachability {
 	tcp: PortRoute;
 	/** Null for a node without a WebSocket port. */
 	ws: PortRoute | null;
+	/** The one port this node publishes every strand it serves on; null when there is none to route. */
+	strandWsPort: PortRoute | null;
+	/** The port the host assigned it out of the strand range; null when the range had no room. */
+	strandWsPortAssigned: number | null;
 	publicAddrs: string[];
 }
 
@@ -86,6 +90,10 @@ export interface NatStatusSnapshot {
 	cgnatDetected: boolean;
 	directReachability: DirectReachability;
 	lastTestedAt: string | null;
+	/** The host-wide range the per-node strand ports come from — the one range to forward. */
+	strandRange: { start: number; end: number };
+	/** Whether the operator declared that range forwarded on their router. */
+	strandRangeForwarded: boolean;
 	nodes: NodeReachability[];
 	ddns: {
 		providerId: string | null;

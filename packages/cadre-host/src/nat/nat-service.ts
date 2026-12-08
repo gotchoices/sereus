@@ -32,6 +32,7 @@ import {
   portsOf,
   type NatNodeSource,
   type NodeRoutes,
+  type StrandPortSource,
 } from './nat-mapping-table.js';
 import { evaluateHostReachability, evaluateNodeReachability } from './reachability.js';
 import { DdnsUpdater } from './ddns/updater.js';
@@ -57,6 +58,11 @@ export interface NatServiceOptions {
   rootDir: string;
   /** Where the hosted nodes and their ports come from. */
   nodeSource: NatNodeSource;
+  /**
+   * The shared strand WebSocket port each hosted node has bound, as its own `/status` last
+   * reported it. Absent, no strand port is mapped and none is reported.
+   */
+  strandPorts?: StrandPortSource;
   /** Clock override for tests. */
   now?: () => Date;
   /** Fetch override for tests. */
@@ -81,12 +87,12 @@ export interface NatServiceOptions {
  * dynamic DNS, the public addresses a node announces, the status snapshot the
  * local UI and the CLI read, and the change notifications that follow a pass.
  *
- * The mapping table is not here: one route per port of every node the host
- * runs, and the passes that map, renew and release them, live in
+ * The mapping table is not here: the two control ports and the one shared strand port of
+ * every node the host runs, and the passes that map, renew and release them, live in
  * `nat-mapping-table.ts`. This file hands that table its inputs (the node
  * source, the router, the clock, the lease TTL, whether mappings are wanted at
- * all, the manual forwards) and reads it back through `listRoutes` and
- * `routeFor`.
+ * all, the manual forwards, each node's own report of the strand port it bound) and reads
+ * it back through `listRoutes` and `routeFor`.
  *
  * Lifecycle:
  *   - `start()`: load settings, discover the router (bounded), detect the
@@ -99,8 +105,7 @@ export interface NatServiceOptions {
  *     from cached state, predicting the identity mapping for a port that has
  *     no route yet.
  *   - `publicHosts()`: the port-less hosts the machine is reachable at, which
- *     every node a child runs expands against its own bound ports. `public`
- *     mode only.
+ *     every node a child runs expands against its own bound ports.
  *   - `onNodeAddressesStale(listener)`: asked to restart a running node whose
  *     announced addresses no longer match `publicAddressesFor`, or whose declared
  *     hosts no longer match `publicHosts`, checked after every pass and every
@@ -113,11 +118,12 @@ export interface NatServiceOptions {
  * one promise tail every pass is serialized on.
  *
  * NOTE: this file holds the settings/DDNS glue and the status assembly together
- * (about 730 lines; the mapping table lives in `nat-mapping-table.ts` and the
+ * (about 780 lines; the mapping table lives in `nat-mapping-table.ts` and the
  * stale-address check in `address-watch.ts` for that reason).
  */
 export class NatService {
   private readonly nodeSource: NatNodeSource;
+  private readonly strandPorts: StrandPortSource | null;
   private readonly store: NatStore;
   private readonly nowFn: () => Date;
   private readonly fetchImpl: typeof fetch;
@@ -141,6 +147,8 @@ export class NatService {
 
   private started = false;
   private probeTimer: NodeJS.Timeout | null = null;
+  /** Unsubscribe from {@link NatServiceOptions.strandPorts}; null while not started. */
+  private strandPortsUnsubscribe: (() => void) | null = null;
 
   private readonly changeListeners = new Set<NatChangeListener>();
   private lastSignature: string | null = null;
@@ -148,6 +156,7 @@ export class NatService {
 
   constructor(opts: NatServiceOptions) {
     this.nodeSource = opts.nodeSource;
+    this.strandPorts = opts.strandPorts ?? null;
     this.store = opts.store ?? new NatStore(opts.rootDir);
     this.nowFn = opts.now ?? (() => new Date());
     this.fetchImpl = opts.fetch ?? fetch;
@@ -160,6 +169,7 @@ export class NatService {
     this.addressWatch = new AddressWatch(() => this.nowFn().getTime());
     this.table = new NatMappingTable({
       nodeSource: this.nodeSource,
+      ...(this.strandPorts ? { strandPorts: this.strandPorts } : {}),
       portMapper: this.portMapper,
       now: this.nowFn,
       leaseTtlMs: opts.leaseTtlMs ?? DEFAULT_LEASE_TTL_MS,
@@ -167,6 +177,7 @@ export class NatService {
         upnpInUse: this.usesUpnp(),
         gatewayFound: this.gateway.found,
         directMode: this.networkMode() === 'public',
+        strandRangeForwarded: this.currentSettings.strandRangeForwarded,
       }),
       manualForward: (nodeId, kind) => this.currentSettings.forwards[nodeId]?.[kind],
       onNodesListed: (listed) => { this.forgetForwardsOfMissingNodes(listed); },
@@ -207,6 +218,12 @@ export class NatService {
     }, NAT_IP_REDETECT_INTERVAL_MS);
     this.probeTimer.unref();
 
+    // A node that has just reported the port it bound must not wait for the backstop
+    // timer to have it opened; subscribed before the first pass, so no report is missed.
+    this.strandPortsUnsubscribe = this.strandPorts?.subscribe(() => {
+      void this.reconcile().catch((err) => { log('strand-port pass failed: %s', describeThrown(err)); });
+    }) ?? null;
+
     // Last, so the table's first pass has a router and an external IP to work from.
     this.table.start();
   }
@@ -225,6 +242,8 @@ export class NatService {
     if (!this.started) return;
     this.started = false;
     this.table.stop();
+    this.strandPortsUnsubscribe?.();
+    this.strandPortsUnsubscribe = null;
     if (this.probeTimer) clearInterval(this.probeTimer);
     this.probeTimer = null;
     try {
@@ -255,6 +274,8 @@ export class NatService {
       cgnatDetected,
       directReachability: evaluateHostReachability(nodes, cgnatDetected),
       lastTestedAt: this.lastTestedAt?.toISOString() ?? null,
+      strandRange: this.nodeSource.strandPortRange(),
+      strandRangeForwarded: this.currentSettings.strandRangeForwarded,
       ddns: this.ddnsStatus(),
       nodes,
     };
@@ -282,22 +303,48 @@ export class NatService {
   /**
    * The hosts this MACHINE is reachable at, as port-less multiaddr prefixes — the
    * `network.publicHosts` a child is started with, which every node it runs (its strand
-   * nodes included) expands against the ports it bound itself.
+   * nodes included) expands against the ports it bound itself. Empty when there is no host
+   * to declare, or no route to the strand ports a declared host would be expanded against
+   * (`docs/hosting/cadre-host-nat.md` → "What each network mode makes joinable").
    *
-   * Only in `public` network mode, where an interface holds the public IPv4 and so a node's
-   * port is reachable at its own number. In `lan` mode this is empty on purpose: a router
-   * forward or a UPnP mapping covers the two fixed ports {@link publicAddressesFor} names
-   * and says nothing about the port the operating system gives a strand node, so an entry
-   * derived from it would advertise an address that cannot be dialed
-   * (`docs/hosting/cadre-host.md` → "What each network mode makes joinable").
+   * NOTE: a declared host costs two addresses that fail to dial, both of them unavoidable
+   * without a channel from here into each node's own address derivation, and both of them
+   * failed dials rather than wrong behaviour (ticket
+   * `cadre-host-tells-each-node-which-strand-ports-are-reachable`):
+   *   - A strand node expands the host against EVERY port it bound, so it publishes one
+   *     entry on its own unmapped TCP port beside the working shared-port one.
+   *   - The control node expands it too, producing an entry on its INTERNAL control port,
+   *     which is wrong whenever the router translated that port. The correct external
+   *     address is published beside it as `CADRE_APPEND_ANNOUNCE_ADDRS`.
    */
   publicHosts(): string[] {
-    if (this.networkMode() !== 'public') return [];
+    if (!this.declaresHost()) return [];
     const host = publicHost({
       ddnsHostname: this.currentSettings.ddns.hostname,
       externalIp: this.publicIpv4(),
     });
     return host === null ? [] : [host];
+  }
+
+  /**
+   * Whether this machine declares a port-less host at all. In `public` mode always: every
+   * port is reached at its own number. In `lan` mode only when the strand ports a node
+   * would expand the host against are actually reachable — UPnP found a router, or the
+   * operator declared the strand range forwarded — and not behind carrier-grade NAT,
+   * where the external address and any dynamic-DNS name pointing at it reach the carrier
+   * rather than this machine and a relay is the only route (ticket
+   * `feat-cadre-host-children-reserve-on-a-relay`).
+   *
+   * NOTE: the CGNAT check outranks `strandRangeForwarded`, unlike the per-node forwards,
+   * which are believed under a detected CGNAT because the detection can misfire. Believing
+   * this one would cost every strand node of every node a dead address whenever the
+   * detection is right, which is the usual case; see
+   * `docs/hosting/cadre-host-nat.md` → "Limits and accepted tradeoffs".
+   */
+  private declaresHost(): boolean {
+    if (this.networkMode() === 'public') return true;
+    if (this.cgnatDetected()) return false;
+    return this.currentSettings.strandRangeForwarded || (this.usesUpnp() && this.gateway.found);
   }
 
   /**
@@ -584,10 +631,13 @@ export class NatService {
   // --- status assembly ---
 
   private describeNode(routes: NodeRoutes, cgnatDetected: boolean): NodeReachability {
-    const { tcp, ws } = routes;
+    const { tcp, ws, strandWsPort, strandWsPortAssigned } = routes;
     const { verdict, reason } = evaluateNodeReachability({
       tcp,
       ws,
+      strandWsPort,
+      strandWsPortAssigned,
+      strandRange: this.nodeSource.strandPortRange(),
       hostKnown: this.hostKnown(),
       cgnatDetected,
       upnpEnabled: this.usesUpnp(),
@@ -601,6 +651,8 @@ export class NatService {
       reason,
       tcp,
       ws,
+      strandWsPort,
+      strandWsPortAssigned,
       publicAddrs: this.addressesFor(tcp, ws),
     };
   }
@@ -687,6 +739,7 @@ function signatureOf(s: NatStatusSnapshot): string {
     externalIp: s.externalIp,
     cgnatDetected: s.cgnatDetected,
     directReachability: s.directReachability,
+    strandRangeForwarded: s.strandRangeForwarded,
     ddns: { providerId: s.ddns.providerId, hostname: s.ddns.hostname, externallyManaged: s.ddns.externallyManaged },
     nodes: s.nodes.map((n) => ({
       nodeId: n.nodeId,
@@ -694,6 +747,8 @@ function signatureOf(s: NatStatusSnapshot): string {
       verdict: n.verdict,
       tcp: routeSignature(n.tcp),
       ws: n.ws ? routeSignature(n.ws) : null,
+      strandWsPort: n.strandWsPort ? routeSignature(n.strandWsPort) : null,
+      strandWsPortAssigned: n.strandWsPortAssigned,
       publicAddrs: n.publicAddrs,
     })),
   });

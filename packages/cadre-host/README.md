@@ -159,7 +159,7 @@ Three cases need a setting made by hand:
 - **A machine behind a router that also has a public address** on a second network card or a tunnel: `cadre-host nat settings --network lan`.
 - **Carrier-grade NAT.** If your ISP shares one public address among customers, neither UPnP nor a port forward works, and the status says so. cadre-host cannot make such a node reachable from outside your network.
 
-The verdicts above cover the two ports a phone dials. **Joining a strand shared by another party needs more:** every strand a node serves answers behind one shared WebSocket port, which cadre-host takes from 21000–21255 — one port per node. Nothing forwards or maps that range, so in `public` mode, where cadre-host tells every node the host this machine answers at, that port is published and the strand connects; behind a router it is not, and such a strand stays stuck syncing — see [What each network mode makes joinable](https://github.com/gotchoices/sereus/blob/master/docs/hosting/cadre-host.md#what-each-network-mode-makes-joinable).
+The verdicts above cover the two ports a phone dials. **Joining a strand shared by another party uses one more port per node:** every strand a node serves answers behind one shared WebSocket port, which cadre-host takes from 21000–21255 — one port per node, whatever strands come and go. cadre-host maps it over UPnP with the other two; where UPnP is not available, forward the range once ([Forward the strand port range](#forward-the-strand-port-range)). Behind carrier-grade NAT it cannot be opened at all and such a strand stays stuck syncing — see [What each network mode makes joinable](https://github.com/gotchoices/sereus/blob/master/docs/hosting/cadre-host-nat.md#what-each-network-mode-makes-joinable).
 
 ### Forward ports by hand
 
@@ -172,7 +172,21 @@ The verdicts above cover the two ports a phone dials. **Joining a strand shared 
    ```
 4. The node restarts to announce its new address, and `nat status` shows it as `manual`.
 
-`cadre-host nat forward <id> --clear` forgets a forward. cadre-host does not test the forward: it trusts the ports you give it. A node keeps its ports when it restarts, so the router rule stays valid until you remove the node. [Manual port forwarding](https://github.com/gotchoices/sereus/blob/master/docs/hosting/cadre-host.md#manual-port-forwarding) has the details.
+`cadre-host nat forward <id> --clear` forgets a forward. cadre-host does not test the forward: it trusts the ports you give it. A node keeps its ports when it restarts, so the router rule stays valid until you remove the node. [Manual port forwarding](https://github.com/gotchoices/sereus/blob/master/docs/hosting/cadre-host-nat.md#manual-port-forwarding) has the details.
+
+### Forward the strand port range
+
+The ports above are each node's own two. The port a node's **strands** answer on is one out of a single host-wide range, so you forward the range once rather than a port per node — a node you add later takes another port out of the same range and needs no new router rule.
+
+1. Run `cadre-host nat status`. **Strand ports** names the range (21000–21255 by default), which of it is in use, and the address of this machine to forward it to.
+2. In your router's settings, forward that whole TCP range to that address, on the same port numbers. (Forwarding only the ports listed as in use also works, as long as you forward each new one when you add a node.)
+3. Tell cadre-host:
+
+   ```bash
+   cadre-host nat settings --strand-range-forwarded
+   ```
+
+`--no-strand-range-forwarded` takes it back. As with the per-node forwards, cadre-host cannot test the rule from inside your network and trusts what you tell it; with the range declared forwarded it stops asking the router over UPnP for those ports.
 
 ### Set up dynamic DNS
 
@@ -274,15 +288,15 @@ Start an invitation node again with the same invitation and identity, after no m
 
 ### `cadre-host nat status [--json]`
 
-Print the network mode, UPnP and router state, the external IP, whether carrier-grade NAT was detected, the overall reachability and the DDNS state. Then, for each node: its verdict, its TCP and WebSocket ports as internal → external with the source of the route, its public addresses, and for an unreachable node the reason and the fix. `--json` prints the raw API response.
+Print the network mode, UPnP and router state, the external IP, whether carrier-grade NAT was detected, the overall reachability, the strand port range with the forward to make for it, and the DDNS state. Then, for each node: its verdict, its TCP, WebSocket and strand ports as internal → external with the source of the route, its public addresses, and for an unreachable node the reason and the fix. `--json` prints the raw API response.
 
 ### `cadre-host nat test [--json]`
 
 Run router discovery and the external IP probes again, then print the status.
 
-### `cadre-host nat settings [--network <auto|lan|public>] [--upnp] [--no-upnp]`
+### `cadre-host nat settings [--network <auto|lan|public>] [--upnp] [--no-upnp] [--strand-range-forwarded] [--no-strand-range-forwarded]`
 
-Set the network mode or turn UPnP on or off. `auto` (the default) picks `public` when an interface holds a public IPv4 address. Turning UPnP off releases the router's mappings and keeps the ports you forwarded by hand.
+Set the network mode, turn UPnP on or off, or declare the strand port range forwarded on your router. `auto` (the default) picks `public` when an interface holds a public IPv4 address. Turning UPnP off releases the router's mappings and keeps the ports you forwarded by hand. `--strand-range-forwarded` stops UPnP being asked for the strand ports and treats each as reached at its own number ([Forward the strand port range](#forward-the-strand-port-range)).
 
 ### `cadre-host nat forward <nodeId> [--tcp <port>] [--ws <port>] [--clear-tcp] [--clear-ws] [--clear]`
 
@@ -378,7 +392,7 @@ A node whose `identity.key` is lost cannot be restored; the owner removes it fro
 
 - **Per-user install only.** `cadre-host install --system` fails. There is no install under a dedicated system user.
 - **No login.** Any account on the machine can call the management API. Do not run cadre-host on a machine with users you do not trust.
-- **Carrier-grade NAT.** A node behind it cannot be reached from outside the home network, because hosted nodes do not use relays.
+- **Carrier-grade NAT.** A node behind it cannot be reached from outside the home network, because hosted nodes do not use relays. No forward and no UPnP mapping helps, the strand range included.
 - **UPnP only.** NAT-PMP is not supported, and some older routers' UPnP is not found. Forward ports by hand in those cases.
 - **Updates use `npm install -g`.** They update a global install whose npm prefix your account can write. A folder install is not updated by **Apply**: run `npm install @serfab/cadre-host@latest` in its folder and restart the service.
 - **No storage limit.** A node stores all the shared data of its cadre's strands.
@@ -393,7 +407,8 @@ Every command needs a `###` heading under [CLI reference](#cli-reference) in thi
 
 ## More
 
-- [cadre-host design](https://github.com/gotchoices/sereus/blob/master/docs/hosting/cadre-host.md): deployment model, joining, respawn, NAT, updates.
+- [cadre-host design](https://github.com/gotchoices/sereus/blob/master/docs/hosting/cadre-host.md): deployment model, joining, respawn, updates.
+- [cadre-host NAT, DDNS and reachability](https://github.com/gotchoices/sereus/blob/master/docs/hosting/cadre-host-nat.md): router mappings, forwards, and what each deployment makes joinable.
 - [cadre-host management API](https://github.com/gotchoices/sereus/blob/master/docs/hosting/cadre-host-api.md): routes, events and writable settings.
 - [Adding and removing machines](https://github.com/gotchoices/sereus/blob/master/docs/cadre/membership.md): claims and cadre invitations.
 - [Concepts](https://github.com/gotchoices/sereus/blob/master/docs/concepts.md): cadres, parties, strands.

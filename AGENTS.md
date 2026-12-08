@@ -42,7 +42,7 @@ Layout:
 - `docs/cadre/` — one party's control network + machines (schema, replication, convergence, trust + admission, adding/removing machines, owner keys, several apps in one cadre, the node).
 - `docs/strands/` — lifecycle, inviting + joining, closed-strand membership + keys, writes + offline mode, app schemas, hibernation.
 - `docs/network/` — relays, strand addressing, deadlines + link budget.
-- `docs/hosting/` — cadre-host design + its management API, provider-hosted nodes. `docs/platforms/` — React Native, NativeScript, browser, the reference apps.
+- `docs/hosting/` — cadre-host design, its NAT/reachability layer and its management API, provider-hosted nodes. `docs/platforms/` — React Native, NativeScript, browser, the reference apps.
 - App developers: [`docs/getting-started.md`](docs/getting-started.md), [`docs/api.md`](docs/api.md), [`docs/schema-guide.md`](docs/schema-guide.md).
 - `docs/contributing/` — testing, gates, topology coverage map, device testing, releasing.
 - `docs/design/` — designs not built (decentralized push, human contracts on strands, async control consistency). Not a description of the system.

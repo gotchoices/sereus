@@ -356,7 +356,7 @@ export interface NetworkConfig {
    * a non-empty {@link announceAddrs} replaces the advertised set, which is libp2p's own
    * precedence. A machine behind ordinary NAT is not made reachable by this: a router
    * forward covers the fixed ports a control node binds, not the port a strand node is
-   * given (`docs/hosting/cadre-host.md` → "What each network mode makes joinable").
+   * given (`docs/hosting/cadre-host-nat.md` → "What each network mode makes joinable").
    *
    * An empty array means "unset". An entry that does not parse, names nothing, or carries
    * anything but a host — a port above all — throws at node start, naming the field, on the

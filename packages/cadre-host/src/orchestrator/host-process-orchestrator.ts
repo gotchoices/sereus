@@ -189,7 +189,7 @@ export class HostProcessOrchestrator implements Orchestrator {
    * ranges are refused at construction unless disjoint.
    */
   private readonly strandPortAllocator: PortAllocator;
-  private readonly strandPortRange: PortBlock;
+  private readonly strandRange: PortBlock;
   private readonly stateStore: StateStore;
   private readonly stopTimeoutMs: number;
   private readonly logMaxBytes: number;
@@ -214,12 +214,12 @@ export class HostProcessOrchestrator implements Orchestrator {
       end: cfg.portRange?.end ?? DEFAULTS.portRangeEnd,
     };
     this.portAllocator = new PortAllocator(nodePortRange.start, nodePortRange.end);
-    this.strandPortRange = {
+    this.strandRange = {
       start: cfg.strandPortRange?.start ?? DEFAULTS.strandPortRangeStart,
       end: cfg.strandPortRange?.end ?? DEFAULTS.strandPortRangeEnd,
     };
-    assertStrandPortRange(nodePortRange, this.strandPortRange);
-    this.strandPortAllocator = new PortAllocator(this.strandPortRange.start, this.strandPortRange.end);
+    assertStrandPortRange(nodePortRange, this.strandRange);
+    this.strandPortAllocator = new PortAllocator(this.strandRange.start, this.strandRange.end);
     this.stateStore = new StateStore(this.rootDir);
     this.stopTimeoutMs = cfg.stopTimeoutMs ?? DEFAULTS.stopTimeoutMs;
     this.logMaxBytes = cfg.logMaxBytes ?? DEFAULTS.logMaxBytes;
@@ -271,6 +271,16 @@ export class HostProcessOrchestrator implements Orchestrator {
    */
   listNodes(): ManagedNodeInfo[] {
     return [...this.handles.values()].map((h) => toNodeInfo(h));
+  }
+
+  /**
+   * The host-wide range every node's shared strand WebSocket port is taken from
+   * ({@link HostProcessConfig.strandPortRange}). The NAT layer reports it, and names it as
+   * the one range to forward on the router — a node added later takes another port out of
+   * the same range.
+   */
+  strandPortRange(): { start: number; end: number } {
+    return { ...this.strandRange };
   }
 
   /**
@@ -491,7 +501,7 @@ export class HostProcessOrchestrator implements Orchestrator {
    * no `await` in between, so nothing can have taken it since.
    */
   private allocateStrandWsPort(containerId: string, dropped: readonly Handle[]): number | undefined {
-    const previous = reusedStrandWsPort(dropped, this.strandPortRange);
+    const previous = reusedStrandWsPort(dropped, this.strandRange);
     if (previous !== undefined) {
       this.strandPortAllocator.markUsed(previous);
       return previous;
@@ -616,7 +626,7 @@ export class HostProcessOrchestrator implements Orchestrator {
       // it, which each node the child runs expands against the port it bound itself. Set
       // only in `public` network mode, where a node's port is reachable at its own number
       // — see `NatService.publicHosts`, which decides that, and
-      // `docs/hosting/cadre-host.md` → "What each network mode makes joinable" for the
+      // `docs/hosting/cadre-host-nat.md` → "What each network mode makes joinable" for the
       // deployments this still leaves needing a relay.
       ...(declaredHosts.length > 0 ? { CADRE_PUBLIC_HOSTS: declaredHosts.join(',') } : {}),
       // Pin each child's node-local state (trusted-owner anchor, retained

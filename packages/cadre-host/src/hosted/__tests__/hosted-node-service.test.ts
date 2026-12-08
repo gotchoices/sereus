@@ -92,6 +92,8 @@ interface StatusAnswer {
   connections?: number;
   invitation?: { state: 'pending' | 'accepted' | 'failed'; memberPeerId?: string; error?: string; retryable?: boolean };
   removed?: { stampId: string; signerKey: string | null; at: number };
+  /** The shared strand WebSocket port the node reports having bound; default none. */
+  sharedWsPort?: number | null;
 }
 
 function statusBody(answer: StatusAnswer): unknown {
@@ -106,6 +108,7 @@ function statusBody(answer: StatusAnswer): unknown {
       partyId: answer.partyId ?? 'unclaimed',
       nodeClass: 'server',
       strands: { total: 0, syncing: 0, active: 0, idle: 0, hibernating: 0 },
+      strandPorts: { bound: [], sharedWsPort: answer.sharedWsPort ?? null },
       connectionPaths: { total: answer.connections ?? 0, relayed: 0, direct: answer.connections ?? 0, stuckOnRelay: 0, byTransport: {} },
       claim: answer.claim ?? 'awaiting',
       ...(answer.claimedBy ? { claimedBy: answer.claimedBy } : {}),
@@ -258,6 +261,8 @@ describe('HostedNodeService.claimDetails', () => {
       nodeId: '', running: true, verdict: 'mapped', reason: null,
       tcp: { internalPort: 4001, externalPort: 4001, source: 'upnp', leaseExpiresAt: null, error: null },
       ws: { internalPort: 4101, externalPort: 4101, source: 'upnp', leaseExpiresAt: null, error: null },
+      strandWsPort: null,
+      strandWsPortAssigned: null,
       publicAddrs: [],
     };
     const asked: Array<{ nodeId: string; ports: { p2p: number; ws?: number } }> = [];

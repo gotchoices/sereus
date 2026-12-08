@@ -16,6 +16,9 @@ function none(internalPort: number, error: string | null = null): PortRoute {
 const BASE: NodeVerdictInput = {
   tcp: upnp(10003),
   ws: upnp(10004),
+  strandWsPort: upnp(21000),
+  strandWsPortAssigned: 21000,
+  strandRange: { start: 21000, end: 21255 },
   hostKnown: true,
   cgnatDetected: false,
   upnpEnabled: true,

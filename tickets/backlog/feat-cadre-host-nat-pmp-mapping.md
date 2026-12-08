@@ -1,5 +1,5 @@
 description: cadre-host only asks the home router to open ports through UPnP. Routers that speak only NAT-PMP or its successor PCP (some Apple and open-source router firmware) get no automatic mapping, so their users must forward ports by hand.
-architecture: docs/hosting/cadre-host.md#nat-and-ddns
+architecture: docs/hosting/cadre-host-nat.md
 files: packages/cadre-host/src/nat/port-mapper.ts, packages/cadre-host/src/nat/nat-service.ts, packages/cadre-host/src/nat/types.ts, docs/hosting/cadre-host.md
 tradeoffs: Most consumer routers support UPnP, manual forwarding already covers the rest, and NAT-PMP needs the default gateway's address, which Node does not expose without a new dependency or reading routing tables per platform.
 ----

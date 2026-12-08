@@ -1,8 +1,9 @@
 /**
  * NAT / DDNS substrate for cadre-host.
  *
- * See ./nat-service.ts for the top-level orchestrator and `docs/hosting/cadre-host.md`
- * for integration notes (the long-running process owner is `cadre-host start`).
+ * See ./nat-service.ts for the top-level orchestrator and
+ * `docs/hosting/cadre-host-nat.md` for the design (the long-running process owner is
+ * `cadre-host start`).
  */
 
 export {

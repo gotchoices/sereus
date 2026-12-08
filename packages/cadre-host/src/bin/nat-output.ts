@@ -22,6 +22,8 @@ export interface NatNodeLike {
   reason?: string | null;
   tcp?: NatPortRouteLike;
   ws?: NatPortRouteLike | null;
+  strandWsPort?: NatPortRouteLike | null;
+  strandWsPortAssigned?: number | null;
   publicAddrs?: string[];
 }
 
@@ -38,6 +40,8 @@ export interface NatStatusLike {
   cgnatDetected?: boolean;
   directReachability?: string;
   lastTestedAt?: string | null;
+  strandRange?: { start?: number; end?: number };
+  strandRangeForwarded?: boolean;
   nodes?: NatNodeLike[];
   ddns?: {
     providerId?: string | null;
@@ -105,6 +109,37 @@ function printHostLines(s: NatStatusLike): void {
   }
   console.log(`External IP:  ${s.externalIp ?? '(unknown)'}${s.cgnatDetected ? '  [CGNAT detected]' : ''}`);
   console.log(`Reachability: ${s.directReachability ?? 'unknown'}${s.lastTestedAt ? `  (tested ${s.lastTestedAt})` : ''}`);
+  printStrandRange(s);
+}
+
+/**
+ * The host-wide strand port range: one port per node, and the one thing to forward so
+ * every strand of every node the host runs is reachable. Printed with the ports actually
+ * in use, so an operator who would rather forward those by hand can narrow it.
+ */
+function printStrandRange(s: NatStatusLike): void {
+  const range = strandRangeText(s);
+  if (!range) return;
+  const inUse = strandPortsInUse(s);
+  console.log(`Strand ports: ${range} (one per node)${s.strandRangeForwarded ? '  [declared forwarded]' : ''}`);
+  console.log(`    ${'in use'.padEnd(FIELD_WIDTH)}${inUse.length > 0 ? inUse.join(', ') : 'none yet'}`);
+  if (s.strandRangeForwarded) return;
+  const lan = s.gateway?.lanAddress ?? "this machine's LAN address";
+  console.log(`    ${'to forward'.padEnd(FIELD_WIDTH)}TCP ${range} to ${lan} on your router, then run:`);
+  console.log(`    ${''.padEnd(FIELD_WIDTH)}  cadre-host nat settings --strand-range-forwarded`);
+}
+
+function strandRangeText(s: NatStatusLike): string | null {
+  const { start, end } = s.strandRange ?? {};
+  return start === undefined || end === undefined ? null : `${start}-${end}`;
+}
+
+/** The strand ports the host has actually assigned, ascending. */
+function strandPortsInUse(s: NatStatusLike): number[] {
+  const ports = (s.nodes ?? [])
+    .map((n) => n.strandWsPortAssigned)
+    .filter((p): p is number => typeof p === 'number');
+  return [...new Set(ports)].sort((a, b) => a - b);
 }
 
 function printDdns(s: NatStatusLike): void {
@@ -124,6 +159,7 @@ function printNodeReachability(n: NatNodeLike, s: NatStatusLike): void {
   console.log(`  ${n.nodeId ?? '?'}: ${n.verdict ?? '?'}${n.running === false ? '  [stopped]' : ''}`);
   printField('TCP', [formatRoute(n.tcp)]);
   printField('WebSocket', [n.ws ? formatRoute(n.ws) : 'not available']);
+  printField('Strands', [formatStrandRoute(n)]);
   printField('Public', n.publicAddrs?.length ? n.publicAddrs : ['none']);
   if (n.reason) printField(n.verdict === 'direct' ? 'Firewall' : 'Why', [n.reason]);
   const advice = forwardAdvice(n, s);
@@ -132,6 +168,13 @@ function printNodeReachability(n: NatNodeLike, s: NatStatusLike): void {
 
 function printField(label: string, values: string[]): void {
   values.forEach((value, i) => console.log(`    ${(i === 0 ? label : '').padEnd(FIELD_WIDTH)}${value}`));
+}
+
+/** The node's shared strand port, whose absence has two different meanings worth naming. */
+function formatStrandRoute(n: NatNodeLike): string {
+  if (n.strandWsPortAssigned == null) return 'no port assigned (the strand port range was full)';
+  if (!n.strandWsPort) return `internal ${n.strandWsPortAssigned} → not reported bound by the node yet`;
+  return formatRoute(n.strandWsPort);
 }
 
 function formatRoute(r: NatPortRouteLike | undefined): string {

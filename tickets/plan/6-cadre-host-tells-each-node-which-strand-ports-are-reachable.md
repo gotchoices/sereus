@@ -1,6 +1,6 @@
 description: A node run by cadre-host advertises its public address on every workspace port it opens, whether or not the router has opened that port, and before it has. Have cadre-host tell each node which of its ports are reachable from outside, and at which outside port number, so the node advertises only addresses that work and can accept a router that changes the port number.
 prereq: cadre-host-makes-strand-ports-reachable-from-outside
-architecture: docs/hosting/cadre-host.md#public-addresses-per-node, docs/network/strand-addressing.md#a-nodes-own-public-address
+architecture: docs/hosting/cadre-host-nat.md#public-addresses-per-node, docs/network/strand-addressing.md#a-nodes-own-public-address
 files: packages/cadre-host/src/nat/nat-service.ts, packages/cadre-host/src/hosted/hosted-node-service.ts, packages/cadre-host/src/orchestrator/host-process-orchestrator.ts, packages/cadre-cli/src/server/health.ts, packages/cadre-core/src/strand-network-config.ts, packages/cadre-core/src/public-address.ts, docs/hosting/cadre-host.md, docs/network/strand-addressing.md
 ----
 

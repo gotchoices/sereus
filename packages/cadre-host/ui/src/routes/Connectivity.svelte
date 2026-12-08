@@ -11,6 +11,7 @@
 	import { formatRelativeTime } from '../lib/format.js';
 	import { hostedLabel } from '../lib/hosted-nodes.js';
 	import { hrefFor } from '../lib/router.js';
+	import { strandPortsInUse, strandRangeInstruction } from '../lib/reachability.js';
 
 	import ConnectivityBadge from '../components/ConnectivityBadge.svelte';
 	import NodeReachabilityCard from '../components/NodeReachabilityCard.svelte';
@@ -30,6 +31,7 @@
 	let fieldValues: Record<string, string> = $state({});
 	let upnpEnabled = $state(true);
 	let networkSetting = $state<'auto' | 'lan' | 'public'>('auto');
+	let strandRangeForwarded = $state(false);
 
 	let testing = $state(false);
 	let savingDdns = $state(false);
@@ -44,6 +46,9 @@
 
 	const cgnatDetected = $derived(app.connectivity?.cgnatDetected === true);
 	const publicMode = $derived(app.connectivity?.network.mode === 'public');
+	const strandRange = $derived(app.connectivity?.strandRange ?? null);
+	const strandInUse = $derived(strandPortsInUse(app.connectivity?.nodes ?? []));
+	const strandInstruction = $derived(app.connectivity ? strandRangeInstruction(app.connectivity) : null);
 
 	onMount(() => {
 		void refreshConnectivity();
@@ -59,6 +64,7 @@
 		externallyManaged = c.ddns.externallyManaged;
 		upnpEnabled = c.upnpEnabled;
 		networkSetting = c.network.setting;
+		strandRangeForwarded = c.strandRangeForwarded;
 	});
 
 	async function loadProviders(): Promise<void> {
@@ -108,7 +114,7 @@
 		event.preventDefault();
 		savingUpnp = true;
 		try {
-			await apiPut('/nat/settings', { network: networkSetting, upnpEnabled });
+			await apiPut('/nat/settings', { network: networkSetting, upnpEnabled, strandRangeForwarded });
 			pushToast('success', 'Network settings saved');
 			await refreshConnectivity();
 		} catch (err) {
@@ -189,7 +195,7 @@
 					Each one below says which ports to forward on your router, and to which address.
 				</p>
 				<p class="muted small">
-					See <a href="https://github.com/gotchoices/sereus/blob/master/docs/hosting/cadre-host.md#manual-port-forwarding" target="_blank" rel="noreferrer">docs/hosting/cadre-host.md</a> for how manual forwarding works.
+					See <a href="https://github.com/gotchoices/sereus/blob/master/docs/hosting/cadre-host-nat.md#manual-port-forwarding" target="_blank" rel="noreferrer">docs/hosting/cadre-host-nat.md</a> for how manual forwarding works.
 				</p>
 			</div>
 		{/if}
@@ -217,6 +223,33 @@
 		{/if}
 	</div>
 
+	{#if strandRange && !publicMode}
+		<div class="card stack">
+			<h3>Strand ports</h3>
+			<p class="muted">
+				Each node publishes every strand it serves on one port out of
+				<code>{strandRange.start}-{strandRange.end}</code>. Forward that whole range once and a node added
+				later needs no new router rule.
+			</p>
+			<dl class="kv">
+				<div><dt>Range</dt><dd><code>{strandRange.start}-{strandRange.end}</code> · one port per node</dd></div>
+				<div>
+					<dt>In use</dt>
+					<dd>{strandInUse.length === 0 ? 'none yet' : strandInUse.join(', ')}</dd>
+				</div>
+			</dl>
+			{#if strandInstruction}
+				<p class="small instruction">{strandInstruction}</p>
+			{:else if cgnatDetected}
+				<p class="small">Behind carrier-grade NAT a forward does not reach these ports either; a relay is needed.</p>
+			{/if}
+			<p class="muted small">
+				If you forwarded only the ports in use above rather than the range, the setting below still applies:
+				cadre-host cannot test a forward and trusts what you tell it.
+			</p>
+		</div>
+	{/if}
+
 	<form class="card stack" onsubmit={saveUpnp}>
 		<h3>Network</h3>
 		<fieldset class="stack">
@@ -228,6 +261,10 @@
 		<label class="row inline">
 			<input type="checkbox" bind:checked={upnpEnabled} />
 			<span>Ask the router to map each node's ports automatically (UPnP)</span>
+		</label>
+		<label class="row inline">
+			<input type="checkbox" bind:checked={strandRangeForwarded} />
+			<span>I forwarded the strand port range on my router</span>
 		</label>
 		{/if}
 		<div class="actions">
@@ -325,6 +362,7 @@
 		background: var(--color-warn-bg);
 		border-color: var(--color-warn);
 	}
+	.instruction { font-weight: 500; }
 	.actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
 	.small { font-size: 0.85rem; }
 </style>

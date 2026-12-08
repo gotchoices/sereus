@@ -5,7 +5,8 @@
  * nodes it runs to be dialable from the open internet the host must:
  *   1. Map every hosted node's two libp2p ports (TCP, and the WebSocket port a
  *      phone dials) through the upstream router, or let the user forward them
- *      by hand.
+ *      by hand, and the one shared WebSocket port that node publishes every
+ *      strand it serves on.
  *   2. Detect its external IP (and whether it's behind CGNAT).
  *   3. Optionally publish a stable hostname via dynamic DNS.
  *
@@ -20,7 +21,12 @@
 /** Reachability roll-up across the host's running nodes — see `reachability.ts`. */
 export type DirectReachability = 'reachable' | 'unreachable' | 'unknown' | 'cgnat';
 
-/** The two ports of a hosted node that are mapped: libp2p TCP and libp2p WebSocket. */
+/**
+ * A hosted node's two CONTROL ports, the ones an operator forwards per node: libp2p TCP
+ * and libp2p WebSocket. The node's shared strand WebSocket port is mapped too but is not
+ * a `PortKind`: it is forwarded as part of a host-wide range rather than per node, so no
+ * `ManualForward` entry names it.
+ */
 export type PortKind = 'tcp' | 'ws';
 
 /**
@@ -76,6 +82,14 @@ export interface NodeReachability {
   tcp: PortRoute;
   /** Null for a handle persisted by an older build without a WebSocket port. */
   ws: PortRoute | null;
+  /**
+   * The route for this node's shared strand WebSocket port — the one port every strand it
+   * serves is published on. Null when there is none to route: the host's strand range had
+   * no room, or the node's own `/status` has not answered yet.
+   */
+  strandWsPort: PortRoute | null;
+  /** The port cadre-host assigned this node out of the host-wide range; null when the range had no room. */
+  strandWsPortAssigned: number | null;
   /** Multiaddrs (no `/p2p/` suffix) through which the node is reachable from outside. */
   publicAddrs: string[];
 }
@@ -105,6 +119,14 @@ export interface NatStatusSnapshot {
   /** Roll-up across running nodes; see `reachability.ts`. */
   directReachability: DirectReachability;
   lastTestedAt: string | null;
+
+  /**
+   * The host-wide range each node's shared strand WebSocket port is taken from, one port
+   * per node. The range, not the ports in use, is what an operator forwards on the router.
+   */
+  strandRange: { start: number; end: number };
+  /** Whether the operator declared {@link strandRange} forwarded on their router. */
+  strandRangeForwarded: boolean;
 
   ddns: NatDdnsStatus;
   nodes: NodeReachability[];
@@ -148,6 +170,14 @@ export interface NatSettingsFile {
   network: NetworkSetting;
   /** Whether to ask the router for port mappings at all. Ignored in public mode. */
   upnpEnabled: boolean;
+  /**
+   * The operator's assertion that they forwarded the host-wide strand port range on their
+   * router. Set, no UPnP mapping is attempted for a node's strand port and its route reads
+   * `manual` at its own number. Nothing here can verify a forward from inside the network,
+   * so the assertion is trusted, exactly as the per-node {@link forwards} entries are.
+   * Default false. Absent in a file written before the setting existed.
+   */
+  strandRangeForwarded: boolean;
   /** Per node id: the external port the user forwarded on their router, per port kind. */
   forwards: Record<string, ManualForward>;
   ddns: NatDdnsSettings;

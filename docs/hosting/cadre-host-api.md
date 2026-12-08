@@ -29,7 +29,7 @@ The listener binds `127.0.0.1` and asks for no credentials. It refuses a request
 | `GET /nat/status`, `POST /nat/test` | The NAT status; `POST` runs the probes first | |
 | `GET /nat/providers` | The DDNS providers and their fields | |
 | `PUT /nat/ddns` | Set a provider: `{ providerId, hostname, config }` | 400 `invalid_config`, `ddns_provider_unknown`, `ddns_credentials_missing` |
-| `PUT /nat/settings` | Change `network`, `upnpEnabled` or `ddns` | 400 `invalid_config` |
+| `PUT /nat/settings` | Change `network`, `upnpEnabled`, `strandRangeForwarded` or `ddns` | 400 `invalid_config` |
 | `PUT /nat/nodes/:nodeId/forward` | Record forwards: `{ tcp?, ws? }`; `null` clears a port | 404 `unknown_node`; 400 `invalid_config` |
 | `GET /update`, `POST /update/apply` | The update state; apply the update | 400 `no_update_available`, `min_previous_version`; 409 `apply_in_progress`; 500 `apply_failed`, `rollback_failed` |
 | `GET`, `PUT /update/settings` | Read or change `autoApply` and `manifestUrl` | |

@@ -62,6 +62,42 @@ export function forwardInstruction(
 	return `On your router, forward ${forwards.join(' and ')}, then enter the external ${unrouted.length === 1 ? 'port' : 'ports'} below.`;
 }
 
+/**
+ * How one node's shared strand WebSocket port reads: the port every strand it serves
+ * answers on. Its two absences mean different things, so neither is shown as a bare dash.
+ */
+export function strandRouteLabel(node: NodeReachability): string {
+	if (node.strandWsPortAssigned === null) return 'no port assigned (the strand port range was full)';
+	if (!node.strandWsPort) return `${node.strandWsPortAssigned} → not reported bound by the node yet`;
+	return routeLabel(node.strandWsPort);
+}
+
+/**
+ * The strand forward to make on the router, in words, or null when there is nothing to
+ * ask for: the range is already declared forwarded, the host holds a public IP so every
+ * port is reached as-is, or it is behind carrier-grade NAT, which the page explains on its
+ * own and which no forward fixes.
+ *
+ * It names the host-wide RANGE rather than the ports in use, for the same reason the
+ * server's reason text does: a node added later takes another port out of the same range.
+ */
+export function strandRangeInstruction(
+	connectivity: Pick<NatStatusSnapshot, 'cgnatDetected' | 'gateway' | 'network' | 'strandRange' | 'strandRangeForwarded'>,
+): string | null {
+	if (connectivity.strandRangeForwarded || connectivity.cgnatDetected) return null;
+	if (connectivity.network.mode === 'public') return null;
+	const { start, end } = connectivity.strandRange;
+	const lan = connectivity.gateway.lanAddress;
+	const to = lan ?? "this machine's LAN address";
+	return `On your router, forward TCP ${start}-${end} to ${to}, then tell cadre-host the range is forwarded.`;
+}
+
+/** The strand ports the host has actually assigned, ascending — what an operator could forward instead of the range. */
+export function strandPortsInUse(nodes: ReadonlyArray<NodeReachability>): number[] {
+	const ports = nodes.map((n) => n.strandWsPortAssigned).filter((p): p is number => p !== null);
+	return [...new Set(ports)].sort((a, b) => a - b);
+}
+
 /** The external port the user forwarded by hand, as form text; blank when the port has no manual forward. */
 export function manualPortText(route: PortRoute | null): string {
 	return route?.source === 'manual' && route.externalPort !== null ? String(route.externalPort) : '';

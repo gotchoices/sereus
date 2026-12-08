@@ -85,8 +85,9 @@ export class NatStore {
     writeFileSync(tmp, payload, { encoding: 'utf8' });
     renameSync(tmp, this.path);
     this.cache = next;
-    log('saved nat.json (upnp=%s, forwards=%d, ddns=%s) to %s',
+    log('saved nat.json (upnp=%s, strandRangeForwarded=%s, forwards=%d, ddns=%s) to %s',
       next.upnpEnabled,
+      next.strandRangeForwarded,
       Object.keys(next.forwards).length,
       next.ddns.providerId ?? '(none)',
       this.path);
@@ -147,6 +148,7 @@ function defaultSettings(): NatSettingsFile {
     version: FILE_VERSION,
     network: 'auto',
     upnpEnabled: true,
+    strandRangeForwarded: false,
     forwards: {},
     ddns: defaultDdns(),
   };
@@ -173,6 +175,7 @@ function fromParsed(v: unknown): NatSettingsFile | null {
   if (typeof obj.upnpEnabled !== 'boolean') return null;
   // Absent in a file written before network modes existed; that reads as `auto`.
   if (obj.network !== undefined && !isNetworkSetting(obj.network)) return null;
+  if (obj.strandRangeForwarded !== undefined && typeof obj.strandRangeForwarded !== 'boolean') return null;
   const ddns = obj.ddns as Record<string, unknown> | undefined;
   if (!ddns || typeof ddns !== 'object') return null;
   if (ddns.providerId !== null && typeof ddns.providerId !== 'string') return null;
@@ -185,6 +188,8 @@ function fromParsed(v: unknown): NatSettingsFile | null {
     version: FILE_VERSION,
     network: (obj.network as NetworkSetting | undefined) ?? 'auto',
     upnpEnabled: obj.upnpEnabled,
+    // Absent in a file written before the strand range could be declared forwarded.
+    strandRangeForwarded: obj.strandRangeForwarded === true,
     forwards,
     ddns: {
       providerId: ddns.providerId as string | null,
@@ -221,6 +226,9 @@ function isNetworkSetting(v: unknown): v is NetworkSetting {
 function validate(s: NatSettingsFile): void {
   if (!isNetworkSetting(s.network)) {
     throw new NatError('invalid_config', `network must be "auto", "lan" or "public", got "${String(s.network)}"`);
+  }
+  if (typeof s.strandRangeForwarded !== 'boolean') {
+    throw new NatError('invalid_config', `strandRangeForwarded must be true or false, got "${String(s.strandRangeForwarded)}"`);
   }
   for (const [nodeId, forward] of Object.entries(s.forwards)) {
     if (nodeId.length === 0) {

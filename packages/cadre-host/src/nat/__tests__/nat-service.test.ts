@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { NatService } from '../nat-service.js';
-import { NAT_UNMAP_GRACE_MS, type NatNodeSource } from '../nat-mapping-table.js';
+import { NAT_UNMAP_GRACE_MS, type NatNodeSource, type StrandPortSource } from '../nat-mapping-table.js';
 import { NAT_ADDRESS_RESTART_MIN_INTERVAL_MS } from '../address-watch.js';
 import { ExternalIpDetector } from '../external-ip.js';
 import { NatError } from '../types.js';
@@ -48,6 +48,10 @@ class FakeMapper implements PortMapper {
   async stop(): Promise<void> { /* nothing to release */ }
 }
 
+/** The host-wide strand port range `FakeNodes` reports, as `HostProcessOrchestrator` defaults it. */
+const STRAND_RANGE_START = 21000;
+const STRAND_RANGE_END = 21255;
+
 /** The orchestrator slice the service reads: a node list plus state-change events. */
 class FakeNodes implements NatNodeSource {
   private readonly nodes = new Map<string, ManagedNodeInfo>();
@@ -57,11 +61,17 @@ class FakeNodes implements NatNodeSource {
   /** The orchestrator's public-hosts hook, asked at every spawn; `rig` points it at the service. */
   declare: () => string[] = () => [];
   listNodes(): ManagedNodeInfo[] { return [...this.nodes.values()]; }
+  strandPortRange(): { start: number; end: number } { return { start: STRAND_RANGE_START, end: STRAND_RANGE_END }; }
   onStateChange(listener: NodeStateListener): () => void {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
   }
-  add(id: string, ports: { p2p: number; ws?: number }, status: ManagedNodeInfo['status'] = 'running'): void {
+  add(
+    id: string,
+    ports: { p2p: number; ws?: number },
+    status: ManagedNodeInfo['status'] = 'running',
+    strandWsPort?: number,
+  ): void {
     const info: ManagedNodeInfo = {
       id,
       dockerId: `1:${id}`,
@@ -73,17 +83,18 @@ class FakeNodes implements NatNodeSource {
       ports: { health: 1, metrics: 2, p2p: ports.p2p, ws: ports.ws as number },
       announcedAddrs: this.announce(id, ports),
       declaredHosts: this.declare(),
+      ...(strandWsPort !== undefined ? { strandWsPort } : {}),
     };
     this.nodes.set(id, info);
     this.emit(info);
   }
   /** A respawn on the same ports, announcing what the hook gives now. */
   restart(id: string): void {
-    const { ports } = this.nodes.get(id)!;
-    this.add(id, { p2p: ports.p2p, ws: ports.ws });
+    const { ports, strandWsPort } = this.nodes.get(id)!;
+    this.add(id, { p2p: ports.p2p, ws: ports.ws }, 'running', strandWsPort);
   }
   setStatus(id: string, status: ManagedNodeInfo['status']): void {
-    const info = { ...this.nodes.get(id)!, status };
+    const info: ManagedNodeInfo = { ...this.nodes.get(id)!, status };
     this.nodes.set(id, info);
     this.emit(info);
   }
@@ -95,6 +106,25 @@ class FakeNodes implements NatNodeSource {
   }
   private emit(info: ManagedNodeInfo): void {
     for (const l of this.listeners) l(info);
+  }
+}
+
+/**
+ * The hosted-node watcher's strand-port reports, as the NAT service reads them: what each
+ * node's own `/status` said about the shared WebSocket port it bound.
+ */
+class FakeStrandPorts implements StrandPortSource {
+  private readonly reports = new Map<string, { sharedWsPort: number | null }>();
+  private readonly listeners = new Set<() => void>();
+  get(nodeId: string): { sharedWsPort: number | null } | undefined { return this.reports.get(nodeId); }
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+  /** What a node answered: a bound port, or `null` for "bound none". */
+  report(nodeId: string, sharedWsPort: number | null): void {
+    this.reports.set(nodeId, { sharedWsPort });
+    for (const l of this.listeners) l();
   }
 }
 
@@ -154,6 +184,8 @@ function rig(opts: {
   detector?: ExternalIpDetector;
   fetch?: typeof fetch;
   secrets?: SecretsStore;
+  /** Absent, the service maps no strand port and reports none. */
+  strandPorts?: StrandPortSource;
   /** The public IPv4 an interface holds; default none (a machine behind a router). */
   publicInterfaceIp?: string | null;
 } = {}): Rig {
@@ -168,6 +200,7 @@ function rig(opts: {
     externalIpDetector: opts.detector ?? makeDetector({ pub: '203.0.113.10' }),
     // Deterministic: never read the test machine's real interfaces.
     publicInterfaceAddress: () => opts.publicInterfaceIp ?? null,
+    ...(opts.strandPorts ? { strandPorts: opts.strandPorts } : {}),
     ...(opts.fetch ? { fetch: opts.fetch } : {}),
   });
   nodes.announce = (id, ports) => svc.publicAddressesFor(id, ports);
@@ -534,23 +567,33 @@ describe('NatService — stale announced addresses', () => {
     expect(stale).toEqual(['a', 'a']);
   });
 
-  // The declared host is passed in `public` mode and withheld in `lan` mode, while the
-  // announced addresses come out byte-identical across the switch — a UPnP identity mapping
-  // on the node's own ports is the same string the public mode produces. So this restart can
-  // only come from comparing the second value, which is the whole point of the comparison.
-  it('asks for a restart when the mode switch moves only the declared host', async () => {
+  // Declaring the strand range forwarded adds a declared host and changes nothing about
+  // the two control ports, whose manual forwards here are on their own numbers. So this
+  // restart can only come from comparing the second value, which is the whole point of
+  // the comparison.
+  it('asks for a restart when a settings change moves only the declared host', async () => {
     const { svc, nodes } = rig();
     await startAndSettle(svc);
+    // UPnP off: the control ports are reached only through the forwards recorded below, and
+    // with the strand range unforwarded there is nothing a declared host could be expanded
+    // against, so none is declared.
+    await svc.putSettings({ upnpEnabled: false });
     const stale: string[] = [];
     svc.onNodeAddressesStale((id) => { stale.push(id); });
 
-    nodes.add('a', { p2p: 10003, ws: 10004 });
+    nodes.add('a', { p2p: 10003, ws: 10004 }, 'running', 21000);
+    await svc.reconcile();
+    await svc.putForward('a', { tcp: 10003, ws: 10004 });
+    // Respawn so the handle records what the host hands out now, then leave the restart
+    // rate limit behind: what follows must be the only difference either value has.
+    nodes.restart('a');
+    clock += NAT_ADDRESS_RESTART_MIN_INTERVAL_MS + 1;
     await svc.reconcile();
     const spawnedWith = nodes.listNodes().find((n) => n.id === 'a')!;
     expect(spawnedWith.declaredHosts).toEqual([]);
-    expect(stale).toEqual([]);
+    stale.length = 0;
 
-    await svc.putSettings({ network: 'public' });
+    await svc.putSettings({ strandRangeForwarded: true });
 
     expect(svc.publicAddressesFor('a', { p2p: 10003, ws: 10004 })).toEqual(spawnedWith.announcedAddrs);
     expect(svc.publicHosts()).toEqual(['/ip4/203.0.113.10']);
@@ -667,5 +710,103 @@ describe('NatService network mode', () => {
     const { svc } = rig();
     await svc.start();
     await expect(svc.putSettings({ network: 'vpn' as never })).rejects.toMatchObject({ code: 'invalid_config' });
+  });
+});
+
+describe('NatService — the shared strand port', () => {
+  it('releases a strand port the router moved to another external number, and keeps the control ports mapped', async () => {
+    const mapper = new FakeMapper();
+    mapper.reassigned.set(21000, 31000);
+    const strandPorts = new FakeStrandPorts();
+    const { svc, nodes } = rig({ mapper, strandPorts });
+    nodes.add('a', { p2p: 10003, ws: 10004 }, 'running', 21000);
+    strandPorts.report('a', 21000);
+    await startAndSettle(svc);
+
+    const a = node(svc, 'a');
+    // The verdict is about the node's own two ports, which the router mapped as asked.
+    expect(a).toMatchObject({
+      verdict: 'mapped',
+      tcp: { externalPort: 10003, source: 'upnp' },
+      ws: { externalPort: 10004, source: 'upnp' },
+      strandWsPort: { internalPort: 21000, externalPort: null, source: null },
+      strandWsPortAssigned: 21000,
+    });
+    expect(a.strandWsPort?.error).toContain('31000');
+    // Asking is all cadre-host can do: the real mapping library's delete names the
+    // internal port as the external one, so such a mapping expires with its lease.
+    expect(mapper.unmapCalls).toContain(21000);
+    expect(a.reason).toContain('21000');
+  });
+
+  it('records a refused strand port on its own route and leaves the control ports mapped', async () => {
+    const mapper = new FakeMapper();
+    // Room for the node's two control ports and nothing else.
+    mapper.cap = 2;
+    const strandPorts = new FakeStrandPorts();
+    const { svc, nodes } = rig({ mapper, strandPorts });
+    nodes.add('a', { p2p: 10003, ws: 10004 }, 'running', 21000);
+    strandPorts.report('a', 21000);
+    await startAndSettle(svc);
+
+    const a = node(svc, 'a');
+    expect(a).toMatchObject({
+      verdict: 'mapped',
+      tcp: { externalPort: 10003, source: 'upnp' },
+      ws: { externalPort: 10004, source: 'upnp' },
+    });
+    expect(a.strandWsPort).toMatchObject({ externalPort: null, error: expect.stringContaining('full') });
+    // The remedy names the host-wide range, not the one port in use.
+    expect(a.reason).toContain('21000-21255');
+  });
+
+  it('maps no strand port the node did not confirm: one reported as another number, one reported as none', async () => {
+    const strandPorts = new FakeStrandPorts();
+    const { svc, mapper, nodes } = rig({ strandPorts });
+    nodes.add('mismatch', { p2p: 10003, ws: 10004 }, 'running', 21000);
+    nodes.add('unbound', { p2p: 10005, ws: 10006 }, 'running', 21001);
+    strandPorts.report('mismatch', 21007);
+    strandPorts.report('unbound', null);
+    await startAndSettle(svc);
+
+    expect(mapper.mapCalls).toEqual([10003, 10004, 10005, 10006]);
+
+    const mismatch = node(svc, 'mismatch');
+    expect(mismatch.strandWsPort).toMatchObject({ internalPort: 21000, externalPort: null, source: null });
+    expect(mismatch.strandWsPort?.error).toContain('21007');
+    expect(mismatch.reason).toContain('21007');
+
+    const unbound = node(svc, 'unbound');
+    expect(unbound.strandWsPort).toMatchObject({ internalPort: 21001, externalPort: null, source: null });
+    expect(unbound.strandWsPort?.error).toContain('no shared strand port');
+    expect(unbound.reason).toContain('no shared strand port');
+  });
+});
+
+describe('NatService — the declared host in LAN mode', () => {
+  it('declares a host only when the strand ports behind it are reachable', async () => {
+    // A router answered UPnP, so the strand ports can be mapped: declare the host.
+    const found = rig();
+    await startAndSettle(found.svc);
+    expect(found.svc.publicHosts()).toEqual(['/ip4/203.0.113.10']);
+
+    // Behind carrier-grade NAT the external address reaches the carrier, not this machine.
+    const cgnat = rig({ detector: makeDetector({ router: '100.64.0.5', pub: '203.0.113.10' }) });
+    await startAndSettle(cgnat.svc);
+    expect(cgnat.svc.getStatus().cgnatDetected).toBe(true);
+    expect(cgnat.svc.publicHosts()).toEqual([]);
+
+    // No DDNS name and no public IPv4: there is no host to declare.
+    const noHost = rig({ detector: makeDetector({ router: null, pub: null }) });
+    await startAndSettle(noHost.svc);
+    expect(noHost.svc.publicHosts()).toEqual([]);
+
+    // UPnP off, but the operator forwarded the strand range by hand. Written last: this
+    // is the only case here that persists a setting into the shared `nat.json`.
+    const manual = rig({ mapper: Object.assign(new FakeMapper(), { gateway: null }) });
+    await startAndSettle(manual.svc);
+    expect(manual.svc.publicHosts()).toEqual([]);
+    await manual.svc.putSettings({ upnpEnabled: false, strandRangeForwarded: true });
+    expect(manual.svc.publicHosts()).toEqual(['/ip4/203.0.113.10']);
   });
 });

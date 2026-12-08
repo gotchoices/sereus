@@ -226,6 +226,16 @@ export class HostedNodeService {
   }
 
   /**
+   * The shared strand WebSocket port one node last reported having bound, as the status
+   * watcher read it; undefined while that node's `/status` has never answered. This is
+   * the NAT layer's `StrandPortSource`: it opens that port on the router only for a node
+   * that confirms it bound the number cadre-host assigned it.
+   */
+  strandPortsOf(id: string): { sharedWsPort: number | null } | undefined {
+    return this.watcher.strandPortsOf(id);
+  }
+
+  /**
    * Start a node: write the record, spawn the child, and record its handles. Without an
    * invitation the node waits to be claimed — a fresh claim secret, the placeholder
    * party, `unclaimed`. With one it redeems the invitation — the invitation's party,

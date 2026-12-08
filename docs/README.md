@@ -61,7 +61,8 @@ An index of the documentation by task and by folder. Every reader starts with [C
 
 ### hosting/
 
-- [cadre-host design](hosting/cadre-host.md): the home-machine manager, its nodes, NAT and updates.
+- [cadre-host design](hosting/cadre-host.md): the home-machine manager, its nodes and updates.
+- [cadre-host NAT, DDNS and reachability](hosting/cadre-host-nat.md): router mappings, the external address, and what each deployment makes joinable.
 - [cadre-host management API](hosting/cadre-host-api.md): routes, events and writable settings.
 - [Provider-hosted nodes](hosting/provider.md): how a rented node joins and what the provider sees.
 

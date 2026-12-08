@@ -16,6 +16,12 @@ export interface NodeVerdictInput {
   tcp: PortRoute;
   /** Null for a handle persisted by an older build without a WebSocket port. */
   ws: PortRoute | null;
+  /** The node's shared strand WebSocket port; null when there is none to route. */
+  strandWsPort: PortRoute | null;
+  /** The port the host assigned it out of the strand range; null when the range had no room. */
+  strandWsPortAssigned: number | null;
+  /** The host-wide strand port range — what an operator forwards, rather than the port in use. */
+  strandRange: { start: number; end: number };
   /** Whether a public host part exists: a DDNS hostname, or a public IPv4. */
   hostKnown: boolean;
   cgnatDetected: boolean;
@@ -31,11 +37,17 @@ export interface NodeVerdictResult {
 }
 
 /**
- * `unreachable` when either port has no usable route or the host part is
- * unknown; otherwise `manual` when either port is forwarded by hand, `direct`
- * when the ports are reached as-is (public mode, with the firewall reminder as
+ * `unreachable` when either CONTROL port has no usable route or the host part is
+ * unknown; otherwise `manual` when either is forwarded by hand, `direct`
+ * when they are reached as-is (public mode, with the firewall reminder as
  * the reason), else `mapped`. A UPnP route under CGNAT is not usable: the
  * router's mapping is on a carrier-private address.
+ *
+ * The verdict is about the node's own two ports only. Its shared strand WebSocket port
+ * can be unreachable while they are not, and that shortfall is reported as a clause
+ * appended to the `reason` ({@link strandShortfall}) rather than by downgrading the
+ * verdict: a node whose control ports work is dialable, and its strands are a separate
+ * question with a separate remedy.
  */
 export function evaluateNodeReachability(input: NodeVerdictInput): NodeVerdictResult {
   const ports = portRoutes(input);
@@ -46,9 +58,12 @@ export function evaluateNodeReachability(input: NodeVerdictInput): NodeVerdictRe
   if (failing.length > 0) {
     return { verdict: 'unreachable', reason: describeFailures(failing, input) };
   }
-  if (ports.some(({ route }) => route.source === 'manual')) return { verdict: 'manual', reason: null };
-  if (ports.some(({ route }) => route.source === 'direct')) return { verdict: 'direct', reason: firewallReminder(ports) };
-  return { verdict: 'mapped', reason: null };
+  const strand = strandShortfall(input);
+  if (ports.some(({ route }) => route.source === 'manual')) return { verdict: 'manual', reason: strand };
+  if (ports.some(({ route }) => route.source === 'direct')) {
+    return { verdict: 'direct', reason: join(firewallReminder(ports), strand) };
+  }
+  return { verdict: 'mapped', reason: strand };
 }
 
 /**
@@ -135,6 +150,53 @@ function firewallReminder(ports: PortEntry[]): string {
     : `${numbers.join(',')}/tcp`;
   return `Reached directly at this machine's public address. Allow TCP ${ports.length === 1 ? 'port' : 'ports'} ${listPorts(ports)} through any firewall `
     + `(for example: sudo ufw allow ${ufw}; and any cloud-provider firewall).`;
+}
+
+/**
+ * One sentence about the node's shared strand WebSocket port when it is NOT reachable
+ * while the node's own two ports are, else null. Only that case: a node whose control
+ * ports already failed carries the remedy for them, and repeating it for the strand port
+ * would add words and no information.
+ *
+ * The remedy names the host-wide strand port RANGE rather than the one port in use. A node
+ * added later takes another port out of the same range, and an operator should not have to
+ * go back to the router for each one.
+ */
+function strandShortfall(input: NodeVerdictInput): string | null {
+  const route = input.strandWsPort;
+  if (input.strandWsPortAssigned === null) {
+    return `This node has no shared strand port: the host's strand port range (${rangeText(input)}) was full when it `
+      + 'started, so the strands it serves cannot be reached from outside. Widen the range and restart the node.';
+  }
+  if (route === null) {
+    return `Its shared strand port ${input.strandWsPortAssigned} is not open yet: the node has not reported binding it.`;
+  }
+  if (usable(route, input.cgnatDetected)) return null;
+  const lead = `The strands this node serves answer on port ${route.internalPort}, which is not reachable from outside`;
+  if (route.error) return `${lead} (${route.error}). ${strandRemedy(input)}`;
+  return `${lead}. ${strandRemedy(input)}`;
+}
+
+/** What to do about an unreachable strand port, by the one cause that outranks the others. */
+function strandRemedy(input: NodeVerdictInput): string {
+  if (input.cgnatDetected) {
+    return 'Behind carrier-grade NAT neither UPnP nor a port forward on your router reaches it; a relay is needed.';
+  }
+  const lan = input.lanAddress ?? "this machine's LAN address";
+  const forward = `On your router, forward TCP ${rangeText(input)} to ${lan}, then tell cadre-host the range is forwarded.`;
+  if (!input.upnpEnabled) return `UPnP is off. Turn it on, or: ${lowerFirst(forward)}`;
+  if (!input.gatewayFound) return `No UPnP router answered. Enable UPnP on your router, or: ${lowerFirst(forward)}`;
+  return forward;
+}
+
+function rangeText(input: NodeVerdictInput): string {
+  return `${input.strandRange.start}-${input.strandRange.end}`;
+}
+
+/** Two sentences into one reason, either of which may be absent. */
+function join(first: string | null, second: string | null): string | null {
+  if (!first) return second;
+  return second ? `${first} ${second}` : first;
 }
 
 function kindLabel(kind: PortKind): string {

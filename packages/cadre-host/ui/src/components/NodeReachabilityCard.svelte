@@ -16,6 +16,7 @@
 		manualPortText,
 		parsePortField,
 		routeLabel,
+		strandRouteLabel,
 		verdictTone,
 		VERDICT_LABEL,
 	} from '../lib/reachability.js';
@@ -107,6 +108,7 @@
 	<dl class="kv">
 		<div><dt>TCP</dt><dd>{routeLabel(node.tcp)}</dd></div>
 		<div><dt>WebSocket</dt><dd>{routeLabel(node.ws)}</dd></div>
+		<div><dt>Strands</dt><dd>{strandRouteLabel(node)}</dd></div>
 		<div>
 			<dt>Public addresses</dt>
 			<dd>
@@ -173,6 +175,9 @@
 			</div>
 			<p class="muted small">
 				A blank field means no forward for that port. If the node's public addresses change, it restarts to announce them, at most once every 10 minutes.
+			</p>
+			<p class="muted small">
+				These are the node's own two ports. The port its strands answer on is forwarded as part of the host-wide strand range, on the Connectivity page.
 			</p>
 		</form>
 	</details>

@@ -14,6 +14,8 @@ export const SAMPLE_CONNECTIVITY: NatStatusSnapshot = {
   cgnatDetected: false,
   directReachability: 'reachable',
   lastTestedAt: null,
+  strandRange: { start: 21000, end: 21255 },
+  strandRangeForwarded: false,
   ddns: {
     providerId: null,
     hostname: null,

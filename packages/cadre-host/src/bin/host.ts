@@ -298,19 +298,27 @@ program
       });
       await orchestrator.init();
 
-      // NAT layer: every node the host runs gets its two libp2p ports mapped
-      // on the router (or the user's manual forward recorded for them). Started
+      // NAT layer: every node the host runs gets its two libp2p ports and the one shared
+      // strand port it publishes its strands on mapped on the router (or the user's
+      // manual forward recorded for them). Started
       // before anything is spawned so the first spawns see a discovered gateway. `start()` awaits
       // only gateway discovery and IP detection (both bounded); the mappings
       // for re-attached nodes land in the background. Best-effort: a failure
       // here leaves the management API up.
-      const natService = new NatService({ rootDir: cfg.dataDir, nodeSource: orchestrator });
+      //
+      // The strand-port reports come from the hosted-node service, which takes this
+      // service as its address source — so each reaches the other late-bound, and the
+      // hosted-node service is built before `start()` subscribes to its changes.
+      const strandPorts: { source?: HostedNodeService } = {};
+      const natService = new NatService({
+        rootDir: cfg.dataDir,
+        nodeSource: orchestrator,
+        strandPorts: {
+          get: (nodeId) => strandPorts.source?.strandPortsOf(nodeId),
+          subscribe: (listener) => strandPorts.source?.onChange(() => listener()) ?? (() => {}),
+        },
+      });
       addresses.source = natService;
-      try {
-        await natService.start();
-      } catch (err) {
-        console.error(`NAT start failed: ${(err as Error).message}`);
-      }
 
       // Hosted nodes — "Join a cadre": a child started waiting to be claimed, the
       // QR code the owner's phone scans, and the record of whose cadre it joined.
@@ -323,6 +331,13 @@ program
         // Re-read per claim code so a Settings edit (or a hand edit) applies to the next code shown.
         claimAddressSettings: () => readHostConfig(cfgPath).claimAddresses,
       });
+      strandPorts.source = hostedNodes;
+
+      try {
+        await natService.start();
+      } catch (err) {
+        console.error(`NAT start failed: ${(err as Error).message}`);
+      }
 
       // Respawn supervision — nothing else brings a hosted node back. A crash,
       // an OOM kill, or a reboot otherwise leaves the record reading `joined`
@@ -684,15 +699,18 @@ nat
 
 nat
   .command('settings')
-  .description('Update NAT settings (network mode, UPnP toggle)')
+  .description('Update NAT settings (network mode, UPnP toggle, strand range forwarded)')
   .option('--network <mode>', 'auto (default: public when this machine holds a public IPv4), lan (behind a router) or public (reached directly, e.g. a VPS)')
   .option('--upnp', 'Ask the router for port mappings over UPnP')
   .option('--no-upnp', 'Stop asking the router for port mappings (manual forwards stay)')
+  .option('--strand-range-forwarded', 'You forwarded the whole strand port range on your router (`cadre-host nat status` prints it)')
+  .option('--no-strand-range-forwarded', 'The strand port range is not forwarded by hand')
   .option('--port <port>', 'cadre-host management API port', String(DEFAULT_PORT))
   .option('--host <host>', 'cadre-host management API host', '127.0.0.1')
   .action(async (opts: {
     network?: string;
     upnp?: boolean;
+    strandRangeForwarded?: boolean;
     port: string;
     host: string;
   }) => {
@@ -702,6 +720,7 @@ nat
     // Commander assigns `upnp: false` when `--no-upnp` is passed.
     if (opts.upnp === false) patch.upnpEnabled = false;
     if (opts.upnp === true) patch.upnpEnabled = true;
+    if (opts.strandRangeForwarded !== undefined) patch.strandRangeForwarded = opts.strandRangeForwarded;
 
     const body = await putJson(url, patch);
     printNatStatus(body);

@@ -47,6 +47,10 @@ export interface HostedNodeWatcherOptions {
  * Best-effort: a poll that fails is retried on the next tick, and nothing here throws
  * out of the timer.
  *
+ * Every answer also updates the node's shared strand WebSocket port
+ * ({@link strandPortsOf}), which the NAT layer needs before it opens that port on the
+ * router. It is kept in memory only: a manager restart re-polls.
+ *
  * One timer at the claim cadence drives all three: every tick polls every unclaimed and
  * joining node, and each joined node every {@link HOSTED_NODE_CONNECTED_POLL_MS}, or at once when it
  * was poked — the orchestrator's state change on a respawn pokes the node, and the
@@ -69,6 +73,8 @@ export class HostedNodeWatcher {
   private unsubscribe?: () => void;
   /** When each joined node's `/status` last answered (ms since epoch). */
   private readonly lastPolledAt = new Map<string, number>();
+  /** Each node's shared strand WebSocket port as its last answer reported it. */
+  private readonly strandPorts = new Map<string, number | null>();
   /** Joined nodes to poll on the next pass regardless of cadence. */
   private readonly due = new Set<string>();
 
@@ -103,6 +109,16 @@ export class HostedNodeWatcher {
     void this.poll().catch((err) => { log('status poll failed: %s', describeThrown(err)); });
   }
 
+  /**
+   * The shared strand WebSocket port one node last reported having bound, or undefined
+   * while its `/status` has never answered — which is what a node that is still starting
+   * looks like, not an error. `null` means the node answered and bound none.
+   */
+  strandPortsOf(id: string): { sharedWsPort: number | null } | undefined {
+    const port = this.strandPorts.get(id);
+    return port === undefined ? undefined : { sharedWsPort: port };
+  }
+
   /** One pass over every unclaimed, joining and due joined record, serialized against the others. */
   poll(): Promise<void> {
     const next = this.tail.then(() => this.pollOnce(), () => this.pollOnce());
@@ -125,9 +141,10 @@ export class HostedNodeWatcher {
     }
   }
 
-  /** Drop the cadence and poke bookkeeping of nodes no longer on record, so neither map grows with removals. */
+  /** Drop the bookkeeping of nodes no longer on record, so none of these grows with removals. */
   private forgetRemoved(live: Set<string>): void {
     for (const id of this.lastPolledAt.keys()) if (!live.has(id)) this.lastPolledAt.delete(id);
+    for (const id of this.strandPorts.keys()) if (!live.has(id)) this.strandPorts.delete(id);
     for (const id of this.due) if (!live.has(id)) this.due.delete(id);
   }
 
@@ -148,6 +165,7 @@ export class HostedNodeWatcher {
     }
     this.lastPolledAt.set(record.id, this.now().getTime());
     this.due.delete(record.id);
+    this.recordStrandPort(record.id, status.node.strandPorts.sharedWsPort);
 
     // Re-read: `record` predates the round-trip and `store.put` replaces the whole
     // row, so writing that copy back would resurrect a node removed meanwhile, or
@@ -164,6 +182,23 @@ export class HostedNodeWatcher {
     } else {
       this.applyJoined(current, status);
     }
+  }
+
+  /**
+   * Keep the node's reported shared strand port, and report the change so the NAT layer
+   * opens it (or releases it) without waiting for its own backstop timer. Nothing is
+   * published when the port did not move — every poll of a joined node would otherwise
+   * raise an event — nor on the first answer of a node that bound none: there is then
+   * nothing to open and nothing was open, and the NAT layer's own next pass reads the
+   * report anyway.
+   */
+  private recordStrandPort(id: string, sharedWsPort: number | null): void {
+    const previous = this.strandPorts.get(id);
+    if (previous === sharedWsPort) return;
+    this.strandPorts.set(id, sharedWsPort);
+    if (previous === undefined && sharedWsPort === null) return;
+    log('hosted node %s reports shared strand port %s', id, sharedWsPort ?? 'none');
+    this.emit({ kind: 'changed', id });
   }
 
   /** An unclaimed node that reports a finished claim is `joined`, with the party and owner the claim named. */

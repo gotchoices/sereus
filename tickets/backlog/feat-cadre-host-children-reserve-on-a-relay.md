@@ -1,7 +1,7 @@
 ---
 prereq: node-hosts-carry-webrtc
 description: A home machine running cadre-host behind carrier-grade NAT, or a router that refuses port mapping, cannot be reached from the internet, because cadre-host has no way to point the nodes it runs at a relay. The underlying node program already supports relays; cadre-host just never passes one through.
-architecture: docs/hosting/cadre-host.md#nat-and-ddns
+architecture: docs/hosting/cadre-host-nat.md
 files: packages/cadre-host/src/orchestrator/host-process-orchestrator.ts, packages/cadre-host/src/nat/nat-service.ts, packages/cadre-host/src/nat/address-resolver.ts, packages/cadre-cli/src/config/env.ts, docs/hosting/cadre-host.md
 tradeoffs: UPnP or a manual port forward already cover most home networks, and a relay puts a third-party (or self-run) server on the data path with a per-reservation byte limit, so this may wait until a real CGNAT user needs it.
 ----
