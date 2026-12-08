@@ -16,33 +16,52 @@ export interface ReachWatchOptions {
    * catches up at once instead of at the watcher's next cadence. Fire-and-forget.
    */
   reread: (nodeId: string) => void;
+  /**
+   * Restart one node whose child cannot be told anything — see {@link ReachWatch.reachlessChild}.
+   * Answers whether the node was actually restarted; `false` leaves the rule to apply again
+   * on a later pass, which is what a node whose join has not settled gets
+   * (`HostedNodeSupervisor.restart`).
+   */
+  restart: (nodeId: string) => Promise<boolean>;
 }
 
 /**
  * Keeps each running node's own idea of where it is reachable equal to what the host would
- * hand it now. Shaped like `AddressWatch` beside it — handed the nodes, the desired value
- * and each node's report — and owning only the in-flight bookkeeping.
+ * hand it now. Handed the nodes, the desired value and each node's report, and owning only
+ * the bookkeeping that keeps one pass from repeating the last one's work.
  *
- * The difference from `AddressWatch` is the remedy: a reach is replaceable on a running
- * child (`PUT /public-reach`), so a changed router mapping, forward, dynamic-DNS name or
- * external IP reaches the node without restarting it.
- *
+ * A reach is replaceable on a running child (`PUT /public-reach`), so a changed router
+ * mapping, forward, dynamic-DNS name or external IP reaches the node without restarting it.
  * At most one request per node is in flight. A difference found while one is in flight is
  * picked up when it settles — the re-read raises the watcher change that triggers the next
  * pass — or at the mapping table's 60-second backstop pass. A failed request is logged and
  * retried by that pass, so nothing here queues or retries on its own.
+ *
+ * A child that cannot be told anything is the one exception, and the only restart cadre-host
+ * performs for an address: see {@link reachlessChild}.
  */
 export class ReachWatch {
   private readonly send: PublicReachSender;
   private readonly reread: (nodeId: string) => void;
   /** Node ids with a request in flight. */
   private readonly inFlight = new Set<string>();
+  /** Node ids with a restart asked for and not yet answered. */
+  private readonly restarting = new Set<string>();
+  /**
+   * For each node this watch has restarted for carrying no reach field, the child PROCESS it
+   * restarted. A later reachless child of that node is therefore a DIFFERENT process — one
+   * the installed `cadre-cli` produced — which no further restart would help.
+   */
+  private readonly restartedChild = new Map<string, string>();
   /** The complaint already made about each child PROCESS — see {@link firstComplaint}. */
   private readonly reported = new Map<string, string>();
+
+  private readonly restart: (nodeId: string) => Promise<boolean>;
 
   constructor(opts: ReachWatchOptions) {
     this.send = opts.send;
     this.reread = opts.reread;
+    this.restart = opts.restart;
   }
 
   /**
@@ -63,7 +82,7 @@ export class ReachWatch {
       // raises the watcher change that brings the next pass here.
       if (!report) continue;
       if (!report.publicReach) {
-        this.reportReachlessChild(node);
+        this.reachlessChild(node);
         continue;
       }
       const want = desired(node);
@@ -73,11 +92,11 @@ export class ReachWatch {
   }
 
   /**
-   * NOTE: no rate limit, unlike the restart `AddressWatch` asks for. A flapping router costs
-   * one loopback request per change, which is cheap and leaves the node advertising whatever
-   * is true right now; the restart it replaced had to be limited because it cost the node its
-   * connections. If a router is ever seen flapping fast enough for the requests to matter,
-   * coalesce per node over a short window rather than reinstating a per-node interval.
+   * NOTE: no rate limit. A flapping router costs one loopback request per change, which is
+   * cheap and leaves the node advertising whatever is true right now. If a router is ever
+   * seen flapping fast enough for the requests to matter, coalesce per node over a short
+   * window rather than adding a per-node interval, which would leave a node advertising a
+   * dead address for the length of that window.
    */
   private sendTo(node: ManagedNodeInfo, reach: PublicReach): void {
     this.inFlight.add(node.id);
@@ -107,13 +126,61 @@ export class ReachWatch {
 
   /**
    * A child whose `/status` carries no reach field is running a `cadre-cli` from before the
-   * route existed — children outlive a manager update. Debug rather than console: it is a
-   * consequence of a manager update, and the node's next respawn settles it.
+   * route existed — children are detached and outlive a manager update. Nothing can be
+   * written into it, so it is restarted once: it comes back on the INSTALLED `cadre-cli`,
+   * with the current reach in its environment. This is the only restart cadre-host performs
+   * for an address.
+   *
+   * Once per child process, which bounds it: a node restarted here comes back as a different
+   * process, and a reachless child of THAT process means the installed `cadre-cli` is itself
+   * older than the route. No restart changes that, so it costs one console line and the node
+   * is left advertising whatever it started with.
    */
-  private reportReachlessChild(node: ManagedNodeInfo): void {
-    if (!this.firstComplaint(node, 'no-reach-field')) return;
-    log('node %s answers /status with no public reach; it runs a cadre-cli from before that '
-      + 'field existed and is not told which of its ports are reachable until it respawns', node.id);
+  private reachlessChild(node: ManagedNodeInfo): void {
+    if (this.restarting.has(node.id)) return;
+    const restarted = this.restartedChild.get(node.id);
+    if (restarted !== undefined) {
+      this.reportReachlessAfterRestart(node, restarted);
+      return;
+    }
+    this.restarting.add(node.id);
+    log('node %s answers /status with no public reach; restarting it onto the installed cadre-cli', node.id);
+    void this.restart(node.id)
+      .then((didRestart) => {
+        // Not restarted means it was left as it is — its join has not settled, or its record
+        // is gone. Nothing is recorded, so the next pass asks again, which is how a node
+        // restarts once its record reads `joined`.
+        if (didRestart) this.restartedChild.set(node.id, node.dockerId);
+      })
+      .catch((err: unknown) => { this.reportRestartFailure(node, err); })
+      .finally(() => { this.restarting.delete(node.id); });
+  }
+
+  /**
+   * A node whose child still answers with no reach field after the restart — so the
+   * `cadre-cli` this host installs predates the field, and no restart will change that.
+   * Said once per child process: `restarted` is the process that WAS restarted, so the
+   * complaint belongs to whichever one followed it.
+   */
+  private reportReachlessAfterRestart(node: ManagedNodeInfo, restarted: string): void {
+    if (node.dockerId === restarted) return;
+    if (!this.firstComplaint(node, 'no-reach-field-after-restart')) return;
+    console.error(
+      `cadre-host cannot tell node ${node.id} which of its ports are reachable: its child answers /status `
+      + 'with no public reach even after a restart, so the cadre-cli this host installs predates that field. '
+      + 'The node advertises whatever addresses it started with, and its strands stay unreachable from '
+      + 'another party, until cadre-host is updated (cadre-cli comes with it).',
+    );
+  }
+
+  /** A restart that threw. Retried by the next pass, so one console line per child process. */
+  private reportRestartFailure(node: ManagedNodeInfo, err: unknown): void {
+    log('restarting node %s failed (retried by the next pass): %s', node.id, describeThrown(err));
+    if (!this.firstComplaint(node, 'restart-failed')) return;
+    console.error(
+      `cadre-host could not restart node ${node.id}, whose child is too old to be told which of its ports `
+      + `are reachable: ${describeThrown(err)}. It is asked again on every later pass.`,
+    );
   }
 
   /**
@@ -134,6 +201,12 @@ export class ReachWatch {
     const live = new Set(nodes.map((n) => n.dockerId));
     for (const dockerId of this.reported.keys()) {
       if (!live.has(dockerId)) this.reported.delete(dockerId);
+    }
+    // Keyed by node id rather than by child, since it names a child that is already gone. An
+    // id that comes back is a fresh node, which owes nothing to the old one's restart.
+    const listed = new Set(nodes.map((n) => n.id));
+    for (const nodeId of this.restartedChild.keys()) {
+      if (!listed.has(nodeId)) this.restartedChild.delete(nodeId);
     }
   }
 }

@@ -259,6 +259,5 @@ function toNodeInfo(dockerId: string, child: FakeChild): ManagedNodeInfo {
     spawnedAt: new Date(0).toISOString(),
     workdir: `/fake/${child.containerId}`,
     ports: { ...child.ports },
-    announcedAddrs: [],
   };
 }

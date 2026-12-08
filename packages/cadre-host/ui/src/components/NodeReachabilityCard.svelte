@@ -174,7 +174,7 @@
 				<button type="submit" class="primary" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
 			</div>
 			<p class="muted small">
-				A blank field means no forward for that port. If the node's public addresses change, it restarts to announce them, at most once every 10 minutes.
+				A blank field means no forward for that port. If that changes where the node is reachable, the running node is told within a minute; it is not restarted.
 			</p>
 			<p class="muted small">
 				These are the node's own two ports. The port its strands answer on is forwarded as part of the host-wide strand range, on the Connectivity page.

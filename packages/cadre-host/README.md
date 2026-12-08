@@ -170,7 +170,7 @@ The verdicts above cover the two ports a phone dials. **Joining a strand shared 
    ```bash
    cadre-host nat forward hn_abc123 --tcp 10003 --ws 10004
    ```
-4. The node restarts to announce its new address, and `nat status` shows it as `manual`.
+4. cadre-host tells the running node its new address, within a minute, and `nat status` shows the port as `manual`.
 
 `cadre-host nat forward <id> --clear` forgets a forward. cadre-host does not test the forward: it trusts the ports you give it. A node keeps its ports when it restarts, so the router rule stays valid until you remove the node. [Manual port forwarding](https://github.com/gotchoices/sereus/blob/master/docs/hosting/cadre-host-nat.md#manual-port-forwarding) has the details.
 
@@ -190,7 +190,7 @@ The ports above are each node's own two. The port a node's **strands** answer on
 
 ### Set up dynamic DNS
 
-A home connection's IP address changes. Without a hostname, a device that holds only the old address cannot find the node, and every node restarts to announce the new one. A dynamic DNS name avoids both. To have cadre-host keep a DuckDNS name current:
+A home connection's IP address changes, and a device that holds only the old address cannot find the node. A dynamic DNS name avoids that. To have cadre-host keep a DuckDNS name current:
 
 1. Sign in at <https://www.duckdns.org/>, register a subdomain and copy your token.
 2. Configure it. Omit `--token` to be prompted for it without echo.
@@ -300,7 +300,7 @@ Set the network mode, turn UPnP on or off, or declare the strand port range forw
 
 ### `cadre-host nat forward <nodeId> [--tcp <port>] [--ws <port>] [--clear-tcp] [--clear-ws] [--clear]`
 
-Record the external ports your router forwards to one node's TCP and WebSocket ports, or forget them. Ports are whole numbers from 1 to 65535. The node restarts if its public addresses change, at most once in 10 minutes.
+Record the external ports your router forwards to one node's TCP and WebSocket ports, or forget them. Ports are whole numbers from 1 to 65535. If that changes where the node is reachable, the running node is told within a minute; it is not restarted.
 
 ### `cadre-host nat ddns set <provider> --hostname <hostname> [--token <token>]`
 

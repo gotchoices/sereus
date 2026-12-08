@@ -66,13 +66,13 @@ const KIND_LABEL: Record<PortKind, string> = { tcp: 'TCP', ws: 'WebSocket' };
 const FIELD_WIDTH = 11;
 
 /**
- * A forward changes the node's public addresses only when it changes the
- * external port or makes a port routable, and the restart that follows is
- * rate-limited per node (`NAT_ADDRESS_RESTART_MIN_INTERVAL_MS`).
+ * A forward changes where the node is reachable only when it changes the external port or
+ * makes a port routable. Either way the running node is told, within the NAT layer's
+ * 60-second backstop pass and usually at once; nothing restarts.
  */
-const FORWARD_RESTART_NOTE =
-  'If its public addresses changed, the node restarts to announce them; a node already restarted ' +
-  'for an address change in the last 10 minutes waits until those 10 minutes are up.';
+const FORWARD_CORRECTION_NOTE =
+  'If that changed where the node is reachable, cadre-host tells the running node its new ' +
+  'addresses within a minute. The node is not restarted.';
 
 export function printNatStatus(s: NatStatusLike): void {
   printHostLines(s);
@@ -86,7 +86,7 @@ export function printNatStatus(s: NatStatusLike): void {
 export function printForwardResult(nodeId: string, s: NatStatusLike): void {
   const node = s.nodes?.find((n) => n.nodeId === nodeId);
   if (node) printNodeReachability(node, s);
-  console.log(`\n${FORWARD_RESTART_NOTE}`);
+  console.log(`\n${FORWARD_CORRECTION_NOTE}`);
 }
 
 function printHostLines(s: NatStatusLike): void {

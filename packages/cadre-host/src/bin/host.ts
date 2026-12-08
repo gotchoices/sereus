@@ -287,13 +287,13 @@ program
       // persisted in state.json. The non-secret bits (bundle id / sandbox toggle,
       // cooldown/debounce) are re-read from host.config.json each call too.
       const pushSecrets = await createSecretsStore(cfg.dataDir);
-      // Each node is spawned announcing its public addresses. Read through a late-bound
-      // reference: NatService takes the orchestrator as its node source, so it is built after.
+      // Each node is spawned knowing where it is reachable from outside. Read through a
+      // late-bound reference: NatService takes the orchestrator as its node source, so it is
+      // built after.
       const addresses: { source?: NatService } = {};
       const orchestrator = new HostProcessOrchestrator({
         rootDir: join(cfg.dataDir, 'orchestrator'),
         pushResolver: () => resolvePushCredentials(pushSecrets, readHostConfig(cfgPath).push),
-        announceAddrs: (id, ports) => addresses.source?.publicAddressesFor(id, ports) ?? [],
         publicReach: (id, ports, strandWsPort) =>
           addresses.source?.publicReachFor(id, ports, strandWsPort) ?? noPublicReach(),
       });
@@ -310,7 +310,10 @@ program
       // Each node's report of itself comes from the hosted-node service, which takes this
       // service as its address source — so each reaches the other late-bound, and the
       // hosted-node service is built before `start()` subscribes to its changes.
+      // The one restart left — a child too old to be told its reach — goes through the
+      // supervisor, which is built after this service for the same late-bound reason.
       const reports: { source?: HostedNodeService } = {};
+      const supervisor: { source?: HostedNodeSupervisor } = {};
       const natService = new NatService({
         rootDir: cfg.dataDir,
         nodeSource: orchestrator,
@@ -319,6 +322,7 @@ program
           subscribe: (listener) => reports.source?.onChange(() => listener()) ?? (() => {}),
           reread: (nodeId) => { reports.source?.rereadStatus(nodeId); },
         },
+        restartNode: (nodeId) => supervisor.source?.restart(nodeId) ?? Promise.resolve(false),
       });
       addresses.source = natService;
 
@@ -350,15 +354,10 @@ program
         store: hostedNodeStore,
         orchestrator,
       });
+      supervisor.source = hostedNodeSupervisor;
       hostedNodeSupervisor.start();
       // Follows each node's /status: the claim, and whether it holds a connection.
       hostedNodes.startWatching();
-
-      // A node learns the addresses it announces only at start, so one whose addresses
-      // changed (a mapping on another port, a forward, the DDNS hostname, the external
-      // IP) is restarted, at most once per node per 10 minutes. Where the node is
-      // reachable needs no restart: the NAT layer writes that into the running child.
-      natService.onNodeAddressesStale((id) => hostedNodeSupervisor.restart(id));
 
       // Reap records stuck in `spawning`: a host that died between writing the
       // row and finishing the spawn leaves it stuck forever (nothing else ever

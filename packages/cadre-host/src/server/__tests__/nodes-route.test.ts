@@ -34,7 +34,6 @@ const SAMPLE_NODE: ManagedNodeInfo = {
   spawnedAt: '2025-01-01T00:00:00Z',
   workdir: '',
   ports: { health: 11, metrics: 12, p2p: 13, ws: 15 },
-  announcedAddrs: [],
 };
 
 describe('/api/nodes routes', () => {

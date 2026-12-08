@@ -7,7 +7,6 @@ import type { PublicReach } from '@serfab/cadre-core';
 
 import { NatService, noPublicReach } from '../nat-service.js';
 import { NAT_UNMAP_GRACE_MS, type NatNodeSource } from '../nat-mapping-table.js';
-import { NAT_ADDRESS_RESTART_MIN_INTERVAL_MS } from '../address-watch.js';
 import { ExternalIpDetector } from '../external-ip.js';
 import { NatError, type NodeReportSource, type NodeSelfReport } from '../types.js';
 import type { GatewayInfo, PortMapper, PortMapRequest, PortMapResult } from '../port-mapper.js';
@@ -58,8 +57,6 @@ const STRAND_RANGE_END = 21255;
 class FakeNodes implements NatNodeSource {
   private readonly nodes = new Map<string, ManagedNodeInfo>();
   private readonly listeners = new Set<NodeStateListener>();
-  /** The orchestrator's announce hook, asked at every spawn; `rig` points it at the service. */
-  announce: (id: string, ports: { p2p: number; ws?: number }) => string[] = () => [];
   /** Every `PUT /public-reach` the service asked for, in order. */
   readonly reachRequests: Array<{ nodeId: string; reach: PublicReach }> = [];
   /** Set to make every request fail, as a child that answers nothing does. */
@@ -92,16 +89,10 @@ class FakeNodes implements NatNodeSource {
       spawnedAt: '2026-01-01T00:00:00Z',
       workdir: `/w/${id}`,
       ports: { health: 1, metrics: 2, p2p: ports.p2p, ws: ports.ws as number },
-      announcedAddrs: this.announce(id, ports),
       ...(strandWsPort !== undefined ? { strandWsPort } : {}),
     };
     this.nodes.set(id, info);
     this.emit(info);
-  }
-  /** A respawn on the same ports, announcing what the hook gives now. */
-  restart(id: string): void {
-    const { ports, strandWsPort } = this.nodes.get(id)!;
-    this.add(id, { p2p: ports.p2p, ws: ports.ws }, 'running', strandWsPort);
   }
   setStatus(id: string, status: ManagedNodeInfo['status']): void {
     const info: ManagedNodeInfo = { ...this.nodes.get(id)!, status };
@@ -230,7 +221,6 @@ function rig(opts: {
     ...(opts.nodeReports ? { nodeReports: opts.nodeReports } : {}),
     ...(opts.fetch ? { fetch: opts.fetch } : {}),
   });
-  nodes.announce = (id, ports) => svc.publicAddressesFor(id, ports);
   // A child that answers 200 is holding what it was sent; its `/status` says so once the
   // service's re-read lands.
   const reports = opts.nodeReports;
@@ -549,52 +539,6 @@ describe('NatService — public addresses', () => {
       publicAddrs: ['/ip4/203.0.113.10/tcp/40000', '/ip4/203.0.113.10/tcp/40001/ws'],
     });
     expect(after.directReachability).toBe('reachable');
-  });
-});
-
-describe('NatService — stale announced addresses', () => {
-  it('asks to restart only the node whose router-assigned port differs from the one it announced, and only once', async () => {
-    const mapper = new FakeMapper();
-    mapper.reassigned.set(10006, 30006);
-    const { svc, nodes } = rig({ mapper });
-    await startAndSettle(svc);
-    const stale: string[] = [];
-    svc.onNodeAddressesStale((id) => { stale.push(id); });
-
-    // Both spawn announcing the predicted identity mapping.
-    nodes.add('same', { p2p: 10003, ws: 10004 });
-    nodes.add('moved', { p2p: 10005, ws: 10006 });
-    await svc.reconcile();
-    expect(stale).toEqual(['moved']);
-
-    nodes.restart('moved');
-    clock += NAT_ADDRESS_RESTART_MIN_INTERVAL_MS;
-    await svc.reconcile();
-    expect(nodes.listNodes().find((n) => n.id === 'moved')!.announcedAddrs)
-      .toEqual(['/ip4/203.0.113.10/tcp/10005', '/ip4/203.0.113.10/tcp/30006/ws']);
-    expect(stale).toEqual(['moved']);
-  });
-
-  it('defers a second restart of one node until the rate-limit window has passed', async () => {
-    const mapper = new FakeMapper();
-    mapper.reassigned.set(10004, 30004);
-    const { svc, nodes } = rig({ mapper });
-    await startAndSettle(svc);
-    const stale: string[] = [];
-    svc.onNodeAddressesStale((id) => { stale.push(id); });
-
-    nodes.add('a', { p2p: 10003, ws: 10004 });
-    await svc.reconcile();
-    expect(stale).toEqual(['a']);
-
-    // Never restarted, so the difference stands at every later pass.
-    clock += NAT_ADDRESS_RESTART_MIN_INTERVAL_MS - 1;
-    await svc.reconcile();
-    expect(stale).toEqual(['a']);
-
-    clock += 1;
-    await svc.reconcile();
-    expect(stale).toEqual(['a', 'a']);
   });
 });
 
@@ -918,10 +862,9 @@ describe('NatService — correcting a running node', () => {
     expect(nodes.reachRequests).toHaveLength(1);
   });
 
-  // The declared host used to be compared on the handle and cost the node a restart. The
-  // control ports have no route here, so the addresses the node announces do not move and a
-  // restart can only come from the host part — which must no longer drive one.
-  it('sends a changed dynamic-DNS hostname to every running node without restarting any', async () => {
+  // The host part is what a dynamic-DNS edit moves: the control ports have no route here,
+  // so only the strand port is reachable and its number does not change.
+  it('sends a changed dynamic-DNS hostname to every running node', async () => {
     const reports = new FakeNodeReports();
     const { svc, nodes } = rig({
       nodeReports: reports,
@@ -930,8 +873,6 @@ describe('NatService — correcting a running node', () => {
     });
     await startAndSettle(svc);
     await svc.putSettings({ upnpEnabled: false, strandRangeForwarded: true });
-    const stale: string[] = [];
-    svc.onNodeAddressesStale((id) => { stale.push(id); });
 
     nodes.add('a', PORTS, 'running', STRAND);
     reports.report('a', STRAND, svc.publicReachFor('a', PORTS, STRAND));
@@ -946,6 +887,5 @@ describe('NatService — correcting a running node', () => {
       nodeId: 'a',
       reach: { hosts: ['/dns4/foo.duckdns.org'], ports: { 21000: 21000 } },
     }]);
-    expect(stale).toEqual([]);
   });
 });

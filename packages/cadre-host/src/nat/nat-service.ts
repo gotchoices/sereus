@@ -40,7 +40,6 @@ import { getProvider, listProviders } from './ddns/index.js';
 import { buildPublicAddresses, isPublicIpv4, publicHost, routedPort } from './address-resolver.js';
 import { effectiveNetworkMode, publicInterfaceAddress } from './network-mode.js';
 import { createSecretsStore, ddnsAccount, type SecretsStore } from './secrets/index.js';
-import { AddressWatch, type NodeAddressesStaleListener } from './address-watch.js';
 import { ReachWatch } from './reach-watch.js';
 
 const log = debug('cadre:host:nat-service');
@@ -65,6 +64,13 @@ export interface NatServiceOptions {
    * is told which of its ports are reachable.
    */
   nodeReports?: NodeReportSource;
+  /**
+   * Restart one node, answering whether it was actually restarted — the one remedy left for
+   * a child this service cannot talk to, a `cadre-cli` older than `PUT /public-reach`
+   * (`ReachWatch`). `false` means the node was left as it is, and the rule applies again on
+   * a later pass. Absent, such a child keeps the reach it started with for as long as it runs.
+   */
+  restartNode?: (nodeId: string) => Promise<boolean>;
   /** Clock override for tests. */
   now?: () => Date;
   /** Fetch override for tests. */
@@ -91,8 +97,8 @@ export function noPublicReach(): PublicReach {
 /**
  * NatService — what the host knows about its own connectivity: the settings in
  * `nat.json`, router discovery, external-IP detection and the CGNAT flag,
- * dynamic DNS, the public addresses a node announces, the status snapshot the
- * local UI and the CLI read, and the change notifications that follow a pass.
+ * dynamic DNS, the public addresses each node is reachable at, the status snapshot
+ * the local UI and the CLI read, and the change notifications that follow a pass.
  *
  * The mapping table is not here: the two control ports and the one shared strand port of
  * every node the host runs, and the passes that map, renew and release them, live in
@@ -114,10 +120,7 @@ export function noPublicReach(): PublicReach {
  *   - `publicReachFor(nodeId, ports, strandWsPort)`: where one node should say it is
  *     reachable — the machine's port-less hosts plus which of that node's own ports
  *     work, and under which outside number. Handed to a node at spawn and written into
- *     it while it runs (`ReachWatch`).
- *   - `onNodeAddressesStale(listener)`: asked to restart a running node whose
- *     announced addresses no longer match `publicAddressesFor`, checked after every
- *     pass and every settings write (see `AddressWatch`).
+ *     it while it runs (`ReachWatch`), after every pass and every settings write.
  *
  * The 5-minute probe is this file's own trigger: it re-reads the interfaces,
  * searches again for a router that had not answered, and re-detects the
@@ -127,7 +130,7 @@ export function noPublicReach(): PublicReach {
  *
  * NOTE: this file holds the settings/DDNS glue and the status assembly together
  * (about 800 lines; the mapping table lives in `nat-mapping-table.ts` and the
- * stale-address check in `address-watch.ts` for that reason).
+ * correction of a running node in `reach-watch.ts` for that reason).
  */
 export class NatService {
   private readonly nodeSource: NatNodeSource;
@@ -160,7 +163,6 @@ export class NatService {
 
   private readonly changeListeners = new Set<NatChangeListener>();
   private lastSignature: string | null = null;
-  private readonly addressWatch: AddressWatch;
   private readonly reachWatch: ReachWatch;
 
   constructor(opts: NatServiceOptions) {
@@ -175,10 +177,10 @@ export class NatService {
     this.secretsRootDir = opts.rootDir;
     this.readInterfaces = opts.publicInterfaceAddress ?? (() => publicInterfaceAddress());
     this.currentSettings = this.store.load();
-    this.addressWatch = new AddressWatch(() => this.nowFn().getTime());
     this.reachWatch = new ReachWatch({
       send: (nodeId, reach) => this.nodeSource.putPublicReach(nodeId, reach),
       reread: (nodeId) => { this.nodeReports?.reread(nodeId); },
+      restart: opts.restartNode ?? (() => Promise.resolve(false)),
     });
     this.table = new NatMappingTable({
       nodeSource: this.nodeSource,
@@ -378,18 +380,6 @@ export class NatService {
   onChange(listener: NatChangeListener): () => void {
     this.changeListeners.add(listener);
     return () => { this.changeListeners.delete(listener); };
-  }
-
-  /**
-   * Register a listener asked to restart a running node that was started with addresses this
-   * service no longer hands out: `ManagedNodeInfo.announcedAddrs` against
-   * {@link publicAddressesFor}. At most once per node per
-   * `NAT_ADDRESS_RESTART_MIN_INTERVAL_MS`. Where the node is reachable needs no restart —
-   * {@link publicReachFor} is written into the running child instead. Returns an unsubscribe
-   * fn.
-   */
-  onNodeAddressesStale(listener: NodeAddressesStaleListener): () => void {
-    return this.addressWatch.subscribe(listener);
   }
 
   /** List available DDNS providers (UI listing for configuration). */
@@ -741,19 +731,15 @@ export class NatService {
   /**
    * The end of every pass and every settings write: tell the change listeners when the
    * snapshot moved, then bring every running node's idea of where it is reachable back in
-   * line — the reach replaced on the running child, the announced addresses by a restart.
-   * Running both checks here rather than only on a change is what lets a difference deferred
-   * by the restart rate limit, or by a request already in flight, settle on the next pass.
+   * line by writing the current reach into the child. Running the check here rather than
+   * only on a change is what lets a difference found while a request was already in flight
+   * settle on the next pass.
    */
   private publish(): void {
     this.notifyIfChanged();
     if (!this.started) return;
-    const nodes = this.nodeSource.listNodes();
-    this.addressWatch.check(nodes, (node) => ({
-      announcedAddrs: this.publicAddressesFor(node.id, node.ports),
-    }));
     this.reachWatch.check(
-      nodes,
+      this.nodeSource.listNodes(),
       (node) => this.publicReachFor(node.id, node.ports, node.strandWsPort),
       (nodeId) => this.nodeReports?.get(nodeId),
     );

@@ -478,11 +478,25 @@ describe('HostedNodeSupervisor.restart', () => {
     h.store.put(before);
     h.advance(60_000);
 
-    await h.supervisor.restart(view.id);
+    await expect(h.supervisor.restart(view.id)).resolves.toBe(true);
 
     expect(h.orch.stopped).toEqual([view.dockerId]);
     const after = requireNode(h.store, view.id);
     expect(after).toMatchObject({ status: 'joined', dockerId: 'dock_2', respawn, updatedAt: before.updatedAt });
+  });
+
+  // A child whose join has not settled is mid-handshake — a phone is scanning its claim code
+  // or redeeming its invitation — and the caller is told so, since the address it would be
+  // restarted for reaches it at its next spawn anyway.
+  it('leaves a node whose join has not settled as it is', async () => {
+    const h = makeHarness();
+    const view = await h.join();
+    expect(requireNode(h.store, view.id).status).toBe('unclaimed');
+
+    await expect(h.supervisor.restart(view.id)).resolves.toBe(false);
+
+    expect(h.orch.stopped).toEqual([]);
+    expect(requireNode(h.store, view.id).dockerId).toBe(view.dockerId);
   });
 });
 

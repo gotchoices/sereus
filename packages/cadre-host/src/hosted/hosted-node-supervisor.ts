@@ -160,18 +160,26 @@ export class HostedNodeSupervisor {
   }
 
   /**
-   * Stop a running node and start it again, for a change the node picks up
-   * only at start — its public addresses (`NatService.onNodeAddressesStale`).
-   * Serialized with the reconcile passes, so it never overlaps a respawn or a
-   * give-up of the same record, and it re-reads the record first: a record that
-   * is no longer supervised, has no handle, or whose node is not
-   * running is left alone (a node that is down is the crash path's).
+   * Stop a `joined` node's child and start it again, for the one change a child cannot be
+   * told while it runs: a child from a `cadre-cli` older than `PUT /public-reach`, which
+   * would otherwise keep the reach it started with for as long as it runs
+   * (`NatService`'s `restartNode`). Answers whether the node was restarted.
    *
-   * Does not spend the record's respawn budget. A restart whose respawn throws
-   * rejects; the node is then down, and the exit event its stop raised has queued
-   * a reconcile pass that takes it over through the crash path, with its counting.
+   * Serialized with the reconcile passes, so it never overlaps a respawn or a give-up of
+   * the same record, and it re-reads the record first: a record that is gone, has no handle,
+   * or whose node is not running is left alone (a node that is down is the crash path's).
+   *
+   * `joined` only, narrower than the statuses the reconcile passes supervise. An
+   * `unclaimed` or `joining` child is mid-handshake — a phone is scanning its claim code or
+   * redeeming an invitation — and stopping it would interrupt that for an address it will
+   * be given again at its next spawn anyway. Its caller asks again on a later pass, which
+   * is how such a node is restarted once its join settles.
+   *
+   * Does not spend the record's respawn budget. A restart whose respawn throws rejects; the
+   * node is then down, and the exit event its stop raised has queued a reconcile pass that
+   * takes it over through the crash path, with its counting.
    */
-  restart(id: string): Promise<void> {
+  restart(id: string): Promise<boolean> {
     return this.service.serializeRespawns(() => this.restartOnce(id));
   }
 
@@ -278,14 +286,15 @@ export class HostedNodeSupervisor {
     return respawned;
   }
 
-  private async restartOnce(id: string): Promise<void> {
-    if (this.disposed) return;
+  private async restartOnce(id: string): Promise<boolean> {
+    if (this.disposed) return false;
     const node = this.store.get(id);
-    if (!node?.dockerId || !SUPERVISED_STATUSES.has(node.status)) return;
-    if (!(await this.orchestrator.isRunning(node.dockerId))) return;
+    if (!node?.dockerId || node.status !== 'joined') return false;
+    if (!(await this.orchestrator.isRunning(node.dockerId))) return false;
     await this.orchestrator.stopContainer(node.dockerId);
     const result = await this.service.respawn(id, { countAttempt: false });
     log('restarted hosted node %s: %s', id, result.outcome);
+    return true;
   }
 
   /** Reconcile one record. Returns its id when this pass respawned it. */

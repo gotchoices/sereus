@@ -62,15 +62,6 @@ export interface HostProcessConfig {
    */
   pushResolver?: PushCredentialsResolver;
   /**
-   * The public multiaddrs a node about to spawn should announce beside its listen
-   * addresses (`CADRE_APPEND_ANNOUNCE_ADDRS`), given its container id and the ports just
-   * allocated to it. Synchronous on purpose: both spawn paths allocate ports inside a
-   * window that must contain no `await` (see `restoreDroppedHandles`), and the addresses
-   * depend on those ports. A throw is logged and the node starts announcing nothing extra.
-   * Absent, no node announces anything beyond what libp2p reports.
-   */
-  announceAddrs?: (containerId: string, ports: NodePorts) => string[];
-  /**
    * Where the node about to spawn is reachable from outside (`CADRE_PUBLIC_HOSTS` and
    * `CADRE_PUBLIC_PORTS`): the port-less hosts this MACHINE answers at, plus the outside
    * port number each of THIS node's ports is reached at. Every node the child runs — its
@@ -80,7 +71,9 @@ export interface HostProcessConfig {
    * Takes the container id, the ports just allocated and the shared strand port: the map
    * names this child's own numbers, which is what a port-less host prefix cannot carry.
    *
-   * Synchronous and fail-soft for the same reasons as {@link announceAddrs}. Absent, or
+   * Synchronous on purpose: both spawn paths allocate ports inside a window that must
+   * contain no `await` (see `restoreDroppedHandles`), and the value depends on those ports.
+   * Fail-soft — a throw is logged and the child starts with no declared host. Absent, or
    * empty, no node advertises a declared host and a child on the open internet still
    * publishes the public address its own interface holds (`@serfab/cadre-core`'s
    * `public-address.ts`).
@@ -141,8 +134,6 @@ export interface Handle {
   spawnedAt: string;
   partyId: string;
   nodeClass: NodeClass;
-  /** The public addresses the child was started announcing ({@link HostProcessConfig.announceAddrs}). */
-  announcedAddrs: string[];
   /**
    * The one WebSocket port every strand this node serves is published on — its share of
    * {@link HostProcessConfig.strandPortRange}, reaching the child as `CADRE_STRAND_WS_PORT`.
@@ -169,12 +160,6 @@ export interface ManagedNodeInfo {
   spawnedAt: string;
   workdir: string;
   ports: NodePorts;
-  /**
-   * The public addresses the node was started announcing. It learns them only at start,
-   * so `NatService` compares this with the node's current public addresses and asks for
-   * a restart when they differ.
-   */
-  announcedAddrs: string[];
   /**
    * The one WebSocket port this node's strands are published on, or absent when the host's
    * strand port range had no room. See {@link Handle.strandWsPort}.

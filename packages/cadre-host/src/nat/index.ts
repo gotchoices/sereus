@@ -15,8 +15,6 @@ export {
 export type { NatServiceOptions, NatChangeListener } from './nat-service.js';
 export { NAT_UNMAP_GRACE_MS, NAT_RECONCILE_INTERVAL_MS } from './nat-mapping-table.js';
 export type { NatNodeSource } from './nat-mapping-table.js';
-export { NAT_ADDRESS_RESTART_MIN_INTERVAL_MS } from './address-watch.js';
-export type { NodeAddressesStaleListener } from './address-watch.js';
 export { NatStore } from './nat-store.js';
 export {
   NatError,

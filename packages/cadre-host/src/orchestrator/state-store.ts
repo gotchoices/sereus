@@ -23,8 +23,6 @@ export interface PersistedHandle {
   spawnedAt: string;          // ISO timestamp
   partyId: string;
   nodeClass: NodeClass;
-  /** The public addresses the child was started announcing. Absent in a file written before they existed. */
-  announcedAddrs?: string[];
   /**
    * The one WebSocket port the child publishes its strands on. Persisted beside the ports
    * above for the same reason: a re-spawn is owed the same port, or every strand it serves

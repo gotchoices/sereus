@@ -203,8 +203,6 @@ export class HostProcessOrchestrator implements Orchestrator {
   private readonly cliEntrypoint: string;
   /** Resolves push credentials fresh on every spawn (see HostProcessConfig). */
   private readonly pushResolver?: PushCredentialsResolver;
-  /** The public addresses a node announces, asked at every spawn (see HostProcessConfig). */
-  private readonly announceAddrs?: HostProcessConfig['announceAddrs'];
   /** Where each node is reachable from outside, asked at every spawn (see HostProcessConfig). */
   private readonly publicReach?: HostProcessConfig['publicReach'];
   /** State-change listeners — invoked when a handle's alive state changes. */
@@ -231,7 +229,6 @@ export class HostProcessOrchestrator implements Orchestrator {
     this.defaultMemoryLimit = cfg.defaultResources?.memoryLimit;
     this.cliEntrypoint = cfg.spawn?.entrypoint ?? resolveCadreCliBin();
     this.pushResolver = cfg.pushResolver;
-    this.announceAddrs = cfg.announceAddrs;
     this.publicReach = cfg.publicReach;
     log('HostProcessOrchestrator rootDir=%s cli=%s', this.rootDir, this.cliEntrypoint);
   }
@@ -254,7 +251,6 @@ export class HostProcessOrchestrator implements Orchestrator {
         spawnedAt: persisted.spawnedAt,
         partyId: persisted.partyId,
         nodeClass: persisted.nodeClass,
-        announcedAddrs: persisted.announcedAddrs ?? [],
         strandWsPort: persisted.strandWsPort,
         alive: false,
       };
@@ -552,29 +548,14 @@ export class HostProcessOrchestrator implements Orchestrator {
   }
 
   /**
-   * The public addresses the node about to spawn announces. A hook that throws costs
-   * the node its public addresses, never its start: it still binds and is reachable
-   * on its LAN addresses, and `NatService` restarts it once the addresses it should
-   * announce differ from these.
-   */
-  private announceAddrsFor(containerId: string, ports: NodePorts): string[] {
-    if (!this.announceAddrs) return [];
-    try {
-      return this.announceAddrs(containerId, ports);
-    } catch (err) {
-      log('announce hook failed for %s; it starts with no public addresses: %s', containerId, (err as Error).message);
-      return [];
-    }
-  }
-
-  /**
    * The two reach variables a child starts with — `CADRE_PUBLIC_HOSTS` and
-   * `CADRE_PUBLIC_PORTS` — or neither. What a STRAND node can use, unlike
-   * `CADRE_APPEND_ANNOUNCE_ADDRS`: hosts with no port in them, which each node the child
+   * `CADRE_PUBLIC_PORTS` — or neither: hosts with no port in them, which each node the child
    * runs expands against the port it bound itself, and the map saying which of those ports
-   * work and under which outside number. `NatService.publicReachFor` decides both, and
-   * never names a host without a port or a port without a host, so the two are set together
-   * or not at all (`docs/hosting/cadre-host-nat.md` → "Public addresses per node").
+   * work and under which outside number. Naming no port is what makes the pair usable by a
+   * STRAND node, whose WebSocket port is the child's shared one and whose TCP port the
+   * operating system picked. `NatService.publicReachFor` decides both, and never names a
+   * host without a port or a port without a host, so the two are set together or not at all
+   * (`docs/hosting/cadre-host-nat.md` → "Public addresses per node").
    *
    * A child told neither reports an ABSENT port map on its `/status`, which cadre-core reads
    * as "no restriction" rather than as the empty map the manager means. `ReachWatch`
@@ -593,9 +574,9 @@ export class HostProcessOrchestrator implements Orchestrator {
   }
 
   /**
-   * The reach hook's answer, or undefined when there is no hook or it threw — same
-   * fail-soft contract as {@link announceAddrsFor}: a child that advertises no declared host
-   * is still reachable at whatever its own interfaces hold.
+   * The reach hook's answer, or undefined when there is no hook or it threw. Fail-soft: a
+   * child that advertises no declared host is still reachable at whatever its own interfaces
+   * hold, which is worth more than refusing the spawn.
    */
   private askPublicReach(containerId: string, ports: NodePorts, strandWsPort?: number): PublicReach | undefined {
     if (!this.publicReach) return undefined;
@@ -653,7 +634,6 @@ export class HostProcessOrchestrator implements Orchestrator {
     const memoryLimit = opts.memoryLimit ?? this.defaultMemoryLimit;
     const heapBytes = parseMemoryLimit(memoryLimit);
     const heapMB = heapBytes !== undefined ? Math.max(64, Math.floor(heapBytes / (1024 * 1024))) : undefined;
-    const announcedAddrs = this.announceAddrsFor(containerId, ports);
 
     const env: NodeJS.ProcessEnv = {
       // Scrubbed, not raw process.env: every CADRE_* config-override key is
@@ -667,14 +647,6 @@ export class HostProcessOrchestrator implements Orchestrator {
       CADRE_HEALTH_PORT: String(ports.health),
       CADRE_METRICS_PORT: String(ports.metrics),
       CADRE_LISTEN_ADDRS: childListenAddrs(ports).join(','),
-      // The append form, not `CADRE_ANNOUNCE_ADDRS`: that one replaces the advertised
-      // set and would drop the LAN addresses a phone at home dials. Every entry must be
-      // a valid multiaddr: cadre-core refuses to start on one that is not.
-      // The TCP and WebSocket ports are the CHILD'S CONTROL NODE's alone: each strand node the
-      // child runs binds its own TCP port and answers behind the shared WebSocket port below,
-      // since one port cannot be held twice, and inherits neither announce field
-      // (`cadre-core/src/strand-network-config.ts`).
-      ...(announcedAddrs.length > 0 ? { CADRE_APPEND_ANNOUNCE_ADDRS: announcedAddrs.join(',') } : {}),
       // This child's share of the host's strand port range: the ONE WebSocket port it publishes
       // every strand it serves on, each routed by its own peer id in the request path
       // (`docs/network/strand-addressing.md` → "Where the port comes from"). It replaces the
@@ -753,7 +725,6 @@ export class HostProcessOrchestrator implements Orchestrator {
       spawnedAt: new Date().toISOString(),
       partyId: opts.partyId,
       nodeClass: opts.nodeClass,
-      announcedAddrs,
       strandWsPort: opts.strandWsPort,
       child,
       alive: true,
@@ -1137,7 +1108,6 @@ export class HostProcessOrchestrator implements Orchestrator {
       spawnedAt: h.spawnedAt,
       partyId: h.partyId,
       nodeClass: h.nodeClass,
-      announcedAddrs: h.announcedAddrs,
       strandWsPort: h.strandWsPort,
     };
   }
@@ -1153,7 +1123,6 @@ function toNodeInfo(h: Handle): ManagedNodeInfo {
     spawnedAt: h.spawnedAt,
     workdir: h.workdir,
     ports: { ...h.ports },
-    announcedAddrs: [...h.announcedAddrs],
     ...(h.strandWsPort !== undefined ? { strandWsPort: h.strandWsPort } : {}),
   };
 }

@@ -130,7 +130,7 @@ The storage limit an admin sets for a hosted node (`resources.storageQuotaBytes`
 
 A child takes its configuration only from its own `cadre.json` and the variables the orchestrator sets for it. `cadre-cli` lets `CADRE_*` environment variables override the config file, and a child inherits the manager's environment, so one `CADRE_PARTY_ID` set on the manager would reconfigure every node. `HostProcessOrchestrator` therefore removes every `CADRE_`-prefixed variable from the inherited environment before adding the per-child ones.
 
-Among those per-child variables are the ports the child binds and where it is reachable from outside: its listen addresses, its shared strand port, the public addresses its control node announces, and the hosts plus port map every node inside it vouches for itself with ([What each node is told it is reachable at](cadre-host-nat.md#what-each-node-is-told-it-is-reachable-at)). The reach is the only one of them a manager can replace on a running child; the rest are read once, at start.
+Among those per-child variables are the ports the child binds and where it is reachable from outside: its listen addresses, its shared strand port, and the hosts plus port map every node inside it vouches for itself with ([What each node is told it is reachable at](cadre-host-nat.md#what-each-node-is-told-it-is-reachable-at)). The reach is the only one a manager can replace on a running child; the rest are read once, at start.
 
 ### Ports
 
@@ -156,7 +156,7 @@ Every hosted node answers strand formation for its party ([Who answers formation
 
 A hosted node can crash or die in a reboot, and nothing else restarts it. `HostedNodeSupervisor` keeps one rule: a node whose record is `unclaimed`, `joining` or `joined` is expected to be running. It leaves a `spawning` record to the join that owns it and never respawns an `error` record. There is no Stop action, because the supervisor would start a stopped node again.
 
-Three triggers run the same pass: host startup, a child's exit event, and a 1-minute sweep. Every pass runs on one queue, shared with Retry and with address restarts, so two respawns of one node never overlap.
+Three triggers run the same pass: host startup, a child's exit event, and a 1-minute sweep. Every pass runs on one queue, shared with Retry and with the deliberate restart below, so two respawns of one node never overlap.
 
 - **A respawn changes nothing but the process.** It replays the record's party and claim secret, or its invitation while `joining`, and leaves the status as it was.
 - **A respawned node keeps its addresses.** The identity key is in the working directory, and the new process gets the ports the previous one held. The phone knows the node by the addresses in the code it scanned, so a cadre whose only other device is that phone could not find a node whose port moved.
@@ -166,7 +166,7 @@ Three triggers run the same pass: host startup, a child's exit event, and a 1-mi
 - **A backoff is not carried across a host restart.** A node whose record holds a partly spent budget starts in the startup pass, rather than waiting out a delay measured from an attempt the previous host process made.
 - **Giving up keeps the identity.** The record becomes `error` and the child is stopped but not removed, so the admin chooses between Remove and Reset.
 - **A spawn never replaces a live child.** A node takes seconds to become ready, and one judged dead in that time would be spawned again over itself.
-- **An address restart is not a crash.** `HostedNodeSupervisor.restart`, used when a node's public addresses change, does not spend the attempt budget.
+- **A deliberate restart is not a crash.** `HostedNodeSupervisor.restart`, which the NAT layer uses for the one child it cannot tell where it is reachable ([The one node that is restarted](cadre-host-nat.md#the-one-node-that-is-restarted)), does not spend the attempt budget. It acts on a `joined` record only, narrower than the statuses a pass supervises, and answers whether it restarted the node so its caller can ask again once a join settles.
 
 A handle that no record names is logged at startup and left running, since it may be serving its cadre. `cadre-host node remove <id>` reclaims it.
 

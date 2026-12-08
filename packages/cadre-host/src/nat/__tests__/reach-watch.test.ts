@@ -1,11 +1,13 @@
 /**
- * `ReachWatch` retries forever and complains once.
+ * `ReachWatch` retries forever, complains once, and restarts the one child it cannot talk to.
  *
  * Whether a difference is sent at all, and that it stops once the node's report catches up,
  * are driven end-to-end in `nat-service.test.ts`. What is only visible here is what happens
  * when a child keeps refusing: the send is re-attempted on every pass, because a respawn or
  * a settings edit can clear the cause, but the operator-facing line must not be repeated —
  * the mapping table's backstop pass runs every 60 seconds for as long as that child does.
+ * The restart is here for the same reason: what bounds it is per-child bookkeeping no
+ * end-to-end pass shows.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,6 +23,9 @@ const WANT: PublicReach = { hosts: ['/ip4/203.0.113.10'], ports: { 10003: 10003 
 /** What every node here reports: reachable nowhere, so every pass finds a difference. */
 const REPORTED: NodeSelfReport = { sharedWsPort: null, publicReach: { hosts: [], ports: {} } };
 
+/** What a child from a `cadre-cli` older than `PUT /public-reach` reports: no field at all. */
+const REACHLESS: NodeSelfReport = { sharedWsPort: null, publicReach: undefined };
+
 function running(id: string, dockerId: string): ManagedNodeInfo {
   return {
     id,
@@ -31,7 +36,6 @@ function running(id: string, dockerId: string): ManagedNodeInfo {
     spawnedAt: new Date(0).toISOString(),
     workdir: `/w/${id}`,
     ports: { health: 1, metrics: 2, p2p: 10003, ws: 10004 },
-    announcedAddrs: [],
   };
 }
 
@@ -41,15 +45,32 @@ function watcher(refusal: Error): { watch: ReachWatch; attempts: () => number } 
   const watch = new ReachWatch({
     send: () => { attempts += 1; return Promise.reject(refusal); },
     reread: () => {},
+    restart: () => Promise.resolve(false),
   });
   return { watch, attempts: () => attempts };
+}
+
+/** A watch recording the nodes it asked to restart, each answered with `didRestart`. */
+function restartWatcher(didRestart: boolean): { watch: ReachWatch; restarts: string[] } {
+  const restarts: string[] = [];
+  const watch = new ReachWatch({
+    send: () => Promise.resolve(),
+    reread: () => {},
+    restart: (nodeId) => { restarts.push(nodeId); return Promise.resolve(didRestart); },
+  });
+  return { watch, restarts };
+}
+
+/** Let one pass's fire-and-forget request settle before the next pass runs. */
+function settle(): Promise<void> {
+  return new Promise<void>((r) => { setTimeout(r, 0); });
 }
 
 /** Three passes, each one's rejected send left to settle before the next runs. */
 async function threePasses(watch: ReachWatch, nodes: ManagedNodeInfo[]): Promise<void> {
   for (let i = 0; i < 3; i += 1) {
     watch.check(nodes, () => WANT, () => REPORTED);
-    await new Promise<void>((r) => { setTimeout(r, 0); });
+    await settle();
   }
 }
 
@@ -93,6 +114,38 @@ describe('ReachWatch', () => {
     await threePasses(watch, [running('a', 'pid:tok')]);
 
     expect(attempts()).toBe(3);
+    expect(errors).toEqual([]);
+  });
+
+  it('restarts a child that reports no reach at all, once, and then reports what replaced it', async () => {
+    const { watch, restarts } = restartWatcher(true);
+    // One child too old to be told anything, one answering with a reach of its own.
+    const reported = (nodeId: string): NodeSelfReport => (nodeId === 'old' ? REACHLESS : REPORTED);
+
+    watch.check([running('old', 'pid:first'), running('current', 'pid:c')], () => WANT, reported);
+    await settle();
+    expect(restarts).toEqual(['old']);
+
+    // A different process stands in that node's place now and is no better, so the cadre-cli
+    // this host installs predates the field: another restart would only loop.
+    watch.check([running('old', 'pid:second'), running('current', 'pid:c')], () => WANT, reported);
+    await settle();
+    expect(restarts).toEqual(['old']);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('even after a restart');
+  });
+
+  // What an `unclaimed` or `joining` node gets: left as it is until its join settles, which
+  // only a later pass can notice.
+  it('asks again for a node the supervisor left as it was', async () => {
+    const { watch, restarts } = restartWatcher(false);
+
+    for (let i = 0; i < 2; i += 1) {
+      watch.check([running('a', 'pid:tok')], () => WANT, () => REACHLESS);
+      await settle();
+    }
+
+    expect(restarts).toEqual(['a', 'a']);
     expect(errors).toEqual([]);
   });
 });

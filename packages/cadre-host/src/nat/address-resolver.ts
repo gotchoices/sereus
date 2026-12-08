@@ -39,10 +39,10 @@ export function buildPublicAddresses(input: PublicAddressInput): string[] {
  * `/dns4/<hostname>` when a DDNS hostname is configured (externally managed
  * included), else `/ip4/<externalIp>` when that is a public IPv4, else none.
  *
- * A hostname that is not a DNS name is skipped rather than used: these addresses
- * reach each node as `CADRE_APPEND_ANNOUNCE_ADDRS`, a comma-separated list that
- * cadre-core validates at start, so one bad entry (a pasted URL, a comma) would
- * stop every hosted node from starting.
+ * A hostname that is not a DNS name is skipped rather than used: the host part reaches
+ * each node as `CADRE_PUBLIC_HOSTS`, a comma-separated list that cadre-core validates at
+ * start, so one bad entry (a pasted URL, a comma) would stop every hosted node from
+ * starting.
  *
  * Exported beside {@link buildPublicAddresses} because it is useful on its own: with no
  * port appended it is a `CADRE_PUBLIC_HOSTS` entry, which every node a child runs — its
