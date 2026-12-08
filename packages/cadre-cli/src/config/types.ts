@@ -122,6 +122,23 @@ export interface CliConfig {
      */
     publicHosts?: string[];
     /**
+     * Which of the ports this machine bound the hosts in `publicHosts` actually reach, and
+     * under which number from outside: key = the port bound here, value = the port a peer
+     * dials. The two differ whenever a router entry or a container publishes an inside port
+     * under another number.
+     *
+     * **Absent and empty mean different things**, unlike `publicHosts` where empty means
+     * unset. Absent is no restriction — every bound port advertised at its own number, which
+     * is what a node with no manager gets. Present but empty means the declared hosts reach
+     * NO port, so no declared-host address is advertised at all.
+     *
+     * A key or value that is not a whole port number fails startup, naming the entry. Set it
+     * where a router or a container forwards on a different outside number; a manager that
+     * learns the mapping while the node runs replaces it through `PUT /public-reach` on the
+     * health port instead. See `NetworkConfig.publicPorts` in `@serfab/cadre-core`.
+     */
+    publicPorts?: Record<number, number>;
+    /**
      * The one WebSocket port every per-strand node of this machine publishes on, with the
      * strand's node named in the web-address path.
      *

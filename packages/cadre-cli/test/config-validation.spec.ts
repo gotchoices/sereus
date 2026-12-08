@@ -137,6 +137,28 @@ describe('config file validation', () => {
     });
   });
 
+  /**
+   * `network.publicPorts` is the one field here whose KEY carries meaning — the port this
+   * machine bound — so both halves of an entry are checked, and the empty map has to survive
+   * as a value rather than being dropped as unset: absent means every bound port is reachable
+   * at its own number, empty means none is.
+   */
+  it('accepts a network.publicPorts map and an empty one, and reports a bad key or value at its own path', async () => {
+    await expect(loadValidatedConfig(
+      writeConfig({ ...VALID, network: { publicPorts: { 4001: 40001 } } }), {},
+    )).resolves.toMatchObject({ network: { publicPorts: { 4001: 40001 } } });
+
+    await expect(loadValidatedConfig(
+      writeConfig({ ...VALID, network: { publicPorts: {} } }), {},
+    )).resolves.toMatchObject({ network: { publicPorts: {} } });
+
+    const message = await rejection(loadValidatedConfig(
+      writeConfig({ ...VALID, network: { publicPorts: { eth0: 4001, 4002: 70000 } } }), {},
+    ));
+    expect(message).toContain('network.publicPorts.eth0 must be keyed by the port this machine bound');
+    expect(message).toContain('network.publicPorts.4002 must be a whole port number in 1..65535');
+  });
+
   // The CLI must never reject its own shipped configs.
   it('accepts the shipped example.cadre.yaml with no environment', async () => {
     await expect(loadValidatedConfig(EXAMPLE_CONFIG, {})).resolves.toMatchObject({ nodeClass: 'server' });

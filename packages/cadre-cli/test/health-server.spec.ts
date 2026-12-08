@@ -1,7 +1,8 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { toString as uint8ToString } from 'uint8arrays';
-import { HealthServer } from '../src/server/health.js';
-import type { CadreNode } from '@serfab/cadre-core';
+import { validatePublicReach } from '@serfab/cadre-core';
+import { HealthServer, type HealthServerOptions, type HealthStatus } from '../src/server/health.js';
+import type { CadreNode, PublicReach } from '@serfab/cadre-core';
 
 /**
  * Minimal scriptable CadreNode stand-in for the health server. Records
@@ -40,10 +41,10 @@ describe('HealthServer', () => {
   let server: HealthServer | null = null;
   let node: MockNode;
 
-  async function startServer(seedToken?: string): Promise<{ base: string; metricsBase: string }> {
+  async function startServer(options: Omit<HealthServerOptions, 'healthPort' | 'metricsPort'> = {}): Promise<{ base: string; metricsBase: string }> {
     node = new MockNode();
     // Port 0 + healthBoundPort/metricsBoundPort lets the suite run without a fixed port.
-    server = new HealthServer({ healthPort: 0, metricsPort: 0, seedToken });
+    server = new HealthServer({ healthPort: 0, metricsPort: 0, ...options });
     server.attach(node as unknown as CadreNode);
     await server.start();
     return {
@@ -130,7 +131,7 @@ describe('HealthServer', () => {
 
   describe('with a seed token configured', () => {
     it('rejects a missing bearer (401) without calling applySeed', async () => {
-      const { base } = await startServer(TOKEN);
+      const { base } = await startServer({ seedToken: TOKEN });
       const res = await postSeed(base);
       expect(res.status).toBe(401);
       expect((await res.json()).error).toBe('unauthorized');
@@ -138,7 +139,7 @@ describe('HealthServer', () => {
     });
 
     it('rejects a wrong bearer (401) without calling applySeed', async () => {
-      const { base } = await startServer(TOKEN);
+      const { base } = await startServer({ seedToken: TOKEN });
       const res = await postSeed(base, { authorization: 'Bearer wrong' });
       expect(res.status).toBe(401);
       expect(node.applySeedCalls).toHaveLength(0);
@@ -147,7 +148,7 @@ describe('HealthServer', () => {
     // A node refusing its orchestrator's credential is otherwise invisible in the
     // node's own log — the loan just never gets seeded.
     it('logs why a seed request was refused, never the presented token', async () => {
-      const { base } = await startServer(TOKEN);
+      const { base } = await startServer({ seedToken: TOKEN });
       const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
       try {
         await postSeed(base);
@@ -164,7 +165,7 @@ describe('HealthServer', () => {
     });
 
     it('applies the seed once with the correct bearer (200)', async () => {
-      const { base } = await startServer(TOKEN);
+      const { base } = await startServer({ seedToken: TOKEN });
       const res = await postSeed(base, { authorization: `Bearer ${TOKEN}` });
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ success: true, peersAdded: 1 });
@@ -172,7 +173,7 @@ describe('HealthServer', () => {
     });
 
     it('rejects an over-large body (413) without calling applySeed', async () => {
-      const { base } = await startServer(TOKEN);
+      const { base } = await startServer({ seedToken: TOKEN });
       const huge = JSON.stringify({ seed: 'x'.repeat(300 * 1024) });
       const res = await postSeed(base, { authorization: `Bearer ${TOKEN}` }, huge);
       expect(res.status).toBe(413);
@@ -180,30 +181,103 @@ describe('HealthServer', () => {
     });
 
     it('rejects a body missing the seed field (400) without calling applySeed', async () => {
-      const { base } = await startServer(TOKEN);
+      const { base } = await startServer({ seedToken: TOKEN });
       const res = await postSeed(base, { authorization: `Bearer ${TOKEN}` }, JSON.stringify({}));
       expect(res.status).toBe(400);
       expect(node.applySeedCalls).toHaveLength(0);
     });
 
     it('rejects a malformed JSON body (400) without calling applySeed', async () => {
-      const { base } = await startServer(TOKEN);
+      const { base } = await startServer({ seedToken: TOKEN });
       const res = await postSeed(base, { authorization: `Bearer ${TOKEN}` }, '{not json');
       expect(res.status).toBe(400);
       expect(node.applySeedCalls).toHaveLength(0);
     });
 
     it('does not expose /seed to non-POST methods (404) — the method guard is not auth', async () => {
-      const { base } = await startServer(TOKEN);
+      const { base } = await startServer({ seedToken: TOKEN });
       const res = await fetch(`${base}/seed`, { method: 'GET', headers: { authorization: `Bearer ${TOKEN}` } });
       expect(res.status).toBe(404);
       expect(node.applySeedCalls).toHaveLength(0);
     });
 
     it('still serves probes unauthenticated', async () => {
-      const { base } = await startServer(TOKEN);
+      const { base } = await startServer({ seedToken: TOKEN });
       expect((await fetch(`${base}/health`)).status).toBe(200);
       expect((await fetch(`${base}/status`)).status).toBe(200);
+    });
+  });
+
+  /**
+   * The route a same-machine manager replaces the machine's public reach on. The callbacks
+   * stand in for `start.ts`'s, which keep the value across the node replacement a claim causes;
+   * the validation is cadre-core's own, so a refusal here is the refusal a real node gives.
+   */
+  describe('PUT /public-reach', () => {
+    let reach: PublicReach;
+
+    function putReach(base: string, body: unknown, headers: Record<string, string> = {}) {
+      return fetch(`${base}/public-reach`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', ...headers },
+        body: JSON.stringify(body),
+      });
+    }
+
+    async function statusReach(base: string): Promise<PublicReach> {
+      return ((await (await fetch(`${base}/status`)).json()) as HealthStatus).node.publicReach;
+    }
+
+    async function startWithReach(): Promise<string> {
+      reach = { hosts: [] };
+      const { base } = await startServer({
+        startupToken: TOKEN,
+        publicReach: () => reach,
+        applyPublicReach: (next) => {
+          reach = validatePublicReach(next);
+          return reach;
+        },
+      });
+      return base;
+    }
+
+    it('refuses a request with no bearer (401), leaving the value in force', async () => {
+      const base = await startWithReach();
+      const res = await putReach(base, { hosts: ['/dns4/home.example.net'] });
+      expect(res.status).toBe(401);
+      expect(await statusReach(base)).toEqual({ hosts: [] });
+    });
+
+    it('puts the body in force with the startup token (200), and /status then reports it', async () => {
+      const base = await startWithReach();
+      const res = await putReach(
+        base,
+        { hosts: ['/dns4/home.example.net'], ports: { 10003: 10003, 21000: 31000 } },
+        { authorization: `Bearer ${TOKEN}` },
+      );
+      expect(res.status).toBe(200);
+      const applied = { hosts: ['/dns4/home.example.net'], ports: { 10003: 10003, 21000: 31000 } };
+      expect(await res.json()).toEqual({ publicReach: applied });
+      expect(await statusReach(base)).toEqual(applied);
+    });
+
+    it('refuses a reach cadre-core rejects (400), leaving the last accepted one in force', async () => {
+      const base = await startWithReach();
+      const authorized = { authorization: `Bearer ${TOKEN}` };
+      await putReach(base, { hosts: ['/dns4/home.example.net'] }, authorized);
+
+      // A host naming a port is the refusal the field exists to prevent: `publicHosts` entries
+      // are expanded against the ports a node bound, so one carrying its own means nothing.
+      const res = await putReach(base, { hosts: ['/dns4/home.example.net/tcp/443'] }, authorized);
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toContain('network.publicHosts');
+      expect(await statusReach(base)).toEqual({ hosts: ['/dns4/home.example.net'] });
+    });
+
+    it('is not registered without a startup token (404), whatever bearer is presented', async () => {
+      const { base } = await startServer({ seedToken: TOKEN });
+      const res = await putReach(base, { hosts: [] }, { authorization: `Bearer ${TOKEN}` });
+      expect(res.status).toBe(404);
     });
   });
 });

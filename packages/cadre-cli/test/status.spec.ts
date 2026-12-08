@@ -43,6 +43,7 @@ const HEALTH: HealthStatus = {
       },
     },
     strandPorts: { bound: [51386], sharedWsPort: 7891 },
+    publicReach: { hosts: ['/dns4/node.example.com'], ports: { 7891: 31000 } },
     claim: 'none',
     removed: null,
   },

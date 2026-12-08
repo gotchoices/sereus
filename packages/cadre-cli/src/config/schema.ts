@@ -25,6 +25,7 @@ import {
   booleanValue,
   describeValue,
   finiteNumber,
+  isPlainObject,
   nonEmptyString,
   nonNegativeInteger,
   nonNegativeNumber,
@@ -173,18 +174,66 @@ function storageCrossFields(
   return value;
 }
 
+/** The highest port number any port-valued key here may name. */
+const MAX_PORT = 65535;
+
 /**
- * A whole number in 1..65535 — what `network.strandWsPort` must be.
+ * A whole number in 1..65535 — what `network.strandWsPort` must be, and each value of
+ * `network.publicPorts`.
  *
- * Its cross-field rules — the WebSocket entry it needs, the ports it must not collide with — are
- * cadre-core's own (`resolveStrandWsPort`) and are not restated here: they also read
- * `network.transports`, which no config file can write, so the refusal would differ from the one
- * node start gives.
+ * `strandWsPort`'s cross-field rules — the WebSocket entry it needs, the ports it must not
+ * collide with — are cadre-core's own (`resolveStrandWsPort`) and are not restated here: they
+ * also read `network.transports`, which no config file can write, so the refusal would differ
+ * from the one node start gives.
  */
 const portNumber = numberWhere(
-  (n) => Number.isSafeInteger(n) && n >= 1 && n <= 65535,
-  'a whole port number in 1..65535',
+  (n) => Number.isSafeInteger(n) && n >= 1 && n <= MAX_PORT,
+  `a whole port number in 1..${MAX_PORT}`,
 );
+
+/**
+ * `text` as the whole port number it spells, else undefined. A mapping key arrives as text, and
+ * only its plain decimal spelling is a port: `04001`, `4001.0`, ` 4001` and `4e3` are refused,
+ * because each would be a different key from the one the operator meant and the entry would
+ * silently name a port the machine never bound.
+ */
+function portKey(text: string): number | undefined {
+  const port = Number(text);
+  if (String(port) !== text) return undefined;
+  return Number.isSafeInteger(port) && port >= 1 && port <= MAX_PORT ? port : undefined;
+}
+
+/**
+ * A mapping of bound port to the port it is reached at from outside — what
+ * `network.publicPorts` must be.
+ *
+ * Its KEY carries meaning, which no other field table here has: it names a port this machine
+ * bound. So both halves of every entry are checked and each is reported at its own path. A
+ * `publicPorts:` with no value is rejected rather than read as absent, because absent (no
+ * restriction) and empty (the declared hosts reach no port) say opposite things, and nothing
+ * tells which an operator meant by writing neither.
+ */
+const portMap: Checker<Record<number, number>> = (value, keyPath, ctx) => {
+  if (!isPlainObject(value)) {
+    return ctx.fail(
+      keyPath,
+      `${keyPath} must be a mapping of bound port to outside port, got ${ctx.describe(keyPath, value)}`,
+    );
+  }
+  const before = ctx.problems.length;
+  const out: Record<number, number> = {};
+  for (const [key, outside] of Object.entries(value)) {
+    const entryPath = `${keyPath}.${key}`;
+    const bound = portKey(key);
+    if (bound === undefined) {
+      ctx.fail(entryPath, `${entryPath} must be keyed by the port this machine bound, a whole number in 1..${MAX_PORT}`);
+      continue;
+    }
+    const checked = portNumber(outside, entryPath, ctx);
+    if (checked !== undefined) out[bound] = checked;
+  }
+  return ctx.problems.length === before ? out : undefined;
+};
 
 const network = refine(
   objectOf<Block<'network'>>({
@@ -192,6 +241,7 @@ const network = refine(
     announceAddrs: arrayOf(stringValue),
     appendAnnounceAddrs: arrayOf(stringValue),
     publicHosts: arrayOf(stringValue),
+    publicPorts: portMap,
     strandWsPort: portNumber,
     relayAddrs: arrayOf(stringValue),
     webrtc: booleanValue,

@@ -70,7 +70,7 @@ When the phone has claimed the node, the first terminal prints `✓ Claimed by o
 
 `cadre init` and the Docker image listen on 4001 and 4002. `example.cadre.yaml` listens on TCP 4001 only, so a phone cannot dial a node configured from it until `network.listenAddrs` gains a `/ws` entry or `cadre start --ws-port` is given.
 
-The health and metrics servers bind every interface and have no bind-address option. Keep them behind a firewall: `/status` reveals the node's addresses and party, and the health port serves `POST /seed` when `CADRE_SEED_TOKEN` is set.
+The health and metrics servers bind every interface and have no bind-address option. Keep them behind a firewall: `/status` reveals the node's addresses and party, and the health port serves `POST /seed` with `CADRE_SEED_TOKEN` set and `PUT /public-reach` with `CADRE_STARTUP_TOKEN` set. A reverse proxy in front of it makes forwarded requests look local, defeating that route's same-machine check.
 
 ## Waiting to be claimed
 
@@ -360,7 +360,7 @@ Prints the enrolled approver keys, one per line, or a JSON array under `--json`.
 
 `strandReactivity` and `push` (variable `CADRE_PUSH`) have sections of their own. `storage.type` and `hibernation.enabled` are required when their block is present. Relative paths in `identity.keyFile`, `owner.keyFile` and `claim.secretFile` resolve against the working directory, not the config file's directory.
 
-`storage.allotmentBytes` bounds **each** network this node serves rather than the machine: the control network and every strand are given the figure in full, so a node running N strands can hold up to (N+1) times it. A `file` store is bounded by the filesystem's free space as well, whichever is smaller. It must be a whole number above zero, and only a `file` store may have one — nothing measures a `memory` store, so naming one there is refused rather than ignored. Left out, the node measures only against the free space the filesystem reports. [The storage allotment](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node-storage.md#the-storage-allotment) has what the node does as it fills.
+`storage.allotmentBytes` bounds **each** network this node serves rather than the machine: the control network and every strand are given the figure in full, so a node running N strands can hold up to (N+1) times it. A whole number above zero, and only on a `file` store — nothing measures a `memory` store, so naming one there is refused rather than ignored. Left out, or larger than the filesystem's free space, the node measures against that free space instead. [The storage allotment](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node-storage.md#the-storage-allotment) has what the node does as it fills.
 
 ### Node roles
 
@@ -387,8 +387,8 @@ roles:                      # optional, and so is every role in it
 [Node classes](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node.md#node-classes) says what each role decides, what the presets are, and what `alwaysOn` turns on. `cadre status` prints the resolved roles beside the class, so an operator sees what the node is doing and not only which roles were overridden.
 
 - **A misspelled role, or a value outside a role's own set, stops the node**, in the same report as the rest of the file's problems, rather than falling back to the preset.
-- **`blobHold: on-demand` keeps only the blobs this node put, pinned or read**, instead of a non-evictable hold on every blob its cohorts assign it; it is the `device` default and `eager` is the `server` default. Strand nodes only. A party whose machines all hold on demand keeps one copy of each blob, on the machine that wrote it. See [Holding the network's blobs](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node-storage.md#holding-the-networks-blobs).
-- **`strandCohortMember: false` runs every strand as a client**: the node reads and writes each strand through the machines that store it, keeps no strand data under `storage.path`, and is in no strand's cluster. It then hosts no storage replicas, so a strand no app on the machine has claimed is only announced. A client needs a serving machine reachable to open a strand. See [A node that holds no strand blocks](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node.md#a-node-that-holds-no-strand-blocks).
+- **`blobHold: on-demand` keeps only the blobs this node put, pinned or read**, instead of a non-evictable hold on every blob its cohorts assign it. Strand nodes only; the `device` default, against `eager` for a `server`. See [Holding the network's blobs](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node-storage.md#holding-the-networks-blobs).
+- **`strandCohortMember: false` runs every strand as a client**: the node keeps no strand data under `storage.path` and reads and writes through the machines that do, so it needs one of them reachable to open a strand at all. See [A node that holds no strand blocks](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node.md#a-node-that-holds-no-strand-blocks).
 
 ### Listen and announce addresses
 
@@ -398,27 +398,28 @@ roles:                      # optional, and so is every role in it
 | `network.appendAnnounceAddrs` | `CADRE_APPEND_ANNOUNCE_ADDRS` | Addresses to advertise as well: how to publish a forwarded or public address |
 | `network.announceAddrs` | `CADRE_ANNOUNCE_ADDRS` | Addresses to advertise instead of all others, a relay address included |
 | `network.publicHosts` | `CADRE_PUBLIC_HOSTS` | Hosts this machine is reachable at, with no port (`/dns4/server.example.com`). Unlike the two above, every node on the machine advertises them, each carrying the port it bound itself |
+| `network.publicPorts` | `CADRE_PUBLIC_PORTS` | Bound port to its number from outside, as JSON. Absent: every bound port at its own. Empty: none |
 | `network.strandWsPort` | `CADRE_STRAND_WS_PORT` | The one WebSocket port every per-strand node publishes on, with the strand's node named in the address path. Needs one plain `/ws` entry in `listenAddrs`, whose port it replaces |
 | `network.relayAddrs` | `CADRE_RELAY_ADDRS` | Circuit relays to reserve a slot on, each a dial address ending in the relay's peer ID |
 | `network.webrtc` | `CADRE_WEBRTC` | Offer a WebRTC address as well, so peers reaching this node through a relay can go direct. Needs a relay. Default: off |
 | `network.stunUrls` | `CADRE_STUN_URLS` | Comma-separated `stun:` URLs for `network.webrtc`, replacing the ones derived from the relays |
 | `network.enableRelay` | `CADRE_ENABLE_RELAY` | Run a circuit-relay server. Default: the `alwaysOn` role, so on for a `server` and off for a `device` unless [`roles`](#node-roles) says otherwise |
 
-`network.publicHosts` is what makes this machine's per-strand nodes reachable from another party by name: a strand node's own ports carry no announce entry. A machine whose own interface holds a public address needs no setting at all — each node publishes that itself. Set it only where every port this machine binds is reachable at its own number. A router forward, a UPnP mapping or a container's published-port list covers the ports you opened: the control node's and, with `network.strandWsPort` set, the one shared strand port — not a strand node's TCP port, so a declared host advertises one address nobody can dial for each strand. See [A node's own public address](https://github.com/gotchoices/sereus/blob/master/docs/network/strand-addressing.md#a-nodes-own-public-address).
+`network.publicHosts` is what makes this machine's per-strand nodes reachable from another party by name: a strand node's own ports carry no announce entry. A machine whose own interface holds a public address needs no setting at all — each node publishes that itself. `network.publicPorts` says which of the ports you opened those hosts reach, and under which number from outside; without it every bound port is advertised at its own, a strand node's unopened TCP port included. A manager that learns the mapping only once the node runs sends it to [`PUT /public-reach`](#public-reach) instead. See [A node's own public address](https://github.com/gotchoices/sereus/blob/master/docs/network/strand-addressing.md#a-nodes-own-public-address).
 
 Three more keys have no variable: `network.unauthorizedRelayReservationCap` (default `8`), `network.linkRoundTripMs` (default `3500`; set the same value on every machine of a party) and `network.cohortQueryTimeoutMs` (default: two link round trips). [Configuration](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node.md#configuration) and [Deadlines and the link budget](https://github.com/gotchoices/sereus/blob/master/docs/network/deadlines.md) say what they govern.
 
 - **Bindable transports.** A config file can bind TCP and WebSocket (`/ws`, `/wss`) addresses only. WebRTC has `network.webrtc` instead; a `/webrtc` entry written into `listenAddrs` is refused, since the flag is what also supplies the transport and the ICE servers.
 - **Relays.** Name a relay in `relayAddrs`, not as a `/p2p-circuit` listen address. When no named relay grants a reservation on the first attempt, the start fails ([Relays](https://github.com/gotchoices/sereus/blob/master/docs/network/relay.md)).
-- **Strand nodes.** The configured ports and announce addresses belong to the machine's control node. Set `network.strandWsPort` and every strand node is published on that one port instead, with its own peer ID in the address path — so a single forward, UPnP mapping or published port reaches all of them, however many strands come and go. That is the only strand port to open: each strand node also binds a TCP port, which the OS assigns and nothing can be opened for in advance, for the party's own machines on the LAN. See [Where the port comes from](https://github.com/gotchoices/sereus/blob/master/docs/network/strand-addressing.md#where-the-port-comes-from).
+- **Strand nodes.** The configured ports and announce addresses belong to the machine's control node. `network.strandWsPort` publishes every strand node on one port instead, with its own peer ID in the address path, and it is the only strand port to open: each strand node's other port is a TCP one the OS assigns, for the party's own machines on the LAN. See [Where the port comes from](https://github.com/gotchoices/sereus/blob/master/docs/network/strand-addressing.md#where-the-port-comes-from).
 
 ### Direct connections over WebRTC
 
-`network.webrtc: true` gives the node a WebRTC address alongside its relayed one, so a peer that reached it through a relay can move the connection onto a direct path and take those bytes off the relay ([Direct connections over WebRTC](https://github.com/gotchoices/sereus/blob/master/docs/network/relay.md#direct-connections-over-webrtc)). It is worth turning on for a machine behind NAT that other machines can only reach through a relay, and worth nothing on one with a public or forwarded address, which peers already dial directly.
+`network.webrtc: true` gives the node a WebRTC address alongside its relayed one, so a peer that reached it through a relay can move onto a direct path ([Direct connections over WebRTC](https://github.com/gotchoices/sereus/blob/master/docs/network/relay.md#direct-connections-over-webrtc)). Worth turning on for a machine behind NAT that others reach only through a relay, worth nothing on one with a public or forwarded address.
 
-It needs `network.relayAddrs`: WebRTC's connection setup is signalled over the relayed connection, so with no relay the node logs one line at start and runs unchanged. Off is the default, including in the Docker image.
+It needs `network.relayAddrs`: WebRTC's setup is signalled over the relayed connection, so with no relay the node logs one line at start and runs unchanged. Off is the default, including in the Docker image.
 
-**Platform support.** The transport is `@libp2p/webrtc`, which loads a `node-datachannel` native binary. Prebuilt binaries ship for Linux x64 and arm64 (both glibc and musl, so Alpine is covered), macOS x64 and arm64, and Windows x64 and arm64. An install never fails for want of one — the binaries are optional dependencies filtered by platform — but on a platform with no binary (32-bit ARM, for instance) a node with `network.webrtc: true` fails at start with an error naming `node-datachannel` and the platform. With the flag off, nothing WebRTC-related is loaded at all, so such a platform is unaffected.
+**Platform support.** The transport is `@libp2p/webrtc`, which loads a `node-datachannel` native binary. Prebuilt binaries ship for Linux x64 and arm64 (glibc and musl, so Alpine is covered), macOS x64 and arm64, and Windows x64 and arm64, as platform-filtered optional dependencies — so an install never fails for want of one, but on a platform with none (32-bit ARM) a node with the flag on fails at start naming `node-datachannel`. With it off nothing WebRTC-related loads, so such a platform is unaffected.
 
 ### Strand change notifications
 
@@ -459,7 +460,7 @@ Either platform block may be omitted. A block that is present must carry every f
 
 A variable overrides the config file. Lists are comma-separated, and booleans are `true`, `false`, `1` or `0`. A variable that is set but empty counts as unset, so a Compose default such as `${CADRE_ENABLE_RELAY:-}` does not override the file. An unrecognised `CADRE_*` variable stops the start, except names beginning `CADRE_HOST_`, which belong to cadre-host.
 
-Besides the variables in the [Configuration](#configuration) tables, the commands read ten directly, each described with its option or route: `CADRE_HEALTH_PORT`, `CADRE_METRICS_PORT`, `CADRE_ADMIN_PORT`, `CADRE_STARTUP_TOKEN`, `CADRE_SEED_TOKEN`, `CADRE_OWNER_KEYS` (comma-separated owner keys to pin), `CADRE_CLAIM_SECRET`, `CADRE_INVITATION`, `CADRE_OWNER_GRANT` and `CADRE_OWNER_KEY_PASSPHRASE`.
+Besides the variables in the [Configuration](#configuration) tables, the commands read ten directly, each described with its option or route: `CADRE_HEALTH_PORT`, `CADRE_METRICS_PORT`, `CADRE_ADMIN_PORT`, `CADRE_STARTUP_TOKEN` (the bearer for the admin channel and `PUT /public-reach`), `CADRE_SEED_TOKEN`, `CADRE_OWNER_KEYS` (comma-separated owner keys to pin), `CADRE_CLAIM_SECRET`, `CADRE_INVITATION`, `CADRE_OWNER_GRANT` and `CADRE_OWNER_KEY_PASSPHRASE`.
 
 `CADRE_CONFIG`, `CADRE_CONFIG_FILE` and `CADRE_DEBUG` are accepted too: the systemd unit and the Docker entrypoint read them.
 
@@ -473,7 +474,7 @@ Served on the health port without a credential.
 - `GET /ready`: 200 with `{ "ready": true }` while the node runs, else 503.
 - `GET /status`: 200 with the status object.
 
-The status object is `HealthStatus` in [`src/server/health.ts`](src/server/health.ts). Under `node`, besides the strand and connection counts, it carries `strandPorts.sharedWsPort`, the one strand port to open, the `claim` state (`none`, `awaiting` or `claimed`, with `claimedBy`) and the `invitation`, `ownerGrant` and `removed` records.
+The status object is `HealthStatus` in [`src/server/health.ts`](src/server/health.ts). Under `node`, besides the strand and connection counts, it carries `strandPorts.sharedWsPort`, the one strand port to open, `publicReach` (where the node says it is reachable from outside), the `claim` state (`none`, `awaiting` or `claimed`, with `claimedBy`) and the `invitation`, `ownerGrant` and `removed` records.
 
 ### Metrics
 
@@ -490,6 +491,18 @@ curl -X POST http://localhost:8080/seed \
 ```
 
 It answers 200 with the result of applying the seed, 400 when the seed is malformed or refused, 401 without a matching token, and 413 for a body over 256 KiB. The token decides who may deliver a seed; the seed's signer must still be an owner key the node trusts or has pinned.
+
+### Public reach
+
+`PUT /public-reach` exists only when `CADRE_STARTUP_TOKEN` is set, and only answers a request from this machine; anything else gets a 404. A manager tells the node through it which of its ports are reachable and under which number from outside.
+
+```bash
+curl -X PUT http://localhost:8080/public-reach \
+  -H "Authorization: Bearer $CADRE_STARTUP_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"hosts":["/dns4/home.example.net"],"ports":{"10003":10003,"21000":31000}}'
+```
+
+The body replaces the whole value, in `network.publicHosts` and `network.publicPorts`' shapes, and lasts as long as the process; `/status` reports what is in force. The `handlePublicReachRequest` comment in [`src/server/health.ts`](src/server/health.ts) gives each answer.
 
 ### Admin channel
 

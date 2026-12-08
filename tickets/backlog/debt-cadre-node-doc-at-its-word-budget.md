@@ -83,3 +83,21 @@ Measured in the same review, for whoever picks this up:
 - `packages/cadre-host/README.md` — 3,960. `packages/cadre-provider/README.md` — 4,696. `docs/hosting/cadre-host.md` — 5,838. None of these is at the wall yet.
 
 Both of the documents without headroom are in the path of the tickets still queued behind this one. `implement/cadre-host-makes-strand-ports-reachable-from-outside` names `docs/network/strand-addressing.md` in its `files:` and has seven words to work in. `plan/cadre-host-tells-each-node-which-strand-ports-are-reachable` names both that document and `packages/cadre-cli/src/server/health.ts`, and a change to `/status`'s shape is normally a change to the cadre-cli README's `/status` paragraph, which has nothing left at all.
+
+## Fourth arm, measured again (2026-12-07, implementing `cadre-cli-takes-its-reachable-ports-from-a-manager`)
+
+The arm above predicted this exactly: it named `cadre-host-tells-each-node-which-strand-ports-are-reachable` (then in `plan/`) as the ticket that would reach `packages/cadre-cli/README.md` with "nothing left at all". Its cadre-cli half, `cadre-cli-takes-its-reachable-ports-from-a-manager`, landed a new config key, a new `/status` field and a new HTTP route, whose documentation the ticket asked for in four places. Measured by replicating `scripts/check-docs.mjs`'s counter: the additions came to **251 words** against **1** of headroom.
+
+They were paid for, and the payment is worth recording because it is the first arm where the deletions were not in the paragraph being changed:
+
+- The `network.publicHosts` paragraph had restated the whole router-forward/strandWsPort story that the `**Strand nodes.**` bullet six lines below already tells; the duplicate half went (−45), and that bullet was compressed too (−19).
+- `### Direct connections over WebRTC` restated the mechanism of `docs/network/relay.md#direct-connections-over-webrtc`, which it links, across three paragraphs (−68).
+- The `blobHold` and `strandCohortMember` role bullets each restated the mechanism of the document each then links (−40).
+- `storage.allotmentBytes`'s paragraph restated what the linked storage document says about a filling store (−28).
+- The route's own answers (the status codes and what each means) were left to the `handlePublicReachRequest` comment in `packages/cadre-cli/src/server/health.ts`, with the README giving only the route's existence condition, its caller, a worked `curl` and a pointer — which is what this README already does for the admin channel's routes. That is about **50 words** of reference the README would otherwise carry.
+
+Measured after: **5,995** of 6,000. Five words.
+
+Two things for whoever does the cut. The first four deletions were all genuine "Link instead of restating" fixes, so the README is arguably better for them — but they are also the last of that kind that this file has; a sixth arm cannot be paid the same way. And the fifth is the pattern this ticket exists to stop: a published package's README no longer documents one of its own HTTP routes end to end, because there was no room.
+
+The sibling ticket `cadre-host-tells-each-node-which-strand-ports-are-reachable` is next and writes to `packages/cadre-host/README.md` (3,960 as of the fourth arm) and `docs/hosting/`, so it is not blocked on this. `provider-tells-its-container-which-ports-are-published` writes to `packages/cadre-provider/README.md` (4,696). Neither needs the cadre-cli README again, so the next editor of this file is whoever changes a cadre-cli flag.

@@ -1,30 +1,71 @@
 import http from 'node:http';
 import debug from 'debug';
 import { emptyConnectionPathSummary } from '@serfab/cadre-core';
-import type { CadreNode, CadreRemoval, ConnectionPathSummary, NodeRoles, StrandInstance, StrandPortReport } from '@serfab/cadre-core';
+import type { CadreNode, CadreRemoval, ConnectionPathSummary, NodeRoles, PublicReach, StrandInstance, StrandPortReport } from '@serfab/cadre-core';
 import { bearerRefusal, type BearerRefusal } from './bearer.js';
 
 const log = debug('cadre:cli:health');
 
-const SEED_REFUSAL_REASONS: Record<BearerRefusal, string> = {
-  missing: 'no bearer token presented',
-  mismatch: 'bearer token does not match this node\'s seed token',
+/** One of the health server's bearer-gated routes, for the refusal line it logs. */
+interface GatedRoute {
+  /** Method and path, for the debug log. */
+  readonly route: string;
+  /** What the stderr line calls a request to it. */
+  readonly label: string;
+  /** Which configured token a mismatch names, so an operator knows which one to compare. */
+  readonly credential: string;
+}
+
+const SEED_ROUTE: GatedRoute = { route: 'POST /seed', label: 'Seed request', credential: 'seed token' };
+
+const PUBLIC_REACH_ROUTE: GatedRoute = {
+  route: 'PUT /public-reach',
+  label: 'Public reach request',
+  credential: 'startup token',
 };
 
 /**
- * Record a `POST /seed` refused at the bearer gate — on stderr as well as the
- * debug log, like the node's other seed events, because a node refusing its
- * orchestrator's credential otherwise leaves nothing in its own log to explain
- * a loan that never gets seeded. Says why, never what was presented.
+ * Record a request refused at a bearer gate — on stderr as well as the debug log, like the
+ * node's other seed events, because a node refusing its manager's credential otherwise leaves
+ * nothing in its own log to explain a loan that never gets seeded, or a reach that never takes.
+ * Says why, never what was presented.
  *
- * NOTE: one stderr line per refused request, unthrottled — a client hammering
- * `/seed` fills the node's log (the orchestrator rotates it by size). If that is
- * ever seen, rate-limit this line.
+ * NOTE: one stderr line per refused request, unthrottled — a client hammering a gated route
+ * fills the node's log (the orchestrator rotates it by size). If that is ever seen, rate-limit
+ * this line.
  */
-function logSeedRefusal(refusal: BearerRefusal): void {
-  const reason = SEED_REFUSAL_REASONS[refusal];
-  log('POST /seed refused (401): %s', reason);
-  console.error(`✗ Seed request refused (401): ${reason}`);
+function logBearerRefusal({ route, label, credential }: GatedRoute, refusal: BearerRefusal): void {
+  const reason = refusal === 'missing'
+    ? 'no bearer token presented'
+    : `bearer token does not match this node's ${credential}`;
+  log('%s refused (401): %s', route, reason);
+  console.error(`✗ ${label} refused (401): ${reason}`);
+}
+
+/** How a dual-stack listener spells an IPv4 peer address. */
+const IPV4_MAPPED_PREFIX = '::ffff:';
+
+const LOOPBACK_IPV4 = /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
+
+/**
+ * Whether `req` reached this server from the machine it runs on: `127.0.0.0/8`, `::1`, or the
+ * IPv4-mapped form (`::ffff:127.0.0.1`) a dual-stack listener reports for an IPv4 loopback
+ * client. The health port binds every interface, so a route meant for a same-machine manager
+ * has to check this itself.
+ *
+ * NOTE: a reverse proxy on the same machine makes every request it forwards look local — the
+ * bearer is what still gates the route. `README.md` says so under its health-port warning.
+ *
+ * NOTE: any other spelling of a local address — an IPv6 loopback carrying a zone suffix, say —
+ * reads as off-machine and gets the route's 404. Node reports `::1` for a loopback peer and the
+ * mapped form for an IPv4 one, so no third spelling has been seen; if one ever is, it shows up
+ * as a manager whose writes silently 404.
+ */
+function isLoopbackRequest(req: http.IncomingMessage): boolean {
+  const address = req.socket.remoteAddress;
+  if (address === undefined) return false;
+  const bare = address.startsWith(IPV4_MAPPED_PREFIX) ? address.slice(IPV4_MAPPED_PREFIX.length) : address;
+  return bare === '::1' || LOOPBACK_IPV4.test(bare);
 }
 
 /**
@@ -58,8 +99,35 @@ function healthState(isRunning: boolean, removal: CadreRemoval | undefined): Hea
   return isRunning ? 'healthy' : 'starting';
 }
 
-/** Maximum seed request body size (256 KiB) — seeds are small. Mirrors AdminServer. */
-const MAX_SEED_BODY_BYTES = 256 * 1024;
+/**
+ * Maximum body size (256 KiB) for the health server's mutating routes — a seed and a public
+ * reach are both small. Mirrors AdminServer.
+ */
+const MAX_BODY_BYTES = 256 * 1024;
+
+/**
+ * `req`'s body as text, bounded so an over-large body cannot be used for memory exhaustion
+ * before the JSON parse. Answers 413 itself and returns undefined when the bound is passed, so
+ * the caller is then done with the request.
+ */
+async function readBoundedBody(req: http.IncomingMessage, res: http.ServerResponse): Promise<string | undefined> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = chunk as Buffer;
+    total += buf.length;
+    if (total > MAX_BODY_BYTES) {
+      res.writeHead(413, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: false, error: 'Request body too large' }));
+      return undefined;
+    }
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+/** Where a health server built with no public-reach callback reports the machine as reachable. */
+const NO_PUBLIC_REACH: PublicReach = { hosts: [] };
 
 /** What `/status` and `/metrics` report about this machine's strand ports with no node attached. */
 const NO_STRAND_PORTS: StrandPortReport = { bound: [], sharedWsPort: null };
@@ -98,6 +166,33 @@ export interface HealthServerOptions {
    * trusted, and a trusted seed still requires a valid bearer to be delivered.
    */
   seedToken?: string;
+  /**
+   * Bearer token that gates `PUT /public-reach`, the route a same-machine manager replaces the
+   * node's public reach on. Empty/undefined (the default) leaves the route **unregistered**, so
+   * it falls through to 404 — the same rule {@link seedToken} follows for its own route.
+   *
+   * `cadre start` passes `CADRE_STARTUP_TOKEN`, which cadre-host already generates per spawn and
+   * keeps on the child's record, so a manager needs nothing provisioned. That token was only
+   * ever presented on loopback before this route existed, so the route also refuses any request
+   * whose source address is not loopback ({@link isLoopbackRequest}) — reusing the credential
+   * must not widen where it is accepted.
+   */
+  startupToken?: string;
+  /**
+   * Where this machine is reachable from outside, as the START COMMAND holds it, read on every
+   * `/status`: `start.ts` replaces the `CadreNode` when an unclaimed node is claimed, and a
+   * value read off the node would flicker back to the config's at exactly that moment. Absent
+   * (the default): `node.publicReach` reports no declared host.
+   */
+  publicReach?: () => PublicReach;
+  /**
+   * Put a new public reach in force, answering the value then in force and throwing on a
+   * malformed one — what `PUT /public-reach` calls. Its caller owns applying it to the node and
+   * keeping it across a node replacement; this server neither reads nor writes the node for it.
+   * Absent (the default): every replacement is refused, which is what a health server built
+   * without the callback should do. No `cadre start` path builds one that way.
+   */
+  applyPublicReach?: (reach: PublicReach) => PublicReach;
   /**
    * What `cadre start` knows about the node's claim, read on every `/status` so a claim
    * accepted in this process shows at once. Absent: no claim secret, `node.claim` is `none`.
@@ -214,6 +309,14 @@ export interface HealthStatus {
      * configured for as long as `status` reads `starting`.
      */
     strandPorts: StrandPortReport;
+    /**
+     * Where this machine says it is reachable from outside: the declared hosts and, when a
+     * manager has named one, the outside port number each bound port is reached at. The value
+     * `cadre start` holds, which `PUT /public-reach` replaces and a process restart resets to
+     * `network.publicHosts` and `network.publicPorts`. A manager compares it with what it wants
+     * the node to hold (`samePublicReach` in cadre-core) and writes only on a difference.
+     */
+    publicReach: PublicReach;
     /** cadre-host's join flow polls this to learn when its node has been claimed. */
     claim: ClaimState;
     /**
@@ -278,6 +381,11 @@ export class HealthServer {
       nodeClass: options.nodeClass ?? '',
       roles: options.roles ?? null,
       seedToken: options.seedToken ?? '',
+      startupToken: options.startupToken ?? '',
+      publicReach: options.publicReach ?? (() => NO_PUBLIC_REACH),
+      applyPublicReach: options.applyPublicReach ?? (() => {
+        throw new Error('this node accepts no public reach: it was started without one to replace');
+      }),
       claim: options.claim ?? (() => ({ secretConfigured: false })),
       invitation: options.invitation ?? (() => undefined),
       ownerGrant: options.ownerGrant ?? (() => undefined),
@@ -353,6 +461,7 @@ export class HealthServer {
         strands: { total: strands.size, syncing, active, idle, hibernating },
         connectionPaths,
         strandPorts: this.node?.strandPortReport() ?? NO_STRAND_PORTS,
+        publicReach: this.options.publicReach(),
         claim: claimState(claim),
         ...(claim.claimedBy !== undefined ? { claimedBy: claim.claimedBy } : {}),
         ...(invitation ? { invitation } : {}),
@@ -479,9 +588,12 @@ export class HealthServer {
             // Seed delivery is registered only when a token is configured;
             // otherwise it falls through to 404 (no remotely-mutable surface).
             await this.handleSeedRequest(req, res);
+          } else if (url.pathname === '/public-reach' && req.method === 'PUT' && this.options.startupToken.length > 0) {
+            // Registered only with a startup token, as `/seed` is with its own; the route itself
+            // then refuses anything but a same-machine request.
+            await this.handlePublicReachRequest(req, res);
           } else {
-            res.writeHead(404, { 'Content-Type': 'text/plain' });
-            res.end('Not Found');
+            this.notFound(res);
           }
         } catch (error) {
           log('Health server error: %o', error);
@@ -498,6 +610,58 @@ export class HealthServer {
     });
   }
 
+  /**
+   * `PUT /public-reach`: replace where this machine is reachable from outside with the
+   * `PublicReach` in the body, and answer the value then in force. For a manager that learns
+   * the machine's port mapping while the node runs — a router entry that lands, a container's
+   * published ports — since a strand node's direct port is chosen by the operating system and
+   * so cannot be named in a config file (`docs/network/strand-addressing.md` → "A node's own
+   * public address").
+   *
+   * Three gates, in this order: the request must come from this machine, carry the startup
+   * token, and find a node attached. The loopback refusal is a 404 rather than a 403 so that
+   * from off the machine the route is indistinguishable from one that was never registered.
+   */
+  private async handlePublicReachRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    if (!isLoopbackRequest(req)) {
+      this.notFound(res);
+      return;
+    }
+    const refusal = bearerRefusal(req, this.options.startupToken);
+    if (refusal) {
+      logBearerRefusal(PUBLIC_REACH_ROUTE, refusal);
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: false, error: 'unauthorized' }));
+      return;
+    }
+    // A node started removed runs no node at all, and its reach is then only what the config
+    // said; there is nothing for a replacement to take effect on.
+    if (!this.node) {
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: false, error: 'Node not attached' }));
+      return;
+    }
+    const body = await readBoundedBody(req, res);
+    if (body === undefined) return;
+
+    try {
+      const applied = this.options.applyPublicReach(JSON.parse(body) as PublicReach);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ publicReach: applied }));
+    } catch (error) {
+      // Malformed JSON and a reach cadre-core refuses answer alike: the value in force is
+      // unchanged either way, and the message names the field at fault.
+      log('Public reach request error: %o', error);
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: false, error: error instanceof Error ? error.message : 'Invalid request' }));
+    }
+  }
+
+  private notFound(res: http.ServerResponse): void {
+    res.writeHead(404, { 'Content-Type': 'text/plain' });
+    res.end('Not Found');
+  }
+
   private async handleSeedRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     // Authenticate the *delivery path* before touching the body. This gate only
     // stops anonymous peers from driving applySeed / peer-store mutation; it does
@@ -507,7 +671,7 @@ export class HealthServer {
     // below — so a node with no pin rejects the seed even with a valid bearer.
     const refusal = bearerRefusal(req, this.options.seedToken);
     if (refusal) {
-      logSeedRefusal(refusal);
+      logBearerRefusal(SEED_ROUTE, refusal);
       res.writeHead(401, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ success: false, error: 'unauthorized' }));
       return;
@@ -519,21 +683,8 @@ export class HealthServer {
       return;
     }
 
-    // Read request body, bounded so an unauthenticated-sized body can't be used
-    // for memory exhaustion before the JSON parse.
-    const chunks: Buffer[] = [];
-    let total = 0;
-    for await (const chunk of req) {
-      const buf = chunk as Buffer;
-      total += buf.length;
-      if (total > MAX_SEED_BODY_BYTES) {
-        res.writeHead(413, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ success: false, error: 'Request body too large' }));
-        return;
-      }
-      chunks.push(buf);
-    }
-    const body = Buffer.concat(chunks).toString('utf8');
+    const body = await readBoundedBody(req, res);
+    if (body === undefined) return;
 
     try {
       const { seed } = JSON.parse(body) as { seed?: string };

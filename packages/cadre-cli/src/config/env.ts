@@ -51,6 +51,9 @@ export const ENV_MAPPINGS = {
   // Host-only prefixes, no port — the one announce-shaped setting every node on the machine
   // takes, strand nodes included, which is why cadre-host passes it per child.
   CADRE_PUBLIC_HOSTS: { path: 'network.publicHosts', kind: 'list' },
+  // The outside port each bound port is reached at, as one JSON object (`{"4001":4001}`): the
+  // keys are ports, not a fixed set of names, so there is no dotted leaf per entry to override.
+  CADRE_PUBLIC_PORTS: { path: 'network.publicPorts', kind: 'json' },
   // The one WebSocket port every strand node of this machine publishes on — one router entry for
   // all of them, whatever strands come and go.
   CADRE_STRAND_WS_PORT: { path: 'network.strandWsPort', kind: 'number' },

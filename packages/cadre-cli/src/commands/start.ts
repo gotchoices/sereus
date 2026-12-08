@@ -5,6 +5,8 @@ import {
   pinnedKeyTrustPolicy,
   requireEd25519PublicKeyB64,
   resolveNodeRoles,
+  resolvePublicReach,
+  samePublicReach,
   type CadreNode,
   type CadreRemoval,
   type ControlNetworkSeed,
@@ -13,6 +15,7 @@ import {
   type SeedTrustPolicy,
   type CadreInvitation,
   type OwnerGrantBundle,
+  type PublicReach,
   describeThrown,
 } from '@serfab/cadre-core';
 import { fromString } from 'uint8arrays';
@@ -231,6 +234,31 @@ function reportClaimOnRecord(claim: ClaimRecord, configuredPartyId: string): voi
   console.log(`• Claimed by owner ${claim.ownerKey.slice(0, 8)} into party ${claim.partyId}${placeholder}`);
 }
 
+/** `reach` in one log line: where the machine says it is reachable, and on which ports. */
+function describePublicReach({ hosts, ports }: PublicReach): string {
+  const where = hosts.length > 0 ? hosts.join(', ') : 'no declared host';
+  if (ports === undefined) return `${where}, every bound port at its own number`;
+  const entries = Object.entries(ports)
+    .map(([bound, outside]) => (Number(bound) === outside ? bound : `${bound} as ${outside}`));
+  return `${where}, ${entries.length > 0 ? entries.join(', ') : 'no port reachable'}`;
+}
+
+/**
+ * Write `reach` back into the `network` block later nodes are built from, so the node
+ * `restartIntoClaimedParty` builds after a claim starts with what a manager set rather than
+ * with what the config file said.
+ *
+ * `ports` is deleted rather than set to `{}` when the reach carries none: absent means no
+ * restriction and empty means the declared hosts reach no port, and the two must not be
+ * conflated on the way back into the config.
+ */
+function writeBackPublicReach(config: ResolvedConfig, reach: PublicReach): void {
+  if (!config.network) config.network = {};
+  config.network.publicHosts = reach.hosts;
+  if (reach.ports === undefined) delete config.network.publicPorts;
+  else config.network.publicPorts = reach.ports;
+}
+
 /** The `cadre start` options the health server is built from. */
 interface HealthServerFlags {
   healthServer?: boolean;
@@ -251,7 +279,7 @@ async function startHealthServer(
   flags: HealthServerFlags,
   nodeConfig: Pick<ResolvedConfig, 'nodeClass' | 'roles'>,
   node: CadreNode | undefined,
-  facts: Pick<HealthServerOptions, 'claim' | 'invitation' | 'ownerGrant' | 'removal'>,
+  facts: Pick<HealthServerOptions, 'claim' | 'invitation' | 'ownerGrant' | 'removal' | 'publicReach' | 'applyPublicReach'>,
 ): Promise<HealthServer | null> {
   if (flags.healthServer === false) return null;
   const healthPort = parseInt(commandEnv('CADRE_HEALTH_PORT') ?? flags.healthPort, 10);
@@ -261,6 +289,10 @@ async function startHealthServer(
   // the health port serves read-only liveness/readiness probes. Keep this
   // distinct from CADRE_STARTUP_TOKEN (PID-verify / admin-channel bearer).
   const seedToken = commandEnv('CADRE_SEED_TOKEN') ?? '';
+  // PUT /public-reach is registered only when CADRE_STARTUP_TOKEN is set, and only answers a
+  // request from this machine. cadre-host already generates the token per spawn, so a manager
+  // needs nothing provisioned to tell its node which ports it opened.
+  const startupToken = commandEnv('CADRE_STARTUP_TOKEN') ?? '';
 
   const healthServer = new HealthServer({
     healthPort,
@@ -268,6 +300,7 @@ async function startHealthServer(
     nodeClass: nodeConfig.nodeClass,
     roles: resolveNodeRoles(nodeConfig.nodeClass, nodeConfig.roles),
     seedToken,
+    startupToken,
     ...facts,
   });
   if (node) healthServer.attach(node);
@@ -415,11 +448,19 @@ export const startCommand = new Command('start')
       // The removal on record for this node's party, or the one the node reports in this process.
       // A node an owner removed is not started again (`removal-marker.ts` says why).
       let removal = readRemovalMarker(config.nodeStateDir, partyId);
+
+      // Where this machine is reachable from outside, as this command holds it: what the config
+      // resolves to now, then whatever the last accepted `PUT /public-reach` replaced it with.
+      // Held here and not read off the node because `restartIntoClaimedParty` replaces the node
+      // object, and a value living only there would be lost at exactly the moment a hosted node
+      // joins its cadre — and `/status` would flicker back to the config's in the meantime.
+      let reachInForce = resolvePublicReach(config.network);
       const statusFacts = {
         claim: () => ({ secretConfigured: claimSecret !== undefined, claimedBy: claimRecord?.ownerKey }),
         invitation: () => invitationStatus,
         ownerGrant: () => ownerGrantStatus,
         removal: () => removal,
+        publicReach: () => reachInForce,
       };
       if (removal) {
         const healthServer = await startHealthServer(options, config, undefined, statusFacts);
@@ -451,7 +492,25 @@ export const startCommand = new Command('start')
       // starts removed. If that exit is ever seen, skip those steps once `removal` is set.
       stopWhenRemoved(node, config.nodeStateDir, noteRemoval);
 
-      const healthServer = await startHealthServer(options, config, node, statusFacts);
+      /**
+       * Put a reach a manager sent in force: validated and applied by the node that holds the
+       * machine's addresses, then kept here and written back into the config.
+       *
+       * The write-back is unconditional, so a request that lands during the claim restart —
+       * after the old node stopped and before the new one is built — still reaches the node
+       * built a moment later, which reads the config. One line per accepted CHANGE, not per
+       * request: a manager re-sending a reach the node already holds must not fill the log.
+       */
+      const applyPublicReach = (reach: PublicReach): PublicReach => {
+        const applied = node.setPublicReach(reach);
+        const changed = !samePublicReach(applied, reachInForce);
+        reachInForce = applied;
+        writeBackPublicReach(config, applied);
+        if (changed) console.log(`• Public reach set: ${describePublicReach(applied)}`);
+        return applied;
+      };
+
+      const healthServer = await startHealthServer(options, config, node, { ...statusFacts, applyPublicReach });
 
       // The admin channel is created after owner init below; declared here
       // so graceful shutdown can close it.
