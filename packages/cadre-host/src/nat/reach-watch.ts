@@ -43,6 +43,7 @@ export interface ReachWatchOptions {
 export class ReachWatch {
   private readonly send: PublicReachSender;
   private readonly reread: (nodeId: string) => void;
+  private readonly restart: (nodeId: string) => Promise<boolean>;
   /** Node ids with a request in flight. */
   private readonly inFlight = new Set<string>();
   /** Node ids with a restart asked for and not yet answered. */
@@ -55,8 +56,6 @@ export class ReachWatch {
   private readonly restartedChild = new Map<string, string>();
   /** The complaint already made about each child PROCESS — see {@link firstComplaint}. */
   private readonly reported = new Map<string, string>();
-
-  private readonly restart: (nodeId: string) => Promise<boolean>;
 
   constructor(opts: ReachWatchOptions) {
     this.send = opts.send;
@@ -131,10 +130,10 @@ export class ReachWatch {
    * with the current reach in its environment. This is the only restart cadre-host performs
    * for an address.
    *
-   * Once per child process, which bounds it: a node restarted here comes back as a different
-   * process, and a reachless child of THAT process means the installed `cadre-cli` is itself
-   * older than the route. No restart changes that, so it costs one console line and the node
-   * is left advertising whatever it started with.
+   * Once per node, which bounds it: a node restarted here comes back as a different process,
+   * and a reachless child of THAT process means the installed `cadre-cli` is itself older
+   * than the route. No restart changes that, so it costs one console line — said once per
+   * child — and the node is left advertising whatever it started with.
    */
   private reachlessChild(node: ManagedNodeInfo): void {
     if (this.restarting.has(node.id)) return;
