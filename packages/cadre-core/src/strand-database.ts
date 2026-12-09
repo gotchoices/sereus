@@ -8,7 +8,7 @@ import type { IKVStore } from '@optimystic/db-p2p';
 import type { SAppConfig } from './types.js';
 import type { PartyStrandPeer } from './strand-party-peers.js';
 import { bootstrapFounderMembership } from './strand-membership-writer.js';
-import { bindStrandDatabase } from './strand-local-write.js';
+import { bindStrandWrites, type StrandLocalWrites } from './strand-local-write.js';
 import { strandMemberKeyPair } from './strand-member-key.js';
 import { StrandCommitRecord } from './strand-commit-durability.js';
 import type { StrandCommitDurability, StrandCommitListeners } from './strand-commit-durability.js';
@@ -88,6 +88,14 @@ export interface StrandDatabaseConfig extends StrandCommitListeners {
    * offline mode, which does not track them.
    */
   partyMachines?: () => readonly PartyStrandPeer[];
+  /**
+   * This strand runtime's in-flight write marker (`strand-local-write.ts`), bound to the database
+   * as it is composed so cadre-core's own membership writes through it are not read as another
+   * machine's activity by the runtime's arrival detector. One marker per runtime, so two nodes
+   * holding the same strand in one process do not mask each other. Absent on a database composed
+   * outside `StrandInstanceManager` (a fixture): its writes are then unmarked.
+   */
+  localWrites?: StrandLocalWrites;
 }
 
 /** {@link StrandDatabaseConfig.offline}: one build's journal, the strand's mode, and where to report. */
@@ -172,11 +180,13 @@ export class StrandDatabase {
     const offline = this.config.offline && { journal: await this.config.offline.journal() };
     const cohortReachability = this.config.offline?.cohortReachability;
     this.db = new Database();
-    // Which strand this database belongs to, so cadre-core's own strand writes through it can be
-    // marked as this machine's (`strand-local-write.ts`): the membership writers are handed a bare
-    // `Database` and no strand id, and the strand's arrival detector must not read their change
-    // events as another machine's activity.
-    bindStrandDatabase(this.db, sid);
+    // Which runtime's in-flight marker strand writes through this database belong to
+    // (`strand-local-write.ts`): the membership writers are handed a bare `Database` and nothing
+    // else, and the runtime's arrival detector must not read their change events as another
+    // machine's activity.
+    if (this.config.localWrites) {
+      bindStrandWrites(this.db, this.config.localWrites);
+    }
 
     // Delegate to the shared composition. The node is injected, so:
     //  - `connectToStrand` never creates or stops a node; `StrandInstanceManager`

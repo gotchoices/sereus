@@ -272,6 +272,7 @@ A formation invitation may carry a `validationUrl`: an HTTP endpoint run by an a
 | --- | --- |
 | `strand:commit-durability` | A commit on a strand's database wrote something. The node's own membership writes are included. |
 | `strand:commit-held` | A commit reported as `followed` is now held by every machine assigned the blocks it wrote. |
+| `strand:activity-detected` | Data another machine wrote landed on a strand this machine stores. Arrivals close together are folded into one event; this machine's own membership writes are excluded, and a machine that holds none of the strand's blocks never sees one ([Server fan-out](strands/hibernation.md#server-fan-out)). |
 | `strand:offline-status` | A transaction in the offline queue changed status. |
 | `strand:queue-state` | A strand's offline queue or mode changed, and each time its database is published. |
 | `strand:app-schema-deferred` | A strand's database was published while its app schema apply waits for the queue or the cohort. |

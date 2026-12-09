@@ -10,7 +10,7 @@ import type { StrandOfflineConfig, StrandOfflineListeners, StrandOfflineMode } f
 import type { StrandAppSchemaListeners } from './strand-app-schema-report.js';
 import { PeerJoinBackfill, type PeerJoinBackfillConfig } from './peer-join-backfill.js';
 import { StrandActivityDetector, type StrandActivityDetected } from './strand-activity-detector.js';
-import { localStrandWriteInFlight } from './strand-local-write.js';
+import { StrandLocalWrites } from './strand-local-write.js';
 import { WebrtcUpgradeService } from './webrtc-upgrade.js';
 import { strandNetworkStatePersistence, type StrandNetworkStateStore } from './strand-network-state.js';
 import {
@@ -822,6 +822,16 @@ export class StrandInstanceManager {
    * see that method and the module comment.
    */
   private activityDetectors: Map<string, StrandActivityDetector> = new Map();
+  /**
+   * The per-runtime in-flight write marker (`strand-local-write.ts`), keyed by strand id: how many
+   * writes THIS runtime is making through its own database right now, which is what tells its
+   * {@link activityDetectors} entry an arrival apart from a membership write of its own. One
+   * marker per runtime rather than one per strand id, so two nodes holding the same strand in one
+   * process — every integration scenario — do not mask each other's arrivals. Created in
+   * `buildStrandRuntime` before the database phase, handed to that phase's database and to the
+   * detector, and dropped in {@link releaseRuntime} with them.
+   */
+  private localWrites: Map<string, StrandLocalWrites> = new Map();
   /**
    * The per-strand revoked-peer enforcer (closed strands only), keyed by strand
    * id. Same lifecycle rationale as {@link backfills}: created in
@@ -1723,6 +1733,14 @@ export class StrandInstanceManager {
       this.webrtcUpgrades.set(strandId, webrtcUpgrade);
       webrtcUpgrade.start();
 
+      // This runtime's in-flight write marker, so a membership write of its own is not reported
+      // as another machine's activity (`strand-local-write.ts`). One per runtime rather than one
+      // per strand id, so two nodes holding this strand in one process do not mask each other.
+      // Created unconditionally: the database phase below binds it to the database it builds,
+      // and whether anything reads it is the detector's business, not the database's.
+      const localWrites = new StrandLocalWrites();
+      this.localWrites.set(strandId, localWrites);
+
       // The arrival detector, BEFORE the database phase and not beside the peer-join catch-up
       // below: the phase itself can publish the database (a founder, a warm restart), and the
       // publish is what arms this. Built only when the node has storage of its own — a client
@@ -1734,9 +1752,7 @@ export class StrandInstanceManager {
         this.activityDetectors.set(strandId, new StrandActivityDetector({
           strandId,
           subscribeStorageChanges: (listener) => activityStorageRepo.onAnyCollectionChange(listener),
-          // This machine's own strand writes, so a membership write of its own is not reported as
-          // another machine's activity (`strand-local-write.ts`).
-          localWriteInFlight: () => localStrandWriteInFlight(strandId),
+          localWriteInFlight: () => localWrites.active,
           // Looked up in `launchConfigs` at CALL time rather than captured, so a resume's config
           // is the one that reports — the same reason the backfill's `onGranted` looks itself up.
           onDetected: (detected) => this.launchConfigs.get(strandId)?.onActivityDetected?.(detected)
@@ -1992,6 +2008,7 @@ export class StrandInstanceManager {
     // machine is allowed to write to the strand.
     let t0 = performance.now();
     const partyMachines = this.partyMachines.get(strandId);
+    const localWrites = this.localWrites.get(strandId);
     const strandDb = new StrandDatabase({
       strandId,
       sAppConfig: config.sAppConfig,
@@ -2014,7 +2031,11 @@ export class StrandInstanceManager {
       onCommitHeld: config.onCommitHeld,
       offline: this.offlineDatabaseConfig(strandId, config.offline, this.offlineCohortGate(strandId, node)),
       appSchema: config.appSchema,
-      ...(partyMachines && { partyMachines: () => partyMachines.machines() })
+      ...(partyMachines && { partyMachines: () => partyMachines.machines() }),
+      // The runtime's in-flight write marker, so this build's own membership writes are excluded
+      // from what its arrival detector reports. Absent only for a database built outside
+      // `buildStrandRuntime`, which has no detector to confuse.
+      ...(localWrites && { localWrites })
     });
     const storageRepo = node.storageRepo;
     const gate = new StrandFirstSyncGate({
@@ -2416,6 +2437,9 @@ export class StrandInstanceManager {
       activityDetector.disarm();
       this.activityDetectors.delete(instance.strandId);
     }
+    // The detector's in-flight write marker goes with it: the next launch gets its own, and the
+    // database this one was bound to is about to close.
+    this.localWrites.delete(instance.strandId);
     // The revoked-peer enforcer goes with the runtime it gated: a resume
     // rebuilds it with a fresh (initially empty, fail-open) snapshot.
     const revocationEnforcer = this.revocationEnforcers.get(instance.strandId);

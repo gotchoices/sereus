@@ -281,9 +281,9 @@ async function execStrandTransaction(
   refuseBehindOfflineQueue(db);
   // Marked as a write this machine is making, so the strand's arrival detector does not read the
   // change events this commit raises as another machine's activity and wake the party's phones for
-  // this node's own membership write (`strand-local-write.ts`). This is the sole `db.exec` site for
-  // a strand in the package, so wrapping it covers every write cadre-core makes of its own accord.
-  // Outside the offline-queue refusal above, which runs nothing.
+  // this node's own membership write (`strand-local-write.ts`). This is the one strand write path
+  // in the package, so wrapping it covers every write cadre-core makes of its own accord. Outside
+  // the offline-queue refusal above, which runs nothing.
   return inLocalStrandWrite(db, () => runStrandTransaction(db, statements, options));
 }
 
