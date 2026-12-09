@@ -3,6 +3,9 @@ export { offlineControllerOf } from './offline-controllers.js';
 // Control database extensions (docs/cadre/control-replication.md): one party's own tables, stored
 // on the control network its machines already share. cadre-core composes these; nothing else does.
 export { connectToExtension, ExtensionSchemaMalformedError, ExtensionJournalNotDurableError } from './compose-extension.js';
+// The extension id rule, beside the connect that turns an id into a Quereus schema name, a
+// collection id segment and a journal label. cadre-core re-exports all three.
+export { isValidExtensionId, assertExtensionId, InvalidExtensionIdError } from './extension-id.js';
 export {
 	EXTENSION_SCHEMA_VERSION_TAG,
 	EXTENSION_SCHEMA_BASELINE_VERSION,
@@ -53,7 +56,7 @@ export {
 } from './cluster-size.js';
 export type {
 	StrandConnectionOptions, StrandAppSchemaOptions, SereusPluginResult, StrandTransactor, StrandOfflineOptions, StrandOfflineController, StrandBlobService, AppSchemaOutcome, AppSchemaWait,
-	ExtensionConnectionOptions, ExtensionConnection,
+	ExtensionConnectionOptions, ExtensionConnection, ExtensionOfflineController,
 } from './types.js';
 // The vocabulary of a strand's large values (docs/strands/blobs.md). Re-exported for the same reason
 // `CohortOutOfSpaceError` is: an app reads a reference out of a row as a plain `string` and needs it

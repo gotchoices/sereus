@@ -16,16 +16,26 @@
  *    a file-backed key-value store.
  *
  * That is the same reason a strand id is validated at the seam that starts a strand
- * (`assertStrandScopeKey` in `storage-scope.ts`), and the rule is deliberately stricter here,
- * because an id has to be all three names at once rather than only a storage key.
+ * (`assertStrandScopeKey` in cadre-core's `storage-scope.ts`), and the rule is deliberately
+ * stricter here, because an id has to be all three names at once rather than only a storage key.
  *
- * WHY `cadrecontrol` IS RESERVED. A collection id carries the schema name as a path segment, and
- * the control database declares schema `CadreControl` — whose collections are
- * `default/cadrecontrol/<Table>`. An extension named `cadrecontrol` would store under the party's
- * own control collection ids. The other reserved names are either Quereus's own schema names
- * (`main`, `temp`, `default`, `committed`), the two schema names this repo's own compositions
- * already declare (`strand`, `app`), or vocabulary an application must not be able to shadow
- * (`optimystic`, `sereus`, `ext`, the journal label's own prefix).
+ * It lives in this package, beside the composition that turns the id into those three names, so
+ * `connectToExtension` can refuse an invalid one itself rather than trusting a precondition. The
+ * same reason `party-id-function.ts` is here: cadre-core depends on this package and not the
+ * reverse, and cadre-core re-exports all three names from its own index.
+ *
+ * WHY `cadrecontrol` IS RESERVED. A collection id carries the schema name as a path segment with
+ * the catalog's own spelling, and the control database declares schema `CadreControl`, so its
+ * collections are `default/CadreControl/<Table>`. Optimystic compares collection ids as exact
+ * strings, so an extension named `cadrecontrol` would in fact store at `default/cadrecontrol/…`,
+ * one character of casing away from the party's own control collections and not on top of them.
+ * The name is reserved because that is too thin a margin to rely on: nothing promises the control
+ * schema keeps its casing, and a store that ever keyed a collection id case-insensitively (a path
+ * on Windows or macOS) would make the two one collection. Reserving it costs an application
+ * nothing. The other reserved names are either Quereus's own schema names (`main`, `temp`,
+ * `default`, `committed`), the two schema names this repo's own compositions already declare
+ * (`strand`, `app`), or vocabulary an application must not be able to shadow (`optimystic`,
+ * `sereus`, `ext`, the journal label's own prefix).
  */
 
 /**
@@ -33,8 +43,8 @@
  *
  * No `_`, `.` or `-`, unlike a strand scope key: the id goes into a journal label, whose charset
  * is `[a-z0-9_-]`, and `.`-free, `_`-free ids need none of the escaping `strandJournalLabel`
- * performs — so two extension ids can never share one label. Lowercase only, for the reason
- * `storage-scope.ts` gives at length: Windows and macOS compare file names without regard to case,
+ * (`compose-strand.ts`) performs — so two extension ids can never share one label. Lowercase only,
+ * for the reason cadre-core's `storage-scope.ts` gives at length: Windows and macOS compare file names without regard to case,
  * so two ids differing only in case would be two schemas and one directory. Leading digit excluded
  * so an id is always a bare SQL identifier.
  */
@@ -43,8 +53,9 @@ const EXTENSION_ID = /^[a-z][a-z0-9]{1,30}$/;
 /**
  * Names an extension may not take. Written lowercase, which is all {@link EXTENSION_ID} admits.
  *
- * Why each is here is on the module comment. `cadrecontrol` is the load-bearing one: it is what
- * keeps an extension's collection ids clear of the control database's.
+ * Why each is here is on the module comment. `cadrecontrol` is the one that guards data rather
+ * than vocabulary: it keeps an extension's collection ids a whole name, not one letter's casing,
+ * away from the control database's.
  */
 const RESERVED_EXTENSION_IDS: ReadonlySet<string> = new Set([
 	'cadrecontrol', 'strand', 'app', 'main', 'temp', 'default', 'committed', 'optimystic', 'sereus', 'ext',

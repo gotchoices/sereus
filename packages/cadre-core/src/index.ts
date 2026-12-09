@@ -267,8 +267,10 @@ export {
 // Control database extension ids. The id becomes the extension's Quereus schema name, a segment of
 // every collection id its tables store under, and part of its offline journal label, so it is
 // checked at every seam that turns it into one of those — the same rule, for the same reason, as a
-// strand id above.
-export { isValidExtensionId, assertExtensionId, InvalidExtensionIdError } from './extension-id.js';
+// strand id above. Defined in `@serfab/quereus-plugin-sereus` (`extension-id.ts`), where
+// `connectToExtension` is the seam that turns the id into all three names, and re-exported here
+// because this is the package a node embedder has.
+export { isValidExtensionId, assertExtensionId, InvalidExtensionIdError } from '@serfab/quereus-plugin-sereus';
 
 // Strand database
 export { StrandDatabase, type StrandDatabaseConfig, type StrandDatabaseOffline } from './strand-database.js';

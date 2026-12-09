@@ -11,11 +11,13 @@ import {
 	ExtensionSchemaMalformedError,
 	ExtensionSchemaVersionError,
 	EXTENSION_SCHEMA_VERSION_TAG,
+	assertExtensionId,
+	isValidExtensionId,
+	InvalidExtensionIdError,
 	type ExtensionConnection
 } from '@serfab/quereus-plugin-sereus';
 import { ControlDatabase } from '../src/control-database.js';
 import { CONTROL_SCHEMA_NAME } from '../src/control-schema.js';
-import { assertExtensionId, isValidExtensionId, InvalidExtensionIdError } from '../src/extension-id.js';
 import { freshKeyPair } from './control-constraint-helpers.js';
 import { createControlNode, freshPartyId, scopedWithin } from './control-db-node-helpers.js';
 
@@ -32,9 +34,10 @@ import { createControlNode, freshPartyId, scopedWithin } from './control-db-node
  *    an extension write and read, then reads the control database again, so a registration that
  *    broke either side would fail here.
  *  - **The two databases' collection ids do not collide.** A collection id carries the SCHEMA name
- *    as a path segment, so only an extension named `cadrecontrol` could collide — which is why
- *    `extension-id.ts` reserves exactly that name. The cold case pins the id shape both sides
- *    derive from.
+ *    as a path segment, with its casing, and Optimystic compares collection ids as exact strings.
+ *    The cold case pins the id shape both sides derive from, which is what makes the reserved-name
+ *    list in `extension-id.ts` readable: the control database's segment is `CadreControl`, so the
+ *    nearest an extension can come to it is `cadrecontrol`, and that name is reserved.
  *  - **The offline queue works on a control-network database.** The queue is plugin-level and
  *    network-agnostic, and an extension's queue is always on with `allowSoloCommit: false`, so a
  *    write made while the party's other machines are unreachable is journaled rather than committed
@@ -189,10 +192,11 @@ describe('a control database extension', () => {
 		expect(committed, 'one tree for the one table: no index, no unique constraint').toBe(1);
 
 		// The shape the reserved-name list in `extension-id.ts` rests on: the SCHEMA name is a path
-		// segment, so `cadrecontrol` is the one id that could land on the control database's own
-		// collections, and no other can.
+		// segment, spelled as the schema declares it. The control segment keeps its casing, so an
+		// extension id — lowercase by `isValidExtensionId`, and spelled exactly by the declaration —
+		// cannot reach it; `cadrecontrol` is reserved because it comes within one letter's casing.
 		expect(defaultCollectionUri(NOTES_ID, 'Note')).toBe('tree://default/notes/Note');
-		expect(defaultCollectionUri(CONTROL_SCHEMA_NAME, 'OwnerKey')).toBe('tree://default/cadrecontrol/OwnerKey');
+		expect(defaultCollectionUri(CONTROL_SCHEMA_NAME, 'OwnerKey')).toBe('tree://default/CadreControl/OwnerKey');
 
 		await within('insert', DRAIN_TIMEOUT_MS, () => notes.database.exec("insert into notes.Note (Id, Body) values ('n1', 'first')"));
 		// The queue is entered for the life of the connection, so that commit was acknowledged out of
@@ -232,6 +236,10 @@ describe('a control database extension', () => {
 
 		const cases: ReadonlyArray<{ readonly name: string; readonly schema: string }> = [
 			{ name: 'a declaration under another name', schema: notesSchema(NOTES_VERSION, 'memos') },
+			// Not a spelling quibble: the catalog's casing is what the vtab files each table under, so
+			// a declaration spelling the id differently stores the extension at a second set of
+			// collection ids (`refuseForeignSchemaText`).
+			{ name: 'a declaration spelling the id in another case', schema: notesSchema(NOTES_VERSION, 'Notes') },
 			{ name: 'two declarations', schema: `${notesSchema()}\n${notesSchema(NOTES_VERSION, 'memos')}` },
 			{ name: 'the declaration plus its apply', schema: `${notesSchema()}\napply schema ${NOTES_ID};` },
 			{ name: 'a statement that declares nothing', schema: 'select 1;' },

@@ -25,6 +25,7 @@ import { MemoryKVStore, type IKVStore } from '@optimystic/db-p2p';
 import type { ExtensionConnection, ExtensionConnectionOptions } from './types.js';
 import { applyRegistrations, releaseOptimysticPlugin, type OptimysticPluginResult } from './optimystic-plugin.js';
 import { registerPartyIdFunction } from './party-id-function.js';
+import { assertExtensionId } from './extension-id.js';
 import { createEmptyCollections } from './empty-collections.js';
 import { refuseIncompatibleExtensionStore } from './extension-schema-version.js';
 
@@ -84,10 +85,10 @@ export class ExtensionJournalNotDurableError extends Error {
  * catalog, declare the extension's schema, refuse a store this build must not apply it to, apply
  * it — and only then enter the offline queue.
  *
- * `options.extensionId` is taken as already valid (cadre-core's `assertExtensionId`): the id
- * becomes a Quereus schema name, a segment of every collection id and part of the journal label,
- * and this layer does not re-derive that rule. The one thing it does check about the id is that
- * the supplied schema declares it.
+ * `options.extensionId` is checked here ({@link assertExtensionId}), not merely assumed valid: by
+ * the time the id has reached the plugin config it is a Quereus schema name, a segment of every
+ * collection id and part of the journal label, and nothing downstream would name the id as the
+ * fault. The connect also checks that the supplied schema declares that id.
  *
  * NOTE: this builds whatever it is asked for, including a second connection for an extension id
  * already connected on the same node. One instance per id on one machine is the next layer's rule
@@ -104,8 +105,9 @@ export async function connectToExtension(
 ): Promise<ExtensionConnection> {
 	const { extensionId, networkName, partyId, libp2pNode, coordinatedRepo, schema, schemaVersion, journal, cohortReachability } = options;
 
-	// Up front, so a declaration that is not this extension's — or a journal that cannot keep an
-	// acknowledgement — fails before any plugin registration has happened.
+	// Up front, so an unusable id, a declaration that is not this extension's, or a journal that
+	// cannot keep an acknowledgement fails before any plugin registration has happened.
+	assertExtensionId(extensionId);
 	refuseForeignSchemaText(extensionId, schema);
 	refuseVolatileJournal(extensionId, journal);
 
@@ -224,11 +226,17 @@ function refuseForeignSchemaText(extensionId: string, schema: string): void {
 	if (declaration.type !== 'declareSchema') {
 		throw new ExtensionSchemaMalformedError(extensionId, `a \`${declaration.type}\` statement`);
 	}
-	// Quereus compares schema names without regard to case, so the declaration may spell the id in
-	// any case and still name the same schema. The name is optional in the AST (a `declare schema`
-	// with none declares the database's default schema), which is not this extension's either.
+	// Compared EXACTLY, not case-insensitively, even though Quereus itself resolves a schema name
+	// without regard to case. The casing leaves Quereus: the optimystic vtab files each table under
+	// `default/<schemaName>/<table>` with the catalog's own spelling and compares collection ids as
+	// exact strings, so `declare schema Notes` for extension `notes` would store at
+	// `default/Notes/Note` while a sibling machine spelling it `notes` stored at
+	// `default/notes/Note` — one extension, two collection trees, with nothing reporting a
+	// difference. An id is lowercase-only, so demanding the declaration spell it costs an
+	// application nothing. The name is optional in the AST (a `declare schema` with none declares
+	// the database's default schema), which is not this extension's either.
 	const { schemaName } = declaration;
-	if (schemaName?.toLowerCase() !== extensionId.toLowerCase()) {
+	if (schemaName !== extensionId) {
 		throw new ExtensionSchemaMalformedError(
 			extensionId,
 			schemaName === undefined ? 'a declaration naming no schema' : `a declaration of schema ${JSON.stringify(schemaName)}`

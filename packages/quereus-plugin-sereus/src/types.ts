@@ -305,7 +305,7 @@ export interface Libp2pNodeWithRepo extends Libp2p {
  * on exactly the machines the control database reaches.
  */
 export interface ExtensionConnectionOptions {
-	/** The extension id. Must already have passed cadre-core's `assertExtensionId`. */
+	/** The extension id. The connect itself refuses one `assertExtensionId` rejects. */
 	readonly extensionId: string;
 	/** The control network name the extension's collections live on: `control-<partyId>`. */
 	readonly networkName: string;
@@ -336,6 +336,18 @@ export interface ExtensionConnectionOptions {
 	readonly cohortReachability?: ICohortReachability;
 }
 
+/**
+ * An extension's write queue: a strand's, minus `enter` and `exit`.
+ *
+ * The composition enters the queue at the end of the connect and nothing may leave it. Two
+ * machines that write one control-network collection while apart fork it, and a fork cannot be
+ * healed (tickets/blocked/forked-control-collection-sync-livelocks.md), so a write made while this
+ * machine is alone has to be journaled rather than committed — which is not a mode an application
+ * gets to turn off. Leaving the two methods off the type is what says so where the next layer
+ * reads it.
+ */
+export type ExtensionOfflineController = Omit<StrandOfflineController, 'enter' | 'exit'>;
+
 /** The live handle on one control database extension, as `connectToExtension` returns it. */
 export interface ExtensionConnection {
 	/**
@@ -347,9 +359,10 @@ export interface ExtensionConnection {
 	/**
 	 * The extension's offline queue, entered at the end of the connect and never left: a write made
 	 * while the party's other machines are unreachable is journaled, not committed alone. Same
-	 * app-facing surface a strand's queue has, hence the shared type.
+	 * app-facing surface a strand's queue has, minus the two methods that would leave it
+	 * ({@link ExtensionOfflineController}).
 	 */
-	readonly offline: StrandOfflineController;
+	readonly offline: ExtensionOfflineController;
 	/**
 	 * Commit an empty collection for every table the extension declares, and every index and
 	 * unique-enforcement tree of those tables, and resolve to how many were committed. Run at

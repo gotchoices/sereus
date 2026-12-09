@@ -1,7 +1,7 @@
 description: Give a Sereus machine the calls to install, open and remove a party's private table set, with the safeguards that stop two machines that cannot reach each other from creating two conflicting copies of it.
 prereq: extension-database-composition, control-extension-row
 architecture: docs/cadre/control-replication.md
-files: packages/cadre-core/src/extension-manager.ts (new), packages/cadre-core/src/extension-id.ts (from ticket 1), packages/cadre-core/src/cadre-node.ts (`controlWriteCouldFork`, `hasReachableControlSibling`, `updateControlSiblingReachability`, `start`, `cleanup`, the new methods), packages/cadre-core/src/strand-party-machines.ts (`cohortGateWaitingForMachines`, the gate to model on), packages/cadre-core/src/control-database.ts (the ticket-2 writers, `watchTables`), packages/cadre-core/src/types.ts (`CadreNodeEvents`), packages/cadre-core/src/index.ts, docs/cadre/extensions.md (new), docs/cadre/control-replication.md, docs/cadre/control-convergence.md, docs/cadre/node.md
+files: packages/cadre-core/src/extension-manager.ts (new), `assertExtensionId` (from ticket 1, in packages/quereus-plugin-sereus/src/extension-id.ts and re-exported from cadre-core's index; `connectToExtension` already calls it), packages/cadre-core/src/cadre-node.ts (`controlWriteCouldFork`, `hasReachableControlSibling`, `updateControlSiblingReachability`, `start`, `cleanup`, the new methods), packages/cadre-core/src/strand-party-machines.ts (`cohortGateWaitingForMachines`, the gate to model on), packages/cadre-core/src/control-database.ts (the ticket-2 writers, `watchTables`), packages/cadre-core/src/types.ts (`CadreNodeEvents`), packages/cadre-core/src/index.ts, docs/cadre/extensions.md (new), docs/cadre/control-replication.md, docs/cadre/control-convergence.md, docs/cadre/node.md
 difficulty: hard
 ----
 
@@ -24,8 +24,8 @@ interface ExtensionHandle {
 	readonly schemaVersion: number;
 	/** The app's handle. It writes `<id>.<Table>`. */
 	readonly database: Database;
-	/** The write queue, the same type a strand exposes. */
-	readonly offline: StrandOfflineQueue;
+	/** The write queue: a strand's, minus the two methods that would leave it. */
+	readonly offline: ExtensionOfflineController;
 	/** An owner approval under the forced domain `Ext.<id>` — see below. */
 	signOwner(action: string, fields: readonly string[]): Promise<ExtensionApproval>;
 	/** The party's live owner keys, for an app verifying a stored approval. */

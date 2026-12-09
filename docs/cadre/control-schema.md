@@ -135,7 +135,7 @@ There is no per-version migration code. A start-time step holds no owner key, so
 
 ### What a new version may change
 
-`classifyControlSchemaChange` in `control-schema-version.ts` sorts each statement of a schema difference into one of three kinds:
+`classifySchemaChange` in `schema-version-guard.ts` sorts each statement of a schema difference into one of three kinds. It is schema-neutral, so a control database extension's own schema is checked by the same classifier; `control-schema-version.ts` is the control schema's arm of it:
 
 | Kind | Statements | Effect on a store |
 |---|---|---|
