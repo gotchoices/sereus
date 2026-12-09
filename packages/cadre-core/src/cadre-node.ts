@@ -5321,14 +5321,13 @@ export class CadreNode implements SAppIdLookup {
    * parse/lookup failure — never throws.
    *
    * Normalized through {@link normalizeDialAddrs} for the same reason
-   * {@link resolvePeerAddrs} is, and with more cause: the address book hands back
-   * a list that is inherently MIXED. `@libp2p/peer-store`'s
-   * `dedupeFilterAndSortAddresses` strips a trailing `/p2p/<peerId>` only when
-   * that id is the address's FIRST `/p2p/` component, so a direct address
-   * round-trips bare while a relayed one — whose first `/p2p/` names the relay —
-   * keeps its suffix (the same asymmetry `peer-addr-book.ts`'s `addrKey` exists
-   * to absorb). Feeding both to one `dial()` is exactly the
-   * `InvalidParametersError` that skipped the whole peer.
+   * {@link resolvePeerAddrs} is, and with more cause: nothing the address book
+   * hands back is bound to the sibling. `@libp2p/peer-store`'s
+   * `dedupeFilterAndSortAddresses` strips a trailing `/p2p/<peerId>` from every
+   * address whose last component is that id, so a direct address comes back bare
+   * and a relayed one comes back cut off at its `p2p-circuit` (the same stripping
+   * `peer-addr-book.ts`'s `addrKey` models). An unbound address accepts whoever
+   * answers at it, so each one has to be re-bound before it can be dialed.
    */
   private async peerStoreAddrs(peerId: string): Promise<Multiaddr[]> {
     if (!this.controlNode) {

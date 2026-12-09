@@ -17,7 +17,9 @@
     "@optimystic/db-p2p-storage-ns": "link:../optimystic/packages/db-p2p-storage-ns",
     "@optimystic/db-p2p-storage-rn": "link:../optimystic/packages/db-p2p-storage-rn",
     "@optimystic/db-p2p-storage-web": "link:../optimystic/packages/db-p2p-storage-web",
-    "@quereus/quereus": "link:../quereus/packages/quereus"
+    "@quereus/quereus": "link:../quereus/packages/quereus",
+    "libp2p": "3.5.4",
+    "@libp2p/peer-collections": "7.0.34"
   },
   "scripts": {
     "clean": "yarn workspaces foreach -A run clean",

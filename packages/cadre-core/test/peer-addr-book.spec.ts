@@ -101,10 +101,12 @@ describe('mergePeerAddrs', () => {
   });
 
   it('reports "merged" (not "restamped") for addresses the store rewrites on the way in', async () => {
-    // The store strips a trailing `/p2p/<peerId>` when that id is the address's
-    // FIRST `/p2p/` component, and keeps it when it is not (a relayed address,
-    // whose first `/p2p/` names the relay). Comparing raw strings would read the
-    // stripped case as "not visible" and restamp on every single pass.
+    // The store strips a trailing `/p2p/<peerId>` from every address it stores
+    // whose LAST component is that id (`dedupe-addresses.js` -> `stripPeerId`),
+    // so neither shape round-trips as it was handed in: the direct address loses
+    // its suffix, and the relayed one loses the suffix after its `p2p-circuit`.
+    // Comparing raw strings would read both as "not visible" and restamp on
+    // every single pass.
     const { host, store, peerId } = await fixture();
     const relay = await freshPeerId();
     const direct = multiaddr(`/ip4/1.2.3.4/tcp/1234/ws/p2p/${peerId}`);
@@ -114,7 +116,7 @@ describe('mergePeerAddrs', () => {
 
     expect(new Set(await storedAddrs(store, peerId))).toEqual(new Set([
       '/ip4/1.2.3.4/tcp/1234/ws',
-      relayed.toString()
+      `/ip4/5.6.7.8/tcp/4001/p2p/${relay}/p2p-circuit`
     ]));
   });
 

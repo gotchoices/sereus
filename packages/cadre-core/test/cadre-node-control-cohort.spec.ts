@@ -302,14 +302,16 @@ describe('CadreNode.reconcileControlCohort', () => {
     expect(dialCalls).toHaveLength(1);
   });
 
-  it('normalizes the peerStore fallback list, which the address book hands back MIXED', async () => {
-    // The address book is not a tidier source than the record — it is a messier
-    // one. `@libp2p/peer-store` strips a trailing `/p2p/<peerId>` only when that
-    // id is the address's FIRST `/p2p/` component, so a direct address comes back
-    // bare while a relayed one keeps its suffix. Both must reach the dial bound to
-    // the sibling — a bare one would accept whoever answers — on the cold-start
-    // path, where the signed record is not resolvable yet and this fallback is the
-    // ONLY way in. The dial tries the direct address before the relayed one.
+  it('normalizes the peerStore fallback list, which the address book hands back UNBOUND', async () => {
+    // The address book is not a tidier source than the record — it is a looser
+    // one. `@libp2p/peer-store` strips a trailing `/p2p/<peerId>` from every
+    // address whose last component is that id, so nothing it returns names the
+    // sibling. Both shapes are fed here because the binding has to be total over
+    // either: a suffix-carrying relayed address (what a `CadrePeer` row holds) and
+    // a bare direct one. Both must reach the dial bound to the sibling — an
+    // unbound one would accept whoever answers — on the cold-start path, where the
+    // signed record is not resolvable yet and this fallback is the ONLY way in.
+    // The dial tries the direct address before the relayed one.
     const node = new CadreNode(createConfig());
     const sibling = await realPeerId();
     const { dialCalls } = injectCohort(node, {

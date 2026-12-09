@@ -142,6 +142,8 @@ The root `package.json` `resolutions` block links every `@optimystic/*` package 
 
 - **Whether the published package works.** The check installs nothing. The [published-package checks](releasing.md#published-package-checks) do.
 - **Packages that are not linked.** `libp2p`, `@libp2p/*`, `@multiformats/multiaddr`, `datastore-core` and `uint8arrays` are checked against nothing. Keep them on the versions `../optimystic/packages/db-p2p/package.json` declares, exact pins included; the upgrade scripts do not move them. When they drift, two copies of `@libp2p/interface` appear and `yarn typecheck` fails with TS2322 or TS2345 messages that name both paths.
+
+  Matching the declared range is not sufficient for the packages whose types cross that boundary, because `Transport` carries a `unique symbol` and `PeerMap` a private field: those are nominal, so one patch of difference between this repository's copy and the linked checkout's is still two incompatible types. `libp2p` and `@libp2p/peer-collections` are therefore pinned to exact versions in the root `resolutions` block — the versions the linked `db-p2p` resolves, not merely ones its ranges admit. Raising `libp2p` means re-pinning both, because each `libp2p` patch moves the `@libp2p/peer-collections` floor with it.
 - **A sibling checkout that is absent.** Its entries are skipped with a printed notice.
 - **A second copy of Quereus in a consumer.** The published packages declare `@quereus/quereus` as a regular dependency, including `quereus-plugin-sereus`, which is loaded into a Quereus host. A consumer that pins a Quereus major outside the declared range gets two instances, and `instanceof` checks across them fail. Move the declaration to `peerDependencies` if that happens.
 

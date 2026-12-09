@@ -270,12 +270,13 @@ export function describeDialTarget(target: PeerId | Multiaddr): string {
 }
 
 /**
- * The peerStore strips a trailing `/p2p/<peerId>` from an address it stores when
- * that id is the address's FIRST `/p2p/` component (`dedupe-addresses.js`), so a
- * plain address round-trips without its suffix while a relayed one — whose first
- * `/p2p/` names the relay — keeps it. Comparing and de-duplicating on this
- * suffix-stripped form matches either shape. `CadreNode.claimNode` compares a QR
- * code's addresses with a connection's remote address on it for the same reason.
+ * The peerStore strips a trailing `/p2p/<peerId>` from every address it stores
+ * whose LAST component is that id (`dedupe-addresses.js` → `stripPeerId`), so no
+ * address round-trips with its suffix: a direct one is stored bare, and a relayed
+ * one keeps only the hop up to its `p2p-circuit`. Comparing and de-duplicating on
+ * this suffix-stripped form is therefore what matches what the store holds.
+ * `CadreNode.claimNode` compares a QR code's addresses with a connection's remote
+ * address on it for the same reason.
  */
 export function addrKey(addr: string, peerId: PeerId): string {
   const suffix = `/p2p/${peerId.toString()}`;
