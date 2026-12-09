@@ -3,6 +3,11 @@ architecture: docs/cadre/control-schema.md#how-a-row-proves-it-belongs
 files: schemas/control.qsql (OwnerKey.Authorized, line 89), schemas/strand.qsql (Member.Authorized line 235, MemberPeer.Authorized line 342, Manager.Authorized line 453), ../quereus/packages/quereus/src/planner/building/constraint-builder.ts (read-only), ../quereus/packages/quereus/src/planner/analysis/scalar-simplify.ts (read-only), ../quereus/packages/quereus/test/logic/43.2-deferred-check-new-on-delete.sqllogic (read-only), tickets/.logs/0-adopt-quereus-6.cadre-core.log
 repro: verified
 ----
+
+# Resolved upstream: Quereus 6.1.1
+
+Quereus fixed this in 6.1.1 (`../quereus` `949f8c134`, "chore: release v6.1.1", 2026-12-09): `constraint-builder.ts` now types a DELETE's NEW image as nullable, so `new.<not-null column> is null` is no longer folded. `../quereus` was rebuilt at 11:20, after its newest src. Nothing changed in sereus; `implement/0-adopt-quereus-6` finishes the validation. The diagnosis below is the record.
+
 # Quereus 6 folds `new.<column> is null` to false inside a delete-time CHECK
 
 **Filed upstream 2026-12-09** as `../quereus/tickets/fix/delete-check-folds-new-is-null-on-not-null-column.md` (uncommitted there; the Quereus owner commits it).

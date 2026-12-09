@@ -38,5 +38,5 @@ Vitest's harness asserts an uppercase drive letter, so run from `C:\Projects\ser
 - Add a line to `.release-notes.pending.md` for the engine major bump.
 - Delete `tickets/blocked/optimystic-sibling-checkout-behind-declared-range.md`. Both of its arms are resolved: the declared range drift is gone, and the `Libp2pConnectionTimeouts` import is renamed. Its remaining content is history.
 - Update the 2026-12-09 entry in `tickets/.pre-existing-known.md` to resolved, with the confirmation that `cadre-core` is green, following that file's in-place delta convention.
-- `tickets/blocked/1-extension-database-composition.md` has a paragraph asserting that `cadre-core` does not typecheck at HEAD. That is no longer true. It is blocked for its own separate reason, so leave the ticket where it is, but correct that paragraph so the next reader is not misled.
+- `extension-database-composition` was moved back to `implement/` by the tending agent with `prereq: adopt-quereus-6`; nothing to do for it here.
 - `yarn lint`.

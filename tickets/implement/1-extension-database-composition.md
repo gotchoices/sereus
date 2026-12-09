@@ -1,41 +1,13 @@
 description: Build the plumbing that lets a party keep its own private set of tables on the machines it already owns, as a second database riding the connection those machines already share, so later work can hand that store to an app.
+prereq: adopt-quereus-6
 architecture: docs/cadre/control-replication.md
 files: packages/cadre-core/src/extension-id.ts (new), packages/quereus-plugin-sereus/src/compose-strand.ts (the composition to copy from), packages/quereus-plugin-sereus/src/compose-extension.ts (new), packages/quereus-plugin-sereus/src/types.ts, packages/quereus-plugin-sereus/src/index.ts, packages/quereus-plugin-sereus/src/empty-collections.ts, packages/cadre-core/src/control-schema-version.ts (generalize), packages/cadre-core/src/control-schema.ts, packages/cadre-core/test/control-db-node-helpers.ts, packages/cadre-core/test/control-start-storage-op-budget.spec.ts (the posture a probe copies)
 difficulty: hard
 ----
 
-# Blocked: the probe that gates this ticket cannot be run on this machine
+# Unblocked 2026-12-09
 
-**Blocked category:** a dependency outside this repo. **Unblocks when:** `../quereus` has a `dist` newer than its `src`, so that a vitest suite in this repository can start — tracked as arm A of `blocked/optimystic-sibling-checkout-behind-declared-range`, which also carries the Quereus 6 adoption question and a second arm that keeps `cadre-core` from typechecking.
-
-This ticket opens with "Run the probe first, and stop if it fails", because the plan could not run it and everything below rests on reading the sibling's code instead. The probe still cannot be run, for the same reason and more of it. Nothing of this ticket was implemented; the design below is unchanged and is where the work resumes.
-
-## What was checked, so the next agent does not re-derive it
-
-Verified at sereus HEAD `0ceca81c` with a clean working tree, 2026-12-08:
-
-- **Every vitest suite in this repository refuses to start.** The stale-build guard runs from each suite's `globalSetup` and reports `@quereus/quereus: dist is stale — src was edited after the last build`. Confirmed in `@serfab/cadre-core` (`test/control-schema-versions.spec.ts`) and `@serfab/quereus-plugin-sereus` (`test/write-errors.spec.ts`). So the probe cannot run, `control-schema-versions.spec.ts` cannot prove the guard split changed no behaviour, and the composition spec this ticket asks for could not be executed either.
-- **Why the guard is right to refuse.** `../quereus` is clean on `main` at `796a4de9d` ("chore: release v6.1.0"), its `src` mtimes are 2026-12-08 23:15 and the newest file anywhere in its `dist` is 2026-12-01 11:05. `tickets/rules/sibling-repos.md` forbids building it from here.
-- **A second, separate problem rules out even a typecheck-only pass.** `yarn workspace @serfab/cadre-core typecheck` already fails at HEAD, before any edit: `src/link-budget.ts(205,37): error TS2724: '"@optimystic/db-p2p"' has no exported member named 'Libp2pConnectionTimeouts'. Did you mean 'Libp2pConnectionLimits'?` That is arm B of the sibling ticket, not this ticket's work.
-- **`yarn lint` is green** (eslint plus `yarn check:docs`).
-- **Quereus 6.1.0 is a major version this repository has not adopted.** Six packages declare `@quereus/quereus` `^5.7.1`, and `node scripts/check-dep-ranges.mjs` reports all six as excluding the linked version. This matters to this ticket specifically: `compose-extension.ts` is new code against the Quereus `Database` surface (`declare schema`, `apply schema`, `registerFunction`, `setDefaultVtabArgs`, catalog hydration), so writing it before that major is either adopted or backed out invites rework on exactly the API it is built from.
-
-## Why nothing was implemented rather than part of it
-
-Three pieces were weighed and all three come back to the same answer.
-
-The composition itself (`compose-extension.ts`) is what the probe gates. The probe's one genuinely open question — does the offline queue work on a control-network database — and its refusal condition ("if the probe shows the second database cannot share the control node, route to `blocked/`, category (b)") decide whether this file exists in this shape at all or is replaced by the separate party-private network fallback. Writing it first is the waste the gate exists to prevent.
-
-The schema-version guard split is a pure cadre-core refactor that the probe cannot affect, but this ticket says of it: "The classifier itself must not change behaviour. `control-schema-versions.spec.ts` is what proves that; run it." That spec cannot run, and the code it guards is the migration gate that decides whether a warm control store may be written to. An unverifiable refactor of that is not worth landing for the sake of landing something.
-
-`assertExtensionId` is genuinely independent of both — an extension id has to be a safe schema name, collection-id segment and journal label under either network design. It is also about sixty lines of predicate with no consumer until `compose-extension.ts` exists, and no suite can run its table of rejection cases. Landing it alone would make the board report progress on a ticket that is in fact stopped. If you would rather have it in the tree now, say so and it is a short pass.
-
-## Resuming
-
-Do not move this back to `implement/` until `blocked/optimystic-sibling-checkout-behind-declared-range` is settled: the first thing an implement pass does here is run a vitest suite, and that is what currently refuses. There is deliberately no `prereq:` field saying so, because this ticket carries sequence 1 and that blocker is unnumbered, which the runner rejects as a sequence conflict; the dependency is stated here instead.
-
-Then run the probe exactly as specified below, first. If it passes, the design below is unchanged and the TODO list at the bottom is the order of work. If it fails, this ticket stays in `blocked/` and gains the separate-network fallback as a proposal, as the probe section already instructs.
-
+The sibling checkouts are settled: Quereus 6.1.1 fixes the delete-check fold and is built, and `adopt-quereus-6` (this ticket's prereq) moves sereus onto it. The probe below can now run. Do it first, exactly as specified; if it fails, route back to `blocked/` with the separate-network fallback as the proposal.
 
 # An extension database on the control network (the design, unchanged)
 
