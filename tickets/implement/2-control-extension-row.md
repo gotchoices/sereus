@@ -70,3 +70,9 @@ Follow docs/cadre/control-schema.md → "Changing the schema" exactly: edit `sch
 - Re-run and update the two founding budget specs with measured numbers.
 - Update docs/cadre/control-schema.md and append the arm to the backlog ticket.
 - `yarn workspace @serfab/cadre-core test` and `yarn lint`.
+
+## Note from the tending agent (2026-12-09): an untriaged consult-budget report
+
+Before this ticket's change, `adopt-quereus-6`'s review saw `control-founding-consult-budget` fail once in the full cadre-core run: 5 cohort consults against a budget of 4, five distinct blocks consulted once each, in a 1,619 ms phase. The file passed alone on the same tree. The report (recover it with `git show 2be79863:tickets/.pre-existing-error.md`) was deleted by the salvage commit `4575fd18` and never triaged. It names two suspects: `bb7a1334`, which pinned libp2p and changed `peer-addr-book.ts` and `cadre-node.ts`, and load from the concurrent sibling rebuilds.
+
+Because this ticket re-measures that budget, take a baseline first: run the spec alone several times on the tree before your change and record the count. If the fifth block shows up every time, it predates `Extension` and belongs to `bb7a1334`, not to this ticket's new trees. Do not fold it into the new number unexplained.
