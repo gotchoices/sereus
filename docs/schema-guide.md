@@ -172,6 +172,8 @@ table order_items (
 
 `within_limit` reads another table and an aggregate, so the engine defers it to commit. A transaction can therefore insert several items that pass only as a set.
 
+A deferred check judges the row as it stands at commit, not as it was first written. A row the transaction deletes before committing is not checked at all, so adding an order item and removing it again in one transaction commits. A row written more than once is checked once, with its latest values. A row an `update` moves to a new primary key carries its checks to the new key.
+
 ### Immutable ids and delete guards
 
 `new` and `old` name the row after and before the write. A check that compares them makes a column immutable, and `check on delete (false)` forbids deletes:
