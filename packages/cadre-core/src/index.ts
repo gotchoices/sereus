@@ -348,6 +348,15 @@ export {
   type StrandSyncPhase
 } from './strand-first-sync-gate.js';
 
+// Passive arrival detection on a strand this machine stores: what makes an always-on node
+// holding push credentials wake the party's sleeping phones by itself, with no embedder code.
+export {
+  StrandActivityDetector,
+  DEFAULT_STRAND_ACTIVITY_COALESCE_MS,
+  type StrandActivityDetected,
+  type StrandActivityDetectorDeps
+} from './strand-activity-detector.js';
+
 // Peer-join block catch-up (push this network's own blocks to each newly
 // connected peer, so a late joiner physically holds pre-join blocks). Shared
 // by the strand networks (ungated) and the control network (membership-gated).

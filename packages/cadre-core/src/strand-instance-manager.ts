@@ -9,6 +9,8 @@ import type { StrandCommitDurability, StrandCommitHeld } from './strand-commit-d
 import type { StrandOfflineConfig, StrandOfflineListeners, StrandOfflineMode } from './strand-offline.js';
 import type { StrandAppSchemaListeners } from './strand-app-schema-report.js';
 import { PeerJoinBackfill, type PeerJoinBackfillConfig } from './peer-join-backfill.js';
+import { StrandActivityDetector, type StrandActivityDetected } from './strand-activity-detector.js';
+import { localStrandWriteInFlight } from './strand-local-write.js';
 import { WebrtcUpgradeService } from './webrtc-upgrade.js';
 import { strandNetworkStatePersistence, type StrandNetworkStateStore } from './strand-network-state.js';
 import {
@@ -636,6 +638,16 @@ export interface StartStrandConfig {
   onCommitHeld?: (event: StrandCommitHeld) => void;
 
   /**
+   * Called when data this machine did not write lands on this strand — one coalesced report per
+   * window of storage change events (`strand-activity-detector.ts`). `CadreNode` wires it to its
+   * `strand:activity-detected` event and to the push fan-out, which is how a node given push
+   * credentials wakes the party's sleeping phones with no code from the embedder. Absent, or a
+   * strand node with no storage of its own (a client), and no detector is built at all. Retained
+   * and isolated like {@link onCommitDurability}, so a hibernation resume reports too.
+   */
+  onActivityDetected?: (detected: StrandActivityDetected) => void;
+
+  /**
    * Offline mode for this strand (docs/strands/writes.md → "Offline mode"), forwarded from
    * `CadreNodeConfig.strandOffline`, with where each database built for the launch reports its
    * queue (`CadreNode` emits them as events). Absent: no database gets an offline queue. The mode
@@ -800,6 +812,16 @@ export class StrandInstanceManager {
    * missed writes).
    */
   private backfills: Map<string, PeerJoinBackfill> = new Map();
+  /**
+   * The per-strand arrival detector (`strand-activity-detector.ts`), keyed by strand id: reports
+   * that data this machine did not write landed on a strand it stores, which is what lets a node
+   * holding push credentials wake the party's phones on its own. Same lifecycle rationale as
+   * {@link backfills} — created in `buildStrandRuntime`, disarmed and dropped in
+   * `releaseRuntime`, so a hibernating strand leaves no listener on a stopped node and a resume
+   * builds a fresh one. ARMED later than it is created, at stage 1 of {@link publishDatabase}:
+   * see that method and the module comment.
+   */
+  private activityDetectors: Map<string, StrandActivityDetector> = new Map();
   /**
    * The per-strand revoked-peer enforcer (closed strands only), keyed by strand
    * id. Same lifecycle rationale as {@link backfills}: created in
@@ -1701,6 +1723,26 @@ export class StrandInstanceManager {
       this.webrtcUpgrades.set(strandId, webrtcUpgrade);
       webrtcUpgrade.start();
 
+      // The arrival detector, BEFORE the database phase and not beside the peer-join catch-up
+      // below: the phase itself can publish the database (a founder, a warm restart), and the
+      // publish is what arms this. Built only when the node has storage of its own — a client
+      // (`roles.strandCohortMember: false`) builds no `storageRepo`, so no arrival is visible to
+      // it this way — and only when the launch asked for the reports. Registered in the map at
+      // once so the failure rollback (`releaseRuntime`) disarms it like every other component.
+      const activityStorageRepo = node.storageRepo;
+      if (activityStorageRepo && config.onActivityDetected) {
+        this.activityDetectors.set(strandId, new StrandActivityDetector({
+          strandId,
+          subscribeStorageChanges: (listener) => activityStorageRepo.onAnyCollectionChange(listener),
+          // This machine's own strand writes, so a membership write of its own is not reported as
+          // another machine's activity (`strand-local-write.ts`).
+          localWriteInFlight: () => localStrandWriteInFlight(strandId),
+          // Looked up in `launchConfigs` at CALL time rather than captured, so a resume's config
+          // is the one that reports — the same reason the backfill's `onGranted` looks itself up.
+          onDetected: (detected) => this.launchConfigs.get(strandId)?.onActivityDetected?.(detected)
+        }));
+      }
+
       const databaseBuild = await this.buildStrandDatabase(instance, config, node);
       if (!this.isCurrentRuntime(instance, node)) {
         // A stop released this runtime during the database phase (`stopStrand` does not
@@ -2364,6 +2406,15 @@ export class StrandInstanceManager {
     if (backfill) {
       backfill.stop();
       this.backfills.delete(instance.strandId);
+    }
+    // The arrival detector with the backfill, before the database closes and the node stops: a
+    // hibernating strand must leave no listener on a stopped node, and the teardown's own last
+    // reads must not be reported as another machine's activity. A resume builds a fresh detector,
+    // disarmed until its database is published again.
+    const activityDetector = this.activityDetectors.get(instance.strandId);
+    if (activityDetector) {
+      activityDetector.disarm();
+      this.activityDetectors.delete(instance.strandId);
     }
     // The revoked-peer enforcer goes with the runtime it gated: a resume
     // rebuilds it with a fresh (initially empty, fail-open) snapshot.
@@ -3473,6 +3524,13 @@ export class StrandInstanceManager {
       gate.open();
       this.firstSyncGates.delete(strandId);
     }
+    // The arrival detector arms HERE rather than when its runtime was built, because this is the
+    // point where the launch stops being `syncing`: a first join's whole-store catch-up push
+    // advances every block and would otherwise be reported as activity. Stage 1 rather than
+    // {@link publishToApp}, so a joiner still waiting for its party's seat — which stores the
+    // strand's arrivals like any other member — still wakes the party's phones. Idempotent, which
+    // this path needs: {@link ensureFounderBootstrap} can re-run stage 1 for a held database.
+    this.activityDetectors.get(strandId)?.arm();
     if (this.membershipPublishHolds.get(strandId) === database) {
       return;
     }

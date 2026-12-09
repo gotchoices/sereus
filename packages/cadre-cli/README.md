@@ -434,7 +434,7 @@ It takes effect at a restart or at the strand's next wake from hibernation, and 
 
 ### Push credentials
 
-A `push` block gives the node the FCM and APNs credentials with which a node wakes the party's suspended phones ([Push wake](https://github.com/gotchoices/sereus/blob/master/docs/strands/hibernation.md#push-wake)). The credentials alone send nothing: a node sends a wake only when the program that runs it reports strand activity with `CadreNode.notifyStrandActivity`, and `cadre start` never does (ticket `passive-strand-activity-fanout-detector`).
+A `push` block gives the node the FCM and APNs credentials with which a node wakes the party's suspended phones ([Push wake](https://github.com/gotchoices/sereus/blob/master/docs/strands/hibernation.md#push-wake)). The credentials are all that is needed: a node given them sends a wake by itself whenever another machine writes to a strand it stores.
 
 ```yaml
 push:

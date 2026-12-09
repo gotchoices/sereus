@@ -8,6 +8,7 @@ import type { IKVStore } from '@optimystic/db-p2p';
 import type { SAppConfig } from './types.js';
 import type { PartyStrandPeer } from './strand-party-peers.js';
 import { bootstrapFounderMembership } from './strand-membership-writer.js';
+import { bindStrandDatabase } from './strand-local-write.js';
 import { strandMemberKeyPair } from './strand-member-key.js';
 import { StrandCommitRecord } from './strand-commit-durability.js';
 import type { StrandCommitDurability, StrandCommitListeners } from './strand-commit-durability.js';
@@ -171,6 +172,11 @@ export class StrandDatabase {
     const offline = this.config.offline && { journal: await this.config.offline.journal() };
     const cohortReachability = this.config.offline?.cohortReachability;
     this.db = new Database();
+    // Which strand this database belongs to, so cadre-core's own strand writes through it can be
+    // marked as this machine's (`strand-local-write.ts`): the membership writers are handed a bare
+    // `Database` and no strand id, and the strand's arrival detector must not read their change
+    // events as another machine's activity.
+    bindStrandDatabase(this.db, sid);
 
     // Delegate to the shared composition. The node is injected, so:
     //  - `connectToStrand` never creates or stops a node; `StrandInstanceManager`

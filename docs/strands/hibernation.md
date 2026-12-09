@@ -43,9 +43,10 @@ A node keeps its control network connected while its strands hibernate. That con
 
 ### What counts as activity
 
-Under the timers, activity restarts the idle timer of an `active` strand and wakes an `idle` or `hibernating` one. In a check-in or `serviceWake` window, activity that arrived after the window's wake began keeps the strand up when the window ends. cadre-core does not observe SQL reads and writes, so the app reports its own use of a strand.
+Under the timers, activity restarts the idle timer of an `active` strand and wakes an `idle` or `hibernating` one. In a check-in or `serviceWake` window, activity that arrived after the window's wake began keeps the strand up when the window ends. cadre-core does not observe the app's own SQL reads and writes, so the app reports its use of a strand; what cadre-core does observe is data arriving from another machine.
 
 - **`CadreNode.recordStrandActivity(strandId)`** is the app's call. It counts only while the timers are on. With the timers on or off it also triggers the [server fan-out](#server-fan-out) on a node that has one, which wakes the party's other machines for this strand.
+- **Data another machine wrote landing on a strand this node stores** is the one activity cadre-core sees for itself rather than being told of. It counts while the timers are on, and triggers the [server fan-out](#server-fan-out) with them on or off.
 - **`CadreNode.wakeStrand(strandId)`** counts with the timers on or off, so a strand woken on request is not hibernated again by a window that happens to hold it. A wake request from another machine of the party runs the same call.
 - **The offline queue sending a transaction** counts while the timers are on. A queue that is only waiting to reach other machines does not, or an offline phone would never hibernate. See [Sending is activity](writes.md#sending-is-activity).
 - **A joiner's database being handed to the app** counts with the timers on or off, so the idle timer that ran while it was `syncing` does not hibernate a strand the app has just been handed. On a closed-strand joiner that is when its seat is decided, which is after the sync itself.
@@ -147,7 +148,11 @@ The protocol is `/sereus/strand-wake/1.0.0` on the control node (`packages/cadre
 
 `PushFanoutService` (`packages/cadre-core/src/push-fanout.ts`) decides which machines to wake and when. A node builds it only when `CadreNodeConfig.push` is set, so it runs on always-on nodes that were given push credentials.
 
-The trigger is explicit. `CadreNode.notifyStrandActivity(strandId, reason?)` is the call an always-on host or app makes when it sees activity on a strand, and `recordStrandActivity` makes it too. Both return at once and never throw.
+Two things trigger it, and both arrive at the same pass, so a strand triggered both ways is debounced into one.
+
+**Detected.** A node that stores a strand's blocks watches its own storage and triggers the fan-out itself when data it did not write lands there: a commit another machine made, or a replica push carrying a revision this node did not hold. Nothing has to call anything, so push credentials alone are enough to wake the party's phones. The node's own membership writes are excluded, so launching a strand sends no wake. Several arrivals close together are folded into one trigger, which one transaction writing a table and its indexes produces.
+
+**Explicit.** `CadreNode.notifyStrandActivity(strandId, reason?)` is the call an always-on host or app makes when it sees use of a strand the storage cannot show — a read, or an event of the app's own — and `recordStrandActivity` makes it too. Both return at once and never throw.
 
 For one trigger the service does the following:
 
@@ -190,8 +195,10 @@ The reference implementation is `packages/reference-app-rn/src/push-wake.ts`; [R
 
 - **`idle` releases nothing.** An idle strand keeps its libp2p node, connections and database. Only `hibernating` frees resources.
 - **A check-in is a full resume.** There is no cheap way to ask a cohort whether a strand has pending activity, so each check-in rebuilds the strand's runtime and holds it for the window. A lighter check over the control network would avoid the rebuild (ticket `hibernation-control-network-pending-precheck`).
-- **Activity is reported, not detected.** Neither the idle timer nor the fan-out sees a transaction arrive; the app or host calls `recordStrandActivity` or `notifyStrandActivity`. Optimystic exposes no hook for a committed or received block. A missed report delays a wake until the next check-in (ticket `passive-strand-activity-fanout-detector`).
-- **None of this repo's always-on programs reports activity.** cadre-cli, cadre-host and cadre-provider accept push credentials and build the fan-out, but nothing in them calls `notifyStrandActivity` or `recordStrandActivity`. Their nodes send a wake only when an embedder's own code makes the call (same ticket).
+- **A machine that holds none of a strand's blocks detects no arrival.** A client reads and writes through the machines that store the strand, so nothing lands in a store of its own, and only a report from the program running it counts as activity.
+- **A hibernated strand detects nothing.** Its libp2p node is stopped, so no commit or push can arrive; the check-in is what brings such a strand back.
+- **A detected arrival cannot be attributed to the party that wrote it.** The storage change event carries no writer identity, so a wake goes out for another machine of this party's write as readily as for another party's (ticket `report-change-event-carries-no-writer-identity`).
+- **An arrival landing inside one of this machine's own membership writes is dropped with it.** What excludes this machine's writes is knowing one is in flight, not matching the arrival against it, so an overlap is attributed to the write; the next arrival reports, and under the timers the check-in is the backstop.
 - **Reported activity is ignored while the timers are off.** On an edge node a `serviceWake` window is not extended by reads, writes or the offline queue sending, and a strand hibernated by `hibernateAll` stays down after the app returns to the foreground until the app calls `wakeStrand`.
 - **A wake acknowledgement does not report the result.** The sender learns that a wake started. A wake that fails afterwards is logged on the receiver only.
 - **Any authorized member can wake any other.** The wake carries no signature beyond membership. This is accepted because a wake only costs the receiver the resources of running a strand it already takes part in.

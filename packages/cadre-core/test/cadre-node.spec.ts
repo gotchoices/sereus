@@ -1094,6 +1094,23 @@ describe('CadreNode', () => {
       expect(fanout.notifyCalls).toEqual([{ strandId: 's-2', reason: 'manual' }]);
     });
 
+    it('a detected arrival emits the report and drives the fan-out with the reason "detected"', () => {
+      // The whole point of the detector: an always-on node given push credentials wakes the
+      // party's phones with no call from the program that embeds it. The reason distinguishes
+      // this trigger from the explicit `recordStrandActivity` one in the wake it sends.
+      const node = new CadreNode(createConfig());
+      const fanout = fakeFanout();
+      (node as unknown as { pushFanoutService: unknown }).pushFanoutService = fanout.service;
+      const reports: unknown[] = [];
+      node.on('strand:activity-detected', (detected) => reports.push(detected));
+
+      (node as unknown as { handleStrandActivityDetected(d: unknown): void })
+        .handleStrandActivityDetected({ strandId: 's-4', events: 3 });
+
+      expect(reports).toEqual([{ strandId: 's-4', events: 3 }]);
+      expect(fanout.notifyCalls).toEqual([{ strandId: 's-4', reason: 'detected' }]);
+    });
+
     it('with no push config: notifyStrandActivity is a no-op and recordStrandActivity still works', () => {
       // No config.push → no fan-out service constructed; both calls must be safe no-ops.
       const node = new CadreNode(createConfig());

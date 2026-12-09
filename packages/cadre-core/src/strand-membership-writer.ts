@@ -4,6 +4,7 @@ import { TransactionActiveError } from '@quereus/quereus';
 import type { Database, SqlValue } from '@quereus/quereus';
 import { digest, sign, verify, generatePrivateKey, getPublicKey, randomBytes } from '@optimystic/quereus-plugin-crypto';
 import { offlineControllerOf } from '@serfab/quereus-plugin-sereus';
+import { inLocalStrandWrite } from './strand-local-write.js';
 import type { SAppConfig } from './types.js';
 import type { Ed25519KeyPair } from './ed25519-key.js';
 import { canonicalDatetime } from './canonical-datetime.js';
@@ -278,6 +279,20 @@ async function execStrandTransaction(
   options?: StrandWriteOptions,
 ): Promise<void> {
   refuseBehindOfflineQueue(db);
+  // Marked as a write this machine is making, so the strand's arrival detector does not read the
+  // change events this commit raises as another machine's activity and wake the party's phones for
+  // this node's own membership write (`strand-local-write.ts`). This is the sole `db.exec` site for
+  // a strand in the package, so wrapping it covers every write cadre-core makes of its own accord.
+  // Outside the offline-queue refusal above, which runs nothing.
+  return inLocalStrandWrite(db, () => runStrandTransaction(db, statements, options));
+}
+
+/** {@link execStrandTransaction}'s body: the batch, and the join-the-open-transaction retry. */
+async function runStrandTransaction(
+  db: Database,
+  statements: StrandStatements,
+  options?: StrandWriteOptions,
+): Promise<void> {
   try {
     await db.exec(statements.sql, statements.params, { transaction: true });
     return;

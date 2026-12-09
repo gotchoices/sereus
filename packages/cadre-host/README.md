@@ -223,7 +223,7 @@ The next code shown uses the change. Exact `addrs` apply to every node on this h
 
 An always-on node can wake a suspended phone app through Firebase Cloud Messaging (Android) or APNs (iOS) ([Push wake](https://github.com/gotchoices/sereus/blob/master/docs/strands/hibernation.md#push-wake)). This needs the push credentials of the app's publisher, so it applies when you publish the app your hosted nodes serve. Every node on the host receives the same credentials.
 
-Storing the credentials does not by itself send any wake. A node sends one only when the program running it reports strand activity, and the nodes cadre-host starts never do (ticket `passive-strand-activity-fanout-detector`). The steps here put the credentials in place.
+Storing the credentials is all that is needed. A node given them sends a wake by itself whenever another machine writes to a strand it stores. The steps here put the credentials in place.
 
 1. **FCM.** In the [Firebase console](https://console.firebase.google.com), open the app's project, then **Project settings → Service accounts → Generate new private key**. The downloaded JSON contains `project_id`, `client_email` and `private_key`. Save the private key to a file.
 2. **APNs.** In the [Apple Developer portal](https://developer.apple.com/account), under **Certificates, Identifiers & Profiles → Keys**, create a key with Apple Push Notifications service enabled and download the `.p8` file. Note the key id, your team id and the app's bundle id.

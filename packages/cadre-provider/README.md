@@ -213,7 +213,7 @@ API key hashes, OAuth clients and push credentials have no variable; they are se
 
 A node that holds FCM or APNs credentials can send a push notification that wakes a customer's suspended phone ([Push wake](https://github.com/gotchoices/sereus/blob/master/docs/strands/hibernation.md#push-wake)). The `push` block supplies those credentials to the nodes this provider creates.
 
-The credentials do not by themselves send any wake. A node sends one only when the program running it reports strand activity, and the `cadre start` process in each container never does (ticket `passive-strand-activity-fanout-detector`).
+The credentials are all that is needed. A node given them sends a wake by itself whenever another machine writes to a strand it stores.
 
 ```yaml
 push:

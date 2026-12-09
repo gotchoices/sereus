@@ -271,6 +271,7 @@ import {
   type RelayReservationSupervisorOptions
 } from './relay-reservation.js';
 import { PushFanoutService } from './push-fanout.js';
+import type { StrandActivityDetected } from './strand-activity-detector.js';
 import type { WakeAck, WakeRequest } from './types.js';
 import {
   summarizeConnectionPaths,
@@ -8376,6 +8377,9 @@ export class CadreNode implements SAppIdLookup {
       onSyncPhase: (syncingStrandId, phase) => this.emit('strand:syncing', { strandId: syncingStrandId, phase }),
       onCommitDurability: (commit) => this.emit('strand:commit-durability', commit),
       onCommitHeld: (held) => this.emit('strand:commit-held', held),
+      // Data another machine wrote landing on a strand this node stores. Passed unconditionally:
+      // the handler is cheap without push credentials, and the event is for the app either way.
+      onActivityDetected: (detected) => this.handleStrandActivityDetected(detected),
       offline: this.config.strandOffline && {
         ...this.config.strandOffline,
         onOfflineStatus: (event) => this.handleOfflineStatus(event),
@@ -9458,16 +9462,43 @@ export class CadreNode implements SAppIdLookup {
    * Explicit fan-out trigger: an always-on host/relay/sApp calls this when it
    * observes activity for a strand this node participates in, to wake hibernating
    * mobile members over a direct control-network dial (falling back to FCM/APNs
-   * for suspended phones). This is the supported, honest v1 trigger — Optimystic
-   * exposes no passive repo-level "new transaction" hook to drive it automatically
-   * (see the deferred passive-detector follow-up). No-op when push is not
-   * configured; best-effort (never throws — the check-in wake is the backstop).
+   * for suspended phones). No-op when push is not configured; best-effort (never
+   * throws — the check-in wake is the backstop).
+   *
+   * Not the only trigger: a node that stores the strand's blocks also detects an arrival it did
+   * not write and triggers the fan-out itself ({@link handleStrandActivityDetected}). Both arrive
+   * at the same `PushFanoutService.notify`, so a strand triggered both ways is merged by its
+   * debounce. This call stays because a program can see use of a strand the storage feed cannot
+   * — a read, an app-level event — and because it is what an app on this node calls.
    *
    * @param strandId - the strand that saw activity.
    * @param reason - free-form cause hint carried in the wake (default `activity`).
    */
   notifyStrandActivity(strandId: string, reason?: string): void {
     void this.pushFanoutService?.notify(strandId, reason);
+  }
+
+  /**
+   * Data another machine wrote landed on a strand this node stores
+   * (`strand-activity-detector.ts`). What the node does with it, in order: records activity on
+   * the strand, emits the report for the app, and triggers the push fan-out — which is what wakes
+   * the party's sleeping phones without the embedder calling anything.
+   *
+   * The fan-out is called with the reason `detected`, NOT through
+   * {@link recordStrandActivity}, so a wake says which trigger sent it.
+   *
+   * The activity record does nothing while the hibernation timers are off, which is how cadre-host
+   * and cadre-provider run their nodes; that is pre-existing and owned by
+   * `backlog/bug-activity-recorded-with-hibernation-timers-off-is-dropped`. The wake does not
+   * depend on it.
+   */
+  private handleStrandActivityDetected(detected: StrandActivityDetected): void {
+    const instance = this.strandManager.getInstance(detected.strandId);
+    if (instance) {
+      this.hibernationManager.recordActivity(instance);
+    }
+    this.emit('strand:activity-detected', detected);
+    this.notifyStrandActivity(detected.strandId, 'detected');
   }
 
   /**

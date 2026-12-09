@@ -12,6 +12,7 @@ import type { StrandFirstSyncConfig, StrandSyncPhase } from './strand-first-sync
 import type { StrandSeat, StrandSeatUnobtainableReason } from './strand-seat-outcome.js';
 import type { StrandDatabase } from './strand-database.js';
 import type { StrandCommitDurability, StrandCommitHeld } from './strand-commit-durability.js';
+import type { StrandActivityDetected } from './strand-activity-detector.js';
 import type { StrandOfflineConfig, StrandOfflineStatus, StrandQueueState } from './strand-offline.js';
 import type { StrandAppSchemaDeferred } from './strand-app-schema-report.js';
 import type { SeedTrustPolicy } from './seed-trust-policy.js';
@@ -1507,7 +1508,8 @@ export interface StrandInstance {
   connectedPeers: number;
   /**
    * When the strand last saw activity: the app's (`recordStrandActivity`), a requested wake
-   * (`wakeStrand`), or a peer delivering a gated joiner's `Strand.Header`. Always a fresh
+   * (`wakeStrand`), a peer delivering a gated joiner's `Strand.Header`, or data another machine
+   * wrote landing on a strand this one stores (`strand:activity-detected`). Always a fresh
    * `Date`. Bringing the runtime up is NOT activity — a check-in window decides whether to
    * re-hibernate by whether this changed since before its resume.
    */
@@ -2075,6 +2077,19 @@ export interface CadreNodeEvents {
    * because its database closed, hibernated or the node restarted.
    */
   'strand:commit-held': StrandCommitHeld;
+  /**
+   * Emitted when data this machine did not write lands on a strand it stores — one coalesced
+   * report per window of arrivals, with how many storage changes the window folded in. This is
+   * the signal an always-on node acts on without being told: the node records activity on the
+   * strand and triggers the push fan-out from it, so the party's sleeping phones are woken with
+   * no code from the app's developer. See docs/strands/hibernation.md → "Server fan-out".
+   *
+   * Not emitted for this machine's OWN membership writes, and not emitted at all on a machine
+   * that stores none of the strand's blocks (a client) or while the strand is hibernating. An
+   * arrival cannot be attributed to the party that wrote it, so a write by another machine of
+   * THIS party reports exactly as another party's does.
+   */
+  'strand:activity-detected': StrandActivityDetected;
   /**
    * Emitted for every status of a transaction queued in a strand's offline queue (`queued`,
    * `submitting`, `committed`, …), by the `StampId()` its statement returned. Survives hibernation
