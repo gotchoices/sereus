@@ -1,19 +1,59 @@
-description: This machine's local copies of the Optimystic and Quereus libraries are older than the versions Sereus requires, so the build fails and several invitation tests fail. Somebody who owns those copies needs to update and rebuild them.
+description: This machine's local copies of the Optimystic and Quereus libraries do not match what Sereus is written against, and one of them has not been rebuilt since it was updated. Nothing in this repository can run its tests until somebody who owns those copies decides which version each should sit at and rebuilds it.
 files:
-  - ../optimystic (sibling checkout; `main` at 76239355, version 1.28.0)
-  - ../quereus (sibling checkout; `main` at 83d52e2f0, version 5.6.0)
-  - package.json (root `resolutions` link `@optimystic/*` to `../optimystic/packages/*`)
-  - packages/cadre-core/package.json (declares `@optimystic/db-core` `^1.29.0`)
+  - ../quereus (sibling checkout; `main` at 796a4de9d, version 6.1.0, built 2026-12-01)
+  - ../optimystic (sibling checkout; `main` at 0fb2a5b93, version 1.31.0, actively being committed to)
+  - package.json (root `resolutions` link `@optimystic/*` and `@quereus/*` to the sibling checkouts)
+  - packages/cadre-core/package.json (declares `@quereus/quereus` `^5.7.1`, `@optimystic/db-core` `^1.31.0`)
+  - packages/cadre-core/src/link-budget.ts (imports `Libp2pConnectionTimeouts`, which the linked Optimystic calls `Libp2pConnectionLimits`)
   - packages/cadre-core/src/control-write-retry.ts (imports `PeersIncompleteError`, reads `.phase`)
-  - scripts/check-dep-ranges.mjs (the gate that already reports this drift)
-  - test-harness/build-freshness.ts (the stale-build guard, which does not catch this)
+  - scripts/check-dep-ranges.mjs (the gate that reports the declared-range drift)
+  - test-harness/build-freshness.ts (the stale-build guard, which is what now refuses every suite)
 difficulty: easy
 repro: verified
 ----
 
-# Dependency outside this repo: the `../optimystic` and `../quereus` checkouts are older than the versions sereus requires
+# Dependency outside this repo: the `../optimystic` and `../quereus` checkouts are out of step with sereus HEAD
 
-**Blocked category:** a dependency outside this repo. **Unblocks when:** the owner of the sibling checkouts on this machine fast-forwards `../optimystic` (to at least `v1.29.0`) and `../quereus` (to at least `v5.6.1`) to `origin/main` and rebuilds both.
+**Blocked category:** a dependency outside this repo. **Unblocks when:** the owner of the sibling checkouts on this machine settles which revision each sits at and rebuilds it — specifically, a `../quereus` whose `dist` is newer than its `src` and whose version the declared ranges admit, and a `../optimystic` that exports the names `packages/cadre-core/src` imports. See "Update 2026-12-08" for the current state, which is no longer the one the rest of this ticket describes.
+
+## Update 2026-12-08: the checkouts moved, and the block is now the reverse of the original one
+
+Everything from "What fails" down was written when both checkouts were BEHIND what sereus declares. They have since moved past it, and the two gates now fail for different reasons. The decision is the same one — which revision each checkout sits at, and who rebuilds it — so this is a second arm on this ticket rather than a new one. The original arm's facts are kept below as the record of how the first instance was diagnosed.
+
+**Arm A — `../quereus` is at 6.1.0 and has not been rebuilt, so no suite in this repository can start.** The checkout is clean on `main` at `796a4de9d` ("chore: release v6.1.0", 2026-12-07 22:29 -0700) and `packages/quereus/package.json` says `6.1.0`. Its `src` files carry mtimes of 2026-12-08 23:15 — a checkout or pull rewrites mtimes — while the newest file anywhere in its `dist` is from 2026-12-01 11:05. So the stale-build guard refuses, and `tickets/rules/sibling-repos.md` forbids building it from here. Verified in two workspaces, and the guard runs from every suite's `globalSetup`, so it is all of them:
+
+```
+$ yarn workspace @serfab/cadre-core exec vitest run test/control-schema-versions.spec.ts
+Error: Stale build detected: these tests run real compiled output.
+  - @quereus/quereus: dist is stale — src was edited after the last build. It is a linked sibling,
+    read-only from this repository: do not build it from here (tickets/rules/sibling-repos.md) …
+$ yarn workspace @serfab/quereus-plugin-sereus exec vitest run test/write-errors.spec.ts
+(the same refusal)
+```
+
+There is a second, larger question folded into this arm: **6.1.0 is a MAJOR version sereus has not adopted.** Six packages declare `@quereus/quereus` `^5.7.1` (`cadre-core`, `integration-tests`, `quereus-plugin-sereus`, and the three reference apps), and `node scripts/check-dep-ranges.mjs` reports all six as "declared range is too old — it excludes the linked workspace version already built and tested here". Rebuilding the checkout as it stands would therefore unblock the suites while running them against a major version nothing in this repository promises to support. Whether to adopt Quereus 6 is its own piece of work and wants its own ticket; it is named here only so the rebuild is not mistaken for the whole answer.
+
+**Arm B — `../optimystic` has renamed a type `packages/cadre-core/src` imports, so `cadre-core` will not typecheck or build.** At sereus HEAD with a clean working tree:
+
+```
+$ yarn workspace @serfab/cadre-core typecheck
+src/link-budget.ts(205,37): error TS2724: '"@optimystic/db-p2p"' has no exported member named
+'Libp2pConnectionTimeouts'. Did you mean 'Libp2pConnectionLimits'?
+```
+
+`Libp2pConnectionTimeouts` appears nowhere in that checkout's `src`; `Libp2pConnectionLimits` is declared in `packages/db-p2p/src/connection-monitor.ts` and is what `libp2p-node-base.ts` uses. The other two names `link-budget.ts` imports from the same module, `resolveLinkDeadlines` and `RpcDeadlineDefaults`, do still exist (`packages/db-p2p/src/rpc-deadline.ts`). The declared range is satisfied — the checkout is 1.31.0 and sereus asks for `^1.31.0` — so `check-dep-ranges.mjs` is silent about this one and only the typecheck catches it. `cadre-core` failing to build skips every dependent package's build, as the original arm records.
+
+That checkout is being committed to while this is being written: its HEAD moved from `e0fb066b` (2026-12-08 23:32:52) to `0fb2a5b93` (23:40:41) between two commands of the same session. So the name may move again, which is the reason this arm is a proposal here and not a one-line import rename landed in sereus.
+
+**What still works.** `yarn lint` is green (eslint plus `yarn check:docs`, 76 Markdown files OK). The breakage is confined to the typecheck/build gate and to every test suite.
+
+**Proposed action for this arm.** Recommended, in `../quereus`: decide between moving the checkout back to the newest `5.7.x` and rebuilding — which unblocks every suite today and keeps the declared ranges honest — and adopting Quereus 6 here, which means raising those six ranges to `^6.1.0`, working through whatever the major changed, and filing that as its own ticket. Either way the checkout must end with a `dist` newer than its `src`. Then, in sereus, once `../optimystic` settles: if `Libp2pConnectionLimits` is the intended name, rename the import and the one type reference in `link-budget.ts` (and check `packages/integration-tests/src/scenarios/relayed-dial-cost-by-latency.integration.ts`, which imports the same name). Re-run `node scripts/check-dep-ranges.mjs`, `yarn workspace @serfab/cadre-core typecheck`, and one suite from each of `cadre-core` and `quereus-plugin-sereus` to confirm the guard passes.
+
+**If nothing is done:** no ticket in this repository can be validated. Every agent run that reaches a test command gets the same refusal, so work either halts or lands unverified. `tickets/blocked/1-extension-database-composition.md` is already parked on this ticket for exactly that reason.
+
+**Reversibility:** moving a checkout and rebuilding it is undone by moving it back and rebuilding; the sereus-side import rename is a one-line revert.
+
+## The original arm (2026-11, kept as the record of the first instance)
 
 ## What fails
 
