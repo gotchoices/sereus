@@ -40,3 +40,5 @@ Vitest's harness asserts an uppercase drive letter, so run from `C:\Projects\ser
 - Update the 2026-12-09 entry in `tickets/.pre-existing-known.md` to resolved, with the confirmation that `cadre-core` is green, following that file's in-place delta convention.
 - `extension-database-composition` was moved back to `implement/` by the tending agent with `prereq: adopt-quereus-6`; nothing to do for it here.
 - `yarn lint`.
+
+- **Raise the six `@quereus/quereus` ranges from `^6.1.0` to `^6.1.1`** (added 2026-12-09 by the tending agent). 6.1.0 has the delete-check defect, so a range that admits it would let a consumer install a Quereus on which every authorized removal is refused. Note it in the release notes.
