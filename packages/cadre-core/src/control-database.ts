@@ -1,6 +1,6 @@
 import debug from 'debug';
 import { toString as uint8ArrayToString } from 'uint8arrays';
-import { Database, FunctionFlags, TEXT_RETURN, createScalarFunction, registerPlugin } from '@quereus/quereus';
+import { Database, registerPlugin } from '@quereus/quereus';
 import type { VTablePluginInfo, FunctionPluginInfo, SqlParameters, SqlValue } from '@quereus/quereus';
 import cryptoPlugin from '@optimystic/quereus-plugin-crypto/plugin';
 import optimysticPlugin from '@optimystic/quereus-plugin-optimystic/plugin';
@@ -8,7 +8,7 @@ import { digest, randomBytes } from '@optimystic/quereus-plugin-crypto';
 import { BearerTokenError, secretDigest, secretTag } from './secret-tag.js';
 import type { Libp2p } from '@libp2p/interface';
 import type { IRepo } from '@optimystic/db-core';
-import { createEmptyCollections } from '@serfab/quereus-plugin-sereus';
+import { createEmptyCollections, registerPartyIdFunction } from '@serfab/quereus-plugin-sereus';
 import type { CollectionRegistrySource } from '@serfab/quereus-plugin-sereus';
 import type { StrandRow, StrandPeerRow, StrandPeerRole, PendingStrandPartyKeyRow, SealedPendingPartyKey, JoinRequestRow, JoinOutcome, PendingJoin, PeerAddressRecord, CadrePeerRow, OwnerKeyRow, RevocationRow, DeviceTokenRecord, DeviceTokenRow, PushPlatform, CadreInviteRow, CadreInviteUsageRow, CadreInviteRedemptionResult, CadreInviteStatus, OwnerGrantRow, OwnerGrantUsageRow, OwnerGrantRedemptionResult, OwnerGrantStatus, SeedPeer, MachineRemovalWrites } from './types.js';
 import { APPLY_CONTROL_SCHEMA, CONTROL_SCHEMA_DECLARATION, CONTROL_SCHEMA_NAME, controlSchemaFileDeclaration } from './control-schema.js';
@@ -316,29 +316,13 @@ function buildUnboundAuthorizationMessage(
 }
 
 /**
- * Register the zero-argument scalar `party_id()` on `db`: the party id this machine is
- * configured for, which every party-bound `digest(...)` in the control schema puts third.
- * Node-local by design — a `context` value would be the writer's choice (a cohort member
- * that re-ran the statement would replay it as a literal), and a stored `Party` table would
- * be replicated data the schema already treats as untrusted. A cohort member that re-runs a
- * statement therefore evaluates its OWN party id, and the schema text stays identical for
- * every party. Each `Database` carries its own registration, so a process serving two
- * parties holds two.
- *
- * NOTE: flagged deterministic, so the planner may fold the call into a plan; plans are
- * per `Database` today. If Quereus ever shares plans across `Database` instances, drop
- * the DETERMINISTIC flag or one party's id would be folded into another's checks.
- *
- * `ControlDatabase.initialize` calls this before hydrating persisted schemas, because a
- * warm restart parses the persisted CHECK text, which calls it. Exported for specs that
- * build their own `Database` around a copy of a bound constraint.
+ * `party_id()`, the node-local party binding every party-bound `digest(...)` in the control schema
+ * puts third. Defined in `@serfab/quereus-plugin-sereus` (`party-id-function.ts`), the package both
+ * compositions that apply a party-bound schema reach — `ControlDatabase.initialize` below and
+ * `connectToExtension` — so one SQL function has one definition. Re-exported here because this is
+ * where callers and specs have always found it.
  */
-export function registerPartyIdFunction(db: Database, partyId: string): void {
-  db.registerFunction(createScalarFunction(
-    { name: 'party_id', numArgs: 0, flags: FunctionFlags.UTF8 | FunctionFlags.DETERMINISTIC, returnType: TEXT_RETURN },
-    () => partyId,
-  ));
-}
+export { registerPartyIdFunction };
 
 /**
  * The exact bytes an outside approver signs to authorize ONE redemption of a

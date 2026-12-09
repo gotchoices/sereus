@@ -7,7 +7,8 @@ import { indexedDbNodeStorage, openOptimysticWebDb } from '@optimystic/db-p2p-st
 import type { OpenNodeStorage } from '@optimystic/db-p2p';
 import type { Libp2p } from '@libp2p/interface';
 import type { StrandConnectionOptions, SereusPluginResult } from './types.js';
-import { composeStrand, applyRegistrations } from './compose-strand.js';
+import { composeStrand } from './compose-strand.js';
+import { applyRegistrations } from './optimystic-plugin.js';
 
 /** The subset of the crypto plugin result we register inline in the browser. */
 interface CryptoPluginResult {

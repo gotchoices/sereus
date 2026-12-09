@@ -1,6 +1,7 @@
+import type { Database } from '@quereus/quereus';
 import type { Libp2p } from '@libp2p/interface';
 import type { ICohortReachability, IRepo } from '@optimystic/db-core';
-import type { NodeStorage } from '@optimystic/db-p2p';
+import type { IKVStore, NodeStorage } from '@optimystic/db-p2p';
 import type { SqlCommitDurabilityListener, CommitFullyHeldListener, OfflineConfig, OfflineMode, SqlBlobService } from '@optimystic/quereus-plugin-optimystic/plugin';
 import type { AppSchemaOutdatedError } from './app-schema-errors.js';
 import type { VersionedAppSchema } from './app-schema.js';
@@ -291,4 +292,77 @@ export interface SereusPluginResult {
 export interface Libp2pNodeWithRepo extends Libp2p {
 	coordinatedRepo?: IRepo;
 	servesBlocks?: boolean;
+}
+
+/**
+ * What {@link import('./compose-extension.js').connectToExtension} is asked for: one control
+ * database extension — a party's own named, versioned set of tables, stored on the control network
+ * its machines already share.
+ *
+ * Everything the extension runs on belongs to the party's control node: its libp2p node, that
+ * node's coordinated repo, and through them the one raw store the control storage scope opened.
+ * None of it is optional and none of it is built here, which is what keeps an extension's blocks
+ * on exactly the machines the control database reaches.
+ */
+export interface ExtensionConnectionOptions {
+	/** The extension id. Must already have passed cadre-core's `assertExtensionId`. */
+	readonly extensionId: string;
+	/** The control network name the extension's collections live on: `control-<partyId>`. */
+	readonly networkName: string;
+	/** The party id, registered as the SQL function `party_id()` on the extension database. */
+	readonly partyId: string;
+	/** The control node, and its coordinated repo. Both required: an extension never builds a node. */
+	readonly libp2pNode: Libp2p;
+	readonly coordinatedRepo: IRepo;
+	/** The extension's `declare schema <extensionId> { … }` text, and the version it declares. */
+	readonly schema: string;
+	/**
+	 * The version {@link schema} declares. Exactly one of the schema's tables must carry it as the
+	 * `sereus.extensionSchemaVersion` tag, or the connect refuses
+	 * (`extension-schema-version.ts`).
+	 */
+	readonly schemaVersion: number;
+	/**
+	 * The control scope's own key-value store, which the extension's offline queue journals into
+	 * under the label `ext-<extensionId>`. Required — an extension's queue is always on, so it
+	 * never runs in memory, and a `MemoryKVStore` here is refused
+	 * (`ExtensionJournalNotDurableError`).
+	 */
+	readonly journal: IKVStore;
+	/**
+	 * The gate the queue asks in place of the node's own. Absent: the control node's own gate.
+	 * Registered before any table opens, so every table takes it.
+	 */
+	readonly cohortReachability?: ICohortReachability;
+}
+
+/** The live handle on one control database extension, as `connectToExtension` returns it. */
+export interface ExtensionConnection {
+	/**
+	 * The `Database` the connect composed — the same one it was given, carried here so an
+	 * `ExtensionConnection` is a complete handle for the layer that keeps one per extension. Its
+	 * owner closes it, and closes it BEFORE {@link shutdown}.
+	 */
+	readonly database: Database;
+	/**
+	 * The extension's offline queue, entered at the end of the connect and never left: a write made
+	 * while the party's other machines are unreachable is journaled, not committed alone. Same
+	 * app-facing surface a strand's queue has, hence the shared type.
+	 */
+	readonly offline: StrandOfflineController;
+	/**
+	 * Commit an empty collection for every table the extension declares, and every index and
+	 * unique-enforcement tree of those tables, and resolve to how many were committed. Run at
+	 * INSTALL only, with a sibling reachable, so a later read of a table nobody has written is
+	 * answered from local storage rather than by the cohort proving absence.
+	 *
+	 * Run it only while no other writer can reach {@link database}: each collection's `sync()`
+	 * commits whatever is staged in it, outside any SQL transaction.
+	 */
+	createEmptyCollections(): Promise<number>;
+	/**
+	 * Release the offline queue, the transaction bridge and the collection factory's caches and
+	 * watches. Leaves the control node running — it belongs to the party, not to this extension.
+	 */
+	shutdown(): Promise<void>;
 }

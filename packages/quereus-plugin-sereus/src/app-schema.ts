@@ -77,7 +77,7 @@ export async function checkAppSchema(app: VersionedAppSchema): Promise<void> {
  * (docs/strands/blobs.md → "Declaring the column").
  *
  * A composed strand gets these from the Optimystic plugin's own `types` registration
- * (`applyRegistrations` in `compose-strand.ts`). A database that only DECLARES a schema — the
+ * (`applyRegistrations` in `optimystic-plugin.ts`). A database that only DECLARES a schema — the
  * throwaway one in {@link checkAppSchema} — registers no plugin, so without this a `blobref` column
  * is refused as an unknown type and `cadre-core`'s `attachSApp` rejects the app's schema outright.
  * Registering the whole plugin instead would build a collection factory and a blob store that

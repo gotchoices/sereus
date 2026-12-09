@@ -264,6 +264,12 @@ export {
   InvalidStrandIdError
 } from './storage-scope.js';
 
+// Control database extension ids. The id becomes the extension's Quereus schema name, a segment of
+// every collection id its tables store under, and part of its offline journal label, so it is
+// checked at every seam that turns it into one of those — the same rule, for the same reason, as a
+// strand id above.
+export { isValidExtensionId, assertExtensionId, InvalidExtensionIdError } from './extension-id.js';
+
 // Strand database
 export { StrandDatabase, type StrandDatabaseConfig, type StrandDatabaseOffline } from './strand-database.js';
 export type { StrandCommitDurability, StrandCommitHeld } from './strand-commit-durability.js';

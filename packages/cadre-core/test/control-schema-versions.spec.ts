@@ -10,7 +10,7 @@ import {
 	CONTROL_SCHEMA_VERSION,
 	controlSchemaFileDeclaration
 } from '../src/control-schema.js';
-import { declaredSchemaVersion, pendingControlSchemaChanges, type PendingControlSchemaChange } from '../src/control-schema-version.js';
+import { declaredControlSchemaVersion, pendingControlSchemaChanges, type PendingControlSchemaChange } from '../src/control-schema-version.js';
 import { registerPartyIdFunction } from '../src/control-database.js';
 import { replaceOnce, withItems, withLegacyTable } from '../../../test-harness/control-schema-releases.js';
 
@@ -177,7 +177,7 @@ describe('control schema versions', () => {
 		const expected = Array.from({ length: CONTROL_SCHEMA_VERSION - CONTROL_SCHEMA_BASELINE_VERSION + 1 }, (_, i) => CONTROL_SCHEMA_BASELINE_VERSION + i);
 		expect([...fixtures.keys()].sort((a, b) => a - b), `one fixture per control schema version; see ${DOCS_SECTION}`).toEqual(expected);
 		for (const [version, schema] of fixtures) {
-			const tagged = await withDatabase([controlSchemaFileDeclaration(schema)], declaredSchemaVersion);
+			const tagged = await withDatabase([controlSchemaFileDeclaration(schema)], declaredControlSchemaVersion);
 			expect(tagged, `v${version}.qsql: the OwnerKey version tag`).toBe(version);
 		}
 

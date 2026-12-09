@@ -1,5 +1,32 @@
 export { connectToStrand } from './connect.js';
 export { offlineControllerOf } from './offline-controllers.js';
+// Control database extensions (docs/cadre/control-replication.md): one party's own tables, stored
+// on the control network its machines already share. cadre-core composes these; nothing else does.
+export { connectToExtension, ExtensionSchemaMalformedError, ExtensionJournalNotDurableError } from './compose-extension.js';
+export {
+	EXTENSION_SCHEMA_VERSION_TAG,
+	EXTENSION_SCHEMA_BASELINE_VERSION,
+	ExtensionSchemaVersionError,
+	ExtensionStoreIncompatibleError,
+	type ExtensionSchemaVersionFault,
+} from './extension-schema-version.js';
+// The schema-version machinery both guarded schemas share — cadre-core's control arm, and an
+// extension author's own edit-time check over consecutive versions of their schema, which is why
+// `classifySchemaChange` is public (docs/cadre/control-schema.md → "Changing the schema").
+export {
+	classifySchemaChange,
+	declaredSchemaVersion,
+	pendingSchemaChanges,
+	refuseIncompatibleStore,
+	type GuardedSchema,
+	type PendingSchemaChange,
+	type SchemaChangeKind,
+	type StoreIncompatibility,
+	type StoreIncompatibilityReport,
+} from './schema-version-guard.js';
+// `party_id()`, the node-local party binding every control-schema CHECK reads. Registered by both
+// compositions that apply a party-bound schema, so it has one definition.
+export { registerPartyIdFunction } from './party-id-function.js';
 export { applyAppSchema, checkAppSchema, type VersionedAppSchema } from './app-schema.js';
 export { AppSchemaRefusedError, AppSchemaOutdatedError, appSchemaRefusalOf } from './app-schema-errors.js';
 export { cohortOutOfSpaceOf } from './write-errors.js';
@@ -26,6 +53,7 @@ export {
 } from './cluster-size.js';
 export type {
 	StrandConnectionOptions, StrandAppSchemaOptions, SereusPluginResult, StrandTransactor, StrandOfflineOptions, StrandOfflineController, StrandBlobService, AppSchemaOutcome, AppSchemaWait,
+	ExtensionConnectionOptions, ExtensionConnection,
 } from './types.js';
 // The vocabulary of a strand's large values (docs/strands/blobs.md). Re-exported for the same reason
 // `CohortOutOfSpaceError` is: an app reads a reference out of a row as a plain `string` and needs it

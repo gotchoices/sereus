@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { Database, QuereusError, StatusCode, type SqlValue } from '@quereus/quereus';
 import { PromiseShortfallError, type ICohortReachability, type ITransactor } from '@optimystic/db-core';
 import optimysticPlugin from '@optimystic/quereus-plugin-optimystic/plugin';
-import { applyRegistrations } from '../src/compose-strand.js';
+import { applyRegistrations } from '../src/optimystic-plugin.js';
 import { applyAppSchema, applyAppSchemaOrDefer } from '../src/app-schema.js';
 import { AppSchemaRefusedError, appSchemaRefusalOf } from '../src/app-schema-errors.js';
 import type { PeerConnectEvents } from '../src/app-schema-waits.js';
