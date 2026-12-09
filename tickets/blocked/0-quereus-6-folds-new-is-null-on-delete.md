@@ -5,6 +5,8 @@ repro: verified
 ----
 # Quereus 6 folds `new.<column> is null` to false inside a delete-time CHECK
 
+**Filed upstream 2026-12-09** as `../quereus/tickets/fix/delete-check-folds-new-is-null-on-not-null-column.md` (uncommitted there; the Quereus owner commits it).
+
 **Blocked category: a dependency outside this repository.** It unblocks when Quereus ships a version in which a CHECK constraint that fires on DELETE reads its NEW row image as NULL for columns the table declares NOT NULL, and `../quereus` is rebuilt at that version. Nothing in sereus needs to change for that: the four affected schema constraints are correct as written. Everything else about adopting Quereus 6 is already done and committed with this ticket; the queued `implement/adopt-quereus-6` finishes the validation once this clears.
 
 ## What breaks, in plain terms
