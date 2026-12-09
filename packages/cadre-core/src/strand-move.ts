@@ -476,9 +476,12 @@ async function adoptFormationInvite(
  * refused above moves too: its invitation is staged like any other, and the reconciler, finding
  * the party's member row already seated, burns it unspent or drops it dead.
  *
- * NOTE: when party-private app tables land as control database extensions
- * (ticket `control-database-extensions`), they must move with the
- * strands, and this is the site: one more per-row idempotent write beside the join.
+ * NOTE: a party's control database extensions must move with its strands, and NOT from here
+ * (ticket `extension-move-between-cadres`). An extension's collections cannot be adopted: they
+ * are keyed by schema and table name on the exporting party's own control network. So its rows
+ * are copied, in a node-local record of their own rather than this bundle, which is held in the
+ * key store and sized for secrets; the extension pass runs after this one, because a row keyed by
+ * strand id is meaningless until the strand is seated.
  */
 async function adoptPendingJoin(
 	database: ControlDatabase,

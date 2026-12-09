@@ -1,18 +1,18 @@
 description: Let the person running an always-on Sereus machine add extra packages to it, so a party's home machine can do jobs that do not belong in Sereus itself, such as sending a person a notification, using the party's private extension tables and the strand activity it sees.
-prereq: control-database-extensions, passive-strand-activity-fanout-detector
+prereq: edge-node-extensions, passive-strand-activity-fanout-detector
 architecture: docs/cadre/node.md
 files: packages/cadre-cli/src/config/ (config schema, `ENV_MAPPINGS` in env.ts), packages/cadre-cli/src/start-node.ts, packages/cadre-host/src/orchestrator/host-process-orchestrator.ts (`buildChildConfig`), packages/cadre-core/src/cadre-node.ts, packages/cadre-core/src/control-protocol-guard.ts (per-stream protocol guard), packages/config-check/, packages/cadre-cli/README.md, packages/cadre-host/README.md, docs/cadre/node.md
 ----
 # Always-on nodes load extension packages
 
-The third part of the control database extensions work (2026-12-08). `control-database-extensions` gives a party private extension tables. `passive-strand-activity-fanout-detector` gives an always-on node a signal when strand data arrives. This ticket lets a package run on an always-on node and use both.
+The third part of the control database extensions work (2026-12-08). The `extension-database-composition` through `edge-node-extensions` chain gives a party private extension tables. `passive-strand-activity-fanout-detector` gives an always-on node a signal when strand data arrives. This ticket lets a package run on an always-on node and use both.
 
 The first real package will be a notifier, which tells a person through a service they chose (for example ntfy) that something new arrived in an app. The notifier is **out of scope here**. Prove this ticket with a fixture extension in tests.
 
 ## What is wanted
 
 - **Loading is the operator's choice.** cadre-cli reads an `extensions` list from its config file, each entry naming a module and its options. It loads each module at start: a dynamic import, which is the project's one sanctioned use of inline `import()`. A module runs with the host's own trust, like any code the operator installs. Config is checked strictly through `@serfab/config-check`.
-- **What an extension does for a party is that party's choice.** A loaded extension acts for a party only while the party's control database has a live `Extension` row for it (from `control-database-extensions`). Without one it stays idle and says so in the node's status.
+- **What an extension does for a party is that party's choice.** A loaded extension acts for a party only while the party's control database has a live `Extension` row for it (from `control-extension-row`). Without one it stays idle and says so in the node's status.
 - **A narrow host interface.** An extension gets:
   - its extension `Database`;
   - the strand activity signal, with its strand and origin;
@@ -42,6 +42,6 @@ The first real package will be a notifier, which tells a person through a servic
 
 ## Docs
 
-- docs/cadre/extensions.md (created by `control-database-extensions`): a section on node-loaded extensions and the host interface.
+- docs/cadre/extensions.md (created by `cadre-node-extensions`): a section on node-loaded extensions and the host interface.
 - The `extensions` key in the cadre-cli README.
 - The admin steps in the cadre-host README.
