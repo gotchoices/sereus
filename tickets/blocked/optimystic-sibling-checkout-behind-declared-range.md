@@ -16,6 +16,12 @@ repro: verified
 
 **Blocked category:** a dependency outside this repo. **Unblocks when:** the owner of the sibling checkouts on this machine settles which revision each sits at and rebuilds it — specifically, a `../quereus` whose `dist` is newer than its `src` and whose version the declared ranges admit, and a `../optimystic` that exports the names `packages/cadre-core/src` imports. See "Update 2026-12-08" for the current state, which is no longer the one the rest of this ticket describes.
 
+## Observed 2026-12-09 00:10 by the tending agent
+
+- **Arm A's freshness half has cleared:** `../quereus/packages/quereus/dist` was rebuilt at 2026-12-08 23:54, after its newest `src` (23:15). The major-version half is still open: the linked Quereus is 6.1.0 and sereus declares `^5.7.1`.
+- **`../optimystic` is now the stale one:** it has uncommitted edits in `packages/quereus-plugin-optimystic` (`package.json`, `optimystic-module.ts`, `schema/*`), which looks like Quereus 6 adoption in progress. Their dist is older than the edits, so the guard now refuses `@optimystic/quereus-plugin-optimystic`.
+- **Arm B is unchanged:** `Libp2pConnectionTimeouts` is still absent from the built `db-p2p`.
+
 ## Update 2026-12-08: the checkouts moved, and the block is now the reverse of the original one
 
 Everything from "What fails" down was written when both checkouts were BEHIND what sereus declares. They have since moved past it, and the two gates now fail for different reasons. The decision is the same one — which revision each checkout sits at, and who rebuilds it — so this is a second arm on this ticket rather than a new one. The original arm's facts are kept below as the record of how the first instance was diagnosed.
