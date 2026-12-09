@@ -476,8 +476,8 @@ async function adoptFormationInvite(
  * refused above moves too: its invitation is staged like any other, and the reconciler, finding
  * the party's member row already seated, burns it unspent or drops it dead.
  *
- * NOTE: if party-private app tables land in the control database
- * (tickets/blocked/decide-party-private-labels-and-app-state.md), they must move with the
+ * NOTE: when party-private app tables land as control database extensions
+ * (ticket `control-database-extensions`), they must move with the
  * strands, and this is the site: one more per-row idempotent write beside the join.
  */
 async function adoptPendingJoin(

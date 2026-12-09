@@ -20,7 +20,7 @@ Why starting strands is not an option: in sereus-chat on a Galaxy S7, starting 7
 - `serviceWake` and check-ins rebuild the strand node and database for their window.
 - `PushFanoutService` targets only the party's own phones, needs FCM/APNs, and runs only when something calls `recordStrandActivity`; a cadre-host replica with no app never fans out.
 - No control-network request returns per-strand activity, and `StrandInstance.lastActivity` is in memory only.
-- Related tickets: `feat-cadre-host-and-provider-nodes-carry-strand-reactivity` (backlog), The reporter also named `hibernation-control-network-pending-precheck` and `passive-strand-activity-fanout-detector`; neither is on this board or in its git history, so they are probably source comments or another repository's tickets. Find them before designing.
+- Related tickets: `feat-cadre-host-and-provider-nodes-carry-strand-reactivity` (backlog), the reporter also named `hibernation-control-network-pending-precheck` (in `backlog/later`) and `passive-strand-activity-fanout-detector` (in `plan/`, which adds a detected strand-activity signal on always-on machines that this check-in could read).
 
 ## Sketch (reporter's)
 
