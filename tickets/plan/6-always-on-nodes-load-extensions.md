@@ -1,11 +1,11 @@
 description: Let the person running an always-on Sereus machine add extra packages to it, so a party's home machine can do jobs that do not belong in Sereus itself, such as sending a person a notification, using the party's private extension tables and the strand activity it sees.
-prereq: edge-node-extensions, passive-strand-activity-fanout-detector
+prereq: edge-node-extensions, strand-activity-detector
 architecture: docs/cadre/node.md
 files: packages/cadre-cli/src/config/ (config schema, `ENV_MAPPINGS` in env.ts), packages/cadre-cli/src/start-node.ts, packages/cadre-host/src/orchestrator/host-process-orchestrator.ts (`buildChildConfig`), packages/cadre-core/src/cadre-node.ts, packages/cadre-core/src/control-protocol-guard.ts (per-stream protocol guard), packages/config-check/, packages/cadre-cli/README.md, packages/cadre-host/README.md, docs/cadre/node.md
 ----
 # Always-on nodes load extension packages
 
-The third part of the control database extensions work (2026-12-08). The `extension-database-composition` through `edge-node-extensions` chain gives a party private extension tables. `passive-strand-activity-fanout-detector` gives an always-on node a signal when strand data arrives. This ticket lets a package run on an always-on node and use both.
+The third part of the control database extensions work (2026-12-08). The `extension-database-composition` through `edge-node-extensions` chain gives a party private extension tables. `strand-activity-detector` gives an always-on node a signal when strand data arrives. This ticket lets a package run on an always-on node and use both.
 
 The first real package will be a notifier, which tells a person through a service they chose (for example ntfy) that something new arrived in an app. The notifier is **out of scope here**. Prove this ticket with a fixture extension in tests.
 
