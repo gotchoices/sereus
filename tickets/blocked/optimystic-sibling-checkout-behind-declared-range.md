@@ -16,6 +16,16 @@ repro: verified
 
 **Blocked category:** a dependency outside this repo. **Unblocks when:** the owner of the sibling checkouts on this machine settles which revision each sits at and rebuilds it — specifically, a `../quereus` whose `dist` is newer than its `src` and whose version the declared ranges admit, and a `../optimystic` that exports the names `packages/cadre-core/src` imports. See "Update 2026-12-08" for the current state, which is no longer the one the rest of this ticket describes.
 
+## Observed 2026-12-09 01:00: both siblings built, and on Quereus 6 our suites start but fail
+
+- **Both siblings are fresh now.** `../optimystic` adopted Quereus 6: its Quereus plugin declares `@quereus/quereus` `^6.1.0`. Its dists were rebuilt at 00:35–00:38, after every src edit. The stale-build guard passes.
+- **Quereus 6 is not drop-in for sereus.** `yarn workspace @serfab/cadre-core test` gives 64 failed and 2788 passed, in 16 of 213 files. Log: `tickets/.logs/1-strand-activity-detector.test.log`, until it ages out.
+  - Eleven failures throw at commit with `ConstraintError: CHECK constraint failed: Authorized`, and with no other constraint name. The other 53 are assertions downstream of a refused write.
+  - So a control-schema `Authorized` check that passes on Quereus 5 fails on 6. The likely suspects are the deferred-check path (`DeferredConstraintQueue`), `committed.<Table>` reads, `context.*` values and `party_id()`. This was not narrowed further.
+  - The runner's `.pre-existing-error.md` reported this, and the triage pass that should have filed it was interrupted (`ticket(implement): strand-activity-detector (partial — salvaged …)`), so the finding is recorded here instead.
+- **Arm B is unchanged:** `Libp2pConnectionTimeouts` is still absent from `../optimystic`'s `db-p2p`, and the only cadre-core typecheck error is that import.
+- **The decision now has a clear default:** adopt Quereus 6 in sereus, because Optimystic has moved and pinning back to 5.7 would mean pinning Optimystic back too. That is a planned ticket: raise the six ranges, find why `Authorized` fails on 6, and take the `Libp2pConnectionLimits` rename.
+
 ## Observed 2026-12-09 00:10 by the tending agent
 
 - **Arm A's freshness half has cleared:** `../quereus/packages/quereus/dist` was rebuilt at 2026-12-08 23:54, after its newest `src` (23:15). The major-version half is still open: the linked Quereus is 6.1.0 and sereus declares `^5.7.1`.
