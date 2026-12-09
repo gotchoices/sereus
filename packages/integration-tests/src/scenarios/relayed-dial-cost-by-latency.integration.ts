@@ -150,7 +150,7 @@ import { identify } from '@libp2p/identify';
 import { circuitRelayTransport } from '@libp2p/circuit-relay-v2';
 import { multiaddr } from '@multiformats/multiaddr';
 import { peerIdFromString } from '@libp2p/peer-id';
-import { resolveLinkDeadlines, type Libp2pConnectionTimeouts, type LinkDeadlines } from '@optimystic/db-p2p';
+import { resolveLinkDeadlines, type Libp2pConnectionLimits, type LinkDeadlines } from '@optimystic/db-p2p';
 import { DECLARED_LINK_ROUND_TRIP_MS, RELAYED_DIAL_ROUND_TRIPS, optimysticDialLimits, describeThrown } from '@serfab/cadre-core';
 import { installWsLatency, startDedicatedRelay } from '../harness/index.js';
 
@@ -172,7 +172,7 @@ function delays(): number[] {
 interface Arm {
 	name: string;
 	/** The connection-manager limits the arm builds BOTH its nodes with. */
-	limits: Libp2pConnectionTimeouts;
+	limits: Libp2pConnectionLimits;
 	/** The deadline an Optimystic request dials under on a node of this arm. */
 	requestDialTimeoutMs: number;
 }
@@ -184,7 +184,7 @@ interface Arm {
  * discriminator: a failure present under db-p2p's fallback and gone under cadre-core's
  * declaration is those limits giving up, not the link.
  */
-function armOf(name: string, deadlines: LinkDeadlines, stated: Libp2pConnectionTimeouts = {}): Arm {
+function armOf(name: string, deadlines: LinkDeadlines, stated: Libp2pConnectionLimits = {}): Arm {
 	const limits = {
 		addressDialTimeout: stated.addressDialTimeout ?? deadlines.addressDialTimeoutMs,
 		dialTimeout: stated.dialTimeout ?? deadlines.libp2pDialTimeoutMs,
@@ -262,7 +262,7 @@ function reservationStore(node: Libp2p): ReservationStoreLike {
 	throw new Error('node has no circuit-relay transport');
 }
 
-async function makeNode(limits: Libp2pConnectionTimeouts): Promise<Libp2p> {
+async function makeNode(limits: Libp2pConnectionLimits): Promise<Libp2p> {
 	return await createLibp2p({
 		// The bare SEARCH listen address, the shape every cadre node takes.
 		addresses: { listen: ['/p2p-circuit'] },

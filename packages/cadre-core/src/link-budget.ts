@@ -202,7 +202,7 @@
  *   still waiting on its redemption.
  */
 
-import { resolveLinkDeadlines, type Libp2pConnectionTimeouts, type RpcDeadlineDefaults } from '@optimystic/db-p2p';
+import { resolveLinkDeadlines, type Libp2pConnectionLimits, type RpcDeadlineDefaults } from '@optimystic/db-p2p';
 
 /**
  * The link round trip cadre assumes when a host declares none, in milliseconds. A deployment
@@ -791,7 +791,7 @@ export function peerJoinPushBudget(linkRoundTripMs?: number): PeerJoinPushBudget
 /** The connection limits cadre states to Optimystic on every node it builds, beside the declared link. */
 export interface OptimysticDialLimits {
 	/** `NodeOptions.connectionManager`: libp2p's limit on one address of a dial, and on a dial that carries no signal. */
-	connectionManager: Required<Pick<Libp2pConnectionTimeouts, 'addressDialTimeout' | 'dialTimeout'>>;
+	connectionManager: Required<Pick<Libp2pConnectionLimits, 'addressDialTimeout' | 'dialTimeout'>>;
 	/** `NodeOptions.rpcDeadlines`: the dial deadline of every Optimystic request. */
 	rpcDeadlines: Pick<RpcDeadlineDefaults, 'dialTimeoutMs'>;
 }
