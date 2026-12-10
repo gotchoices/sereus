@@ -159,7 +159,7 @@ A start that names no `origin` takes the saved start's when it is for the same p
 `joinCadre` runs in turn with start, stop and restart, so none of them interleaves with it.
 
 1. If the node is already running in A, the edge node redeems on it and wires the owner key. An owner grant redeemed this way also finishes a strand move that an earlier join as a member deferred.
-2. Otherwise, when leaving a party the app founded, the edge node exports that party's strands and stores the bundle in the key store. It refuses the join with `StrandsNeedOwnerJoinError`, leaving B untouched, when there is something to move and the credential is a machine invitation.
+2. Otherwise, when leaving a party the app founded, the edge node exports that party's strands into the key store and its extension rows into the node-local store, both read in one visit to B's node. It refuses the join with `StrandsNeedOwnerJoinError`, leaving B untouched, when there is something to move and the credential is a machine invitation.
 3. It stops B's node, starts one for A with `origin: 'joined'`, reports status `joining`, and redeems the credential, waiting for a member.
 4. Once a member admits it, the edge node wires the owner key, saves the start with `autoStart: true`, adopts the bundle if the key is wired, and reports `running`.
 5. If the join is refused, expires, is cancelled, or the start fails, the edge node deletes the bundle, stops A's node, starts again whatever was running before, and rethrows the join's error.
@@ -222,7 +222,25 @@ Every pending join moves, with its outcome. A `joined` outcome carries the membe
 
 ### What stays in B
 
-Adoption deletes nothing in B. `Strand` and `StrandPartyKey` rows have no reap path, each delete would need a B-owner signature and a tombstone, and B's node is not running when the adoption happens. B's local storage goes as a whole when the app dissolves B.
+Adoption deletes nothing in B. `Strand` and `StrandPartyKey` rows have no reap path, each delete would need a B-owner signature and a tombstone, and B's node is not running when the adoption happens. An extension's rows and collections stay for the same reason, and because Optimystic cannot drop a collection at all. B's local storage goes as a whole when the app dissolves B.
+
+### The app's extensions move as rows
+
+A [control database extension](extensions.md) is a set of tables one party installed for itself, stored as collections on that party's control network. Those collections cannot be adopted, because a collection id is fixed by the schema and table name: B's and A's copies of one extension would be two histories of one id on two networks. So an extension moves as rows. `exportExtensionBundle(node)` reads every row of every table of every extension B's node has open, and `adoptExtensionBundle(node, bundle)` installs each one in A from the carried schema text and writes its rows there, each insert-if-absent. Both are in [`extension-move.ts`](../../packages/cadre-core/src/extension-move.ts).
+
+The edge node keeps this bundle in its node-local store rather than the key store the strand bundle lives in. An extension's rows hold no secret the party does not already replicate in plaintext to every one of its machines and write to each one's control store, and they are far larger than a phone's secure store is meant for.
+
+Extensions are adopted after the strands, because a row keyed by a strand id — a reading position, say — means nothing until A holds the strand. A write still queued in B is carried like any other row, since it was already readable there; its pending send is not carried, so A can end up with a row B's other machines would have refused.
+
+Five things cannot move, and the bundle reports each rather than guessing:
+
+- **An extension no process on the device has open.** Its schema text is in the application's build and in nothing the party replicates, so there would be nothing to create its tables in A from.
+- **An extension declaring a `blobref` column.** The bytes such a column references are stored outside the rows and are not carried, so a moved row would reference nothing.
+- **An extension with a table that has no primary key.** The adoption would have no key by which to tell a row A already holds from a new one, so adopting twice would double the rows.
+- **An extension with a table that declares a mutation context.** Those values are supplied by the application making the write, and nothing in the move has them.
+- **An extension whose rows do not fit in memory.** The whole bundle is built in memory and written as one record; revisit with a chunked move if an app ever outgrows it.
+
+`ExtensionMoveReport` lists each extension as `moved`, `refused` or `failed`, with a row count. A row A already holds under one of the carried keys counts as moved when its content matches and is refused when it does not, A keeping its own row; so the same bundle adopted again finishes what is left. `EdgeNode.pendingStrandMove()` reports the extensions still waiting beside the strands, and `finishStrandMove()` adopts both halves.
 
 ## Dissolving the party it left
 
@@ -240,13 +258,15 @@ While a move record for B exists, the dissolve is refused before anything stops,
 
 `readStrandHoldings` and `unheldBundleContent` in cadre-core make the comparison, so any embedder can make the same check. A must hold every strand id of B's export, under either kind, and every pending join of B that is still open.
 
+A must also hold B's extensions, checked in two ways because each catches what the other cannot. B's move record names every extension whose rows are not all in A yet, and is deleted only once every extension in it is installed there with all of its rows and nothing was left behind; so an extension only half adopted still names itself. And B's own `Extension` rows are compared by id against A's, which catches an extension that never moved at all, whether or not a record survived.
+
 A strand the move refused is one A already holds, so it passes: its data stays reachable from A, and only B's seat in it is lost, which the join already reported. Formation invitations are not compared, because B's node never runs again and an invitation the move dropped has been unredeemable since the join.
 
 ### Refusal and discard
 
 Anything A lacks, or a `CadrePeer` row of B other than the app's own node, refuses the dissolve with `FormerPartyNotEmptyError`, which names them. A starts again and nothing is deleted.
 
-Something A dropped after the move, such as a moved strand the person left or a moved join that was dismissed, reads the same as something never moved. The caller may pass the named strand and join ids back as `discard` to dissolve anyway. Other machines cannot be discarded: they may hold B's data, and removing them is the person's choice, made while the app runs in B ([Removing a machine](removing-machines.md)).
+Something A dropped after the move, such as a moved strand the person left or a moved join that was dismissed, reads the same as something never moved. The caller may pass the named strand, join and extension ids back as `discard` to dissolve anyway; discarding an extension id deletes that extension's rows with B. Other machines cannot be discarded: they may hold B's data, and removing them is the person's choice, made while the app runs in B ([Removing a machine](removing-machines.md)).
 
 ### What is deleted
 

@@ -265,10 +265,20 @@ export interface ExtensionManagerDeps {
   readonly onUninstalled: (id: string) => void;
 }
 
-/** One live extension: the handle the app holds, and the composition behind it. */
+/** One live extension: the handle the app holds, the definition it was opened under, and the composition behind it. */
 interface OpenExtension {
   readonly handle: ExtensionHandle;
+  /** Kept because the schema TEXT is not recoverable from the handle, and a move needs it ({@link ExtensionManager.opened}). */
+  readonly definition: ExtensionDefinition;
   readonly connection: ExtensionConnection;
+}
+
+/** One extension this node has open, as {@link ExtensionManager.opened} reports it. */
+export interface OpenedExtension {
+  /** What it was opened with: its id, its schema text, and the version that text declares. */
+  readonly definition: ExtensionDefinition;
+  /** Its tables, as the application reads and writes them. */
+  readonly database: Database;
 }
 
 export class ExtensionManager {
@@ -485,6 +495,26 @@ export class ExtensionManager {
   }
 
   /**
+   * Every extension this node has OPEN, in id order, each with the definition it was opened under.
+   * The schema text is the part that matters: moving an extension into another party has to create
+   * its tables there, and the text is an artefact of the application, recorded nowhere the party
+   * replicates (`extension-move.ts`). So an extension this process never opened cannot be moved,
+   * which is a limit the move reports rather than guesses around.
+   *
+   * An open still in flight is awaited; one that failed is left out, since it has no database.
+   */
+  async opened(): Promise<readonly OpenedExtension[]> {
+    const open: OpenedExtension[] = [];
+    for (const id of [...this.extensions.keys()].sort()) {
+      const entry = await this.openedOrNothing(id);
+      if (entry) {
+        open.push({ definition: entry.definition, database: entry.handle.database });
+      }
+    }
+    return open;
+  }
+
+  /**
    * Sibling reachability or the party's membership changed: wake every queue waiting on the gate,
    * so a held transaction drains now rather than at its next recheck.
    */
@@ -605,7 +635,7 @@ export class ExtensionManager {
       throw error;
     }
     log('Extension %s open at schema version %d', def.id, def.schemaVersion);
-    return { handle: this.buildHandle(def, connection), connection };
+    return { handle: this.buildHandle(def, connection), definition: def, connection };
   }
 
   /** The application's handle over one composed extension. */

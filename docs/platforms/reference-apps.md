@@ -202,9 +202,9 @@ Known exposure: the React Native app does not hide a displayed grant or export f
 
 What the apps do when a step cannot finish:
 
-- **A machine invitation while the app's own cadre holds strands is refused before anything stops** (`StrandsNeedOwnerJoinError`). Every row a move writes is owner-signed, so the app asks for an owner grant instead.
+- **A machine invitation while the app's own cadre holds strands or extensions is refused before anything stops** (`StrandsNeedOwnerJoinError`). Every row a move writes is owner-signed, so the app asks for an owner grant instead.
 - **A move that did not finish** shows the counts and **Retry moving** (`finishStrandMove`). Every start retries by itself, and the old cadre is not removed while strands wait.
-- **An old cadre that holds something the joined one lacks** (`FormerPartyNotEmptyError`) is not removed. The app asks whether to delete those items with it, or keeps it when it has other machines.
+- **An old cadre that holds something the joined one lacks** (`FormerPartyNotEmptyError`) is not removed. The app asks whether to delete those items — strands, pending joins and whole extensions alike — with it, or keeps it when it has other machines.
 - **After a relaunch** the saved start still names the old cadre, and the app shows the step it stopped at.
 
 On React Native, **Choose the app that holds your cadre** sends the request to an owner app on the same phone as a link and takes the answer as a link ([Between apps on one phone](../cadre/apps.md#between-apps-on-one-phone)). The app saves the open request first (the kit's `LinkRequestStore`), so the answer is still accepted if the OS killed the app meanwhile. When another app recommended this one, the first-launch question names that app, but only if this build lists it, because anyone can construct the hint.

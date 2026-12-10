@@ -184,7 +184,8 @@ import {
   ExtensionManager,
   type ExtensionDefinition,
   type ExtensionHandle,
-  type ExtensionUninstallOptions
+  type ExtensionUninstallOptions,
+  type OpenedExtension
 } from './extension-manager.js';
 import {
   CadreInviteHandler,
@@ -8310,6 +8311,19 @@ export class CadreNode implements SAppIdLookup {
    */
   async uninstallExtension(id: string, options?: ExtensionUninstallOptions): Promise<void> {
     await this.requireExtensions(`uninstall extension ${id}`).uninstall(id, options);
+  }
+
+  /**
+   * Every extension this node has OPEN, in id order, each with the definition it was opened under
+   * — its id, its schema text and the version that text declares.
+   *
+   * The schema text is what this exists for: moving an extension into another party of the same
+   * owner creates its tables there from that text (`extension-move.ts`), and the text lives only in
+   * the application's build, never in anything the party replicates. So an extension no process on
+   * this machine has opened cannot be moved.
+   */
+  async openedExtensions(): Promise<readonly OpenedExtension[]> {
+    return await this.requireExtensions('list the open extensions').opened();
   }
 
   /**

@@ -73,6 +73,14 @@ import { parseSavedStart, serializeSavedStart, startAfterRemoval, type EdgeNodeO
 import { redeemOwnerGrantText, type OwnerGrantRuntime, type RedeemedOwnerGrant } from './owner-grant.js';
 import { DEFAULT_EDGE_NODE_NAMES, type EdgeNodeNames, type EdgeNodePlatform, type RemovableSlot } from './platform.js';
 import { adoptMoveRecord, adoptMovesInto, pendingMove, StrandMoveRecords, type PendingStrandMove, type StrandMoveOutcome } from './strand-move.js';
+import {
+	adoptExtensionMoveInto,
+	ExtensionMoveRecords,
+	pendingExtensionMove,
+	unsettledExtensionsOf,
+	type ExtensionMoveOutcome,
+} from './extension-move.js';
+import { installedExtensionIds } from '../extension-move.js';
 import { toError } from '../describe-thrown.js';
 
 export type EdgeNodeStatus =
@@ -125,6 +133,12 @@ export interface JoinCadreResult extends RedeemCadreInvitationResult {
 	formerPartyId?: string;
 	/** How moving that party's strands into this one settled; absent when there was nothing to move. */
 	strandMove?: StrandMoveOutcome;
+	/**
+	 * How the move of the left party's control database extensions settled, when it had any
+	 * (docs/cadre/apps.md → "The app's extensions move as rows"). Deferred under the same condition
+	 * as {@link strandMove}, and adopted after it.
+	 */
+	extensionMove?: ExtensionMoveOutcome;
 }
 
 /** A removal a dissolve marker names that the last start tried to finish and could not: {@link EdgeNode.unfinishedRemoval}. */
@@ -214,16 +228,19 @@ export interface EdgeNode {
 	joinCadre(credential: JoinCredential, options?: JoinCadreOptions): Promise<JoinCadreResult>;
 	/**
 	 * The move from `formerPartyId` (the running start's, else the saved one's) still waiting to be
-	 * adopted, or `undefined` when there is none. A read the key store refuses throws.
+	 * adopted, or `undefined` when there is none: both halves of it, the strands still unseated and
+	 * the extensions still unsettled. A read either store refuses throws.
 	 */
 	pendingStrandMove(): Promise<PendingStrandMove | undefined>;
 	/**
-	 * Adopt the waiting move on the running node now, in turn with start, stop and join; `undefined`
-	 * when no move from `formerPartyId` names the running party. On a joined party with no owner
-	 * signer wired, first asks the party once more whether it lists the owner slot's key, so an
-	 * owner grant whose row arrived after the join stopped waiting is picked up here,
-	 * `status.owner` becoming `enrolled`. Throws what the adoption throws,
-	 * `StrandMoveNotOwnerError` while the app's key is no owner there.
+	 * Adopt the waiting move on the running node now, both halves and the strands first, in turn
+	 * with start, stop and join; `undefined` when no move from `formerPartyId` names the running
+	 * party. On a joined party with no owner signer wired, first asks the party once more whether it
+	 * lists the owner slot's key, so an owner grant whose row arrived after the join stopped waiting
+	 * is picked up here, `status.owner` becoming `enrolled`. Throws what the strand adoption throws,
+	 * `StrandMoveNotOwnerError` while the app's key is no owner there; the extension half's outcome
+	 * is logged and left for `pendingStrandMove()` to report, so a failure there does not discard
+	 * the strand report. The return is the strand half's report, absent when only extensions waited.
 	 */
 	finishStrandMove(): Promise<StrandMoveReport | undefined>;
 	/**
@@ -398,6 +415,7 @@ export function createEdgeNode(platform: EdgeNodePlatform): EdgeNode {
 class EdgeNodeRuntime implements EdgeNode, JoinRuntime, OwnerGrantRuntime {
 	private readonly keyStore: KeyStore;
 	readonly moves: StrandMoveRecords;
+	readonly extensionMoves: ExtensionMoveRecords;
 	private current: CadreNode | null = null;
 	runningOptions: EdgeNodeOptions | null = null;
 	private starting: Promise<CadreNode> | null = null;
@@ -422,6 +440,9 @@ class EdgeNodeRuntime implements EdgeNode, JoinRuntime, OwnerGrantRuntime {
 	) {
 		this.keyStore = platform.keyStore;
 		this.moves = new StrandMoveRecords(this.keyStore);
+		// Over the stop-aware records store, not the raw one: the record outlives the stop a join
+		// makes, and is read and written on either side of it.
+		this.extensionMoves = new ExtensionMoveRecords(this.nodeLocalRecords());
 	}
 
 	get status(): EdgeNodeStatus {
@@ -518,7 +539,7 @@ class EdgeNodeRuntime implements EdgeNode, JoinRuntime, OwnerGrantRuntime {
 	}
 
 	/** The node-local store for a record the app keeps across stops and starts. */
-	nodeLocalRecords(): KvStoreApi {
+	nodeLocalRecords(): NodeLocalKv {
 		// Each get and set asks the platform for the store again: a stop closes it, and the record outlives the stop.
 		const kv = async (): Promise<NodeLocalKv> => {
 			// Opening it while a stop is closing it would take a second lock on the same name.
@@ -530,6 +551,7 @@ class EdgeNodeRuntime implements EdgeNode, JoinRuntime, OwnerGrantRuntime {
 		return {
 			get: async (key) => (await kv()).get(key),
 			set: async (key, value) => (await kv()).set(key, value),
+			delete: async (key) => (await kv()).delete(key),
 			flush: async () => (await kv()).flush(),
 		};
 	}
@@ -538,7 +560,14 @@ class EdgeNodeRuntime implements EdgeNode, JoinRuntime, OwnerGrantRuntime {
 		const formerPartyId = (this.runningOptions ?? (await this.readSavedStart())?.options)?.formerPartyId;
 		if (formerPartyId === undefined) return undefined;
 		const record = await this.moves.load(formerPartyId);
-		return record && pendingMove(record);
+		const extensions = await this.extensionMoves.load(formerPartyId);
+		const extensionIds = extensions === undefined ? [] : pendingExtensionMove(extensions).extensionIds;
+		if (record) return pendingMove(record, extensionIds);
+		// An extension move can be the only half still waiting: a party may hold an extension and no
+		// strand, and the strand record is deleted as soon as its own half finishes.
+		if (extensions === undefined) return undefined;
+		const pending = pendingExtensionMove(extensions);
+		return { fromPartyId: pending.fromPartyId, toPartyId: pending.toPartyId, strandIds: [], refused: [], extensionIds };
 	}
 
 	finishStrandMove(): Promise<StrandMoveReport | undefined> {
@@ -548,7 +577,9 @@ class EdgeNodeRuntime implements EdgeNode, JoinRuntime, OwnerGrantRuntime {
 			const formerPartyId = running?.formerPartyId;
 			if (!node?.isRunning || !running || formerPartyId === undefined) return undefined;
 			const record = await this.moves.load(formerPartyId);
-			if (record?.targetPartyId !== node.partyId) return undefined;
+			const extensions = await this.extensionMoves.load(formerPartyId);
+			const strandsWaiting = record?.targetPartyId === node.partyId;
+			if (!strandsWaiting && extensions?.targetPartyId !== node.partyId) return undefined;
 			// A joined start that settled as a member stopped asking for the owner row after its
 			// bound; one that arrived since makes this adoption an owner's rather than a refusal.
 			// A founded party never re-asks here: genesis is its owner step, and a signer already
@@ -556,9 +587,15 @@ class EdgeNodeRuntime implements EdgeNode, JoinRuntime, OwnerGrantRuntime {
 			if (running.origin === 'joined' && node.getOwnerSigner() === null && (await this.wireJoinedOwner(node, false)) === 'enrolled') {
 				this.reportEnrolled(node);
 			}
-			const report = await adoptMoveRecord(node, this.moves, record);
-			// The adoption wires the key or throws, so a start that settled as a member is an owner now.
-			this.reportEnrolled(node);
+			const report = strandsWaiting && record ? await adoptMoveRecord(node, this.moves, record) : undefined;
+			// The strand adoption wires the key or throws, so a start that settled as a member is an
+			// owner now. Reported only when there was one: the extension half below reports its own
+			// refusal through `pendingStrandMove()` rather than by throwing.
+			if (report) this.reportEnrolled(node);
+			// After the strands, as every adoption of both halves is. Its outcome is not returned —
+			// `pendingStrandMove()` reports what is still waiting of either half — but a failure here
+			// must not undo the strand report this call already earned, so it is logged inside.
+			await adoptExtensionMoveInto(node, this.extensionMoves, formerPartyId);
 			return report;
 		});
 	}
@@ -748,7 +785,7 @@ class EdgeNodeRuntime implements EdgeNode, JoinRuntime, OwnerGrantRuntime {
 			// NOTE: a pending move delays `running` by its control writes, a few per strand. If a
 			// resumed move makes a start noticeably slow, adopt after `markRunning` instead, as a
 			// transition of its own.
-			if (owner === 'enrolled') await adoptMovesInto(node, this.moves);
+			if (owner === 'enrolled') await this.adoptWaitingMoves(node, resolved.formerPartyId);
 			await this.markRunning(node, resolved, owner);
 			return node;
 		} catch (err) {
@@ -760,6 +797,17 @@ class EdgeNodeRuntime implements EdgeNode, JoinRuntime, OwnerGrantRuntime {
 			this.setStatus({ state: 'failed', error });
 			throw error;
 		}
+	}
+
+	/**
+	 * Every move waiting for this party: its strands, then its extensions, because an extension row
+	 * keyed by strand id means nothing until this party holds the strand. Only the extension record
+	 * of the start's own former party is adopted — one is written per party left, and the start names
+	 * the one this app came from.
+	 */
+	private async adoptWaitingMoves(node: CadreNode, formerPartyId: string | undefined): Promise<void> {
+		await adoptMovesInto(node, this.moves);
+		if (formerPartyId !== undefined) await adoptExtensionMoveInto(node, this.extensionMoves, formerPartyId);
 	}
 
 	/** Build the node for `options`, every subscription attached, and start it, after finishing a begun dissolve. */
@@ -914,10 +962,14 @@ class EdgeNodeRuntime implements EdgeNode, JoinRuntime, OwnerGrantRuntime {
 		const record = await this.moves.load(formerPartyId);
 		if (record) throw new StrandMovePendingError(pendingMove(record));
 		const holdings = await readStrandHoldings(node);
+		// Read while the running party's node is up: it is the only node that can list what this
+		// party has installed, and the record says how far the left party's extensions got.
+		const unheldExtensions = await unsettledExtensionsOf(this.extensionMoves, formerPartyId);
+		const extensionsHere = new Set(await installedExtensionIds(node));
 		try {
 			await this.shutDown();
 			const content = await this.readAlone(formerPartyRead(formerPartyId, running), readFormerParty, 'read the party it left');
-			const refusal = formerPartyRefusal(content, holdings, discard, Date.now());
+			const refusal = formerPartyRefusal(content, { ...holdings, unheldExtensions, extensionsHere }, discard, Date.now());
 			if (refusal) throw refusal;
 			await removeParty(this.partyStorage(), formerPartyId);
 		} catch (err) {

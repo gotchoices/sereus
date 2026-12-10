@@ -14,10 +14,18 @@
 import { controlStorageScope } from '../storage-scope.js';
 import { exportStrandBundle, unheldBundleContent } from '../strand-move.js';
 import type { StrandBundle, StrandHoldings } from '../strand-move.js';
+import { installedExtensionIds } from '../extension-move.js';
 import { KeyStoreJoinedStrandStore } from '../joined-strand-store.js';
 import type { CadreNode } from '../cadre-node.js';
 import type { KeyStore } from '../key-store.js';
-import { bootstrapPeersKvKey, enrolledMachinesKvKey, strandListenPortsKvKey, strandNetworkKvKey, type NodeLocalKv } from './node-local.js';
+import {
+	bootstrapPeersKvKey,
+	enrolledMachinesKvKey,
+	extensionMoveKvKey,
+	strandListenPortsKvKey,
+	strandNetworkKvKey,
+	type NodeLocalKv,
+} from './node-local.js';
 import type { RemovableSlot } from './platform.js';
 import { parseSavedStart, serializeSavedStart, type EdgeNodeOptions } from './options.js';
 import type { PendingStrandMove, StrandMoveRecords } from './strand-move.js';
@@ -46,6 +54,25 @@ interface FormerPartyRemains {
 	otherMachines: string[];
 	strandIds: string[];
 	pendingJoinIds: string[];
+	extensionIds: string[];
+}
+
+/**
+ * What the running party holds, as a dissolve compares it against the party being removed: its
+ * strands and open joins, and both halves of the extension comparison.
+ *
+ * Two halves because each covers what the other cannot. {@link unheldExtensions} comes from the
+ * left party's own move record, which names every extension whose rows are not all in the running
+ * party yet; it says nothing once the record has gone, which is also what a finished adoption
+ * leaves. {@link extensionsHere} is compared against the left party's installed list, read from
+ * that party itself, so an extension that never moved at all is caught whether or not a record
+ * survived.
+ */
+export interface DissolveHoldings extends StrandHoldings {
+	/** Extensions the left party's move record does not yet record as settled (`unsettledExtensionsOf`). */
+	unheldExtensions: readonly string[];
+	/** Every extension id the running party has installed. */
+	extensionsHere: ReadonlySet<string>;
 }
 
 /** `EdgeNode.dissolveFormerParty` refused, nothing deleted: the former party holds what the running party lacks, or has other machines. */
@@ -57,6 +84,12 @@ export class FormerPartyNotEmptyError extends Error {
 	readonly strandIds: string[];
 	/** Open pending joins the running party does not hold, and not in `discard`. */
 	readonly pendingJoinIds: string[];
+	/**
+	 * Control database extensions whose rows the running party does not hold, and not in `discard`
+	 * (docs/cadre/apps.md → "The app's extensions move as rows"). Discardable like a strand: giving
+	 * one up is deleting that extension's rows with the party they are in.
+	 */
+	readonly extensionIds: string[];
 
 	constructor(partyId: string, remains: FormerPartyRemains) {
 		super(`Cannot dissolve party ${partyId}: ${describeRemains(remains)}`);
@@ -65,6 +98,7 @@ export class FormerPartyNotEmptyError extends Error {
 		this.otherMachines = remains.otherMachines;
 		this.strandIds = remains.strandIds;
 		this.pendingJoinIds = remains.pendingJoinIds;
+		this.extensionIds = remains.extensionIds;
 	}
 }
 
@@ -73,29 +107,46 @@ export interface FormerPartyContent {
 	bundle: StrandBundle;
 	/** Peer ids of its `CadrePeer` rows other than the reading node's. */
 	otherMachines: string[];
+	/**
+	 * Every extension it has installed. Its own `Extension` rows rather than the move record's list,
+	 * so an extension the join could not carry, or whose record was lost, still stops the removal.
+	 * Its rows cannot be read here — no process has the extension open on this node, and nothing on
+	 * this device holds its schema text — so the comparison is by id.
+	 */
+	extensionIds: string[];
 }
 
 export async function readFormerParty(node: CadreNode): Promise<FormerPartyContent> {
 	const self = node.peerId?.toString();
 	const machines = new Set((await node.listMembers()).map((member) => member.peerId));
-	return { bundle: await exportStrandBundle(node), otherMachines: [...machines].filter((peerId) => peerId !== self) };
+	return {
+		bundle: await exportStrandBundle(node),
+		otherMachines: [...machines].filter((peerId) => peerId !== self),
+		extensionIds: await installedExtensionIds(node),
+	};
 }
 
 /** The refusal `content` earns against what the running party holds, or null when it may be dissolved. */
 export function formerPartyRefusal(
 	content: FormerPartyContent,
-	holdings: StrandHoldings,
+	holdings: DissolveHoldings,
 	discard: readonly string[],
 	nowMs: number,
 ): FormerPartyNotEmptyError | null {
 	const discarded = new Set(discard);
 	const unheld = unheldBundleContent(content.bundle, holdings, nowMs);
+	const unheldExtensions = new Set([
+		...holdings.unheldExtensions,
+		...content.extensionIds.filter((id) => !holdings.extensionsHere.has(id)),
+	]);
 	const remains: FormerPartyRemains = {
 		otherMachines: content.otherMachines,
 		strandIds: unheld.strandIds.filter((strandId) => !discarded.has(strandId)),
 		pendingJoinIds: unheld.pendingJoinIds.filter((joinId) => !discarded.has(joinId)),
+		extensionIds: [...unheldExtensions].filter((id) => !discarded.has(id)).sort(),
 	};
-	const empty = remains.otherMachines.length + remains.strandIds.length + remains.pendingJoinIds.length === 0;
+	const empty = remains.otherMachines.length + remains.strandIds.length
+		+ remains.pendingJoinIds.length + remains.extensionIds.length === 0;
 	return empty ? null : new FormerPartyNotEmptyError(content.bundle.partyId, remains);
 }
 
@@ -189,8 +240,9 @@ export async function finishRemovalAtStart(storage: PartyStorage): Promise<Remov
 
 /**
  * Delete what is left of `partyId`'s local storage, then the marker: its control database, its
- * node-local records, its trusted-owner anchor, its unpublished joined-strand records and its move
- * record; then the saved start stops naming it as `formerPartyId`.
+ * node-local records (its extension move record among them), its trusted-owner anchor, its
+ * unpublished joined-strand records and its strand move record; then the saved start stops naming
+ * it as `formerPartyId`.
  *
  * NOTE: strand databases stay. A strand's storage scope is its strand id, not the party, so a
  * moved strand's database is the running party's copy; a discarded strand's is left too, for the
@@ -200,7 +252,7 @@ export async function finishRemovalAtStart(storage: PartyStorage): Promise<Remov
 async function finishRemoving(storage: PartyStorage, partyId: string): Promise<void> {
 	await storage.destroyScope(controlStorageScope(partyId));
 	for (const key of [bootstrapPeersKvKey(partyId), enrolledMachinesKvKey(partyId), strandNetworkKvKey(partyId),
-		strandListenPortsKvKey(partyId)]) {
+		strandListenPortsKvKey(partyId), extensionMoveKvKey(partyId)]) {
 		await storage.nodeLocal.delete(key);
 	}
 	await storage.trustedOwnerSlot(partyId).remove();
@@ -244,6 +296,7 @@ function describeRemains(remains: FormerPartyRemains): string {
 		listed('other machines are in it', remains.otherMachines),
 		listed('the running party does not hold its strands', remains.strandIds),
 		listed('the running party does not hold its open pending joins', remains.pendingJoinIds),
+		listed('the running party does not hold the rows of its extensions', remains.extensionIds),
 	].filter((part): part is string => part !== null);
 	return parts.join('; ');
 }

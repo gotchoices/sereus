@@ -248,7 +248,7 @@ function FlowActions({ flow }: { flow: JoinFlow }) {
 				<>
 					<Btn
 						label="Delete them"
-						onPress={() => void cadre.removeOldCadre([...flow.strandIds, ...flow.pendingJoinIds])}
+						onPress={() => void cadre.removeOldCadre([...flow.strandIds, ...flow.pendingJoinIds, ...flow.extensionIds])}
 						color="#f44336"
 						testID={TEST_IDS.settings.discardOldCadreItemsBtn}
 					/>

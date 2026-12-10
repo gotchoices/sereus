@@ -21,8 +21,8 @@ export type JoinFlow =
 	| { step: 'move-incomplete'; moved: number; waiting: string[]; reason: 'owner-key-not-wired' | 'adoption-failed' | 'partial'; message?: string }
 	/** The old cadre stays on this phone: it has other machines, or (none listed) the user chose to keep what only it holds. */
 	| { step: 'old-cadre-kept'; otherMachines: string[] }
-	/** The old cadre holds strands or pending joins the joined cadre does not; removing it deletes them. */
-	| { step: 'confirm-discard'; strandIds: string[]; pendingJoinIds: string[] }
+	/** The old cadre holds strands, pending joins or app tables the joined cadre does not; removing it deletes them. */
+	| { step: 'confirm-discard'; strandIds: string[]; pendingJoinIds: string[]; extensionIds: string[] }
 	/** The old cadre is on this phone and nothing is removing it; `error` when the last removal failed. */
 	| { step: 'old-cadre-remains'; error?: string }
 	| { step: 'done'; asOwner: boolean; moved: number };
@@ -85,7 +85,7 @@ export function joinFlowText(flow: JoinFlow): JoinFlowText {
 					: 'This app\'s old cadre was kept on this phone.',
 			};
 		case 'confirm-discard':
-			return { line: discardQuestion(flow.strandIds.length + flow.pendingJoinIds.length) };
+			return { line: discardQuestion(flow.strandIds.length + flow.pendingJoinIds.length + flow.extensionIds.length) };
 		case 'old-cadre-remains':
 			return {
 				line: 'This app\'s old cadre is still on this phone.',

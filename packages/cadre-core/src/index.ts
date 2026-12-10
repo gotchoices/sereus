@@ -289,7 +289,8 @@ export {
   type ExtensionApproval,
   type ExtensionInstallRefusal,
   type ExtensionOpenRefusal,
-  type ExtensionUninstallOptions
+  type ExtensionUninstallOptions,
+  type OpenedExtension
 } from './extension-manager.js';
 // An extension's write queue: a strand's, minus the two methods that would leave it — the mode is
 // load-bearing on the control network and an app does not get to turn it off.
@@ -937,6 +938,26 @@ export {
   type StrandMoveReport,
   type StrandMoveFailure
 } from './strand-move.js';
+
+// Moving a party's control database extensions into another party of the same owner, beside its
+// strands: the rows one node reads out of the party it leaves, their adoption by a node of the
+// party it joined — which installs each extension there and writes its rows — and the list of
+// what a party has installed, which a dissolve compares across the two.
+export {
+  exportExtensionBundle,
+  adoptExtensionBundle,
+  installedExtensionIds,
+  extensionDefinitionOf,
+  ExtensionMoveNotOwnerError,
+  ExtensionMoveSamePartyError,
+  type ExtensionBundle,
+  type ExtensionBundleEntry,
+  type ExtensionTableRows,
+  type ExtensionLeftBehind,
+  type ExtensionMoveReport,
+  type AdoptedExtension,
+  type EncodedCell
+} from './extension-move.js';
 
 // The join request: what an app that wants to join a cadre copies to the app that manages it,
 // which mints an invitation targeted at the request's peer id. Both paste-text prefixes live here.

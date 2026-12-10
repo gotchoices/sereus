@@ -8,24 +8,37 @@
  * is kept here, one record per left party, so a join killed partway, or an owner key wired only
  * on a later launch, finishes the move on a later start. The bundle carries read secrets, party
  * keys and bearer invitations, so the record lives in the key store beside the identity.
+ *
+ * The party's control database EXTENSIONS move the same way, from the sibling module
+ * `extension-move.ts`: their rows are neither secret beyond the party nor the size this store is
+ * for, so they get a node-local record of their own, and the extension pass runs after this one.
  */
 
 import { adoptStrandBundle, StrandMoveNotOwnerError } from '../strand-move.js';
 import type { StrandBundle, StrandMoveReport } from '../strand-move.js';
+import { ExtensionMoveNotOwnerError } from '../extension-move.js';
 import type { CadreNode } from '../cadre-node.js';
 import type { KeyId, KeyStore } from '../key-store.js';
 import { isOwnerGrant, type JoinCredential } from './join-credential.js';
 import { toError } from '../describe-thrown.js';
 import { toString as uint8ArrayToString, fromString as uint8ArrayFromString } from 'uint8arrays';
 
+/**
+ * A move half that has not been adopted yet. ONE deferral for both halves: the strands and the
+ * extensions are adopted under the same condition, the app's key being wired as an owner of the
+ * joined party, so there is nothing for a second one to say.
+ */
+export type MoveDeferral =
+	/** The app's key is not wired as an owner of the joined party. A start after it is adopts. */
+	| { state: 'deferred'; reason: 'owner-key-not-wired' }
+	/** The adoption threw (logged). The next start, or `finishStrandMove`, retries. */
+	| { state: 'deferred'; reason: 'adoption-failed'; error: Error };
+
 /** How a join's strand move settled: `JoinCadreResult.strandMove`. */
 export type StrandMoveOutcome =
 	/** Adopted. `partial`: `report.failed` lists what the next start, or `finishStrandMove`, retries. */
 	| { state: 'done' | 'partial'; report: StrandMoveReport }
-	/** Not adopted yet: the app's key is not wired as an owner of the joined party. A start after it is adopts. */
-	| { state: 'deferred'; reason: 'owner-key-not-wired' }
-	/** Not adopted yet: the adoption threw (logged). The next start, or `finishStrandMove`, retries. */
-	| { state: 'deferred'; reason: 'adoption-failed'; error: Error };
+	| MoveDeferral;
 
 /** A move still waiting: `EdgeNode.pendingStrandMove`. */
 export interface PendingStrandMove {
@@ -36,28 +49,34 @@ export interface PendingStrandMove {
 	strandIds: string[];
 	/** Strands `toPartyId` refused permanently so far: it participates in them under its own identity. */
 	refused: StrandMoveReport['refused'];
+	/** Extensions of `fromPartyId` not settled in `toPartyId` yet (`PendingExtensionMove`). */
+	extensionIds: string[];
 }
 
 /**
  * `EdgeNode.joinCadre` refused before anything stopped: the party this app founded holds strands,
- * pending joins or invitations, and a machine invitation does not make the app an owner of the
- * party it joins. Every row a move seats there is owner-signed, so a member's join would leave
- * them in a party the app no longer runs. Joining with an owner grant moves them.
+ * pending joins, invitations or extensions, and a machine invitation does not make the app an owner
+ * of the party it joins. Seating a strand's rows there is owner-signed and installing an extension
+ * is an owner's write, so a member's join would leave all of it in a party the app no longer runs.
+ * Joining with an owner grant moves it.
  */
 export class StrandsNeedOwnerJoinError extends Error {
 	readonly fromPartyId: string;
 	readonly toPartyId: string;
 	readonly strandCount: number;
+	/** Extensions that would be left behind; 0 unless the left party has installed one. */
+	readonly extensionCount: number;
 
-	constructor(bundle: StrandBundle, toPartyId: string) {
+	constructor(bundle: StrandBundle, toPartyId: string, extensionCount = 0) {
 		super(
-			`Cannot join party ${toPartyId} as a member: ${describeContent(bundle)} of party ${bundle.partyId} ` +
+			`Cannot join party ${toPartyId} as a member: ${describeContent(bundle, extensionCount)} of party ${bundle.partyId} ` +
 			'would be left behind, and only an owner can move them. Join with an owner grant instead, made under the owner app\'s Owner keys.',
 		);
 		this.name = 'StrandsNeedOwnerJoinError';
 		this.fromPartyId = bundle.partyId;
 		this.toPartyId = toPartyId;
 		this.strandCount = bundle.strands.length;
+		this.extensionCount = extensionCount;
 	}
 }
 
@@ -144,14 +163,25 @@ export class StrandMoveRecords {
 }
 
 /**
- * The record a join writes before the switch, or `undefined` when the bundle holds nothing to
- * move. Throws {@link StrandsNeedOwnerJoinError} when it does and `credential` is a machine
- * invitation, which does not make the app an owner of the party it joins.
+ * Refuse a join that would leave the app's own data in the party it founded, before anything is
+ * written or stopped: `credential` is a machine invitation, which does not make the app an owner of
+ * the party it joins, and both halves of a move are an owner's writes.
+ *
+ * @throws StrandsNeedOwnerJoinError
  */
-export function joinMoveRecord(bundle: StrandBundle, credential: JoinCredential): StrandMoveRecord | undefined {
-	if (bundle.strands.length + bundle.pendingJoins.length + bundle.formationInvites.length === 0) return undefined;
-	if (!isOwnerGrant(credential)) throw new StrandsNeedOwnerJoinError(bundle, credential.partyId);
-	return { v: RECORD_VERSION, targetPartyId: credential.partyId, bundle, moved: [], refused: [] };
+export function requireOwnerJoin(bundle: StrandBundle, extensionCount: number, credential: JoinCredential): void {
+	if (bundleContent(bundle) + extensionCount === 0) return;
+	if (!isOwnerGrant(credential)) throw new StrandsNeedOwnerJoinError(bundle, credential.partyId, extensionCount);
+}
+
+/** The record a join writes before the switch, or `undefined` when the bundle holds nothing to move. */
+export function joinMoveRecord(bundle: StrandBundle, targetPartyId: string): StrandMoveRecord | undefined {
+	if (bundleContent(bundle) === 0) return undefined;
+	return { v: RECORD_VERSION, targetPartyId, bundle, moved: [], refused: [] };
+}
+
+function bundleContent(bundle: StrandBundle): number {
+	return bundle.strands.length + bundle.pendingJoins.length + bundle.formationInvites.length;
 }
 
 /**
@@ -206,18 +236,22 @@ async function adoptOrDefer(node: CadreNode, records: StrandMoveRecords, record:
 	}
 }
 
-export function deferredOutcome(err: unknown): StrandMoveOutcome {
-	if (err instanceof StrandMoveNotOwnerError) return { state: 'deferred', reason: 'owner-key-not-wired' };
+/** Shared by both halves of a move, which are deferred under the one condition. */
+export function deferredOutcome(err: unknown): MoveDeferral {
+	if (err instanceof StrandMoveNotOwnerError || err instanceof ExtensionMoveNotOwnerError) {
+		return { state: 'deferred', reason: 'owner-key-not-wired' };
+	}
 	return { state: 'deferred', reason: 'adoption-failed', error: toError(err) };
 }
 
-export function pendingMove(record: StrandMoveRecord): PendingStrandMove {
+export function pendingMove(record: StrandMoveRecord, extensionIds: string[] = []): PendingStrandMove {
 	const settled = new Set([...record.moved, ...record.refused.map((entry) => entry.strandId)]);
 	return {
 		fromPartyId: record.bundle.partyId,
 		toPartyId: record.targetPartyId,
 		strandIds: record.bundle.strands.map((entry) => entry.row.Id).filter((strandId) => !settled.has(strandId)),
 		refused: record.refused,
+		extensionIds,
 	};
 }
 
@@ -250,12 +284,13 @@ function isObject(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** "2 strands and 1 invitation": the bundle's non-empty lists. */
-function describeContent(bundle: StrandBundle): string {
+/** "2 strands and 1 invitation": the bundle's non-empty lists, and the extensions beside them. */
+function describeContent(bundle: StrandBundle, extensionCount: number): string {
 	const parts = [
 		count(bundle.strands.length, 'strand'),
 		count(bundle.pendingJoins.length, 'pending join'),
 		count(bundle.formationInvites.length, 'invitation'),
+		count(extensionCount, 'extension'),
 	].filter((part): part is string => part !== null);
 	return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts.join('');
 }

@@ -18,6 +18,9 @@
  * an owner there. Nothing is deleted in B; dissolving it is the embedder's later step, once
  * {@link unheldBundleContent} finds nothing of B's export that A's {@link readStrandHoldings} lacks.
  *
+ * The party's control database extensions move with its strands, and not from here:
+ * `extension-move.ts` is that half (docs/cadre/apps.md → "The app's extensions move as rows").
+ *
  * Built over `CadreNode`'s public surface, so `cadre-node.ts` does not grow by the feature.
  */
 import debug from 'debug';
@@ -475,13 +478,6 @@ async function adoptFormationInvite(
  * without touching a request this party made on its own. A `joined` outcome whose strand was
  * refused above moves too: its invitation is staged like any other, and the reconciler, finding
  * the party's member row already seated, burns it unspent or drops it dead.
- *
- * NOTE: a party's control database extensions must move with its strands, and NOT from here
- * (ticket `extension-move-between-cadres`). An extension's collections cannot be adopted: they
- * are keyed by schema and table name on the exporting party's own control network. So its rows
- * are copied, in a node-local record of their own rather than this bundle, which is held in the
- * key store and sized for secrets; the extension pass runs after this one, because a row keyed by
- * strand id is meaningless until the strand is seated.
  */
 async function adoptPendingJoin(
 	database: ControlDatabase,

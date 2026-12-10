@@ -147,7 +147,7 @@ function flowAfterRefusedDissolve(err: unknown, moved: number): JoinFlow {
   if (err instanceof FormerPartyNotEmptyError) {
     // Other machines may hold the old cadre's data, so they are never discarded from here.
     if (err.otherMachines.length > 0) return { step: 'old-cadre-kept', otherMachines: err.otherMachines };
-    return { step: 'confirm-discard', strandIds: err.strandIds, pendingJoinIds: err.pendingJoinIds };
+    return { step: 'confirm-discard', strandIds: err.strandIds, pendingJoinIds: err.pendingJoinIds, extensionIds: err.extensionIds };
   }
   // NOTE: a removal that deleted the old cadre and then failed to start the joined party again
   // also lands here, so the line says the old cadre remains when it is gone (the Node card shows

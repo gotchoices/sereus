@@ -59,7 +59,7 @@
 					<button onclick={() => void retryStrandMove()} data-testid="btn-retry-strand-move">Retry moving</button>
 					<button onclick={dismissJoinFlow} data-testid="btn-join-flow-later">Later</button>
 				{:else if join.flow.step === 'confirm-discard'}
-					{@const discard = [...join.flow.strandIds, ...join.flow.pendingJoinIds]}
+					{@const discard = [...join.flow.strandIds, ...join.flow.pendingJoinIds, ...join.flow.extensionIds]}
 					<button class="danger" onclick={() => void removeOldCadre(discard)} data-testid="btn-discard-old-cadre-items">
 						Delete them
 					</button>

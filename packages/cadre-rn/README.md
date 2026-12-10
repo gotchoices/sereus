@@ -214,13 +214,15 @@ const joined = await phone.joinCadre(credential, {
 
 #### Moving the app's strands
 
-When the app leaves a party it founded, `joinCadre` carries that party's strands, pending joins and invitations into the party it joins ([Moving the app's strands](https://github.com/gotchoices/sereus/blob/master/docs/cadre/apps.md#moving-the-apps-strands)). Leaving a party it joined moves nothing.
+When the app leaves a party it founded, `joinCadre` carries that party's strands, pending joins, invitations and extension rows into the party it joins ([Moving the app's strands](https://github.com/gotchoices/sereus/blob/master/docs/cadre/apps.md#moving-the-apps-strands)). Leaving a party it joined moves nothing.
 
 - **Before anything stops**, the kit exports the strands and keeps the bundle in the secure store, because it holds read secrets, party keys and bearer invitations.
+- **The extension rows go to the node-local store instead**, in a record of their own, because they hold nothing the party does not already replicate in plaintext and are far larger than the secure store is meant for.
 - **`StrandsNeedOwnerJoinError`** refuses the join, with the party left running and unchanged, when there is something to move and the credential is a machine invitation: every row a move seats is owner-signed.
 - **`result.strandMove`** is `{ state: 'done' | 'partial', report }`, or `{ state: 'deferred', reason }` with `reason` `'owner-key-not-wired'` or `'adoption-failed'` (and its `error`). It is absent when there was nothing to move. In `partial`, `report.failed` lists what is retried.
-- **A deferred or partial move** is retried by every start whose owner key is wired, before it reports `running`, and at once by `finishStrandMove()`, which throws `StrandMoveNotOwnerError` while the app's key is not an owner there.
-- **`pendingStrandMove()`** returns the move still waiting, or `undefined`: the party it moves to, the strands not seated there yet, and those that party refused permanently.
+- **`result.extensionMove`** is the same shape over an `ExtensionMoveReport`, whose `extensions` list says `moved`, `refused` or `failed` per extension with a row count, and whose `leftBehind` names the extensions that could not be carried at all ([the app's extensions move as rows](https://github.com/gotchoices/sereus/blob/master/docs/cadre/apps.md#the-apps-extensions-move-as-rows)).
+- **A deferred or partial move** is retried by every start whose owner key is wired, before it reports `running`, and at once by `finishStrandMove()`, which adopts both halves and throws `StrandMoveNotOwnerError` while the app's key is not an owner there.
+- **`pendingStrandMove()`** returns the move still waiting, or `undefined`: the party it moves to, the strands not seated there yet, those that party refused permanently, and the extensions still waiting under `extensionIds`.
 
 #### Dissolving the left cadre
 

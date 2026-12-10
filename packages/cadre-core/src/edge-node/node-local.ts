@@ -66,6 +66,20 @@ export function strandListenPortsKvKey(partyId: string): string {
 }
 
 /**
+ * Key of the record holding the extension rows of a party this app LEFT, waiting to be adopted in
+ * the party it joined (`ExtensionMoveRecords`, `edge-node/extension-move.ts`). Keyed by the party
+ * left, as every key here is, so the dissolve that deletes that party's storage deletes this with it.
+ *
+ * In the node-local store rather than the key store beside the strand move record, because an
+ * extension's rows are neither secrets nor the size the key store is for: they were already
+ * replicated in plaintext to every machine of the party and written to each one's control store
+ * (docs/cadre/apps.md → "The app's extensions move as rows").
+ */
+export function extensionMoveKvKey(partyId: string): string {
+	return `extension-move.${partyId}`;
+}
+
+/**
  * Key of a party's trusted-owner anchor (`PersistentTrustedOwnerStore`) on a platform that
  * supplies no `EdgeNodeStorage.trustedOwnerSlot`: the browser and NativeScript apps. The anchor
  * is trust-bearing, so a platform with a more tamper-resistant store than its node-local one

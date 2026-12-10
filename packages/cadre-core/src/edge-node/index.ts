@@ -50,13 +50,17 @@ export {
 } from './config.js';
 export { webrtcListenAddrs } from './listen-addrs.js';
 export { attachStrandWhenWritable, DEFAULT_STRAND_PATIENCE_MS, retryAfterRestart } from './strands.js';
-export { StrandsNeedOwnerJoinError, type PendingStrandMove, type StrandMoveOutcome } from './strand-move.js';
+export { StrandsNeedOwnerJoinError, type MoveDeferral, type PendingStrandMove, type StrandMoveOutcome } from './strand-move.js';
+// The extension half of a move. Its report types come from the ROOT entry, as `StrandMoveReport`
+// does: one import path per type.
+export { type ExtensionMoveOutcome, type PendingExtensionMove } from './extension-move.js';
 export { isOwnerGrant, type JoinCredential } from './join-credential.js';
 export { type RedeemedOwnerGrant } from './owner-grant.js';
 export { FormerPartyNotEmptyError, StrandMovePendingError, type DissolveFormerPartyOptions } from './dissolve.js';
 export {
 	bootstrapPeersKvKey,
 	enrolledMachinesKvKey,
+	extensionMoveKvKey,
 	kvStoreSlot,
 	strandListenPortsKvKey,
 	strandNetworkKvKey,

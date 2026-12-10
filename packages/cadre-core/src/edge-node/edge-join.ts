@@ -11,6 +11,7 @@ import type { CadreInvitation } from '../cadre-invite-protocol.js';
 import type { CadreNode } from '../cadre-node.js';
 import type { OwnerSigner } from '../owner-signer.js';
 import { exportStrandBundle } from '../strand-move.js';
+import type { StrandBundle } from '../strand-move.js';
 import type { RedeemCadreInvitationOptions, RedeemCadreInvitationResult } from '../types.js';
 import type { OwnerGenesisResult } from './config.js';
 import type { EdgeJoinProgress, EdgeNodeStatus, JoinCadreOptions, JoinCadreResult } from './edge-node.js';
@@ -20,9 +21,19 @@ import {
 	adoptMovesInto,
 	deferredOutcome,
 	joinMoveRecord,
+	requireOwnerJoin,
+	type MoveDeferral,
 	type StrandMoveOutcome,
 	type StrandMoveRecords,
 } from './strand-move.js';
+import {
+	adoptExtensionMoveInto,
+	joinExtensionMoveRecord,
+	readExtensionsToMove,
+	type ExtensionMoveOutcome,
+	type ExtensionMoveRecords,
+} from './extension-move.js';
+import type { ExtensionBundle } from '../extension-move.js';
 import { toError } from '../describe-thrown.js';
 
 /** The part of the edge-node runtime a join drives. Every call runs inside the join's own transition. */
@@ -32,6 +43,7 @@ export interface JoinRuntime {
 	/** The options the running node was started with; null unless running. */
 	readonly runningOptions: EdgeNodeOptions | null;
 	readonly moves: StrandMoveRecords;
+	readonly extensionMoves: ExtensionMoveRecords;
 	readonly status: EdgeNodeStatus;
 	setStatus(status: EdgeNodeStatus): void;
 	readSavedStart(): Promise<SavedStart | undefined>;
@@ -84,9 +96,9 @@ async function redeemInPlace(
 	reportProgress(options, { state: 'admitted', asOwner: admission.asOwner });
 	const owner = await runtime.wireJoinedOwner(node, admission.asOwner);
 	// An owner grant redeemed on a node that joined as a member finishes the move that join deferred.
-	const strandMove = await settleJoinMove(runtime, node, running.formerPartyId, owner);
+	const move = await settleJoinMove(runtime, node, running.formerPartyId, owner);
 	if (owner === 'enrolled') runtime.setStatus({ state: 'running', node, owner });
-	return joinResult(admission, running.formerPartyId, strandMove);
+	return joinResult(admission, running.formerPartyId, move);
 }
 
 /**
@@ -112,8 +124,8 @@ async function redeemOnRunningNode(
 /**
  * Stop the running node, start one in the credential's party and redeem there; on any
  * failure, go back to what ran before. Nothing is saved until a member has admitted this app.
- * Leaving a party this app founded, its strands are recorded for the move first, so a refusal
- * leaves that party running and unchanged.
+ * Leaving a party this app founded, its strands and extensions are recorded for the move first, so
+ * a refusal leaves that party running and unchanged.
  */
 async function switchParty(
 	runtime: JoinRuntime,
@@ -142,7 +154,7 @@ async function switchParty(
 	if (noiseCryptoMode !== undefined) joined.noiseCryptoMode = noiseCryptoMode;
 	if (leaving?.strandOfflineMode !== undefined) joined.strandOfflineMode = leaving.strandOfflineMode;
 	if (formerPartyId !== undefined) joined.formerPartyId = formerPartyId;
-	const movingFrom = founded ? await recordStrandMove(runtime, founded, credential) : undefined;
+	const movingFrom = founded ? await recordPartyMove(runtime, founded, credential) : undefined;
 	try {
 		await runtime.shutDown();
 		return await startAndRedeem(runtime, joined, credential, options, signal, movingFrom);
@@ -152,25 +164,40 @@ async function switchParty(
 	}
 }
 
+/** What the party this app founded carries out of itself, read in ONE visit to its node. */
+interface PartyExport {
+	strands: StrandBundle;
+	/** `undefined` when its extensions could not be read at all; the dissolve then refuses to delete them. */
+	extensions: ExtensionBundle | undefined;
+}
+
 /**
- * Export the founded party's strands and keep them in the key store for the joined party to
- * adopt; the party's id when there was anything to move. Throws `StrandsNeedOwnerJoinError`, or
- * the export's or the write's error: switching without the record would lose the strands.
- * An empty export removes the party's record instead: one left by an earlier join that never
- * finished describes strands the party no longer holds, and adopting it would bring them back.
+ * Export the founded party's strands and extensions and keep each for the joined party to adopt;
+ * the party's id when there was anything to move. Throws `StrandsNeedOwnerJoinError`, or the strand
+ * export's or a write's error: switching without the records would lose what they describe.
+ *
+ * Both halves are read in one visit, because reading a stopped party costs a node start and stop.
+ * An empty half removes that half's record instead: one left by an earlier join that never finished
+ * describes content the party no longer holds, and adopting it would bring it back.
  */
-async function recordStrandMove(runtime: JoinRuntime, founded: EdgeNodeOptions, credential: JoinCredential): Promise<string | undefined> {
+async function recordPartyMove(runtime: JoinRuntime, founded: EdgeNodeOptions, credential: JoinCredential): Promise<string | undefined> {
 	const running = runtime.node;
-	const bundle = running?.isRunning
-		? await exportStrandBundle(running)
-		: await runtime.readAlone(founded, exportStrandBundle, 'export strands');
-	const record = joinMoveRecord(bundle, credential);
-	if (!record) {
-		await runtime.moves.remove(founded.partyId);
-		return undefined;
-	}
-	await runtime.moves.save(record);
-	return founded.partyId;
+	const exported = running?.isRunning
+		? await exportParty(running)
+		: await runtime.readAlone(founded, exportParty, 'export strands and extensions');
+	// Before either write, so a refused join leaves the left party's records as it found them.
+	requireOwnerJoin(exported.strands, exported.extensions?.extensions.length ?? 0, credential);
+	const strandRecord = joinMoveRecord(exported.strands, credential.partyId);
+	const extensionRecord = exported.extensions && joinExtensionMoveRecord(exported.extensions, credential.partyId);
+	if (strandRecord) await runtime.moves.save(strandRecord);
+	else await runtime.moves.remove(founded.partyId);
+	if (extensionRecord) await runtime.extensionMoves.save(extensionRecord);
+	else if (exported.extensions) await runtime.extensionMoves.remove(founded.partyId);
+	return strandRecord ?? extensionRecord ? founded.partyId : undefined;
+}
+
+async function exportParty(node: CadreNode): Promise<PartyExport> {
+	return { strands: await exportStrandBundle(node), extensions: await readExtensionsToMove(node) };
 }
 
 /**
@@ -193,9 +220,9 @@ async function startAndRedeem(
 	const owner = await runtime.wireJoinedOwner(node, admission.asOwner);
 	await runtime.saveRunningStart(resolved);
 	if (movingFrom !== undefined && owner === 'enrolled') reportProgress(options, { state: 'moving-strands' });
-	const strandMove = await settleJoinMove(runtime, node, resolved.formerPartyId, owner);
+	const move = await settleJoinMove(runtime, node, resolved.formerPartyId, owner);
 	runtime.reportRunning(node, resolved, owner);
-	return joinResult(admission, resolved.formerPartyId, strandMove);
+	return joinResult(admission, resolved.formerPartyId, move);
 }
 
 /**
@@ -233,36 +260,62 @@ async function redeemInvitation(node: CadreNode, invitation: CadreInvitation, op
 	return { ...redemption, asOwner: false };
 }
 
+/** Both halves of the move from the party an admitted join left, as its result reports them. */
+interface JoinMove {
+	strands?: StrandMoveOutcome;
+	extensions?: ExtensionMoveOutcome;
+}
+
 /**
  * The move from `formerPartyId` as an admitted join reports it: adopted with every other move
- * naming this party once the app's key is wired as its owner, deferred otherwise. Never throws:
- * the app is admitted, and what is not adopted now is adopted by the next start.
+ * naming this party once the app's key is wired as its owner, deferred otherwise. Strands first,
+ * then extensions, because an extension row keyed by strand id means nothing until this party holds
+ * the strand. Never throws: the app is admitted, and what is not adopted now is adopted by the next
+ * start.
  */
 async function settleJoinMove(
 	runtime: JoinRuntime,
 	node: CadreNode,
 	formerPartyId: string | undefined,
 	owner: OwnerGenesisResult,
-): Promise<StrandMoveOutcome | undefined> {
+): Promise<JoinMove> {
 	try {
 		if (owner === 'enrolled') {
 			const outcomes = await adoptMovesInto(node, runtime.moves);
-			return formerPartyId === undefined ? undefined : outcomes.get(formerPartyId);
+			const strands = formerPartyId === undefined ? undefined : outcomes.get(formerPartyId);
+			const extensions = formerPartyId === undefined
+				? undefined
+				: await adoptExtensionMoveInto(node, runtime.extensionMoves, formerPartyId);
+			return { ...(strands && { strands }), ...(extensions && { extensions }) };
 		}
-		const record = formerPartyId === undefined ? undefined : await runtime.moves.load(formerPartyId);
-		return record?.targetPartyId === node.partyId ? { state: 'deferred', reason: 'owner-key-not-wired' } : undefined;
+		return await deferredJoinMove(runtime, node, formerPartyId);
 	} catch (err) {
-		console.warn('[cadre-core/edge-node] reading the strand move records failed; the next start retries:', err);
-		return formerPartyId === undefined ? undefined : deferredOutcome(err);
+		console.warn('[cadre-core/edge-node] reading the move records failed; the next start retries:', err);
+		return formerPartyId === undefined ? {} : { strands: deferredOutcome(err), extensions: deferredOutcome(err) };
 	}
 }
 
+/** The app is admitted but its key is not an owner of the party yet: each record it left waits for a start that is. */
+async function deferredJoinMove(runtime: JoinRuntime, node: CadreNode, formerPartyId: string | undefined): Promise<JoinMove> {
+	if (formerPartyId === undefined) return {};
+	const deferral: MoveDeferral = { state: 'deferred', reason: 'owner-key-not-wired' };
+	const strandRecord = await runtime.moves.load(formerPartyId);
+	const extensionRecord = await runtime.extensionMoves.load(formerPartyId);
+	return {
+		...(strandRecord?.targetPartyId === node.partyId && { strands: deferral }),
+		...(extensionRecord?.targetPartyId === node.partyId && { extensions: deferral }),
+	};
+}
+
 /**
- * After a failed join: discard the move record it wrote, stop the joined party's node and start
+ * After a failed join: discard the move records it wrote, stop the joined party's node and start
  * again what ran before, if anything did.
  */
 async function returnToLeftParty(runtime: JoinRuntime, restore: EdgeNodeOptions | null, movingFrom: string | undefined): Promise<void> {
-	await discardStrandMove(runtime.moves, movingFrom);
+	if (movingFrom !== undefined) {
+		await discardMove('strand', movingFrom, (id) => runtime.moves.remove(id));
+		await discardMove('extension', movingFrom, (id) => runtime.extensionMoves.remove(id));
+	}
 	try {
 		await runtime.shutDown();
 		if (restore) await runtime.buildAndStart(restore);
@@ -273,14 +326,13 @@ async function returnToLeftParty(runtime: JoinRuntime, restore: EdgeNodeOptions 
 	}
 }
 
-async function discardStrandMove(moves: StrandMoveRecords, fromPartyId: string | undefined): Promise<void> {
-	if (fromPartyId === undefined) return;
+async function discardMove(half: 'strand' | 'extension', fromPartyId: string, remove: (fromPartyId: string) => Promise<void>): Promise<void> {
 	try {
-		await moves.remove(fromPartyId);
+		await remove(fromPartyId);
 	} catch (err) {
 		// Harmless when left: it names the party the join failed to reach, and the next join from
 		// this party replaces it.
-		console.warn(`[cadre-core/edge-node] could not discard the strand move record of party ${fromPartyId}:`, err);
+		console.warn(`[cadre-core/edge-node] could not discard the ${half} move record of party ${fromPartyId}:`, err);
 	}
 }
 
@@ -310,11 +362,12 @@ function foundedPartyLeft(partyId: string, leaving: EdgeNodeOptions | null): Edg
 function joinResult(
 	admission: Admission,
 	formerPartyId: string | undefined,
-	strandMove: StrandMoveOutcome | undefined,
+	move: JoinMove,
 ): JoinCadreResult {
 	return {
 		...admission,
 		...(formerPartyId !== undefined && { formerPartyId }),
-		...(strandMove !== undefined && { strandMove }),
+		...(move.strands !== undefined && { strandMove: move.strands }),
+		...(move.extensions !== undefined && { extensionMove: move.extensions }),
 	};
 }
