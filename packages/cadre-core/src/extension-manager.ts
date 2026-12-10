@@ -285,6 +285,12 @@ export class ExtensionManager {
    * close the database the install is still committing through.
    */
   private readonly installing = new Set<string>();
+  /**
+   * Bumped on every claim and every release of {@link installing}, so a reconcile can tell whether
+   * ANY install overlapped its read — including one that both claimed and released while that
+   * read was in flight, and so is in the set at neither end of it.
+   */
+  private installingVersion = 0;
   /** The gate every extension's queue asks, and the handle this node pokes on its edges. */
   private readonly gate: ExtensionCohortGate;
   private stopped = false;
@@ -314,6 +320,14 @@ export class ExtensionManager {
    * alone is logged rather than made transactional, the same tradeoff `CadreNode.addOwner` takes
    * (docs/cadre/extensions.md → "Limits and accepted tradeoffs").
    *
+   * NOTE: one id is not single-flight across the whole call. Two concurrent installs of the SAME
+   * id each compose, and the second registration replaces the first, leaving that composition's
+   * queue timer and transaction bridge with nothing to close them. `EdgeNode` cannot reach it (its
+   * installs run in turn with one another, and the second then finds the row and opens instead); a
+   * program holding `CadreNode` directly and installing one id from two places at once can. If
+   * that turns up, make the claim {@link whileInstalling} takes the single-flight gate as well,
+   * rather than only the reconcile's guard.
+   *
    * @throws ExtensionInstallRefusedError, ExtensionsUnreadableError, or when this node holds no
    *   owner signer.
    */
@@ -327,13 +341,23 @@ export class ExtensionManager {
     if (await this.deps.controlWriteCouldFork()) {
       throw new ExtensionInstallRefusedError(def.id, 'alone');
     }
-    // Claimed BEFORE the handle is registered, so no reconcile can ever see the handle without the
-    // claim, and released only once the row is written or the install has cleaned up.
-    this.installing.add(def.id);
+    return await this.whileInstalling(def.id, () => this.composeThenRecord(def, signer));
+  }
+
+  /**
+   * Run `step` with `id` claimed in {@link installing}: claimed BEFORE the handle is registered, so
+   * no reconcile can ever see the handle without the claim, and released once the row is written or
+   * the install has cleaned up. The one place {@link installingVersion} is kept, so a claim cannot
+   * be taken or dropped without counting it.
+   */
+  private async whileInstalling<T>(id: string, step: () => Promise<T>): Promise<T> {
+    this.installing.add(id);
+    this.installingVersion++;
     try {
-      return await this.composeThenRecord(def, signer);
+      return await step();
     } finally {
-      this.installing.delete(def.id);
+      this.installing.delete(id);
+      this.installingVersion++;
     }
   }
 
@@ -477,11 +501,12 @@ export class ExtensionManager {
     if (this.stopped || this.extensions.size === 0) {
       return;
     }
-    // Snapshotted before the read and consulted again after it: an install claimed at EITHER
-    // moment may not have written its `Extension` row yet, and the read below would then report the
-    // install's own handle as disowned. One of the two alone leaves a window — an install that
-    // started before this read and finished during it, or one that started during it.
-    const claimedBeforeRead = new Set(this.installing);
+    // An install that has not yet written its row leaves the party no live row for its id, so a
+    // read that overlapped one cannot tell that install's own handle from a withdrawn extension.
+    // The count rather than a snapshot of the set, because an install that both claims and
+    // releases while the read is in flight is in the set at neither end: any change at all
+    // abandons the round, and the `Extension` watch's backstop runs another.
+    const installingVersionBeforeRead = this.installingVersion;
     const { extensions, read } = await this.deps.controlDatabase().queryExtensions();
     if (read === 'failed') {
       log('reconcile: the party\'s extensions could not be read; keeping every open handle');
@@ -489,8 +514,12 @@ export class ExtensionManager {
     }
     const live = new Set(extensions.map((extension) => extension.id));
     for (const id of [...this.extensions.keys()]) {
-      if (live.has(id) || claimedBeforeRead.has(id) || this.installing.has(id)) {
+      if (live.has(id) || this.installing.has(id)) {
         continue;
+      }
+      if (this.installingVersion !== installingVersionBeforeRead) {
+        log('reconcile: an install overlapped the read, which may not show its row; keeping every open handle');
+        return;
       }
       if (await this.closeHandle(id, 'its row is gone')) {
         this.deps.onUninstalled(id);
@@ -523,6 +552,13 @@ export class ExtensionManager {
    * create a collection.
    */
   private openOnce(def: ExtensionDefinition, refusal: () => Error): Promise<OpenExtension> {
+    // {@link closeAll} releases the handles it finds and nothing registered after it, so an entry
+    // added once it has run is a composition — a queue timer and a transaction bridge on the
+    // party's control node — that nothing closes. Reached by an open whose control read was in
+    // flight when the stop began, which is every open the node does not run in turn with its stop.
+    if (this.stopped) {
+      throw new Error(`Cannot open extension ${JSON.stringify(def.id)}: this node is stopping`);
+    }
     const opening = this.compose(def, refusal);
     this.extensions.set(def.id, opening);
     // A failed open leaves no entry, so the next attempt composes afresh rather than re-reading

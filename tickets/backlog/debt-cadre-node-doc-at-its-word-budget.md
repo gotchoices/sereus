@@ -1,7 +1,7 @@
 ----
 description: One of the reference documents about a machine has grown to the size limit the documentation check enforces, so the next person who adds a sentence to it has their build fail on a rule that has nothing to do with what they were writing.
 architecture: docs/cadre/node.md
-files: docs/cadre/node.md, docs/network/strand-addressing.md, packages/cadre-cli/README.md, scripts/check-docs.mjs
+files: docs/cadre/node.md, docs/network/strand-addressing.md, docs/api.md, packages/cadre-cli/README.md, scripts/check-docs.mjs
 difficulty: medium
 tradeoffs: Splitting a document people already know the shape of costs every inbound link and heading anchor a rewrite, and a maintainer may prefer to keep one place to read about a machine and trim prose instead — which buys headroom once and leaves the same wall a few edits later.
 ----
@@ -127,3 +127,13 @@ What spent them, and what it cost. That ticket gave `CadreNode` four methods ove
 The two facts that did not fit are the two a reader of THIS document would want: that an extension is deliberately kept out of the control start's storage budget, which is a fact about how a node starts, and that a first open is refused while the machine is alone, which is a fact about what a node can do while it is alone. Both are stated in `docs/cadre/extensions.md`, so neither is lost — but a reader asking "what does a node hold open, and what can it not do while it is cut off" finds a link rather than an answer, which is the second arm in a row where the budget was paid in detail moved out of the document that answers the question.
 
 Three words means the next editor of this document cannot add a claim of any size. The seam the ticket proposes is unchanged, and `## Storage` is now a third candidate for the cut: it already ends by handing the whole subject to `node-storage.md`, so it is a section that has mostly moved already.
+
+## Fifth arm: `docs/api.md` has one word left (2026-12-09, review of `edge-node-extensions`)
+
+`docs/api.md` is the app developer's reference for every call `@serfab/cadre-core` offers, and it is at **5,999** of the 6,000 words — measured the way the first arm does, by appending 100 throwaway words and subtracting the number the gate then prints (`node scripts/check-docs.mjs`).
+
+What spent the last of it, and what the payment cost. `edge-node-extensions` put the four extension calls on the edge node, which owed this document one list item in `### The edge node` (26 words). To fit it, its implementer took the *reason* out of two items in the `### Extensions` section: `installExtension` no longer says that it gives the extension's tables their collections, and `openExtension` no longer says that a machine's first open applies the schema to that machine's own catalog, which is the whole reason that one open is refused while the machine is alone. Both items link `docs/cadre/extensions.md`, which states both facts, so nothing is lost to a reader who follows the link — but this project's documentation rules ask one list item to carry one claim *and its reason*, and these two now carry the claim alone. Restoring both clauses was measured during the same review: it takes the document to 6,015, so the trade was real and not an oversight.
+
+One word means the next addition to this document is not possible at all, and this document is reached by more tickets than any other: four of the five extension tickets still open (`extension-move-between-cadres`, `node-extension-host`, `cadre-cli-loads-extensions`, `cadre-host-enables-extension-packages`) add calls or errors an app can see, and every one of them lands here.
+
+The seam is different in kind from the arms above, because this document is organised by *audience step* rather than by subsystem: entry points and creating a node, then the cadre (owner keys, machines), then strands (founding, inviting, joining, reading and writing, leaving), then events and errors. The cut that preserves "one guide per thing an app does" is strands away from the cadre — roughly `## Strands` onward into a document of its own — leaving creating a node, the cadre and the extension calls behind with the events and errors tables. Both halves are then about 3,000 words. For whoever does it, the citation sweep is the bulk of the work and has not been counted here.

@@ -643,10 +643,12 @@ class EdgeNodeRuntime implements EdgeNode, JoinRuntime, OwnerGrantRuntime {
 	}
 
 	// ── extensions ───────────────────────────────────────────────────────────
-	// Pass-throughs to the `CadreNode` call of the same name (docs/cadre/extensions.md). The two
-	// that write to the control database and create storage run in turn with start, stop and join,
-	// as every other such call here does; the two that only read do not, so an app can list the
-	// party's extensions, or re-open one, while a join is waiting for a member.
+	// Pass-throughs to the `CadreNode` call of the same name (docs/cadre/extensions.md). The install
+	// and the uninstall write the party's control rows, so they run in turn with start, stop and
+	// join, as every other such call here does. The open and the list do not, so an app can list the
+	// party's extensions, or re-open one, while a join is waiting for a member; a machine's FIRST
+	// open does apply the extension's schema to its own catalog, which can create collections, but
+	// the node refuses that itself while this machine is alone and the turn would not have.
 	//
 	// Nothing is added to `EdgeNodePlatform` for them, and no storage hook: an extension journals
 	// into the `kv` of the `NodeStorage` the platform already opened for `controlStorageScope(partyId)`

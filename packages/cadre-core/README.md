@@ -194,6 +194,7 @@ The [cadre-core API guide](https://github.com/gotchoices/sereus/blob/master/docs
 | Join a strand | `formStrand`, `requestJoin`, `addStrand`, the `strand:discovered` event | [Joining](https://github.com/gotchoices/sereus/blob/master/docs/api.md#joining) |
 | Read and write | `getStrand`, `instance.database.getDatabase()`, `setStrandOfflineMode` | [The strand's database](https://github.com/gotchoices/sereus/blob/master/docs/api.md#the-strands-database) |
 | Store and read a large value | `instance.database.blobs`, `parseBlobRef` | [Large values in a strand](https://github.com/gotchoices/sereus/blob/master/docs/strands/blobs.md) |
+| Keep the party's own private tables | `installExtension`, `openExtension`, `uninstallExtension`, `listExtensions` | [Extensions](https://github.com/gotchoices/sereus/blob/master/docs/api.md#extensions) |
 | Stop or leave a strand | `stopStrand`, `unpublishStrand`, `forgetJoinedStrand` | [Stopping and leaving](https://github.com/gotchoices/sereus/blob/master/docs/api.md#stopping-and-leaving) |
 | Administer a closed strand | `revokeMember`, `addMemberByManager`, `leaveStrand` | [Membership of closed strands](https://github.com/gotchoices/sereus/blob/master/docs/api.md#membership-of-closed-strands) |
 | Approve joins from outside the party | `enrollValidationKey`, `signFormationApproval` | [Formation approval hook](https://github.com/gotchoices/sereus/blob/master/docs/formation-approval-hook.md) |

@@ -83,8 +83,8 @@ import {
 	controlNodeConfig,
 	createTestOwnerKey,
 	makeOwnOwner,
-	readCohort,
 	sleep,
+	waitForCohortOn,
 	waitUntil,
 	type RawStorageCapture,
 	type TestOwnerKey,
@@ -208,8 +208,9 @@ interface Party {
 /** Wait until both machines offer a control write to a cohort that spans them. */
 async function awaitPairCohort(A: CadreNode, B: CadreNode): Promise<void> {
 	for (const [node, label] of [[A, 'A'], [B, 'B']] as const) {
-		await waitUntil(async () => (await readCohort(node.getControlNode()!, `machine ${label}`)).length >= 2, {
-			timeoutMs: STARTUP_MS, intervalMs: 250, description: `machine ${label}'s control cohort spans both machines`,
+		await waitForCohortOn(node.getControlNode()!, 2, {
+			label: `machine ${label}`, timeoutMs: STARTUP_MS, intervalMs: 250,
+			description: `machine ${label}'s control cohort spans both machines`,
 		});
 	}
 }
