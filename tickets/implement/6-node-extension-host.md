@@ -4,6 +4,13 @@ architecture: docs/cadre/node.md
 files: packages/cadre-core/src/node-extension.ts (new — the interface), packages/cadre-core/src/node-extension-host.ts (new — the supervisor), packages/cadre-core/src/node-extension-protocol.ts (new — the protocol id and its framing), packages/cadre-core/src/extension-manager.ts (from `cadre-node-extensions`: the release-before-close hook), packages/cadre-core/src/control-protocol-guard.ts (`controlProtocolClasses`, `ControlProtocolGuard.classOf`), packages/cadre-core/src/control-stream.ts (`readStreamToEnd`, `replyAndClose` — the framing to reuse), packages/cadre-core/src/cadre-node.ts (`start`, `cleanup`, the host's construction, `CadreNodeConfig.extensions`), packages/cadre-core/src/types.ts (`CadreNodeEvents`, `CadreNodeConfig`), packages/cadre-core/src/index.ts, packages/cadre-core/test/node-extension-host.spec.ts (new), packages/cadre-core/test/node-extension-fixture.spec.ts (new), packages/cadre-core/test/control-protocol-guard.spec.ts, docs/cadre/extensions.md, docs/cadre/control-security.md, docs/api.md
 difficulty: hard
 ----
+<!-- resume-note -->
+RESUME: A prior agent run on this ticket did not complete.
+  Prior run: 2026-12-10T07:34:57.810Z (agent: claude)
+  Log file: C:\Projects\sereus\tickets\.logs\6-node-extension-host.implement.2026-12-10T07-34-57-810Z.log
+Read the log to see what was done. Resume where it left off.
+If the prior run hit a timeout or repeated error, be cautious not to rush into the same situation.
+<!-- /resume-note -->
 
 # The host interface a node-loaded extension package runs against
 

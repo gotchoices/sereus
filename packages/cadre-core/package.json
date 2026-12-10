@@ -126,6 +126,7 @@
     "@optimystic/quereus-plugin-crypto": "^1.32.0",
     "@optimystic/quereus-plugin-optimystic": "^1.32.0",
     "@quereus/quereus": "^6.1.1",
+    "@serfab/config-check": "workspace:^",
     "@serfab/quereus-plugin-sereus": "workspace:^",
     "debug": "^4.4.3",
     "libp2p": "^3.5.4",

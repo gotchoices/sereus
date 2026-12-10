@@ -5127,6 +5127,7 @@ __metadata:
     "@optimystic/quereus-plugin-crypto": "npm:^1.32.0"
     "@optimystic/quereus-plugin-optimystic": "npm:^1.32.0"
     "@quereus/quereus": "npm:^6.1.1"
+    "@serfab/config-check": "workspace:^"
     "@serfab/quereus-plugin-sereus": "workspace:^"
     "@types/debug": "npm:^4.1.12"
     "@types/node": "npm:^25.0.10"

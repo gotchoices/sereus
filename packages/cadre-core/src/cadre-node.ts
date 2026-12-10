@@ -187,6 +187,8 @@ import {
   type ExtensionUninstallOptions,
   type OpenedExtension
 } from './extension-manager.js';
+import { NodeExtensionHost } from './node-extension-host.js';
+import type { NodeExtensionStatus, NodeExtensionStrandActivity } from './node-extension.js';
 import {
   CadreInviteHandler,
   encodeCadreInvitation,
@@ -679,6 +681,14 @@ export class CadreNode implements SAppIdLookup {
    * not read until something lists or opens an extension.
    */
   private extensionWatch: TableChangeWatch | null = null;
+  /**
+   * The extension packages this machine's operator loaded, and the supervisor that decides when
+   * each may act for the party (`node-extension-host.ts`). Built in the constructor — so a module
+   * that declares the wrong host-interface version, or two modules claiming one extension id, are
+   * refused before anything starts, and so {@link extensionStatus} answers at any time — and null
+   * on a node configured with no packages, which is every app's node.
+   */
+  private readonly extensionHost: NodeExtensionHost | null;
   /**
    * Where this MACHINE is reachable from outside — the declared hosts and which of this
    * machine's bound ports they reach, which every node it runs expands against its own bound
@@ -1553,6 +1563,22 @@ export class CadreNode implements SAppIdLookup {
       hibernationCallbacks
     );
 
+    // The extension packages the operator loaded. Built here, before anything starts, because its
+    // constructor refuses a module built for another release and two modules claiming one
+    // extension id — a node must not come up having silently picked one of them. It opens nothing
+    // and holds no timer until {@link start} arms it.
+    this.extensionHost = config.extensions
+      ? new NodeExtensionHost({
+        partyId: config.controlNetwork.partyId,
+        modules: config.extensions.modules,
+        extensions: () => this.extensions,
+        controlNode: () => this.controlNode,
+        nodeLocalStore: async () => (await this.resolveControlStorage())?.storage.kv,
+        subscribeStrandActivity: (listener) => this.subscribeExtensionStrandActivity(listener),
+        onInstalled: (id) => this.emit('extension:installed', { id }),
+      })
+      : null;
+
     log('CadreNode created for party: %s', config.controlNetwork.partyId);
   }
 
@@ -1901,7 +1927,13 @@ export class CadreNode implements SAppIdLookup {
       // reconcile backstop for the reason the party-key watch above does.
       this.extensionWatch = this.controlDatabase.watchTables(
         ['CadreControl.Extension', 'CadreControl.Revocation'],
-        () => this.extensions?.reconcileOpenExtensions() ?? Promise.resolve(),
+        async () => {
+          await this.extensions?.reconcileOpenExtensions();
+          // The same change is the install edge a loaded extension package waits for. Nothing is
+          // read here: the host's own pass is what reads, and it holds no timer and does no work
+          // on a node with no packages configured.
+          this.extensionHost?.notifyChanged('the party\'s Extension rows changed');
+        },
         { label: 'extensions', backstopMs: this.controlReconcileBackstopMs() });
       // Committed-delete seam → write-while-alone revocation queue. Same wiring
       // window argument as the membership listener above.
@@ -2055,6 +2087,12 @@ export class CadreNode implements SAppIdLookup {
 
       // Last: its first pass may dial another party's machines.
       this.startPendingJoinRunner();
+
+      // The extension packages' first activation pass, armed rather than run: it is scheduled off
+      // this turn, so no extension work falls inside `start()`, whose storage operations are
+      // budgeted (`control-start-storage-op-budget.spec.ts`). A node with no packages configured
+      // has no host and does nothing here.
+      this.extensionHost?.arm();
 
     } catch (error) {
       log('Failed to start CadreNode: %o', error);
@@ -6008,6 +6046,10 @@ export class CadreNode implements SAppIdLookup {
     if (!reachable) {
       return;
     }
+    // A FIRST open of an extension on this machine is refused while it can reach none of the
+    // party's others, so a package idle on that refusal is retried from here rather than waiting
+    // out the host's backstop.
+    this.extensionHost?.notifyChanged('a control sibling is reachable');
     log('Control cohort grew (a sibling is reachable); draining write-while-alone re-replication queue');
     void this.drainPendingControlReplication('sibling-reachable')
       .catch((error) => log('Control re-replication drain (sibling-reachable) failed: %o', error));
@@ -6770,6 +6812,13 @@ export class CadreNode implements SAppIdLookup {
     // comes here too.
     this.extensionWatch?.dispose();
     this.extensionWatch = null;
+    // Every loaded package stops BEFORE the handles close, so a package that flushes in `stop()`
+    // still has its database and the control node it serves its protocols on. A failed `start()`
+    // comes here too, where the host may never have been armed; stopping it then does nothing.
+    if (this.extensionHost) {
+      await this.extensionHost.stop().catch((error: unknown) =>
+        log('Stopping the loaded extension packages failed: %o', error));
+    }
     if (this.extensions) {
       const extensions = this.extensions;
       this.extensions = null;
@@ -8344,6 +8393,34 @@ export class CadreNode implements SAppIdLookup {
       throw new Error(`CadreNode must be started before attempting to ${action}`);
     }
     return this.extensions;
+  }
+
+  /**
+   * What each extension package this machine's operator loaded is doing: running for the party,
+   * idle (the party has not installed its extension, or it could not be opened yet), or disabled
+   * because it threw (docs/cadre/extensions.md → "Packages an operator loads on a machine").
+   *
+   * An empty array on a node configured with no packages, and before and after a run, so a reader
+   * — `cadre start`'s `/status` — has one shape to render.
+   */
+  extensionStatus(): readonly NodeExtensionStatus[] {
+    return this.extensionHost?.status() ?? [];
+  }
+
+  /**
+   * The arrival feed a loaded extension package subscribes to, which is this node's own
+   * `strand:activity-detected` with the strand's app id added where this node knows it and the
+   * time the report was raised. The package is given no way to read the strand — the id is all
+   * {@link StrandActivityDetected} carries, and the feed has no writer identity to carry
+   * (`blocked/report-change-event-carries-no-writer-identity`).
+   */
+  private subscribeExtensionStrandActivity(listener: (activity: NodeExtensionStrandActivity) => void): () => void {
+    const relay = (detected: StrandActivityDetected): void => {
+      const sAppId = this.getSAppId(detected.strandId);
+      listener({ strandId: detected.strandId, ...(sAppId !== undefined && { sAppId }), at: new Date() });
+    };
+    this.on('strand:activity-detected', relay);
+    return () => this.off('strand:activity-detected', relay);
   }
 
   /**

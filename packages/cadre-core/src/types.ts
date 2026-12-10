@@ -1428,6 +1428,25 @@ export interface CadreNodeConfig {
      */
     debounceMs?: number;
   };
+
+  /**
+   * Extension packages this machine's operator loaded: third-party modules the node runs against
+   * the host interface in `node-extension.ts`, each only while the party's own
+   * `CadreControl.Extension` row makes its extension live
+   * (docs/cadre/extensions.md → "Packages an operator loads on a machine").
+   *
+   * **Already-imported objects**, with no module specifiers to resolve and no file paths: the
+   * program that reads the configuration file does the `import()` (`cadre start`) and hands the
+   * result here, which keeps module loading out of the cross-platform core and leaves the
+   * interface usable by a program that bundles a package statically. The specifier an operator
+   * wrote reaches this package only as `NodeExtensionStatus.module`, to report back.
+   *
+   * Absent or empty means no packages, and a node with none does nothing new at all: no host, no
+   * timer and `CadreNode.extensionStatus()` answering an empty array.
+   */
+  extensions?: {
+    readonly modules: readonly NodeExtensionEntry[];
+  };
 }
 
 /**
@@ -2358,6 +2377,18 @@ export interface CadreNodeEvents {
    * for, and the app reads `handle.offline` directly rather than through node events.
    */
   'extension:uninstalled': { id: string };
+  /**
+   * Emitted when the party's live `CadreControl.Extension` row for an extension APPEARED where
+   * this node had none — an owner installed it from their app, and the row reached this machine —
+   * and this node loads a package for that extension, which it has just opened.
+   *
+   * Only on a node configured with extension packages (`CadreNodeConfig.extensions`), and only for
+   * an id one of those packages claims: it is the edge a node-loaded package needs, since no app
+   * calls `openExtension` on its behalf. An app installing an extension itself already knows —
+   * `installExtension` returns its handle — and a row that was already live when this node started
+   * is not an install.
+   */
+  'extension:installed': { id: string };
 }
 
 // ============================================================================

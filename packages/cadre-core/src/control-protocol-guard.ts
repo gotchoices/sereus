@@ -27,7 +27,9 @@
  *    back only public addresses on the requester's own observed host, and refuses a request made
  *    on another peer's behalf, so it cannot be pointed at a third machine. Relay reservations
  *    are decided separately, at the connection gate's reservation hook.
- *  - `members` — wake, strand-addr and the formation-readiness probe. Authorized members by the
+ *  - `members` — wake, strand-addr, the formation-readiness probe, and every protocol a loaded
+ *    extension package serves (the `/sereus/ext/` prefix, classed by rule rather than by table —
+ *    only `extensionProtocolId` can produce one). Authorized members by the
  *    voucher-anchored LIVE read (`CadreNode.isAuthorizedMember`), the check the first two
  *    handlers made themselves before this guard existed, so moving it here changed nobody's
  *    admission. That matters most for strand-addr's delegate grant, which hands out connection
@@ -97,6 +99,7 @@ import { WAKE_PROTOCOL } from './strand-wake-protocol.js';
 import { STRAND_ADDR_PROTOCOL } from './strand-addr-protocol.js';
 import { FORMATION_READY_PROTOCOL } from './formation-readiness-protocol.js';
 import { WEBRTC_SIGNALING_PROTOCOL } from './webrtc-upgrade.js';
+import { EXTENSION_PROTOCOL_PREFIX } from './node-extension-protocol.js';
 import { withTimeout } from './control-stream.js';
 import { describeThrown } from './describe-thrown.js';
 
@@ -299,6 +302,16 @@ class ControlProtocolGuard {
 		const declared = this.classes.get(protocol);
 		if (declared) {
 			return declared;
+		}
+		// An extension package's own protocol (`node-extension-protocol.ts`). After the table, so
+		// nothing declared can be shadowed by the prefix, and before the unclassified default,
+		// because these are classed by construction rather than forgotten: only
+		// `extensionProtocolId` can produce this prefix, and no core protocol's second segment is
+		// `ext`. `members` for the reason wake and strand-addr are in it — no control-database read
+		// depends on an extension protocol, so the live read cannot deadlock, and the snapshot's
+		// open window during `start()` is avoided.
+		if (protocol.startsWith(EXTENSION_PROTOCOL_PREFIX)) {
+			return 'members';
 		}
 		if (!this.warnedUnclassified.has(protocol)) {
 			this.warnedUnclassified.add(protocol);

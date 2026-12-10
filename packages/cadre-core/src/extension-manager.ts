@@ -303,6 +303,11 @@ export class ExtensionManager {
   private installingVersion = 0;
   /** The gate every extension's queue asks, and the handle this node pokes on its edges. */
   private readonly gate: ExtensionCohortGate;
+  /**
+   * One release callback per id ({@link registerRelease}), awaited before that id's handle is
+   * closed. Empty on a node that loads no extension package, which is every app's node.
+   */
+  private readonly releases = new Map<string, () => Promise<void>>();
   private stopped = false;
 
   constructor(private readonly deps: ExtensionManagerDeps) {
@@ -515,6 +520,28 @@ export class ExtensionManager {
   }
 
   /**
+   * Register `release` as the one thing awaited before `id`'s handle is closed — a tombstoned row,
+   * an uninstall made here, or the node stopping. Returns a disposer that unregisters it.
+   *
+   * This exists for the node extension host (`node-extension-host.ts`), which runs a third-party
+   * package against the handle: closing the `Database` under a running package would make its
+   * `stop()` — the one chance it has to flush — write to a closed database, which silently loses
+   * whatever it was holding. An app needs none of this: it holds the handle itself and is told
+   * through `extension:uninstalled` afterwards.
+   *
+   * A throwing or hanging `release` must not strand the handle, so the close logs it and goes on;
+   * bounding how long one may take is the registrant's own job.
+   */
+  registerRelease(id: string, release: () => Promise<void>): () => void {
+    this.releases.set(id, release);
+    return () => {
+      if (this.releases.get(id) === release) {
+        this.releases.delete(id);
+      }
+    };
+  }
+
+  /**
    * Sibling reachability or the party's membership changed: wake every queue waiting on the gate,
    * so a held transaction drains now rather than at its next recheck.
    */
@@ -558,10 +585,11 @@ export class ExtensionManager {
   }
 
   /**
-   * Close every open handle: the `Database` first, then the composition's `shutdown`, which
-   * releases the queue before the transaction bridge and the collection factory
-   * (`connectToExtension`). Called from `CadreNode.cleanup` BEFORE the control database closes and
-   * the control node stops, since every extension rides that node's repo and storage.
+   * Close every open handle: whatever registered a release for it ({@link registerRelease}) first,
+   * then the `Database`, then the composition's `shutdown`, which releases the queue before the
+   * transaction bridge and the collection factory (`connectToExtension`). Called from
+   * `CadreNode.cleanup` BEFORE the control database closes and the control node stops, since every
+   * extension rides that node's repo and storage.
    */
   async closeAll(): Promise<void> {
     this.stopped = true;
@@ -700,6 +728,10 @@ export class ExtensionManager {
       return false;
     }
     log('Closing extension %s (%s)', id, why);
+    // Before the `Database` goes: whatever holds this handle gets to put it down first. A failure
+    // here is logged rather than thrown — a release that cannot finish must not leave the
+    // composition's queue timer and transaction bridge running on the party's control node.
+    await this.release(id, why);
     try {
       await opened.connection.database.close();
     } finally {
@@ -708,6 +740,20 @@ export class ExtensionManager {
       await opened.connection.shutdown();
     }
     return true;
+  }
+
+  /** Run and forget the release callback registered for `id`, if any ({@link registerRelease}). */
+  private async release(id: string, why: string): Promise<void> {
+    const release = this.releases.get(id);
+    if (!release) {
+      return;
+    }
+    this.releases.delete(id);
+    try {
+      await release();
+    } catch (error) {
+      log('Releasing extension %s (%s) failed; closing it anyway: %s', id, why, describeThrown(error));
+    }
   }
 
   /** The owner signer every install, uninstall and extension approval needs. */
