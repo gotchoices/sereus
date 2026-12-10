@@ -10,11 +10,13 @@ import { expectConstraintFailure, freshKeyPair, signAs, type KeyPair } from './c
  *
  * The table is `ValidationKey`'s shape: owner-signed row-bound insert, no update, a
  * `'remove'`-tagged delete that must retire the row's stamp in the same transaction. The
- * constraint-level coverage of that shape is not repeated here — `control-revocation-replay.spec.ts`
- * covers `RowIsGone` and `control-revocation-reap.spec.ts` the reap branch, both of which enumerate
- * the guarded tables, and `control-authorization-domain-separation.spec.ts` the digest tags. What is
- * pinned here is what sits on top of it: the writers' round trip, that a removal really files its
- * tombstone, and that the install approval cannot re-seat the removed row.
+ * constraint-level coverage of that shape is not repeated here. Those suites enumerate the guarded
+ * tables one case at a time, so `Extension`'s cases live with their siblings rather than here:
+ * `control-revocation-replay.spec.ts` for the `Revocation.RowIsGone` branch, and
+ * `control-revocation-reap.spec.ts`'s sweep for the reap branch and the retired-stamp filter
+ * `queryExtensions` applies to the live-row-plus-tombstone merge state. What is pinned here is what
+ * sits on top of the shape: the writers' round trip, that a removal really files its tombstone, and
+ * that the install approval cannot re-seat the removed row.
  *
  * The `read: 'failed'` arm of `queryExtensions` lives in `control-read-retry.spec.ts`, beside the
  * other unanswerable-read cases and the rig that produces one.
@@ -39,11 +41,11 @@ describe('Extension writers (install record, owner-signed removal)', () => {
 		return (row?.StampId as string | undefined) ?? null;
 	}
 
-	/** The installed versions `queryExtensions` reports, by id, asserting the read answered. */
-	async function installed(): Promise<Map<string, number>> {
+	/** The ids `queryExtensions` reports as installed, asserting the read answered. */
+	async function installedIds(): Promise<string[]> {
 		const read = await db.queryExtensions();
 		expect(read.read).toBe('answered');
-		return new Map(read.extensions.map((extension) => [extension.id, extension.installedVersion]));
+		return read.extensions.map((extension) => extension.id);
 	}
 
 	beforeAll(async () => {
@@ -87,14 +89,14 @@ describe('Extension writers (install record, owner-signed removal)', () => {
 		expect(stamp).not.toBeNull();
 
 		expect(await db.removeExtension(id, owner.publicKey, signMessage)).toBe(true);
-		expect([...(await installed()).keys()]).not.toContain(id);
+		expect(await installedIds()).not.toContain(id);
 		expect((await db.queryRevokedStamps('Extension')).has(stamp!), 'the tombstone committed with the delete').toBe(true);
 
 		// The documented return: a removal of a row that is not there is a no-op, not a throw.
 		expect(await db.removeExtension(id, owner.publicKey, signMessage)).toBe(false);
 	});
 
-	it('the install approval cannot re-seat a removed row (NotRevoked)', async () => {
+	it('the install approval cannot re-seat a removed row, but a fresh install can (NotRevoked)', async () => {
 		const id = 'replay' + rand();
 		await db.insertExtension(id, 4, owner.publicKey, signMessage);
 		const stamp = (await storedStamp(id))!;
@@ -111,6 +113,13 @@ describe('Extension writers (install record, owner-signed removal)', () => {
 			),
 			'NotRevoked',
 		);
-		expect([...(await installed()).keys()]).not.toContain(id);
+		expect(await installedIds()).not.toContain(id);
+
+		// The other half, and the use case the refusal must not block: installing the same
+		// extension again. `NotRevoked` keys on the stamp, and nothing refuses an `Id` that
+		// has been removed before — unlike `Strand`, whose consent branch does.
+		await db.insertExtension(id, 5, owner.publicKey, signMessage);
+		expect(await storedStamp(id), 'a fresh stamp, not the retired one').not.toBe(stamp);
+		expect(await installedIds()).toContain(id);
 	});
 });

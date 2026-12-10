@@ -3894,9 +3894,12 @@ export class ControlDatabase {
    * signs the canonical row-bound `'add'` message over (Id, InstalledVersion, StampId), which the
    * schema's `Extension.AuthorizedInsert` verifies. `installedVersion` is in the digest and in the
    * row as provenance — what the party consented to at install, never what a machine runs; the
-   * schema comment on the column says why it is never updated. It must be an INTEGER: the SQL side
+   * schema comment on the column says why it is never updated. It must be a positive safe
+   * INTEGER, as every other schema version in the project is (`schema-verification.ts`,
+   * `app-schema.ts`), and that is refused HERE rather than left to the schema: the SQL side
    * digests `cast(new.InstalledVersion as text)` over the stored column, so a fractional value
-   * would render differently on the two sides and `AuthorizedInsert` would refuse the row.
+   * renders differently on the two sides and the row comes back as an `AuthorizedInsert`
+   * failure — a signature complaint for an argument mistake.
    *
    * The id is NOT validated here, for the reason the schema comment on `Extension.Id` gives:
    * `assertExtensionId` guards the seams that turn an id into a schema name, a collection-id
@@ -3917,6 +3920,9 @@ export class ControlDatabase {
     signMessage: ControlSign
   ): Promise<void> {
     this.ensureInitialized();
+    if (!Number.isSafeInteger(installedVersion) || installedVersion < 1) {
+      throw new Error(`An extension's installed version must be a whole number of at least 1 (received ${String(installedVersion)})`);
+    }
     log('Recording extension %s installed at schema version %d', id, installedVersion);
 
     const stampId = generateStampId(this.config.libp2pNode.peerId.toString());

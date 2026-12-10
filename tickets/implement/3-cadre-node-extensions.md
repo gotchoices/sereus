@@ -144,3 +144,8 @@ Also: one paragraph in docs/cadre/node.md on what the node does with extensions 
 - Specs, one per behaviour: the install refusal while alone; the cold-open refusal and the warm-open success; an install followed by a write and a read; an uninstall refused by a held queue and allowed with `discardQueued`; a tombstoned row closing an open handle.
 - Write `docs/cadre/extensions.md` and the three cross-document edits; run `yarn check:docs` (part of `yarn lint`) for the word and link budgets.
 - `yarn workspace @serfab/cadre-core test` and `yarn lint`.
+
+## Corrections from ticket 2's review (2026-12-09)
+
+- **The limits bullet above about a party founded before version 6 is now wrong.** `ControlDatabase.queryExtensions` does not read such a party's `Extension` table as empty — it returns `{ extensions, read }` and reports `read: 'failed'` when no machine could answer, precisely so a caller cannot confuse "nothing installed" with "could not tell". Write the limit as what it actually is: the party cannot list its extensions at all until one of its own machines is reachable, and nothing on that path may create the missing collection (`backlog/feat-strand-tables-added-by-a-later-schema-get-their-collection`). Anything built on top of this read has to branch on `read`.
+- **Add the glossary term.** `docs/concepts.md` is the project's only glossary and has no entry for "extension", while `docs/cadre/control-schema.md` already names the `Extension` table. `docs/cadre/extensions.md` is the doc that introduces the concept, so add `docs/concepts.md` to this ticket's `files:` and define the term there rather than in the subsystem doc (AGENTS.md → "Docs" → Terms).

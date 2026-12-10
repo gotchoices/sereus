@@ -134,6 +134,12 @@ describe('Revocation: remove-then-replay resurrection is closed', () => {
     return rawDb.get('select Key from CadreControl.ValidationKey where Key = ?', [key]);
   }
 
+  /** `Extension` has no public stamp reader — `deleteGuardedRow` reads it internally. */
+  async function extensionStampOf(id: string): Promise<string> {
+    const row = await rawDb.get('select StampId from CadreControl.Extension where Id = ?', [id]);
+    return String(row?.StampId);
+  }
+
   function strandRow(id: string): Promise<Record<string, unknown> | undefined> {
     return rawDb.get('select Id, StampId from CadreControl.Strand where Id = ?', [id]);
   }
@@ -1103,6 +1109,10 @@ describe('Revocation: remove-then-replay resurrection is closed', () => {
       Invitation: 'invitation', Disclosure: '{}', RequestedAt: now, ExpiresAt: now + 60_000,
     }, founder.publicKey, m => signAs(founder, m));
     await expectConstraintFailure(tombstoneStamp('JoinRequest', pending.Id, pending.StampId), 'RowIsGone');
+
+    const extensionId = 'extlivestamp' + Math.random().toString(36).slice(2);
+    await db.insertExtension(extensionId, 1, founder.publicKey, m => signAs(founder, m));
+    await expectConstraintFailure(tombstoneStamp('Extension', extensionId, await extensionStampOf(extensionId)), 'RowIsGone');
   }, 60_000);
 
   it('Revocation: a TableName outside the guarded set is refused (every RowIsGone branch false)', async () => {

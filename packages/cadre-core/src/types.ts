@@ -2865,7 +2865,11 @@ export interface PendingStrandPartyKeyRow extends SealedPendingPartyKey {
 export interface InstalledExtension {
   /** The extension id (`assertExtensionId`): its schema name, collection-id segment and journal label. */
   id: string;
-  /** The extension's own schema version at install, as provenance only (see the schema comment on the column). */
+  /**
+   * The extension's own schema version at install, as provenance only (see the schema comment on
+   * the column). At least 1 for every row `ControlDatabase.insertExtension` wrote, so a `0` here
+   * says the stored column was null — which no writer on this class can produce.
+   */
   installedVersion: number;
 }
 

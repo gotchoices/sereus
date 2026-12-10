@@ -23,7 +23,7 @@ import {
 /**
  * REAP authorization coverage: a COMMITTED `Revocation` tombstone authorizes deleting the
  * exact row incarnation it retires — the new branch on `CadrePeer` / `DeviceToken` /
- * `ValidationKey` / `JoinedStrand` / `JoinRequest` `AuthorizedDelete`, and the `ControlDatabase.reapRevokedRow` method that
+ * `ValidationKey` / `JoinedStrand` / `JoinRequest` / `Extension` `AuthorizedDelete`, and the `ControlDatabase.reapRevokedRow` method that
  * drives it. See the constraint comment on `CadrePeer.AuthorizedDelete` for the full
  * rationale (why `committed.*`, why the stamp is bound).
  *
@@ -208,6 +208,17 @@ describe('reap authorization: a committed tombstone authorizes deleting the row 
   /** Raw read of the outcome row the reap must take with the request. */
   function joinFailureRow(stamp: string): Promise<Record<string, unknown> | undefined> {
     return rawDb.get('select RequestStampId from CadreControl.JoinFailure where RequestStampId = ?', [stamp]);
+  }
+
+  /** Record an install the legitimate (owner-signed) way, returning the stamp the writer minted. */
+  async function recordExtension(id: string): Promise<string> {
+    await db.insertExtension(id, 1, founder.publicKey, m => signAs(founder, m));
+    return String((await extensionRow(id))?.StampId);
+  }
+
+  /** Raw read: queryExtensions hides a retired stamp, so it cannot show whether the row was reaped. */
+  function extensionRow(id: string): Promise<Record<string, unknown> | undefined> {
+    return rawDb.get('select Id, StampId from CadreControl.Extension where Id = ?', [id]);
   }
 
   /** Owner-signed tombstone append (the shape `Revocation.Authorized` verifies). */
@@ -483,10 +494,10 @@ describe('reap authorization: a committed tombstone authorizes deleting the row 
 
       it('reaps every reapable table in one pass, and counts each row it removed', async () => {
         // The sweep dispatches on the tombstone's own TableName, so CadrePeer coverage
-        // alone would not show DeviceToken / ValidationKey / JoinedStrand / JoinRequest
-        // reaching reapRevokedRow — and the returned count is what the reconcile pass logs,
-        // so it has to aggregate. This is also JoinedStrand's and JoinRequest's reap-branch
-        // coverage.
+        // alone would not show DeviceToken / ValidationKey / JoinedStrand / JoinRequest /
+        // Extension reaching reapRevokedRow — and the returned count is what the reconcile
+        // pass logs, so it has to aggregate. This is also JoinedStrand's, JoinRequest's and
+        // Extension's reap-branch coverage.
         const sibling = '12D3KooWSweepMultiTableSibling';
         const { stamp: tokenStamp } = await seatDeviceToken(sibling);
         const key = 'val-sweep-' + Math.random().toString(36).slice(2);
@@ -494,17 +505,30 @@ describe('reap authorization: a committed tombstone authorizes deleting the row 
         const joinedId = 'joined-sweep-' + Math.random().toString(36).slice(2);
         const { stamp: joinedStamp } = await recordJoinedStrand(joinedId);
         const { id: pendingId, stamp: pendingStamp } = await recordPendingJoin();
+        const extensionId = 'extsweep' + Math.random().toString(36).slice(2);
+        const extensionStamp = await recordExtension(extensionId);
         await tombstoneStamp('DeviceToken', sibling, tokenStamp);
         await tombstoneStamp('ValidationKey', key, keyStamp);
         await tombstoneStamp('JoinedStrand', joinedId, joinedStamp);
         await tombstoneStamp('JoinRequest', pendingId, pendingStamp);
+        await tombstoneStamp('Extension', extensionId, extensionStamp);
 
-        expect(await db.reapRevokedRows(SELF)).toBe(4);
+        // Before the sweep: this is the merge state queryExtensions' retired-stamp filter
+        // exists for — the row is still there, and reading it as installed would have a
+        // caller act on an extension an owner has removed. The read must have ANSWERED,
+        // or the absence below would only be the failed read's empty list.
+        expect(await extensionRow(extensionId), 'the live row the filter has to hide').toBeDefined();
+        const beforeSweep = await db.queryExtensions();
+        expect(beforeSweep.read).toBe('answered');
+        expect(beforeSweep.extensions.map(e => e.id)).not.toContain(extensionId);
+
+        expect(await db.reapRevokedRows(SELF)).toBe(5);
         expect(await db.queryDeviceTokenStampId(sibling)).toBeNull();
         expect(await validationKeyRow(key)).toBeUndefined();
         expect(await db.queryJoinedStrand(joinedId)).toBeNull();
         expect(await joinRequestRow(pendingId)).toBeUndefined();
         expect(await joinFailureRow(pendingStamp), 'the reap takes the outcome row with the request').toBeUndefined();
+        expect(await extensionRow(extensionId)).toBeUndefined();
       }, 60_000);
 
       it('skips this node\'s OWN CadrePeer and DeviceToken rows while reaping a sibling\'s', async () => {
