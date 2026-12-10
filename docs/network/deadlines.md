@@ -174,7 +174,7 @@ A unit test in `packages/cadre-core/test` fails when one of these breaks, except
 
 Under cadre-core's deadlines, reads and writes wait on Optimystic's, FRET's and libp2p's, and on a slow link those expire first. The reasoning for each value is at the site in the last column.
 
-"Follows the link" means the value is computed from the declared round trip `L`, and the default column is at `L` = 3,500 ms. "Fixed" means it does not move with the declaration. No lint rule in this repository checks these values, because they are other projects' constants. They were read at `@optimystic/*` 1.27 and `p2p-fret` 1.3; after an upgrade of either, check each row at its site.
+"Follows the link" means the value is computed from the declared round trip `L`, and the default column is at `L` = 3,500 ms. "Fixed" means it does not move with the declaration. No lint rule in this repository checks these values, because they are other projects' constants. They were read at `@optimystic/*` 1.32 and `p2p-fret` 1.3; after an upgrade of either, check each row at its site.
 
 Optimystic's files are under `packages/<package>/src/` in its repository and FRET's under `packages/fret/src/`. cadre-core's are in `packages/cadre-core/src/`.
 
@@ -229,8 +229,8 @@ On a link whose rounds take longer than the read-repair window, every read of a 
 | Deadline | Owner | Default | Follows the link | Bounds | Defined in |
 |----------|-------|---------|------------------|--------|------------|
 | Request response (`responseTimeoutMs`) | Optimystic | 10,500 ms | Yes: 3L, never below 10,000 | One cluster member's reply to one consensus request. The coordinator asks each member at most twice | db-p2p `rpc-deadline.ts` |
-| Transaction budget (`transactionTimeoutMs`) | Optimystic | 170,000 ms | Yes: four request dials | One transactor operation: a read, or one phase of a write | quereus-plugin-optimystic `optimystic-adapter/collection-factory.ts` |
-| Cancel budget (`abortOrCancelTimeoutMs`) | Optimystic | 42,500 ms | Yes: one request dial, never below 5,000 | Cancelling a failed write's pend | quereus-plugin-optimystic `optimystic-adapter/collection-factory.ts` |
+| Transaction budget (`transactionTimeoutMs`) | Optimystic | 170,000 ms | Yes: four request dials | One transactor operation: a read, or one phase of a write | db-p2p `rpc-deadline.ts` |
+| Cancel budget (`abortOrCancelTimeoutMs`) | Optimystic | 42,500 ms | Yes: one request dial, never below 5,000 | Cancelling a failed write's pend | db-p2p `node-network-transactor.ts` |
 | Coordinator retry | Optimystic | Waits 3,500 ms first, doubling per further coordinator | Yes: 1L | After a failed batch, a retry against the next coordinator, until the transaction budget runs out or none is left | db-core `utility/batch-coordinator.ts` |
 | Commit broadcast retry | Optimystic | First after 250 ms, doubling to at most 8,000 ms, at most 5 attempts | Fixed; no node option | Sending a decided commit again to members that missed it | db-p2p `repo/cluster-coordinator.ts` |
 | Pend delivery deferral | Optimystic | 2,000 ms | Fixed; no node option | A hold: on a two-member cluster the coordinator holds a pend's final delivery this long so it can travel with the commit's first request | `DEFAULT_PEND_DELIVERY_DEFERRAL_MS` in db-p2p `repo/cluster-coordinator.ts` |
