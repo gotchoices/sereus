@@ -119,9 +119,9 @@ function storagePerScope(
  * read/write control state, and nothing more.
  *
  * Deliberately narrower than `start`'s config — no trusted-owner anchor, bootstrap-peer
- * store, seed-trust policy, or push notifier. Those exist to shape a node's long-running
- * behaviour (which seeds it accepts, whom it wakes); a command that connects, performs one
- * control-database operation and exits never reaches them.
+ * store, seed-trust policy, push notifier, or extension packages. Those exist to shape a node's
+ * long-running behaviour (which seeds it accepts, whom it wakes, what runs for the party); a
+ * command that connects, performs one control-database operation and exits never reaches them.
  *
  * `partyId` is the party the node serves, which on a claimed node is the claim record's rather
  * than the config's placeholder (`partyOnRecord`), so it is passed in rather than read off the

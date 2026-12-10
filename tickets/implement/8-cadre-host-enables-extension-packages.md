@@ -50,6 +50,7 @@ Two inputs meet in `buildChildConfig`, mirroring how push credentials already ar
 - **A respawn after an admin edit** picks the edit up, because the resolver is called per spawn. One test.
 - **A host serving nodes in several cadres**, each cadre having installed different extensions. The host-wide list is loaded on all of them and each node activates only what its own cadre installed. Nothing to build; one sentence in the design doc, because it is the case the per-node list exists for and the case it is *not* needed for.
 - **`state.json` is untouched.** The per-node list lives on the hosted-node record (`hosted-nodes.json`), not the orchestrator handle: the orchestrator reads it per spawn from the request and has no reason to remember it. Keeping it out of `PersistedHandle` also keeps the two stores from disagreeing.
+- **A `module` written as a PATH resolves against the GENERATED config, not against `host.config.json`.** Noticed reviewing `cadre-cli-loads-extensions`: cadre-cli resolves a relative or absolute `module` against the directory of the config file it read, which for a hosted node is the `cadre.json` `buildChildConfig` writes — not the file the admin typed the path into. So an admin's `./ext/index.js` means "beside that node's generated config", which is almost certainly not what they meant. Say in the README that a path here must be ABSOLUTE, or a package name; nothing needs to change in code.
 - **cadre-provider** is out of scope for this chain. Its containers would need the package in the image and a variable to name it, and there is no variable. One line in the limits of `docs/hosting/provider.md` and in the cadre-provider README, pointing at the cadre-cli limit rather than restating it.
 
 ## Tests
@@ -66,6 +67,7 @@ Nothing tests the record field, the per-node route's persistence beyond the serv
 - **docs/hosting/cadre-host.md → `### Child configuration`**: a short subsection beside `### Push credentials`, in the same form — where the list comes from, that it is read per spawn, the replace-not-merge rule, and that enabling is the host's decision while acting for the cadre is the cadre's.
 - **docs/hosting/cadre-host-api.md**: the new route in the `/api/hosted-nodes` table, `extensions` in the `/api/settings` write-whitelist section, and the reset note.
 - **docs/hosting/provider.md → limits** and the cadre-provider README: one item each, that a provider-hosted node runs no extension packages.
+- **`.release-notes.pending.md`**: the one note for the whole capability — an operator can now add extension packages to an always-on machine, named in its config file or in cadre-host's settings, and they act for the party only once the party installs the extension from an app. Neither `node-extension-host` nor `cadre-cli-loads-extensions` wrote one, deliberately: this ticket is where the capability becomes usable end to end, so one note written here describes it correctly instead of three partial ones.
 
 ## TODO
 

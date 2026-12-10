@@ -24,6 +24,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   NODE_EXTENSION_API_VERSION,
+  assertExtensionId,
   describeThrown,
   type NodeExtensionEntry,
   type NodeExtensionModule,
@@ -41,13 +42,13 @@ export type ExtensionLoadConfig = Pick<ResolvedConfig, 'extensions' | 'configFil
  *
  * Throws one `Error` listing every problem when any entry cannot be used: the module does not
  * resolve or throws while loading, it does not export the host interface's shape, it was built for
- * another release, its own `checkOptions` refuses the operator's settings, or two entries claim one
- * extension id.
+ * another release, the extension id it declares is not a usable one, its own `checkOptions` refuses
+ * the operator's settings, or two entries claim one extension id.
  */
 export async function loadExtensions(config: ExtensionLoadConfig): Promise<NodeExtensionEntry[]> {
   const entries = config.extensions ?? [];
   if (entries.length === 0) return [];
-  const configFile = requireConfigDirectory(config.configFile);
+  const configFile = requireAbsoluteConfigFile(config.configFile);
 
   const problems: string[] = [];
   const loaded: LoadedEntry[] = [];
@@ -71,7 +72,7 @@ export async function loadExtensions(config: ExtensionLoadConfig): Promise<NodeE
  * that a caller assembling a `ResolvedConfig` by hand is told, instead of silently resolving module
  * paths against whatever directory the process was started in.
  */
-function requireConfigDirectory(configFile: string): string {
+function requireAbsoluteConfigFile(configFile: string): string {
   if (!path.isAbsolute(configFile)) {
     throw new Error(
       `Cannot load the configured extension packages: the config file is '${configFile}', which is not an absolute `
@@ -105,7 +106,8 @@ async function loadEntry(entry: ExtensionConfig, at: string, configFile: string)
 }
 
 /**
- * Import `spec` and check that what it exports is an extension package built for this release.
+ * Import `spec` and check that what it exports is an extension package built for this release,
+ * declaring an extension id this release can use.
  *
  * The module's export is read as `default` when it has one and as the namespace object itself
  * otherwise, so a package written either way works.
@@ -122,10 +124,10 @@ async function importExtensionModule(spec: string, at: string, configFile: strin
     );
   }
   const exports = namespace['default'] ?? namespace;
-  const missing = missingMember(exports);
-  if (missing !== undefined) {
+  const problem = shapeProblem(exports);
+  if (problem !== undefined) {
     throw new Error(
-      `${configSource(configFile)}: ${at}.module ${named} is not an extension package: ${missing}. A package exports `
+      `${configSource(configFile)}: ${at}.module ${named} is not an extension package: ${problem}. A package exports `
       + "hostApiVersion, definition and start (`NodeExtensionModule` in @serfab/cadre-core).",
     );
   }
@@ -135,6 +137,17 @@ async function importExtensionModule(spec: string, at: string, configFile: strin
       `${configSource(configFile)}: ${at}.module ${named} declares hostApiVersion ${module.hostApiVersion}, but this `
       + `release of cadre serves ${NODE_EXTENSION_API_VERSION}: the package was built for another release. Install the `
       + 'build of it made for this one.',
+    );
+  }
+  // Refused here and not left to cadre-core's host, which checks the same id from inside
+  // `new CadreNode()` — by then the entry it came from is no longer in hand, so an operator with
+  // several packages would be told an id and not which of their entries declares it.
+  try {
+    assertExtensionId(module.definition.id);
+  } catch (err) {
+    throw new Error(
+      `${configSource(configFile)}: ${at}.module ${named} cannot be used: ${describeThrown(err)}`,
+      { cause: err },
     );
   }
   return module;
@@ -193,11 +206,11 @@ function isPathSpecifier(spec: string): boolean {
 }
 
 /**
- * Which member of the host interface the loaded module does not have, phrased for a problem line,
- * or undefined when it has them all. One predicate over the three, because an operator whose
- * package is the wrong thing entirely needs to be told which part was missing.
+ * What is wrong with the shape of what the loaded module exports, phrased for a problem line, or
+ * undefined when it exports the host interface. One predicate over every member, because an
+ * operator whose package is the wrong thing entirely needs to be told which part was wrong.
  */
-function missingMember(exports: unknown): string | undefined {
+function shapeProblem(exports: unknown): string | undefined {
   if (typeof exports !== 'object' || exports === null) return 'it exports no object at all';
   const module = exports as Partial<NodeExtensionModule>;
   if (typeof module.hostApiVersion !== 'number') return 'it exports no hostApiVersion number';
@@ -205,6 +218,13 @@ function missingMember(exports: unknown): string | undefined {
     return 'it exports no definition naming an extension id';
   }
   if (typeof module.start !== 'function') return 'it exports no start function';
+  // The two optional members, so a package that exports one of them as something else is refused
+  // here rather than at the moment it would have been called — which for `stop` is a node already
+  // shutting down, where there is nothing an operator can do about it.
+  if (module.checkOptions !== undefined && typeof module.checkOptions !== 'function') {
+    return 'its checkOptions is not a function';
+  }
+  if (module.stop !== undefined && typeof module.stop !== 'function') return 'its stop is not a function';
   return undefined;
 }
 

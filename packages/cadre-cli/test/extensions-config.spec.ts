@@ -1,18 +1,16 @@
-import { describe, it, expect, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { describe, it, expect } from 'vitest';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NODE_EXTENSION_API_VERSION } from '@serfab/cadre-core';
-import { loadValidatedConfig, type ExtensionConfig } from '../src/config/index.js';
+import { validateConfig, type CliConfig, type ExtensionConfig } from '../src/config/index.js';
 import { loadExtensions } from '../src/extensions/load-extensions.js';
 
 /**
  * The `extensions` key gets two validation passes, because only one of them can run before a
  * module is imported: the config validator checks each ENTRY's shape with the rest of the file,
- * and the loader checks each PACKAGE once it is loaded. These pin both — the entry rejections,
- * the four ways a package fails the start, and the options pass whose problems have to read as
- * though they came from the first pass.
+ * and the loader checks each PACKAGE once it is loaded. These pin the one entry checker written
+ * by hand for this key, the ways a package fails the start, and the options pass whose problems
+ * have to read as though they came from the first pass.
  *
  * Nothing here starts a package: whether a loaded package then runs for the party is cadre-core's
  * (`node-extension-host.spec.ts`).
@@ -42,65 +40,29 @@ async function rejection(loading: Promise<unknown>): Promise<string> {
 }
 
 describe('extensions entry shape, checked with the rest of the file', () => {
-  const tmpDirs: string[] = [];
-
-  afterEach(() => {
-    for (const d of tmpDirs) rmSync(d, { recursive: true, force: true });
-    tmpDirs.length = 0;
-  });
-
-  /** Write `extensions` into an otherwise valid JSON config in a fresh temp dir; hand back its path. */
-  function writeConfig(extensions: unknown): string {
-    const dir = mkdtempSync(join(tmpdir(), 'cadre-extensions-'));
-    tmpDirs.push(dir);
-    const configPath = join(dir, 'cadre.json');
-    writeFileSync(configPath, JSON.stringify({ ...VALID, extensions }), 'utf8');
-    return configPath;
+  /** Check `extensions` inside an otherwise valid tree, as the start checks the file it parsed. */
+  function validate(extensions: unknown): CliConfig {
+    return validateConfig({ ...VALID, extensions }, new Map(), CONFIG_FILE);
   }
 
-  it.each([
-    {
-      case: 'a mapping where the list belongs',
-      extensions: { module: '@example/sereus-notifier' },
-      problem: 'extensions must be a list, got a mapping',
-    },
-    {
-      case: 'an entry naming no module',
-      extensions: [{ options: { topic: 'home' } }],
-      problem: 'extensions[0].module is required',
-    },
-    {
-      case: 'an entry whose module is blank',
-      extensions: [{ module: '   ' }],
-      problem: 'extensions[0].module must be a non-empty string, got "   "',
-    },
-    {
-      case: 'options that are not a mapping',
-      extensions: [{ module: '@example/sereus-notifier', options: 'topic=home' }],
-      problem: 'extensions[0].options must be a mapping of settings for the package, got "topic=home"',
-    },
-    {
-      case: 'a misspelled key in an entry',
-      extensions: [{ module: '@example/sereus-notifier', option: { topic: 'home' } }],
-      problem: "unknown key extensions[0].option (did you mean 'options'?)",
-    },
-  ])('rejects $case, naming the key and the file', async ({ extensions, problem }) => {
-    const configPath = writeConfig(extensions);
-
-    const message = await rejection(loadValidatedConfig(configPath, {}));
-
-    expect(message).toContain(`Config ${configPath}: ${problem}`);
+  /*
+   * `options` is the one checker written by hand for this key. The rest of the entry table is
+   * config-check's own (`arrayOf`, `objectOf`'s `required`, `nonEmptyString`, the did-you-mean
+   * suggestion), which `config-validation.spec.ts` deliberately does not re-test per field.
+   */
+  it('refuses options that are not a mapping, naming the key and the file', () => {
+    expect(() => validate([{ module: '@example/sereus-notifier', options: 'topic=home' }])).toThrow(
+      `Config ${CONFIG_FILE}: extensions[0].options must be a mapping of settings for the package, got "topic=home"`,
+    );
   });
 
   // Absent and empty say the same thing for this key, unlike `network.publicPorts`, so neither is
   // refused and neither is a package.
   it('accepts an empty list, and loads nothing from it', async () => {
-    const configPath = writeConfig([]);
-
-    const config = await loadValidatedConfig(configPath, {});
+    const config = validate([]);
 
     expect(config.extensions).toEqual([]);
-    await expect(loadExtensions({ configFile: configPath, extensions: config.extensions })).resolves.toEqual([]);
+    await expect(loadExtensions({ configFile: CONFIG_FILE, extensions: config.extensions })).resolves.toEqual([]);
   });
 });
 

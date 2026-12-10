@@ -456,7 +456,7 @@ Either platform block may be omitted. A block that is present must carry every f
 
 ### Extension packages
 
-`extensions` names third-party packages this machine runs for the party, and is the one key with no variable. [Packages an operator loads on a machine](https://github.com/gotchoices/sereus/blob/master/docs/cadre/extensions.md#naming-the-packages-in-a-machines-configuration) documents the entries, what a package that will not load does to the start, and where `GET /status` reports each one.
+`extensions` names third-party packages this machine runs for the party, and deliberately has no variable. [Packages an operator loads on a machine](https://github.com/gotchoices/sereus/blob/master/docs/cadre/extensions.md#naming-the-packages-in-a-machines-configuration) documents the entries, what a package that will not load does to the start, and where `GET /status` reports each one.
 
 ### Environment variables
 
