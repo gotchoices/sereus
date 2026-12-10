@@ -133,6 +133,24 @@ export interface ControlNodeOpts {
    */
   unauthorizedRelayReservationCap?: number;
   hibernation?: boolean;
+  /**
+   * Becomes `hibernation.customTimeouts` — per-latency-hint overrides of the idle, hibernate and
+   * check-in schedule every strand of this node runs on (`HIBERNATION_TIMEOUTS`). Needs
+   * {@link hibernation}; without it nothing hibernates and these are never read.
+   *
+   * A scenario whose claim is that something ELSE woke a hibernating strand parks the check-in
+   * chain past its own runtime here: a check-in resumes the strand on its own schedule (30 s for
+   * `interactive`, then backing off), holds it for a window and re-hibernates it if nothing
+   * happened, so an unparked chain makes `status === 'active'` ambiguous.
+   */
+  hibernationTimeouts?: NonNullable<CadreNodeConfig['hibernation']>['customTimeouts'];
+  /**
+   * Becomes `push` verbatim — the platform-push seam the server fan-out delivers over
+   * (`CadreNodeConfig.push`), with a test-held `PushNotifier` in place of FCM/APNs. Left
+   * unset the node builds no fan-out at all, so activity on its strands wakes nobody: a scenario
+   * about waking a hibernating member must pass this on the machine that does the waking.
+   */
+  push?: CadreNodeConfig['push'];
   /** Which strands this node participates in (default `'all'`). */
   strandFilter?: 'all' | 'none';
   /**
@@ -375,7 +393,11 @@ export function controlNodeConfig(opts: ControlNodeOpts): CadreNodeConfig {
     ...(opts.strandNetworkStateStore ? { strandNetworkState: { store: opts.strandNetworkStateStore } } : {}),
     ...(opts.strandListenPortStore ? { strandListenPorts: { store: opts.strandListenPortStore } } : {}),
     ...(opts.joinedStrandStore ? { joinedStrands: { store: opts.joinedStrandStore } } : {}),
-    hibernation: { enabled: opts.hibernation ?? false },
+    ...(opts.push ? { push: opts.push } : {}),
+    hibernation: {
+      enabled: opts.hibernation ?? false,
+      ...(opts.hibernationTimeouts ? { customTimeouts: opts.hibernationTimeouts } : {}),
+    },
   };
 }
 

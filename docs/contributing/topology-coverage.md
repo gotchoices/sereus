@@ -159,6 +159,7 @@ Injected delay and the frame-rate cap (`harness/ws-latency.ts`) apply to every n
 | Two relay-only parties in separate processes; one, in offline mode, queues a write while its partner is down and restarts before the partner returns | `strand-offline-queue-survives-restart.integration.ts` | The queuing party alone long enough for FRET to drop its partner |
 | One party: a phone-shaped owner in offline mode and an always-on node whose strand port is blocked while control stays connected; the node is later removed | `strand-offline-waits-for-party-machine.integration.ts` | A relay; which of the phone's dialers reconnects the strand |
 | A hibernating member woken over the control network: by direct dial, through a sibling's relay, by a sender whose owner is not trusted, and by a sender known only from replicated rows | `push-wake-e2e.integration.ts` | Platform push delivery (FCM, APNs) |
+| One party: a `device`-class owner that founds an open strand and writes to it, an always-on replica of that strand with push credentials and no app, and a second `device`-class member that hibernates; the replica detects the arrival and wakes the sleeper with no call from the test | `strand-activity-wakes-hibernating-member.integration.ts` | Platform push delivery (FCM, APNs): a fake notifier only records that it was never reached; a closed strand, where the replica's own membership writes would also have to be excluded; a writer in another party, which the detector cannot tell apart by design |
 
 ## Schema versions
 
