@@ -8,8 +8,9 @@
  * guard that has never been seen to fail is not a guard. Each one below is pinned in
  * both directions against a fixture tree: the provenance check must reject a registry
  * fallback, the staleness check must reject an old `dist`, `declaredRange` must reject
- * a disagreement, and the resolution walk must find a nested copy rather than the
- * hoisted one.
+ * a disagreement, the resolution walk must find a nested copy rather than the hoisted
+ * one, and the duplicate refusal must reject a split `@quereus/quereus` while leaving a
+ * duplicate outside the refuse set alone.
  */
 
 import { test } from 'node:test';
@@ -22,6 +23,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
 	declaredRange,
+	duplicateInstances,
 	findPackageDir,
 	hoistedVersions,
 	missingExportTargets,
@@ -74,9 +76,9 @@ function makeRepo(root, packages) {
 }
 
 /** Install `name`@`version` into `<dir>/node_modules`, as npm would. */
-function installPackage(dir, name, version) {
+function installPackage(dir, name, version, dependencies) {
 	const target = join(dir, 'node_modules', ...name.split('/'));
-	writeManifest(target, { name, version });
+	writeManifest(target, { name, version, dependencies });
 	return target;
 }
 
@@ -315,4 +317,45 @@ test('the script exits non-zero on an unknown flag without packing anything', ()
 	assert.equal(result.status, 1);
 	assert.match(result.stderr, /unknown flag "--nope"/);
 	assert.doesNotMatch(result.stdout, /publishable workspace/);
+});
+
+test('duplicateInstances refuses a split refuse-set package and says which dependent reaches each copy', () => {
+	withTempDir((root) => {
+		// The install reported against a cadre-host 2.2.0 node: the Optimystic plugins resolved the
+		// hoisted Quereus 6.1.1 while two of our own packages each kept a nested 5.10.0. The two
+		// nested copies are the same version and still two registries, which is why copies are
+		// counted per directory.
+		writeManifest(root, { name: 'consumer', dependencies: { '@serfab/cadre-host': '2.2.0' } });
+		const core = installPackage(root, '@serfab/cadre-core', '2.2.0', { '@quereus/quereus': '^5.7.1' });
+		const plugin = installPackage(root, '@serfab/quereus-plugin-sereus', '2.2.0', { '@quereus/quereus': '^5.7.1' });
+		installPackage(root, '@optimystic/quereus-plugin-optimystic', '1.32.0', { '@quereus/quereus': '^6.1.0' });
+		installPackage(root, '@quereus/quereus', '6.1.1');
+		installPackage(core, '@quereus/quereus', '5.10.0');
+		installPackage(plugin, '@quereus/quereus', '5.10.0');
+
+		const duplicates = duplicateInstances(root);
+		assert.deepEqual(duplicates.map(({ name }) => name), ['@quereus/quereus']);
+		assert.match(duplicates[0].why, /type registry at module level/);
+		assert.deepEqual(
+			duplicates[0].copies.map(({ version, dependents }) => ({ version, dependents: dependents.map((d) => d.name + ' ' + d.range) })),
+			[
+				{ version: '6.1.1', dependents: ['@optimystic/quereus-plugin-optimystic ^6.1.0'] },
+				{ version: '5.10.0', dependents: ['@serfab/cadre-core ^5.7.1'] },
+				{ version: '5.10.0', dependents: ['@serfab/quereus-plugin-sereus ^5.7.1'] }
+			]
+		);
+	});
+});
+
+test('duplicateInstances tolerates a duplicate outside the refuse set', () => {
+	withTempDir((root) => {
+		writeManifest(root, { name: 'consumer', dependencies: { '@serfab/cadre-core': '2.3.0' } });
+		const core = installPackage(root, '@serfab/cadre-core', '2.3.0', { '@quereus/quereus': '^6.1.1', multiformats: '^14.0.0' });
+		installPackage(root, '@quereus/quereus', '6.1.1');
+		installPackage(root, 'multiformats', '14.0.8');
+		// A real consumer install carries several of these; they are printed, not refused.
+		installPackage(core, 'multiformats', '13.4.2');
+
+		assert.deepEqual(duplicateInstances(root), []);
+	});
 });

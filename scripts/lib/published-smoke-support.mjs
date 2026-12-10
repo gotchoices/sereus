@@ -148,9 +148,8 @@ export function hoistedVersions(projectDir, names) {
  * the copy hoisted at the project root — the duplicate-instance failure the version
  * report exists to make visible.
  *
- * NOTE: one level deep by design; a duplicate below a publishable package's own
- * direct dependencies is not reported. If a duplicate ever hides there, widen this
- * to walk the installed tree rather than the manifests.
+ * One level deep by design: this is the printed delta, not a check. A duplicate that must
+ * fail the run is found by `duplicateInstances`, which walks the whole installed tree.
  */
 export function nestedCopies(projectDir, workspaces) {
 	const hoisted = new Map();
@@ -290,4 +289,157 @@ function newestMtime(dir) {
 		}
 	}
 	return newest;
+}
+
+/**
+ * Packages whose *identity* a consumer install has to keep single, each with the reason a
+ * second copy is a failed install rather than a cosmetic duplicate. `duplicateInstances`
+ * fails the smoke run on these; every other duplicate is printed by `nestedCopies` and
+ * tolerated. An entry's `spec` is a package name, or a scope ending in `/*`.
+ *
+ * The test is what crosses a package boundary as a live object or as module-level state.
+ * Considered and deliberately left out: `libp2p`, `@libp2p/interface` and
+ * `@libp2p/peer-collections`. `docs/contributing/gates.md` → "Declared dependency ranges"
+ * explains that these are nominal types — `Transport` carries a `unique symbol` and
+ * `PeerMap` a private field — so two copies break `yarn typecheck` *here*, where the linked
+ * sibling checkouts keep separate trees that cannot hoist together. In an installed consumer
+ * the runtime survives the split: every brand libp2p checks across a copy boundary is a
+ * `Symbol.for` registry symbol (`transportSymbol`, `peerIdSymbol`, `serviceCapabilities`,
+ * verified in `@libp2p/interface` 3.3.0), which is the same symbol in every copy, and the
+ * objects that pass between our packages and Optimystic's are used duck-typed. Those three
+ * are printed, not refused.
+ *
+ * NOTE: duplicates do occur below libp2p's own dependencies. An npm install of the ranges our
+ * manifests declared on 2026-12-09 carried `multiformats` four times (13.4.2 under three
+ * packages, 14.0.8 hoisted) and two unrelated packages both named `@libp2p/noise`. Neither is
+ * refused: this repository declares none of those ranges, so a release could not clear the
+ * failure, and no observed defect has been attributed to them. If one ever is — a CID or a
+ * connection encrypter that is rejected as the wrong kind — add the package here with that
+ * evidence, and expect the fix to be an `overrides` entry upstream rather than a range here.
+ */
+export const REFUSED_DUPLICATES = [
+	{
+		spec: '@quereus/quereus',
+		why: 'Quereus holds its type registry at module level, one registry per copy. @serfab/quereus-plugin-sereus registers the `blobref` type on the database it opens; a plugin loaded from another copy resolves the declared spelling of a stored column through a registry that has never seen it, and a strand that already has rows never opens again. Quereus values also fail `instanceof` across copies.'
+	},
+	{
+		spec: '@optimystic/*',
+		why: 'cadre-core builds the Optimystic transactor and collections and registers @optimystic/quereus-plugin-optimystic and @optimystic/quereus-plugin-crypto into the same Quereus database, so those objects cross the boundary live. Two copies also resolve their own @quereus/quereus ranges independently, which is how a split Quereus arises in the first place.'
+	},
+	{
+		spec: '@serfab/*',
+		why: 'Our own packages hand each other live objects — a ControlDatabase built by cadre-core is what @serfab/quereus-plugin-sereus operates on. A second copy here also means the scenario is exercising a registry release rather than the tarball just packed, which tarballProvenance sees only for the copy at the project root.'
+	}
+];
+
+/** The refuse-set entry covering `name`, or `undefined`. */
+function refusedEntry(refuseSet, name) {
+	return refuseSet.find(({ spec }) => (spec.endsWith('/*') ? name.startsWith(spec.slice(0, -1)) : spec === name));
+}
+
+/**
+ * Every package installed anywhere under `projectDir` — the whole tree, including the copies
+ * inside another package's own `node_modules`, at any depth. `nestedCopies` looks one level
+ * down from each publishable package and so cannot see a duplicate that npm nested somewhere
+ * else; the install that broke a cadre-host 2.2.0 node had its second `@quereus/quereus`
+ * under `@serfab/cadre-core`, which nothing in our manifests names as a consumer of it.
+ *
+ * A symlinked entry is skipped: in the scratch project npm unpacks tarballs, so a link could
+ * only point outside the tree, and following one risks a cycle.
+ */
+export function installedPackages(projectDir) {
+	const packages = [];
+	collectInstalled(projectDir, packages);
+	return packages;
+}
+
+function collectInstalled(dir, packages) {
+	for (const packageDir of installedPackageDirs(join(dir, 'node_modules'))) {
+		const manifestPath = join(packageDir, 'package.json');
+		if (existsSync(manifestPath)) {
+			const manifest = readJson(manifestPath);
+			packages.push({ name: manifest.name, version: manifest.version, dir: packageDir, manifest });
+		}
+		collectInstalled(packageDir, packages);
+	}
+}
+
+/** The package directories directly inside one `node_modules`, descending one level into each scope. */
+function installedPackageDirs(modulesDir) {
+	const dirs = [];
+	for (const entry of realDirectories(modulesDir)) {
+		const path = join(modulesDir, entry);
+		dirs.push(...(entry.startsWith('@') ? realDirectories(path).map((name) => join(path, name)) : [path]));
+	}
+	return dirs;
+}
+
+/** Names of the real (not symlinked) subdirectories of `dir`, skipping `.bin` and friends. */
+function realDirectories(dir) {
+	let entries;
+	try {
+		entries = readdirSync(dir, { withFileTypes: true });
+	} catch {
+		return [];
+	}
+	return entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith('.')).map((entry) => entry.name);
+}
+
+/**
+ * Refuse-set packages the install resolved to more than one copy, each copy with the installed
+ * packages that reach *it* when they import the name. Counted per directory rather than per
+ * version: a module's state is per copy on disk, so two copies of one version are still two
+ * type registries.
+ *
+ * The dependents are derived by resolving the name from each installed package's own directory,
+ * which is what node does, rather than from where a copy happens to sit — that is what makes the
+ * output say which of our packages is on the wrong version.
+ */
+export function duplicateInstances(projectDir, refuseSet = REFUSED_DUPLICATES) {
+	const installed = installedPackages(projectDir);
+	const byName = new Map();
+	for (const { name, version, dir } of installed) {
+		const entry = refusedEntry(refuseSet, name);
+		if (!entry) {
+			continue;
+		}
+		const found = byName.get(name) ?? { why: entry.why, copies: [] };
+		found.copies.push({ version, dir });
+		byName.set(name, found);
+	}
+
+	const consumers = [{ name: '(the consuming project)', dir: projectDir, manifest: readJson(join(projectDir, 'package.json')) }, ...installed];
+	return [...byName]
+		.filter(([, { copies }]) => copies.length > 1)
+		.sort(([a], [b]) => a.localeCompare(b))
+		.map(([name, { why, copies }]) => ({
+			name,
+			why,
+			copies: copies
+				.map(({ version, dir }) => ({ version, dir, dependents: dependentsResolving(consumers, name, dir) }))
+				.sort((a, b) => a.dir.localeCompare(b.dir))
+		}));
+}
+
+/** Which consumers declare `name` and resolve it to the copy at `copyDir`. */
+function dependentsResolving(consumers, name, copyDir) {
+	const dependents = [];
+	for (const consumer of consumers) {
+		const range = declaredDependency(consumer.manifest, name);
+		if (range !== undefined && findPackageDir(consumer.dir, name) === copyDir) {
+			dependents.push({ name: consumer.name, range });
+		}
+	}
+	return dependents;
+}
+
+/** The range a manifest declares for `name`, in whichever dependency field carries it. */
+function declaredDependency(manifest, name) {
+	for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
+		const range = manifest?.[field]?.[name];
+		if (range) {
+			return range;
+		}
+	}
+	return undefined;
 }

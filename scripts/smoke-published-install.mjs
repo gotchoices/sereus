@@ -18,8 +18,9 @@
  *      (`scripts/lib/published-smoke-scenario.mjs`, a port of
  *      `packages/cadre-core/test/control-database-solo.spec.ts` plus two cases from
  *      `packages/cadre-core/test/control-database-solo-warm-start.spec.ts`),
- *   4. report the resolved version *and path* of every dependency that matters, and
- *      fail if any installed package's `exports` names a file its tarball lacks.
+ *   4. report the resolved version *and path* of every dependency that matters, and fail
+ *      if the install split a package whose identity has to stay single, or if an installed
+ *      package's `exports` names a file its tarball lacks.
  *
  * Deliberately NOT wired into `yarn test`: it needs the network and takes tens of
  * seconds. Run it as a release step — `yarn smoke:published`.
@@ -45,7 +46,9 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+	REFUSED_DUPLICATES,
 	declaredRange,
+	duplicateInstances,
 	hoistedVersions,
 	missingExportTargets,
 	nestedCopies,
@@ -126,6 +129,32 @@ function reportResolved(projectDir, workspaces) {
 	if (copies.length === 0) {
 		console.log('    none — every package resolves the same copy the project root does.');
 	}
+}
+
+/**
+ * Refuse an install that holds more than one copy of a package Sereus relies on the identity
+ * of. Each copy is printed with the packages that resolve it, because the fix is a declared
+ * range and the dependents are what say which range is wrong.
+ */
+function reportDuplicateInstances(projectDir) {
+	const duplicates = duplicateInstances(projectDir);
+	const refused = REFUSED_DUPLICATES.map(({ spec }) => spec).join(', ');
+	if (duplicates.length === 0) {
+		console.log(`\nsingle copy of every package whose identity must stay single (${refused}).`);
+		return true;
+	}
+	console.error('\nsmoke-published-install: the install holds more than one copy of a package whose identity must stay single:');
+	for (const { name, why, copies } of duplicates) {
+		console.error(`\n  ${name} — ${why}`);
+		for (const { version, dir, dependents } of copies) {
+			const pulledInBy = dependents.map((dependent) => `${dependent.name} (${dependent.range})`).join(', ');
+			console.error(`    ${String(version).padEnd(12)} ${relative(projectDir, dir)}`);
+			console.error(`      pulled in by: ${pulledInBy || '(nothing that declares it resolves this copy)'}`);
+		}
+	}
+	console.error('\nRaise the declared ranges until one copy satisfies every dependent — see docs/contributing/gates.md → "Declared dependency ranges".');
+	console.error('A consumer can only work around this with `overrides`, so it has to be fixed before the release.');
+	return false;
 }
 
 /** Fail loudly if npm satisfied one of our own packages from anywhere but the packed tarball. */
@@ -255,7 +284,14 @@ function main(flags) {
 
 		// Printed before any case runs, so it survives a crash in the scenario.
 		reportResolved(projectDir, workspaces);
-		if (!reportProvenance(projectDir, workspaces) || !reportExportTargets(projectDir, workspaces)) {
+		// Every check runs before the verdict: one release-gate run should report everything
+		// wrong with the install, not stop at the first failure.
+		const checks = [
+			reportDuplicateInstances(projectDir),
+			reportProvenance(projectDir, workspaces),
+			reportExportTargets(projectDir, workspaces)
+		];
+		if (checks.includes(false)) {
 			return 1;
 		}
 
