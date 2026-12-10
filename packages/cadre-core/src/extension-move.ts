@@ -347,6 +347,13 @@ async function adoptExtension(node: CadreNode, entry: ExtensionBundleEntry): Pro
 		// Nothing was written. Transient in the case that matters — a control write that could fork
 		// the party is refused until one of its machines is reachable — so the record is kept and
 		// the next start adopts the same bundle.
+		//
+		// NOTE: every refusal here is read as transient, so one that is not is retried by every
+		// start for good. The one that can be permanent: this party already has the extension open
+		// at another version, which `installExtension` refuses. The move then never finishes and the
+		// dissolve keeps refusing until the person discards the extension. If apps start shipping a
+		// schema upgrade between founding a party and joining one, carry the refusal's permanence
+		// out of `ExtensionManager` rather than guessing it from the error here.
 		log('adopt: extension %s not installed this time; adopt the same bundle again: %o', entry.id, error);
 		return { id: entry.id, state: 'failed', ...counts, reason: describeThrown(error) };
 	}
@@ -543,6 +550,15 @@ function rowComparable(columns: readonly string[], row: Record<string, SqlValue>
 	return JSON.stringify(columns.map((column) => cellComparable(row[column] ?? null)));
 }
 
+/**
+ * NOTE: compares a text value byte for byte and an object key by key, so a table whose key column
+ * declares `collate nocase` can read two differently-cased keys as two rows here and one row in
+ * the store, and a JSON column whose two engines order their keys differently reads as a different
+ * value. Both cost at most a refusal — the insert's own conflict fallback settles the first, and a
+ * refused row leaves the adopting party's own row standing — never a wrong row. If an app's
+ * extension is ever seen refusing rows it should have taken, compare through the table's declared
+ * collation and a key-sorted encoding of a JSON value.
+ */
 function cellComparable(value: SqlValue): string {
 	if (value === null) return 'n';
 	if (typeof value === 'string') return `s${value}`;

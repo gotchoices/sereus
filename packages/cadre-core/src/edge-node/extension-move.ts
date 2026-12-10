@@ -30,7 +30,7 @@ export interface PendingExtensionMove {
 	fromPartyId: string;
 	/** The party the extensions move into; the record is adopted there and nowhere else. */
 	toPartyId: string;
-	/** Extensions of `fromPartyId` neither adopted nor permanently settled in `toPartyId` yet. */
+	/** Extensions of `fromPartyId` whose rows are not all in `toPartyId` ({@link pendingExtensionMove}). */
 	extensionIds: string[];
 }
 
@@ -39,8 +39,14 @@ export interface ExtensionMoveRecord {
 	v: typeof RECORD_VERSION;
 	targetPartyId: string;
 	bundle: ExtensionBundle;
-	/** Extension ids an earlier adoption settled, either `moved` or permanently `refused`. */
-	settled: string[];
+	/** Extension ids an earlier adoption moved: installed in the target party with every carried row. */
+	moved: string[];
+	/**
+	 * Extension ids an earlier adoption refused for good. No later attempt adopts them, and their
+	 * rows stayed in the party being left — which is why they are listed, and the record kept, until
+	 * the dissolve either carries them or the user discards them.
+	 */
+	refused: string[];
 }
 
 const RECORD_VERSION = 1;
@@ -86,7 +92,7 @@ export class ExtensionMoveRecords {
  */
 export function joinExtensionMoveRecord(bundle: ExtensionBundle, targetPartyId: string): ExtensionMoveRecord | undefined {
 	if (bundle.extensions.length + bundle.leftBehind.length === 0) return undefined;
-	return { v: RECORD_VERSION, targetPartyId, bundle, settled: [] };
+	return { v: RECORD_VERSION, targetPartyId, bundle, moved: [], refused: [] };
 }
 
 /**
@@ -108,33 +114,53 @@ export async function readExtensionsToMove(node: CadreNode): Promise<ExtensionBu
 
 /**
  * Adopt `record` on `node`, running in the record's target party, skipping the extensions an
- * earlier attempt settled; then delete the record when nothing failed, or save this attempt's
- * progress. Throws what `adoptExtensionBundle` throws. A failure updating the record is only
- * logged: the record left behind is adopted again, without harm, by the next start.
+ * earlier attempt already settled either way; then delete the record or save this attempt's
+ * progress ({@link recordAfterAdoption}). Throws what `adoptExtensionBundle` throws. A failure
+ * updating the record is only logged: the record left behind is adopted again, without harm, by
+ * the next start.
  */
 export async function adoptExtensionMoveRecord(
 	node: CadreNode,
 	records: ExtensionMoveRecords,
 	record: ExtensionMoveRecord,
 ): Promise<ExtensionMoveReport> {
-	const settled = new Set(record.settled);
+	const settled = new Set([...record.moved, ...record.refused]);
 	const extensions = record.bundle.extensions.filter((entry) => !settled.has(entry.id));
 	const report = await adoptExtensionBundle(node, { ...record.bundle, extensions });
 	await keepWhatIsLeft(records, record, report);
 	return report;
 }
 
+/**
+ * The record after `report`, or `undefined` to delete it: only once every extension the bundle
+ * carries is MOVED and the export left nothing behind is the left party's data all in the joined
+ * one.
+ *
+ * A `refused` extension keeps the record, like a `failed` one, though no later attempt retries it:
+ * its rows are still in the party being left, and the record is what tells the dissolve — and so
+ * the person — that deleting that party would delete them (`unsettledExtensionsOf`).
+ */
+export function recordAfterAdoption(record: ExtensionMoveRecord, report: ExtensionMoveReport): ExtensionMoveRecord | undefined {
+	const next: ExtensionMoveRecord = {
+		...record,
+		moved: [...new Set([...record.moved, ...idsSettledAs(report, 'moved')])],
+		refused: [...new Set([...record.refused, ...idsSettledAs(report, 'refused')])],
+	};
+	const moved = new Set(next.moved);
+	const allMoved = record.bundle.extensions.every((entry) => moved.has(entry.id));
+	return allMoved && record.bundle.leftBehind.length === 0 ? undefined : next;
+}
+
+function idsSettledAs(report: ExtensionMoveReport, state: 'moved' | 'refused'): string[] {
+	return report.extensions.filter((outcome) => outcome.state === state).map((outcome) => outcome.id);
+}
+
 async function keepWhatIsLeft(records: ExtensionMoveRecords, record: ExtensionMoveRecord, report: ExtensionMoveReport): Promise<void> {
 	const fromPartyId = record.bundle.partyId;
-	const nowSettled = report.extensions.filter((outcome) => outcome.state !== 'failed').map((outcome) => outcome.id);
+	const next = recordAfterAdoption(record, report);
 	try {
-		// Kept while anything the export could not carry is still listed: the record is what tells the
-		// user, and the dissolve's refusal, which of the app's extensions stayed in the party it left.
-		if (report.extensions.every((outcome) => outcome.state !== 'failed') && report.leftBehind.length === 0) {
-			await records.remove(fromPartyId);
-		} else {
-			await records.save({ ...record, settled: [...new Set([...record.settled, ...nowSettled])] });
-		}
+		if (next === undefined) await records.remove(fromPartyId);
+		else await records.save(next);
 	} catch (err) {
 		console.warn(`[cadre-core/edge-node] could not update the extension move record of party ${fromPartyId}; the next start adopts it again:`, err);
 	}
@@ -165,14 +191,19 @@ export async function adoptExtensionMoveInto(
 	}
 }
 
-/** The extensions of `record` neither adopted nor permanently refused yet. */
+/**
+ * The extensions of `record` whose rows are not all in the party it moves into: still to be
+ * adopted, refused there for good, or never carried out of the left party at all. All three are
+ * reported the same way, because the question a dissolve asks is whether deleting the left party
+ * would delete rows, not whether another attempt would help.
+ */
 export function pendingExtensionMove(record: ExtensionMoveRecord): PendingExtensionMove {
-	const settled = new Set(record.settled);
+	const moved = new Set(record.moved);
 	return {
 		fromPartyId: record.bundle.partyId,
 		toPartyId: record.targetPartyId,
 		extensionIds: [
-			...record.bundle.extensions.map((entry) => entry.id).filter((id) => !settled.has(id)),
+			...record.bundle.extensions.map((entry) => entry.id).filter((id) => !moved.has(id)),
 			...record.bundle.leftBehind.map((entry) => entry.id),
 		],
 	};
@@ -183,8 +214,8 @@ export function pendingExtensionMove(record: ExtensionMoveRecord): PendingExtens
  * refuse before anything is deleted.
  *
  * The record is the row-level authority, and nothing here re-reads a row: an extension is written
- * into {@link ExtensionMoveRecord.settled} only once every one of its carried rows was written or
- * already held, and the record is deleted only once every extension in it is settled and nothing
+ * into {@link ExtensionMoveRecord.moved} only once every one of its carried rows was written or
+ * already held, and the record is deleted only once every extension in it has moved and nothing
  * was left behind. Reading rows instead would mean opening each extension in the running party at
  * the version the LEFT party declared, which an app holding a newer build could then not open at
  * its own.
@@ -212,7 +243,7 @@ function parseRecord(text: string): ExtensionMoveRecord | undefined {
 /** The record's shape down to the bundle's lists; their entries are cadre-core's export, written by this module. */
 function isRecord(value: unknown): value is ExtensionMoveRecord {
 	if (!isObject(value) || value.v !== RECORD_VERSION || typeof value.targetPartyId !== 'string') return false;
-	if (!Array.isArray(value.settled)) return false;
+	if (!Array.isArray(value.moved) || !Array.isArray(value.refused)) return false;
 	const bundle = value.bundle;
 	return isObject(bundle)
 		&& bundle.v === 1

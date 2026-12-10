@@ -196,6 +196,13 @@ async function recordPartyMove(runtime: JoinRuntime, founded: EdgeNodeOptions, c
 	return strandRecord ?? extensionRecord ? founded.partyId : undefined;
 }
 
+/**
+ * NOTE: on the `readAlone` path — a join made while the founded party's node is stopped — this node
+ * was just built, so no process has any extension OPEN on it and every installed one is reported
+ * `not-open` and left behind (docs/cadre/apps.md → "The app's extensions move as rows"). Nothing is
+ * lost silently: the dissolve then refuses to delete the left party. An embedder that wants its
+ * extensions carried joins with the node running and its extensions open.
+ */
 async function exportParty(node: CadreNode): Promise<PartyExport> {
 	return { strands: await exportStrandBundle(node), extensions: await readExtensionsToMove(node) };
 }

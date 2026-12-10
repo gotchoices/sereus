@@ -234,7 +234,7 @@ Extensions are adopted after the strands, because a row keyed by a strand id —
 
 Five things cannot move, and the bundle reports each rather than guessing:
 
-- **An extension no process on the device has open.** Its schema text is in the application's build and in nothing the party replicates, so there would be nothing to create its tables in A from.
+- **An extension no process on the device has open.** Its schema text is in the application's build and in nothing the party replicates, so there would be nothing to create its tables in A from. A join made while B's node is stopped is read on a node built for that read alone, which has none of them open, so an app that wants its extensions carried joins with its node running.
 - **An extension declaring a `blobref` column.** The bytes such a column references are stored outside the rows and are not carried, so a moved row would reference nothing.
 - **An extension with a table that has no primary key.** The adoption would have no key by which to tell a row A already holds from a new one, so adopting twice would double the rows.
 - **An extension with a table that declares a mutation context.** Those values are supplied by the application making the write, and nothing in the move has them.
@@ -258,7 +258,7 @@ While a move record for B exists, the dissolve is refused before anything stops,
 
 `readStrandHoldings` and `unheldBundleContent` in cadre-core make the comparison, so any embedder can make the same check. A must hold every strand id of B's export, under either kind, and every pending join of B that is still open.
 
-A must also hold B's extensions, checked in two ways because each catches what the other cannot. B's move record names every extension whose rows are not all in A yet, and is deleted only once every extension in it is installed there with all of its rows and nothing was left behind; so an extension only half adopted still names itself. And B's own `Extension` rows are compared by id against A's, which catches an extension that never moved at all, whether or not a record survived.
+A must also hold B's extensions, checked in two ways because each catches what the other cannot. B's move record names every extension whose rows are not all in A yet, and is deleted only once every extension in it is installed there with all of its rows and nothing was left behind or refused; so an extension only half adopted, or one A refused for good, still names itself. And B's own `Extension` rows are compared by id against A's, which catches an extension that never moved at all, whether or not a record survived.
 
 A strand the move refused is one A already holds, so it passes: its data stays reachable from A, and only B's seat in it is lost, which the join already reported. Formation invitations are not compared, because B's node never runs again and an invitation the move dropped has been unredeemable since the join.
 
