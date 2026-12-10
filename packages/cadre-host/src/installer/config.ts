@@ -126,12 +126,20 @@ export function extensionSettingsProblem(value: unknown): string | undefined {
   return undefined;
 }
 
+/**
+ * The keys one entry may carry, as a total map over {@link ExtensionConfig} rather than a hand
+ * list: the type belongs to cadre-cli, so a key added there has to be answered here, and a
+ * compile error is the only thing that asks. Without it this checker would quietly refuse a
+ * key the CLI had started accepting.
+ */
+const EXTENSION_ENTRY_KEYS: Record<keyof Required<ExtensionConfig>, true> = { module: true, options: true };
+
 /** Why one `extensions` entry is unacceptable, named at the key path it sits at. */
 function extensionEntryProblem(entry: unknown, at: string): string | undefined {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return `"${at}" must be an object`;
   const o = entry as Record<string, unknown>;
   for (const key of Object.keys(o)) {
-    if (key !== 'module' && key !== 'options') return `Unknown setting "${at}.${key}"`;
+    if (!Object.hasOwn(EXTENSION_ENTRY_KEYS, key)) return `Unknown setting "${at}.${key}"`;
   }
   if (typeof o.module !== 'string' || o.module.trim() === '') {
     return `"${at}.module" must be a package name or a path to the module's entry file`;

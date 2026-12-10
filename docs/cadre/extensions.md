@@ -111,7 +111,7 @@ Two decisions stay apart, and that separation is what the rest of this section i
 
 ### Naming the packages in a machine's configuration
 
-Which packages a machine runs is a setting in its configuration file — for `cadre start`, the `extensions` key ([the cadre-cli README](../../packages/cadre-cli/README.md#extension-packages) says where that file lives and what else is in it):
+Which packages a machine runs is a setting in its configuration file — for `cadre start`, the `extensions` key ([the cadre-cli README](../../packages/cadre-cli/README.md#extension-packages) says where that file lives and what else is in it). On a machine whose nodes cadre-host manages, that file is generated for each node at every spawn, so the list is set in cadre-host's own settings instead ([Extension packages](../hosting/cadre-host.md#extension-packages)) and an edit of a generated file is lost at the node's next start.
 
 ```yaml
 extensions:

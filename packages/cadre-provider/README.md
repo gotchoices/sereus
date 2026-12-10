@@ -596,7 +596,7 @@ Upgrade `docker.image` with the provider service, from the same release. The pro
 
 ### Containers run no extension packages
 
-A node a provider hosts loads none of the extension packages a self-hosted machine can ([Packages an operator loads on a machine](https://github.com/gotchoices/sereus/blob/master/docs/cadre/extensions.md#naming-the-packages-in-a-machines-configuration)): the module would have to be in `docker.image`, and the node has no environment variable that names one. A customer who wants a package runs a node on a machine of their own.
+A node a provider hosts loads none of the extension packages a self-hosted machine can ([Packages an operator loads on a machine](https://github.com/gotchoices/sereus/blob/master/docs/cadre/extensions.md#packages-an-operator-loads-on-a-machine)): the module would have to be in `docker.image`, and the node has no environment variable that names one. A customer who wants a package runs a node on a machine of their own.
 
 ### Stuck provisions
 

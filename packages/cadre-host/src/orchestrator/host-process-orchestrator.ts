@@ -177,7 +177,7 @@ function childPortBindings(ports: Partial<NodePorts>): PortBinding[] {
  * is low enough that this is acceptable.
  *
  * NOTE: this file holds the handle and port bookkeeping, the child's environment and
- * config assembly, and the PID-liveness and log plumbing together (about 1,325 lines).
+ * config assembly, and the PID-liveness and log plumbing together (about 1,330 lines).
  * The child-environment assembly (`scrubbedParentEnv`, `joinEnv`, `childListenAddrs`,
  * `childPortBindings`, `buildChildConfig` and `launchChild`'s env block) should be its own
  * module — it is the one part with no reference to a handle or an allocator. That was
@@ -1102,7 +1102,7 @@ export class HostProcessOrchestrator implements Orchestrator {
     try {
       return this.extensionsResolver();
     } catch (err) {
-      log('extensions resolver threw; spawning with no extension packages: %o', err);
+      log('extensions resolver failed; spawning node without extension packages: %s', (err as Error).message);
       return [];
     }
   }

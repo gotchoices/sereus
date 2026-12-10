@@ -114,8 +114,10 @@ export interface HostedNode {
    * (`host.config.json`'s `extensions`). Absent — which is every node until an admin sets one
    * — means the node takes the host-wide list; present, it replaces it whole rather than
    * adding to it, so an EMPTY list is how an admin says this one node runs none. Applied at the
-   * node's next spawn, and gone when the node is reset, since a reset node is a new record. Not
-   * secret: it rides along in {@link HostedNodeView}
+   * node's next spawn, and gone when the node is reset, since a reset node is a new record.
+   *
+   * Not redacted: it rides along in {@link HostedNodeView} and so is served by
+   * `GET /api/hosted-nodes`, which is why an entry's `options` are not a place for a credential
    * (docs/hosting/cadre-host.md → "Extension packages").
    */
   extensions?: ExtensionConfig[];

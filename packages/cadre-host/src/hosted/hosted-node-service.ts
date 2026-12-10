@@ -610,9 +610,11 @@ export class HostedNodeService {
    * the orchestrator can still find for them — the record is written before the
    * child spawn starts, so a host crash/kill anywhere in that window (including
    * mid-spawn) leaves nothing to advance it across a restart. Run once at
-   * startup and on a periodic sweep. Age is measured from `updatedAt`, which for
-   * a genuinely-stuck row equals `createdAt` — `joinLocked` never touches a
-   * `spawning` record again except to advance it out of this predicate.
+   * startup and on a periodic sweep. Age is measured from `createdAt`, the one
+   * field a later write cannot push forward: `spawning` is written once, when the
+   * record is created, so that timestamp IS when the spawn began, whereas
+   * `updatedAt` moves for any edit of the record ({@link setExtensions}) and
+   * would silently grant a stuck row another whole TTL.
    * Best-effort per record: a failed reap is logged and the sweep continues.
    * Returns the reaped ids.
    */
@@ -861,5 +863,5 @@ function redact(node: HostedNode): HostedNodeView {
  * candidate list, and again per record before the terminal write.
  */
 function isStuckSpawning(node: HostedNode | undefined, cutoff: number): boolean {
-  return node?.status === 'spawning' && Date.parse(node.updatedAt) < cutoff;
+  return node?.status === 'spawning' && Date.parse(node.createdAt) < cutoff;
 }

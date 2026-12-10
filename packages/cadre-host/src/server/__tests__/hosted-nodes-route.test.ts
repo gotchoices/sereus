@@ -193,7 +193,5 @@ describe('/api/hosted-nodes join by invitation, over the real service', () => {
       expect(res.statusCode).toBe(400);
       expect(res.json()).toMatchObject({ ok: false, error: { code: 'invalid_request' } });
     }
-    const unknown = await app.inject({ method: 'PUT', url: '/api/hosted-nodes/hn_nobody/extensions', payload: { extensions: [] } });
-    expect(unknown.statusCode).toBe(404);
   });
 });

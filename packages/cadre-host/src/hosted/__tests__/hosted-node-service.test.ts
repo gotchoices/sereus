@@ -740,4 +740,16 @@ describe('HostedNodeService.reapStuckSpawning', () => {
     expect(orch.reclaimedWorkdirs).toEqual(['hn_never']);
     expect(changes.map((c) => c.id).sort()).toEqual(['hn_never', 'hn_spawned']);
   });
+
+  // An edit of a record is not progress on its spawn: age comes from `createdAt`, so a write
+  // that touches `updatedAt` cannot hand a stuck row another whole TTL.
+  it('still reaps a record whose row was edited after it got stuck', async () => {
+    let clock = new Date('2025-01-01T00:00:00.000Z');
+    const { store, svc } = makeHarness({ now: () => clock });
+    store.put(stuckRecord('hn_edited', clock.toISOString()));
+    clock = new Date(clock.getTime() + HOSTED_NODE_SPAWNING_TTL_MS + 60_000);
+    svc.setExtensions('hn_edited', [{ module: '@example/x' }]);
+
+    expect(await svc.reapStuckSpawning()).toEqual(['hn_edited']);
+  });
 });
