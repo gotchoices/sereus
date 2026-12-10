@@ -36,6 +36,7 @@ import type { FormationRejectionCode } from './strand-formation-rejection.js';
 import type { ListenTransportOptions } from './relay-addrs.js';
 import type { NodeClass, PublishedProfile } from './node-class.js';
 import type { NodeRoles } from './node-roles.js';
+import type { NodeExtensionEntry } from './node-extension.js';
 
 /**
  * Extended Libp2p node with the attachments db-p2p's createLibp2pNode adds after node

@@ -29,6 +29,10 @@ import { assertUppercaseDriveLetter } from '../../../test-harness/working-direct
  */
 export const TARGETS: BuildTarget[] = [
 	{ packageName: '@serfab/quereus-plugin-sereus', distEntry: 'dist/index.js', location: 'workspace' },
+	// Listed because it is a declared dependency and the coverage spec requires every one of them,
+	// not because this suite runs its code: `node-extension.ts` imports only its `Checker` TYPE, so
+	// nothing of it reaches the bundle. A stale `dist` here cannot produce a false green.
+	{ packageName: '@serfab/config-check', distEntry: 'dist/index.js', location: 'workspace' },
 	{ packageName: '@optimystic/db-core', distEntry: 'dist/src/index.js', location: 'linked' },
 	{ packageName: '@optimystic/db-p2p', distEntry: 'dist/src/index.js', location: 'linked' },
 	// A `devDependency` rather than a `dependency`, so the coverage spec does not demand it,

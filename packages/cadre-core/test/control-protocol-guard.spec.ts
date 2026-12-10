@@ -9,13 +9,15 @@ import {
 } from '../src/control-protocol-guard.js';
 import { SEED_PROTOCOL } from '../src/seed-bootstrap.js';
 import { WAKE_PROTOCOL } from '../src/strand-wake-protocol.js';
+import { EXTENSION_PROTOCOL_PREFIX, extensionProtocolId } from '../src/node-extension-protocol.js';
 
 /**
  * The control node's per-stream protocol guard (`control-protocol-guard.ts`): every protocol a
  * running control node serves is classed, the stranger-open set is exactly the four Sereus
- * protocols that make their own trust decision, and the wrapper the guard puts on a handler
- * admits or refuses by class, failing closed. The wire-level effect on a real outsider is
- * `control-stream-authz.integration.ts`.
+ * protocols that make their own trust decision, the one class given by a PREFIX rule rather than
+ * by the table — an extension package's own protocols — cannot shadow or be shadowed by a declared
+ * one, and the wrapper the guard puts on a handler admits or refuses by class, failing closed. The
+ * wire-level effect on a real outsider is `control-stream-authz.integration.ts`.
  */
 describe('control protocol guard', () => {
 	it('classes every protocol a control node serves with every conditional protocol on', async () => {
@@ -43,9 +45,20 @@ describe('control protocol guard', () => {
 		expect(open).toEqual(['/sereus/seed/1.0.0', '/sereus/formation/1.0.0', '/sereus/cadre-invite/1.0.0', '/sereus/owner-grant/1.0.0']);
 	});
 
+	it('declares no protocol under the prefix an extension package\'s protocols are classed by', () => {
+		// `classOf` classes `/sereus/ext/` as `members` by RULE, after the table — so a core protocol
+		// declared under that prefix in a later release would be served to anything the rule admits
+		// rather than to the class someone declared for it. `extensionProtocolId` is the only thing
+		// that can mint one, which is what makes the collision impossible rather than unlikely.
+		const declared = [...controlProtocolClasses('any-party').keys()]
+			.filter((protocol) => protocol.startsWith(EXTENSION_PROTOCOL_PREFIX));
+		expect(declared).toEqual([]);
+	});
+
 	type Predicates = Pick<ControlProtocolGuardOptions, 'isMemberLive' | 'isMemberSnapshot'>;
 	const refuseAll: Predicates = { isMemberLive: async () => false, isMemberSnapshot: () => false };
 	const unclassified = '/somebody/forgot-to-class-this/1.0.0';
+	const extensionProtocol = extensionProtocolId('notes', 'notify/1.0.0');
 
 	it.each<[string, string, Partial<Predicates>, boolean]>([
 		['a live member', WAKE_PROTOCOL, { isMemberLive: async () => true }, true],
@@ -55,6 +68,11 @@ describe('control protocol guard', () => {
 		['a snapshot member on an unclassified protocol', unclassified, { isMemberSnapshot: () => true }, true],
 		['a snapshot non-member on an unclassified protocol', unclassified, {}, false],
 		['a stranger on a stranger-open protocol', SEED_PROTOCOL, {}, true],
+		// An extension package's own protocol is `members`: the voucher-anchored LIVE read admits,
+		// and the snapshot the unclassified default would have used does not.
+		['a live member on an extension protocol', extensionProtocol, { isMemberLive: async () => true }, true],
+		['a live non-member on an extension protocol', extensionProtocol, {}, false],
+		['a snapshot-only member on an extension protocol', extensionProtocol, { isMemberSnapshot: () => true }, false],
 	])('%s: handler runs = %s', async (_case, protocol, predicates, admitted) => {
 		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 		try {

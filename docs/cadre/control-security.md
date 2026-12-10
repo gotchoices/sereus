@@ -185,10 +185,12 @@ The control node refuses a peer that is not an authorized member on every protoc
 | --- | --- | --- |
 | `stranger-open` | `/sereus/seed/1.0.0`, `/sereus/formation/1.0.0`, `/sereus/cadre-invite/1.0.0`, `/sereus/owner-grant/1.0.0` | Any peer. Each handler makes its own trust decision inside the protocol: the seed trust policy, the formation token, the invitation's or the grant's proof of possession. |
 | `transport` | identify and identify-push, ping, DCUtR, AutoNAT, the circuit-relay `stop` and `hop` protocols, WebRTC signaling when an embedder adds WebRTC | Any peer. |
-| `members` | `/sereus/strand-wake/1.0.0`, `/sereus/strand-addr/1.0.0`, `/sereus/formation-ready/1.0.0` | Authorized members, by a live read of the control database (`isAuthorizedMember`). |
+| `members` | `/sereus/strand-wake/1.0.0`, `/sereus/strand-addr/1.0.0`, `/sereus/formation-ready/1.0.0`, and everything under `/sereus/ext/` | Authorized members, by a live read of the control database (`isAuthorizedMember`). |
 | `members-snapshot` | Optimystic's five control-database protocols (`repo`, `cluster`, `db-p2p/sync`, `db-p2p/block-transfer`, `db-p2p/blob`) and FRET's five | Authorized members, by an in-memory snapshot. |
 
 A protocol missing from the table is guarded as `members-snapshot`, with one `console.warn` per protocol: it works for members and refuses strangers until someone assigns it a class. A unit test starts a node with every conditional protocol enabled and fails when a served protocol is unclassified, so a new handler or a dependency upgrade that adds one fails CI.
+
+**`/sereus/ext/` is the one class given by a prefix instead of by the table.** A protocol an extension package serves ([packages an operator loads on a machine](extensions.md#packages-an-operator-loads-on-a-machine)) is named for its own extension, so its id is not known when the table is written. The rule is read after the table, so nothing declared can be shadowed by it, and a unit test fails if a declared protocol ever lands under the prefix. These protocols get the live read for the reason [why two member classes](#why-two-member-classes) gives: no control-database read depends on one, so the live read cannot deadlock.
 
 ### Why two member classes
 

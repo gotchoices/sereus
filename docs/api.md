@@ -98,7 +98,7 @@ The node connects to the party's other machines itself ([Cohort auto-connect](ca
 
 ### Extensions
 
-An extension is the party's own named, versioned set of tables, kept on the control network its machines already share. See [control database extensions](cadre/extensions.md).
+See [control database extensions](cadre/extensions.md).
 
 - `installExtension(def)`: Owner call. Records the party's consent and returns the handle. An id the party already has is opened instead. Refused while this machine can reach none of the party's others.
 - `openExtension(def)`: The handle for an extension the party has installed. One handle per id per node, and there is no `close()`: `stop()` closes them all. A machine's FIRST open is refused while the machine is alone; later opens are not.
@@ -315,6 +315,7 @@ A formation invitation may carry a `validationUrl`: an HTTP endpoint run by an a
 | `claim:accepted` | Once, on a node started with `claim`, when an owner claimed it. Fires before that seed's `seed:applied`. |
 | `cadre:removed` | This node learned that an owner removed it from the cadre. Not guaranteed to arrive. Nothing is stopped or deleted. |
 | `extension:uninstalled` | An extension this node had open stopped being writable, because the party withdrew its `Extension` row here or elsewhere. The handle is closed. |
+| `extension:installed` | A live `Extension` row appeared for an extension a package here claims ([packages an operator loads](cadre/extensions.md#packages-an-operator-loads-on-a-machine)). |
 
 ## Errors
 

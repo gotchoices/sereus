@@ -310,6 +310,42 @@ export { EXTENSION_SCHEMA_VERSION_TAG } from '@serfab/quereus-plugin-sereus';
 export { buildExtensionApprovalMessage } from './control-database.js';
 export { extensionDomain, extensionAuthorizationFields, type ExtensionDomain } from './control-authorization.js';
 
+// Extension packages an OPERATOR loads into a node: the interface such a package runs against, and
+// what the node reports about each one (docs/cadre/extensions.md → "Packages an operator loads on
+// a machine"). The module objects reach the node through `CadreNodeConfig.extensions`; the program
+// that reads the configuration file does the importing, so nothing here resolves a module.
+export {
+  NODE_EXTENSION_API_VERSION,
+  type NodeExtensionModule,
+  type NodeExtensionContext,
+  type NodeExtensionEntry,
+  type NodeExtensionLocalStore,
+  type NodeExtensionRequestHandler,
+  type NodeExtensionStatus,
+  type NodeExtensionStrandActivity
+} from './node-extension.js';
+// The protocol id an extension's own request/response protocol is served on, and what a name that
+// cannot be part of one is refused with. The id is built by the node, never supplied by a package;
+// this is exported so a CLIENT — another machine of the party dialing the package — can name the
+// same id without hand-typing the prefix.
+export {
+  EXTENSION_PROTOCOL_PREFIX,
+  extensionProtocolId,
+  isValidExtensionProtocolName,
+  InvalidExtensionProtocolNameError,
+  MAX_EXTENSION_REQUEST_BYTES
+} from './node-extension-protocol.js';
+// The supervisor itself, exported for an embedder that drives it directly; a `CadreNode` builds its
+// own from `CadreNodeConfig.extensions` and arms it once `start()` resolves.
+export {
+  NodeExtensionHost,
+  EXTENSION_ACTIVATION_RETRY_MS,
+  EXTENSION_STOP_TIMEOUT_MS,
+  NODE_EXTENSION_LOCAL_KEY_PREFIX,
+  type NodeExtensionHostDeps,
+  type NodeExtensionManagerHandle
+} from './node-extension-host.js';
+
 // Strand database
 export { StrandDatabase, type StrandDatabaseConfig, type StrandDatabaseOffline } from './strand-database.js';
 export type { StrandCommitDurability, StrandCommitHeld } from './strand-commit-durability.js';

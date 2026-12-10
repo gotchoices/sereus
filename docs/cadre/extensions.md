@@ -98,6 +98,52 @@ Two examples, the two things applications asked this store for:
 
 The queue rules are a strand leave's, for the same reason — the app has already told its user those writes were saved. A queue holding transactions refuses the uninstall with `ExtensionQueueNotEmptyError`, naming them, and nothing is written. With `discardQueued`, the transactions that can be withdrawn are withdrawn and the uninstall goes on; Optimystic refuses to withdraw one already sent or being sent, and those are named in one warning and left in the journal. The discard runs before the control write, so an uninstall refused afterwards leaves them discarded.
 
+## Packages an operator loads on a machine
+
+Everything above is an application opening an extension it ships. A machine that is always on can also run **extension packages**: modules chosen by whoever runs that machine, which the node starts against a host interface and which work on the party's extension tables with no application open. A notifier watching for data that arrives, a service answering requests from the party's phones — work that needs a machine that is awake.
+
+Two decisions stay apart, and that separation is what the rest of this section is built on:
+
+- **Loading a package is the operator's decision.** Only the person running the machine can add one. cadre-core resolves no module itself: the program embedding the node hands it already-imported objects through `CadreNodeConfig.extensions`, which keeps module loading out of the cross-platform core and leaves the interface usable by a program that bundles its packages at build time.
+- **Acting for the party is the party's decision.** A loaded package runs only while the party holds a live `Extension` row for the extension id it claims. With no row it is *idle*: never started, no database, no protocols. The node never writes that row itself, not even when it holds an owner key, so an operator cannot grant their own package access to the party's data. An owner installs the extension from their app, as [the calls an application makes](#the-calls-an-application-makes) describes.
+
+`CadreNode.extensionStatus()` reports what each configured package is doing: `active`, `idle` with what it is waiting for, or `failed` with how it failed.
+
+### A module runs with the machine's own trust
+
+A package runs in the node's own process and can reach anything that process can. An operator who loads one is trusting its author with the machine, which is the same trust as installing any other software on a server. That is why loading is the operator's decision and nobody else's.
+
+What the host interface bounds is narrower: what a package can do with the **party's** data. Each bound is structural rather than a convention.
+
+- **No owner signature.** The context has no owner signer and no `signOwner`, so a package cannot mint an approval under `Ext.<id>`. Such an approval would be the package acting as the person, and loading a package is not the party's choice to let it sign.
+- **No control tables.** The extension `Database` cannot see them at all, exactly as an app's handle cannot ([what an extension is](#what-an-extension-is)).
+- **No strands and no node.** The context carries neither a strand database nor the `CadreNode`, so a package cannot read a strand it was not given. The arrival signal below reports a strand id, not a way to read that strand.
+- **No libp2p node.** Serving a protocol is the only network surface, and the node builds the protocol id itself.
+
+A package's `start` may be called more than once in one process — the party withdrawing and re-installing the row stops and starts it, and a node replaced when an unclaimed machine is claimed starts the same module against a fresh context. A module must therefore tolerate start, stop, start, and keep its per-run state on the context rather than in a module-level variable.
+
+### When a package starts and stops
+
+One pass decides, per configured package: a live row and not running → open the extension, build the context, call `start`; a live row and already running → nothing; no row → idle, saying the party has not installed it.
+
+The pass runs when the party's `Extension` rows change, when a control sibling becomes reachable (a first open on this machine is refused while it can reach none of the party's others, and that refusal is retryable), and on a backstop timer held only while some package is still waiting. The first pass is scheduled after `CadreNode.start()` has resolved, so no package's work falls inside the control start, and a node with no packages configured does nothing at all.
+
+Stopping goes the other way, and the order is the point: the package's protocols are unregistered, so no new request reaches it; the context's `signal` is aborted; `stop()` is awaited under a five-second bound, logged and abandoned if it overruns; and only then is the handle put down. A `stop()` whose database had already closed would silently lose whatever the package was flushing.
+
+**A package that misbehaves is disabled alone.** A throw from `start`, from `stop` or from an arrival listener disables that one package, is logged, and shows as `failed` in the status. It never stops the node and never fails `CadreNode.start()`. A package that could not be loaded at all is a different matter: that is a configuration error, and the program that loads modules fails the start naming the module, rather than running a machine the operator did not ask for.
+
+### The arrival signal
+
+A package can subscribe to arrivals: data another machine wrote landing on a strand this machine stores. Each report carries the strand id, the app id where this node knows it, and the time. It promises what the `strand:activity-detected` node event promises ([strand writes and schema](../api.md#strand-writes-and-schema)) — arrivals close together are folded into one report, and a strand this machine holds no blocks of produces none at all. A package that only wakes on arrivals therefore does nothing on a machine that stores no strand blocks, which is worth knowing before running a notifier on an announce-only node.
+
+### Node-local keys and a package's own protocol
+
+**A node-local slot.** Each package gets a small key-value store that is node-local and never replicated — a cursor, a last-seen marker. It lives in the control scope's own store under a prefix per extension id, so two packages cannot read or overwrite each other's keys, and listing with an empty prefix returns the calling package's keys and nothing else. Anything the party's machines should share goes in the extension's tables instead; this store is lost with the machine.
+
+**One request/response protocol per name.** A package serves `/sereus/ext/<extension id>/<name>`, where `name` is one lowercase segment and a three-part version such as `notify/1.0.0`. The node builds the whole id, so a package cannot name a protocol outside its own extension or collide with a core one. Only authorized members of the party may open a stream on it ([the classes](control-security.md#the-classes)), and the package sees request bytes in and reply bytes out, never a stream. A handler that throws is logged and resets that one stream; the package stays active, because one malformed request from one member is not a reason to stop serving the party.
+
+Everything else is as it is for an application's handle: writes are queued on the same gate, a party above the control replication breadth replicates partially, and two machines can run different versions of one extension — see [writes are always queued](#writes-are-always-queued) and [versions](#versions).
+
 ## Limits and accepted tradeoffs
 
 - **Uninstalling does not erase, and re-installing resumes.** Optimystic cannot drop a collection, so the tombstone hides the extension rather than deleting its rows, and collection ids are fixed by schema and table name — so installing the same id again reaches the same rows. That is what a user who uninstalled by mistake needs, and a surprise for one who expected the data to be gone. Revisit when Optimystic can drop a collection.
@@ -111,3 +157,8 @@ The queue rules are a strand leave's, for the same reason — the app has alread
 - **Moving an app between cadres copies an extension's rows, and not all extensions can be copied.** An extension no process has open, one declaring a `blobref` column, one with a table that has no primary key or that declares a mutation context, and one whose rows do not fit in memory are each reported and left in the party the app leaves ([the app's extensions move as rows](apps.md#the-apps-extensions-move-as-rows)). The party the app left is not deleted while it holds any of them.
 - **A move carries a queued write as an ordinary row, and not its pending send.** The write was already readable in the party being left, so it is read and copied like any other; the journal entry that would have sent it to that party's other machines goes with that party's storage. A transaction those machines would have refused is therefore copied in anyway.
 - **Recreating a control store deletes every extension's rows with it,** because an extension shares the control storage scope ([recreating a control store](control-schema.md#recreating-a-control-store)).
+- **A party whose only machine is a headless server cannot install an extension at all.** The `Extension` row comes from a person's app, and a node never writes it — the separation [packages an operator loads on a machine](#packages-an-operator-loads-on-a-machine) rests on. So a package loaded on such a machine stays idle with nothing that can change it (ticket `feat-cli-installs-an-extension-row`).
+- **An arrival report names no writer.** The storage change feed it is built on carries no identity, so a package cannot tell which party, machine or person wrote what landed; one that needs to know reads the arriving rows itself (ticket `report-change-event-carries-no-writer-identity`).
+- **A package that threw stays disabled until the node restarts.** It is not retried by the backstop: a package that threw on start will throw again, and a retry loop would fill the log. Restarting the node is the operator's remedy, and installing the extension again also retries it.
+- **A request a package is still answering is cut off only when the node's libp2p stops.** Unregistering a protocol does not abort a stream already dispatched to it, so a package being stopped can still be inside one handler. Tracking them would need a registry of live streams, which has not been worth it; revisit if a package is ever found writing after its `stop()` returned.
+- **An application's node cannot load a package.** The interface lives in cadre-core so that one package could run both on a server and inside an app, but only a node built from `CadreNodeConfig` takes the modules; an app would need `EdgeNode` to pass statically imported ones through (ticket `feat-apps-bundle-extension-packages`). Nothing in this repository needs it yet, and the first real consumer should shape it.
