@@ -613,6 +613,46 @@ describe('ControlDatabase — read retry', () => {
 	});
 
 	/**
+	 * `Extension` gets the OPPOSITE treatment, and this is the pair that says so. A party founded
+	 * before control schema version 6 holds no `Extension` block at all, so the first read of the
+	 * table on such a party is exactly this failure — and answering it as "no extensions installed"
+	 * would have a caller re-install what the party already has, or hide it. So the read reports
+	 * `read: 'failed'` and keeps the empty list meaningless, where the `Revocation` read above
+	 * answers "none known". Both are deliberate; neither generalizes to the other table.
+	 */
+	it("reports an unreachable-cohort Extension block as a failed read, not as no extensions", async () => {
+		const slots = pacingSlots(db);
+		const savedReadPacing = slots.controlReadRetryPacing;
+		const rig = rigEval('from CadreControl.Extension', () =>
+			failingIteration(scanWrappedTyped(new BlockUnavailableError('default/cadrecontrol/Extension', 'cohort-unreachable'))));
+		try {
+			slots.controlReadRetryPacing = { sleep: () => Promise.resolve(), now: () => 0 };
+
+			expect(await db.queryExtensions()).toEqual({ extensions: [], read: 'failed' });
+			expect(rig.calls()).toBe(CONTROL_READ_ATTEMPTS);
+		} finally {
+			rig.restore();
+			slots.controlReadRetryPacing = savedReadPacing;
+		}
+	});
+
+	/** Every other Extension read failure throws: only an unanswerable read is reported as one. */
+	it('still throws every other Extension read failure', async () => {
+		const slots = pacingSlots(db);
+		const savedReadPacing = slots.controlReadRetryPacing;
+		const failure = scanWrappedTyped(new BlockUnavailableError('default/cadrecontrol/Extension', 'unmaterializable'));
+		const rig = rigEval('from CadreControl.Extension', () => failingIteration(failure));
+		try {
+			slots.controlReadRetryPacing = { sleep: () => Promise.resolve(), now: () => 0 };
+
+			await expect(db.queryExtensions()).rejects.toBe(failure);
+		} finally {
+			rig.restore();
+			slots.controlReadRetryPacing = savedReadPacing;
+		}
+	});
+
+	/**
 	 * The treatment is scoped to the stamp filter, not the table: the sweeps that enumerate
 	 * every tombstone (reap, re-issue) must still see the failure rather than act on an
 	 * empty ledger.

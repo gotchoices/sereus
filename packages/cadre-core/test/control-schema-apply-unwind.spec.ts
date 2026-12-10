@@ -48,12 +48,13 @@ import { createControlNode, freshPartyId } from './control-db-node-helpers.js';
  * `CadreNode.buildControlNodeOptions`, naming the subset the apply depends on.
  */
 
-/** The nineteen `CadreControl` tables `schemas/control.qsql` declares, in name order. */
+/** The twenty `CadreControl` tables `schemas/control.qsql` declares, in name order. */
 const CONTROL_TABLE_NAMES = [
 	'CadreInvite',
 	'CadreInviteUsage',
 	'CadrePeer',
 	'DeviceToken',
+	'Extension',
 	'FormationInvite',
 	'FormationUsage',
 	'JoinFailure',
@@ -197,10 +198,11 @@ describe('apply schema CadreControl, unwound by a refused DDL step', () => {
 			await internals.applyControlSchema();
 
 			// The WHOLE `cadrecontrol` catalog, so a table or index that went missing and one
-			// that appeared uninvited both fail here: the nineteen tables and the three indexes
+			// that appeared uninvited both fail here: the twenty tables and the three indexes
 			// `schemas/control.qsql` declares, and nothing of the plugin's own alongside them
 			// (measured 2026-09-25; the cadre-invitation table pair and its index added 2026-10-06,
-			// the owner-grant pair and its index 2026-10-16, the strand-peer pair 2026-11-03).
+			// the owner-grant pair and its index 2026-10-16, the strand-peer pair 2026-11-03,
+			// `Extension` 2026-12-09).
 			expect(await readCatalog(internals.db!)).toEqual(new Map([
 				['table', [...CONTROL_TABLE_NAMES]],
 				['index', ['CadreInviteUsageByInvite', 'FormationUsageByToken', 'OwnerGrantUsageByGrant']]

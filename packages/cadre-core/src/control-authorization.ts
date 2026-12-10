@@ -63,6 +63,7 @@ export const CONTROL_TABLES = [
   'CadreInviteUsage',
   'OwnerGrant',
   'OwnerGrantUsage',
+  'Extension',
   'Revocation',
 ] as const;
 
@@ -90,7 +91,7 @@ export type ControlTable = typeof CONTROL_TABLES[number];
  * (`control-database.ts`) so the lightweight signers — `peer-authorization.ts`'s
  * `revocationDigest` — can type against it without pulling in the runtime.
  */
-export type RevocableTable = Extract<ControlTable, 'OwnerKey' | 'CadrePeer' | 'ValidationKey' | 'Strand' | 'StrandPartyKey' | 'PendingStrandPartyKey' | 'JoinedStrand' | 'JoinRequest' | 'DeviceToken' | 'CadreInvite' | 'OwnerGrant'>;
+export type RevocableTable = Extract<ControlTable, 'OwnerKey' | 'CadrePeer' | 'ValidationKey' | 'Strand' | 'StrandPartyKey' | 'PendingStrandPartyKey' | 'JoinedStrand' | 'JoinRequest' | 'DeviceToken' | 'Extension' | 'CadreInvite' | 'OwnerGrant'>;
 
 /**
  * What a signature authorizes, scoped to one table rule — or, for

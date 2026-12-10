@@ -10,9 +10,9 @@
 -- two digests scoped by the invitation token instead (FormationUsage.Authorized).
 --
 -- Rows of the guarded tables (OwnerKey, ValidationKey, Strand, StrandPartyKey,
--- PendingStrandPartyKey, JoinedStrand, JoinRequest, CadrePeer, DeviceToken, CadreInvite,
--- OwnerGrant) carry a one-off StampId bound into their add and remove digests. `unique` holds
--- over live rows only, so a delete retires
+-- PendingStrandPartyKey, JoinedStrand, JoinRequest, CadrePeer, DeviceToken, Extension,
+-- CadreInvite, OwnerGrant) carry a one-off StampId bound into their add and remove digests.
+-- `unique` holds over live rows only, so a delete retires
 -- the stamp into Revocation in the same transaction (RevocationRecorded) and an insert refuses
 -- a retired stamp (NotRevoked): the never-expiring add approval cannot re-seat a removed row.
 -- A legitimate re-add mints a fresh stamp and a fresh signature. CadreInvite and OwnerGrant
@@ -107,7 +107,7 @@ declare schema CadreControl {
         )
     -- The tag is the version of this whole schema (cadre-core CONTROL_SCHEMA_VERSION): every edit
     -- to the schema bumps it, and a warm start reads the store's copy before applying anything.
-    ) with tags ("sereus.controlSchemaVersion" = 5) with context (OwnerKey text null, Signature text null);
+    ) with tags ("sereus.controlSchemaVersion" = 6) with context (OwnerKey text null, Signature text null);
 
     -- A key that can validate a strand formation disclosure (FormationUsage.Authorized).
     table ValidationKey (
@@ -945,6 +945,49 @@ declare schema CadreControl {
     -- listOwnerGrantStatuses) on an append-only table, as CadreInviteUsageByInvite does.
     index OwnerGrantUsageByGrant on OwnerGrantUsage (GrantKey);
 
+    -- A private set of tables this party has installed (quereus-plugin-sereus connectToExtension):
+    -- the party's own record of its consent, replicated to every machine so each one knows what is
+    -- installed and a UI can list it. The extension's tables are stored as collections of this
+    -- party's control network under the extension's id, not in this schema; this row only says the
+    -- party installed it. An owner adds the row and an owner removes it with a tombstone, exactly
+    -- as for ValidationKey: the row is public data that can be written again.
+    table Extension (
+        Id text primary key,        -- the extension id. Deliberately NOT checked here: the id becomes a
+                                    -- Quereus schema name, a collection-id segment and a journal label,
+                                    -- and cadre-core's assertExtensionId guards every seam that turns it
+                                    -- into one, which is where an id becomes dangerous. A check here would
+                                    -- catch a bug on the writing machine only
+                                    -- (blocked/decide-whether-cluster-members-revalidate-writes). The same
+                                    -- arrangement, for the same reason, as a strand id replicated in from
+                                    -- another machine (cadre-core storage-scope.ts assertStrandScopeKey).
+        InstalledVersion integer,   -- the extension's own schema version at install: what the party
+                                    -- consented to, kept as provenance a UI can show. NEVER updated, and
+                                    -- this table has no update branch, because it is NOT the version
+                                    -- anything runs: each machine's own catalog records that, which is what
+                                    -- lets a machine on an older release keep working while a sibling
+                                    -- updates (docs/cadre/control-schema.md → "Mixed versions in one
+                                    -- party"). So do not read it as authoritative, and do not add a
+                                    -- monotonic update branch to keep it current.
+        StampId text unique,
+        constraint NotRevoked check on insert (
+            not exists (select 1 from Revocation R where R.TableName = 'Extension' and R.StampId = new.StampId)
+        ),
+        constraint RevocationRecorded check on delete (
+            exists (select 1 from Revocation R where R.TableName = 'Extension' and R.StampId = old.StampId and R.RowKey = old.Id)
+        ),
+        constraint NoUpdate check on update (false),
+        constraint AuthorizedInsert check on insert (
+            exists (select 1 from OwnerKey A where A.Key = context.OwnerKey and not exists (select 1 from Revocation R where R.TableName = 'OwnerKey' and R.StampId = A.StampId) and verify(digest('CadreControl.Extension', 'add', party_id(), new.Id, cast(new.InstalledVersion as text), new.StampId), context.Signature, A.Key, 'ed25519'))
+        ),
+        -- Owner-signed over the stored row, or a reap, as ValidationKey.AuthorizedDelete is: a
+        -- committed tombstone naming this exact row incarnation lets a node that was offline at
+        -- removal time delete the stale row unsigned (ControlDatabase.reapRevokedRow).
+        constraint AuthorizedDelete check on delete (
+            exists (select 1 from OwnerKey A where A.Key = context.OwnerKey and not exists (select 1 from Revocation R where R.TableName = 'OwnerKey' and R.StampId = A.StampId) and verify(digest('CadreControl.Extension', 'remove', party_id(), old.Id, old.StampId), context.Signature, A.Key, 'ed25519'))
+                or exists (select 1 from committed.Revocation R where R.TableName = 'Extension' and R.RowKey = old.Id and R.StampId = old.StampId)
+        )
+    ) with context (OwnerKey text, Signature text);
+
     -- Append-only retirement record for the stamps of removed rows of every guarded table, with
     -- the removed row's key. Every append is owner-signed, so the growth surface is the owner
     -- keys. A party founded before genesis created every control collection may hold one marker
@@ -955,8 +998,8 @@ declare schema CadreControl {
     table Revocation (
         TableName text,             -- 'OwnerKey' | 'ValidationKey' | 'Strand' | 'StrandPartyKey' |
                                     -- 'PendingStrandPartyKey' | 'JoinedStrand' | 'JoinRequest' | 'CadrePeer' |
-                                    -- 'DeviceToken' | 'CadreInvite' | 'OwnerGrant', or 'Revocation' for an older
-                                    -- party's marker
+                                    -- 'DeviceToken' | 'Extension' | 'CadreInvite' | 'OwnerGrant', or
+                                    -- 'Revocation' for an older party's marker
         RowKey text,                -- primary key of the removed row
         StampId text,               -- the retired stamp
         ReissuedAt integer default 0,   -- bumped by an owner-signed re-issue so a tombstone committed while the
@@ -999,6 +1042,7 @@ declare schema CadreControl {
                 or (new.TableName = 'JoinedStrand' and not exists (select 1 from JoinedStrand J where J.StampId = new.StampId))
                 or (new.TableName = 'JoinRequest' and not exists (select 1 from JoinRequest J where J.StampId = new.StampId))
                 or (new.TableName = 'DeviceToken' and not exists (select 1 from DeviceToken D where D.StampId = new.StampId))
+                or (new.TableName = 'Extension' and not exists (select 1 from Extension E where E.StampId = new.StampId))
                 or (new.TableName = 'CadreInvite')
                 or (new.TableName = 'OwnerGrant')
                 or (new.TableName = 'Revocation' and new.RowKey = 'ledger' and new.StampId = 'opened')

@@ -2858,6 +2858,31 @@ export interface PendingStrandPartyKeyRow extends SealedPendingPartyKey {
 }
 
 /**
+ * One extension this party has installed, as {@link ControlDatabase.queryExtensions} reads a
+ * `CadreControl.Extension` row. The party's own record of its consent; the extension's tables
+ * themselves live in collections of the control network under the same id.
+ */
+export interface InstalledExtension {
+  /** The extension id (`assertExtensionId`): its schema name, collection-id segment and journal label. */
+  id: string;
+  /** The extension's own schema version at install, as provenance only (see the schema comment on the column). */
+  installedVersion: number;
+}
+
+/**
+ * What {@link ControlDatabase.queryExtensions} saw. `read` is here because an empty list has two
+ * very different causes on a party founded before control schema version 6: nothing is installed,
+ * or the table's collection exists nowhere yet and no other machine was reachable to prove it
+ * absent. A caller that would act on "nothing is installed" has to tell those apart.
+ */
+export interface InstalledExtensions {
+  /** The live rows, in id order. Empty, and meaningless, when `read` is `'failed'`. */
+  extensions: readonly InstalledExtension[];
+  /** `'answered'` when the read reached an answer; `'failed'` when no machine could answer it. */
+  read: 'answered' | 'failed';
+}
+
+/**
  * One `CadreControl.Revocation` tombstone as read by
  * `ControlDatabase.queryRevocations`: the identity triple plus the `ReissuedAt`
  * counter an owner bumps (`ControlDatabase.reissueRevocations`) to re-write — and

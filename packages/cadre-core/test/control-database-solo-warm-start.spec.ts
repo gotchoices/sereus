@@ -87,9 +87,9 @@ import type { CadreNodeConfig, StrandInstance, StrandRow } from '../src/types.js
  */
 const OP_TIMEOUT_MS = 15_000;
 /**
- * `ensureOwnerKey` on a party with no owner key founds the party: all 35 control collections get
- * their empty history, one durable commit each, before the owner row is inserted — 36 commits and
- * 183 fsyncs counting that insert's own, about 2 s on `FileRawStorage` on an idle machine (NOTE on
+ * `ensureOwnerKey` on a party with no owner key founds the party: all 37 control collections get
+ * their empty history, one durable commit each, before the owner row is inserted — 38 commits and
+ * 191 fsyncs counting that insert's own, about 2 s on `FileRawStorage` on an idle machine (NOTE on
  * `ControlDatabase.commitEmptyControlCollections`, which holds the measurements). Under
  * {@link OP_TIMEOUT_MS} that bound measured throughput instead of detecting a hang: it passed at
  * 8 ms per fsync and failed at 100 ms with nothing wrong, which is what failed under outside CPU

@@ -124,7 +124,7 @@ const GATE_WATCH_SETTLE_MS = 100;
  * with no provenance cannot tell the next reader whether the count grew or the budget was
  * always wrong.
  */
-const MEASURED_ON = '2026-11-13';
+const MEASURED_ON = '2026-12-09';
 /**
  * The `../optimystic` commit these figures were measured against. Quote it, not just the date,
  * when the next reader asks whether a count grew or the dependency changed underneath. Two
@@ -238,8 +238,19 @@ const MEASURED_ON = '2026-11-13';
  * Re-measured whole at `087bfc11` on 2026-11-13, three runs identical: only `foundStrand`'s strand
  * side moved, from this side (`app-schema-version-gates-strand-open`, see {@link FOUNDING_STRAND});
  * every other figure equals the `fe7069f0` measurement.
+ *
+ * Re-measured whole at `a1ad9169` (Optimystic 1.32.0) on 2026-12-09 for control schema version 6.
+ * Two causes, split by measuring the whole spec on the tree BEFORE version 6's `Extension` table
+ * and comparing with the figures above:
+ *  - Optimystic 1.32.0, which this spec had not been measured against (the review of
+ *    `adopt-optimystic-1-32-0` could not run it): genesis 26 → 28 consults over 25 → 27 blocks,
+ *    two more tree blocks consulted once each, and no commit count moved. Every other phase
+ *    measured exactly the `087bfc11` figure, so 1.32.0 moved genesis and nothing else.
+ *  - version 6's `Extension` table: the cold start consults its main block and its `StampId`
+ *    unique tree once each as the schema is applied (44 → 46 over 36 → 38), and genesis commits
+ *    both collections (36 → 38 commits) and consults the main block once (28 → 29 over 27 → 28).
  */
-const BASELINE_UPSTREAM = 'optimystic 087bfc11';
+const BASELINE_UPSTREAM = 'optimystic a1ad9169 (1.32.0)';
 
 /**
  * Cold: `start()` against empty storage, plus the membership-gate seed and the strand
@@ -262,17 +273,20 @@ const BASELINE_UPSTREAM = 'optimystic 087bfc11';
  * 41 over 33 with `OwnerGrant` (its table and stamp index) and `OwnerGrantUsage` (its table
  * and the `OwnerGrantUsageByGrant` index), read by nothing at start: +4 over 4, then 44 over 36
  * with `PendingStrandPartyKey` (its table and stamp index) and `StrandPeer` (its table), read by
- * nothing at start: +3 over 3.
+ * nothing at start: +3 over 3, then 46 over 38 with the 20-table schema at
+ * {@link BASELINE_UPSTREAM} (control schema version 6's `Extension` table and its stamp index,
+ * read by nothing at start: +2 over 2; Optimystic 1.32.0 moved this phase not at all).
  */
-const COLD: Budget = { consults: 44, blocks: 36, commits: 1, consultBudget: 48, blockBudget: 39, commitBudget: 2 };
+const COLD: Budget = { consults: 46, blocks: 38, commits: 1, consultBudget: 50, blockBudget: 41, commitBudget: 2 };
 /**
  * Genesis: `ensureOwnerKey` on the fresh party, wiring the owner signer (no read), then the
- * membership gate refresh the insert earns ({@link settleGateWatch}). 26 consults over 25
- * blocks, 36 commits: each of the 19 control tables' main block ×1, `OwnerKey`'s once more,
- * and 1 each on six tree blocks — the insert's two, two the gate refresh's view loads read
- * first, one the strand watcher's run reads, and one unattributed (see
- * {@link BASELINE_UPSTREAM}). The 36 commits are the 35 empty collections genesis commits (19
- * tables, 3 indexes, 13 unique stamp trees) and the owner key insert's 1, which carries both
+ * membership gate refresh the insert earns ({@link settleGateWatch}). 29 consults over 28
+ * blocks, 38 commits: each of the 20 control tables' main block ×1, `OwnerKey`'s once more,
+ * and 1 each on eight tree blocks — the insert's two, two the gate refresh's view loads read
+ * first, one the strand watcher's run reads, and three unattributed (one from before
+ * 2026-10-25, two from Optimystic 1.32.0; see {@link BASELINE_UPSTREAM}). The 38 commits are
+ * the 37 empty collections genesis commits (20 tables, 3 indexes, 14 unique stamp trees) and
+ * the owner key insert's 1, which carries both
  * `OwnerKey` trees. History: 14 over 3
  * blocks in the motivating trace and on 2026-09-15 (`OwnerKey` ×6, its stamp index ×6, the
  * never-written `Revocation` ×2), exactly halved to 7 (×3, ×3, ×1) at optimystic `03ffadc4`,
@@ -282,9 +296,11 @@ const COLD: Budget = { consults: 44, blocks: 36, commits: 1, consultBudget: 48, 
  * then 24 once the gate watch's refresh and the strand watcher's run were settled inside this
  * phase (`control-reconcile-woken-by-changes-reads-once`), then 33 commits once the insert's two
  * trees committed as one record (Optimystic 1.19.0, GitHub #42), then 26 with 36 commits for control
- * schema version 4's two tables and one stamp tree.
+ * schema version 4's two tables and one stamp tree, then 28 over 27 at Optimystic 1.32.0 with no
+ * commit moving, then 29 over 28 with 38 commits for control schema version 6's `Extension` table
+ * and its stamp tree (see {@link BASELINE_UPSTREAM} for the split).
  */
-const GENESIS: Budget = { consults: 26, blocks: 25, commits: 36, consultBudget: 29, blockBudget: 27, commitBudget: 37 };
+const GENESIS: Budget = { consults: 29, blocks: 28, commits: 38, consultBudget: 32, blockBudget: 30, commitBudget: 39 };
 /**
  * `foundStrand`, control network side: the `Strand` row published, and this machine's
  * `StrandPeer` row attempted. 3 consults over 3 blocks, 1 commit, carrying all three `Strand`

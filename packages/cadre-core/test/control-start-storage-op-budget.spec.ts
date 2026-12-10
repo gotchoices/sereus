@@ -95,7 +95,7 @@ const within = scopedWithin('storage-op-budget');
  *
  * The date the COLD and WARM figures were last taken.
  */
-const MEASURED_ON = '2026-11-25';
+const MEASURED_ON = '2026-12-09';
 /**
  * The `../optimystic` commit these figures were last measured against. The WARM figure fell
  * at optimystic 03ffadc4 on 2026-09-17 (44 ops over 22 blocks to 13 over 3) when that repo
@@ -115,23 +115,16 @@ const MEASURED_ON = '2026-11-25';
  * which these figures had never been re-measured for; `strand-solo-write-budget.spec.ts` picked
  * the same change up at `e81f33e3`. WARM commits nothing, so it sees only the scan. COLD and WARM
  * were re-run at optimystic 54724474 (Optimystic 1.31.0) on 2026-11-30 and measured exactly these
- * figures, so this constant and {@link MEASURED_ON} deliberately stay at the run that last moved
- * them; only GENESIS's barrier count moved at 1.31.0 (see {@link GENESIS}).
+ * figures; only GENESIS's barrier count moved at 1.31.0 (see {@link GENESIS}). Every phase was
+ * re-measured at a1ad9169 (Optimystic 1.32.0) on 2026-12-09, for control schema version 6, and
+ * 1.32.0 moved NOT ONE of these figures: the whole tree was measured once with version 6's
+ * `Extension` table removed and gave 66 / 38, 1010 / 105 / 181 flushes and 14 / 3 exactly, the
+ * figures taken at 1.31.0. So every movement recorded below belongs to the new table.
  */
-const BASELINE_UPSTREAM = 'optimystic a7b1595e';
+const BASELINE_UPSTREAM = 'optimystic a1ad9169 (1.32.0)';
 /**
- * The substrate the GENESIS figures were measured against. Both constants now name a commit of the
- * linked `../optimystic` checkout rather than, as before 2026-11-30, one a commit and one an npm
- * release — but they name DIFFERENT commits, because GENESIS and the start phases last moved on
- * different days against different Optimystic versions, and one constant could not say which phase
- * moved against what. Until 2026-11-30 this was an npm release (`npm optimystic 1.29.1`, from a
- * `yarn check:published` worktree), because the linked checkout was mid-change on 2026-11-23 and
- * this suite would not start against it.
- */
-const GENESIS_UPSTREAM = 'optimystic 54724474 (1.31.0)';
-/**
- * Cold: first-ever start against empty storage — 19 control tables and 3 indexes
- * created. 63 operations over 38 blocks: 21 genuine writes over 3 blocks, one
+ * Cold: first-ever start against empty storage — 20 control tables and 3 indexes
+ * created. 68 operations over 40 blocks: 21 genuine writes over 3 blocks, one
  * `getMetadata` per block, and a handful of cold list fills. The 131 writes of
  * earlier measurements went with upstream's `APPLY SCHEMA` batching
  * (`schema-batch-catalog-coalescing` and `schema-batch-index-tree-flush-deferral`
@@ -153,18 +146,21 @@ const GENESIS_UPSTREAM = 'optimystic 54724474 (1.31.0)';
  * schema changes since 2026-10-06, `owner-grant-tables`' `OwnerGrant` and `OwnerGrantUsage`
  * among them, were not measured one at a time; nothing else moved), 63 over 38 with the 19-table
  * schema at optimystic fe7069f0 (2026-11-03; three more `getMetadata` blocks; nothing else moved),
- * 66 over the same 38 at {@link BASELINE_UPSTREAM} (2026-11-25; see that constant for what the
- * three are). The same batched start measured 88 uncached on 2026-09-14 (57 of them `getMetadata`), so a
+ * 66 over the same 38 at optimystic a7b1595e (Optimystic 1.30.0, 2026-11-25; three more
+ * operations, each accounted for in the notes on {@link BASELINE_UPSTREAM}), then 68 over 40 with
+ * the 20-table schema at {@link BASELINE_UPSTREAM} (2026-12-09: control schema version 6's
+ * `Extension` table and its `StampId` unique tree, one `getMetadata` block each; Optimystic 1.32.0
+ * moved nothing). The same batched start measured 88 uncached on 2026-09-14 (57 of them `getMetadata`), so a
  * run near 90 that is mostly `getMetadata` means the cache has left the path.
  *
  * Observed at 65 over the same 38 blocks against npm optimystic 1.29.1 on 2026-11-23 — the run
  * that took the genesis figures, in a `yarn check:published` worktree. Two operations above the 63
- * at {@link BASELINE_UPSTREAM}, comfortably inside the budget; WHICH two was not determined,
+ * at optimystic a7b1595e, comfortably inside the budget; WHICH two was not determined,
  * because the linked checkout could not be started that day. The figure above is deliberately left
  * at its own substrate rather than restated against another.
  */
 const COLD: Budget = {
-	ops: 66, blocks: 38, opBudget: 73, blockBudget: 42,
+	ops: 68, blocks: 40, opBudget: 75, blockBudget: 44,
 	measuredOn: MEASURED_ON, upstream: BASELINE_UPSTREAM
 };
 /**
@@ -172,7 +168,7 @@ const COLD: Budget = {
  * hydrates instead of the schema being applied. 13 operations over 3 blocks: a
  * cold CACHE over a warm STORE, reading the catalog's own blocks four ways each
  * (`getMetadata`, `listRevisions`, `getMaterializedBlock`, `listPendingTransactions`)
- * plus one `listBlockIds` fill and the storage account's one `getApproximateBytesUsed` scan. It was 44 over 22 blocks until {@link BASELINE_UPSTREAM}
+ * plus one `listBlockIds` fill and the storage account's one `getApproximateBytesUsed` scan. It was 44 over 22 blocks until optimystic a7b1595e
  * — one read per block for every table — and the drop is that repo no longer touching a
  * table's block during the hydrate; the first read of each table pays for it instead, which
  * this phase does not perform. NOTE: the per-table→per-block mapping is NOT one-to-one —
@@ -194,8 +190,10 @@ const COLD: Budget = {
  * optimystic 03ffadc4 (2026-09-17), still 13 with the 10-table schema at optimystic
  * 7f5e8a90 (2026-09-28), still 13 with the 11-table schema at optimystic 461a01bc
  * (2026-10-01), still 13 with the 17-table schema at optimystic 0e70f551 (2026-10-21), still 13 with
- * the 19-table schema at optimystic fe7069f0 (2026-11-03), 14 at {@link BASELINE_UPSTREAM}
- * (2026-11-25, the storage account's start-up scan). 14 is still a cold cache: the 3-op signature the
+ * the 19-table schema at optimystic fe7069f0 (2026-11-03), 14 at optimystic a7b1595e
+ * (2026-11-25, the storage account's start-up scan), still 14 over the same 3 blocks with the
+ * 20-table schema at {@link BASELINE_UPSTREAM} (2026-12-09): this phase touches only the catalog's
+ * blocks, so a new table does not reach it. 14 is still a cold cache: the 3-op signature the
  * tripwire names is a SHARED storage instance, which reads the catalog once and nothing else.
  */
 const WARM: Budget = {
@@ -203,17 +201,23 @@ const WARM: Budget = {
 	measuredOn: MEASURED_ON, upstream: BASELINE_UPSTREAM
 };
 /**
- * Genesis: `ensureOwnerKey` on a party that has none. It gives all 35 control collections (19
- * tables, 3 indexes, 13 `unique` columns) their empty history and then inserts the founding
- * `OwnerKey` row — one collection at a time, 35 durable commits plus the insert's, 36 in all (the
- * `saveCommitProof` count in the breakdown below is that figure). 1,010 operations over 105
- * distinct blocks, plus 181 barriers, every one of them a `flush`.
+ * Genesis: `ensureOwnerKey` on a party that has none. It gives all 37 control collections (20
+ * tables, 3 indexes, 14 `unique` columns) their empty history and then inserts the founding
+ * `OwnerKey` row — one collection at a time, 37 durable commits plus the insert's, 38 in all (the
+ * `saveCommitProof` count in the breakdown below is that figure). 1,066 operations over 111
+ * distinct blocks, plus 191 barriers, every one of them a `flush`.
  *
- * The barriers were 183 at {@link BASELINE_UPSTREAM} (Optimystic 1.30.0) and fell by 2 at 1.31.0,
+ * It was 1,010 over 105 with 181 barriers and 36 commits for the 19-table schema, and the whole
+ * movement is control schema version 6's `Extension` table: its main tree and its `StampId`
+ * unique tree are two more collections, so two more commits, 6 more distinct blocks and 10 more
+ * barriers (two per commit, plus one per block written). Optimystic 1.32.0 moved nothing here
+ * ({@link BASELINE_UPSTREAM}).
+ *
+ * The barriers were 183 at Optimystic 1.30.0 and fell by 2 at 1.31.0,
  * which makes a record spanning several collections cost 2 flushes rather than 2 per collection.
- * 35 of the 36 commits cover one collection each, so the founding insert is the only record that
- * could collapse at all, and a saving of 2 puts it over two collections. The operation and block
- * counts did not move, which is what a change with no API and no extra writes should do.
+ * All but one of the commits cover one collection each, so the founding insert is the only record
+ * that could collapse at all, and a saving of 2 puts it over two collections. The operation and
+ * block counts did not move, which is what a change with no API and no extra writes should do.
  *
  * Budgeted here because nothing else notices this cost as a NUMBER. It surfaced instead as two
  * flaky hang detectors in `control-database-solo-warm-start.spec.ts` once the step had grown from
@@ -237,9 +241,9 @@ const WARM: Budget = {
  * headroom behind.
  */
 const GENESIS: Budget = {
-	ops: 1010, blocks: 105, opBudget: 1100, blockBudget: 115,
-	barriers: { measured: 181, budget: 200 },
-	measuredOn: '2026-11-30', upstream: GENESIS_UPSTREAM
+	ops: 1066, blocks: 111, opBudget: 1160, blockBudget: 121,
+	barriers: { measured: 191, budget: 210 },
+	measuredOn: MEASURED_ON, upstream: BASELINE_UPSTREAM
 };
 
 /** What was measured for one phase, and the ceiling allowed above it. */
@@ -263,7 +267,11 @@ interface Budget {
 	barriers?: { measured: number; budget: number };
 	/** The date these figures were measured. */
 	measuredOn: string;
-	/** The substrate they were measured against — {@link BASELINE_UPSTREAM} or {@link GENESIS_UPSTREAM}. */
+	/**
+	 * The substrate they were measured against. Every phase names {@link BASELINE_UPSTREAM} since
+	 * 2026-12-09, when all three were measured on one tree; the field stays per-phase because they
+	 * have diverged before, whenever one phase could not be re-measured on the day another moved.
+	 */
 	upstream: string;
 }
 
@@ -412,7 +420,7 @@ describe('control database start, raw-storage operation budget', () => {
 			// Anti-vacuity: the warm start hydrated a catalog that still sees the prior
 			// session's rows, rather than coming up on an empty database. These reads sit
 			// AFTER the snapshot and cost the warm budget nothing — which is the point:
-			// since BASELINE_UPSTREAM the hydrate no longer touches a table's block at
+			// since optimystic a7b1595e the hydrate no longer touches a table's block at
 			// all, so the first read of `OwnerKey` is here rather than inside the phase.
 			const db = second.getControlDatabase();
 			expect(db).not.toBeNull();

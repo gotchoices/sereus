@@ -10,7 +10,7 @@ import type { Libp2p } from '@libp2p/interface';
 import type { IRepo } from '@optimystic/db-core';
 import { createEmptyCollections, registerPartyIdFunction } from '@serfab/quereus-plugin-sereus';
 import type { CollectionRegistrySource } from '@serfab/quereus-plugin-sereus';
-import type { StrandRow, StrandPeerRow, StrandPeerRole, PendingStrandPartyKeyRow, SealedPendingPartyKey, JoinRequestRow, JoinOutcome, PendingJoin, PeerAddressRecord, CadrePeerRow, OwnerKeyRow, RevocationRow, DeviceTokenRecord, DeviceTokenRow, PushPlatform, CadreInviteRow, CadreInviteUsageRow, CadreInviteRedemptionResult, CadreInviteStatus, OwnerGrantRow, OwnerGrantUsageRow, OwnerGrantRedemptionResult, OwnerGrantStatus, SeedPeer, MachineRemovalWrites } from './types.js';
+import type { StrandRow, StrandPeerRow, StrandPeerRole, PendingStrandPartyKeyRow, SealedPendingPartyKey, JoinRequestRow, JoinOutcome, PendingJoin, PeerAddressRecord, CadrePeerRow, OwnerKeyRow, RevocationRow, DeviceTokenRecord, DeviceTokenRow, PushPlatform, CadreInviteRow, CadreInviteUsageRow, CadreInviteRedemptionResult, CadreInviteStatus, OwnerGrantRow, OwnerGrantUsageRow, OwnerGrantRedemptionResult, OwnerGrantStatus, SeedPeer, MachineRemovalWrites, InstalledExtension, InstalledExtensions } from './types.js';
 import { APPLY_CONTROL_SCHEMA, CONTROL_SCHEMA_DECLARATION, CONTROL_SCHEMA_NAME, controlSchemaFileDeclaration } from './control-schema.js';
 import { refuseIncompatibleControlStore } from './control-schema-version.js';
 import { decodeAlwaysOn } from './node-class.js';
@@ -527,6 +527,7 @@ const GUARDED_KEY_COLUMN: Readonly<Record<RevocableTable, GuardedKeyColumn>> = {
   JoinedStrand: 'Id',
   JoinRequest: 'Id',
   DeviceToken: 'PeerId',
+  Extension: 'Id',
   CadreInvite: 'Key',
   OwnerGrant: 'Key',
 };
@@ -950,12 +951,14 @@ function issuedRowStillOpen(
  * owns any future change). `JoinedStrand` also carries a `MemberPrivateKey` but IS reapable: that
  * secret is the joined strand's shared read key, which its founding party and every member
  * hold, so a reaped row is recoverable by re-forming. `JoinRequest` is reapable for the same
- * reason: the inviting party and the user also hold its invitation. `OwnerKey` has no
+ * reason: the inviting party and the user also hold its invitation. `Extension` is reapable for
+ * the plainest version of the reason: the row holds no secret at all, only the party's record
+ * that an extension is installed, which an owner can write again. `OwnerKey` has no
  * production removal path and `MinOneOwner` makes an automated owner-key reap a
  * party-bricking hazard. `CadreInvite` and `OwnerGrant` are never deleted at all (their
  * tombstones are withdrawals over rows that stay), so there is nothing to reap.
  */
-export const REAPABLE_TABLES = ['CadrePeer', 'DeviceToken', 'ValidationKey', 'JoinedStrand', 'JoinRequest'] as const satisfies readonly RevocableTable[];
+export const REAPABLE_TABLES = ['CadrePeer', 'DeviceToken', 'ValidationKey', 'JoinedStrand', 'JoinRequest', 'Extension'] as const satisfies readonly RevocableTable[];
 export type ReapableTable = (typeof REAPABLE_TABLES)[number];
 
 /**
@@ -967,6 +970,13 @@ export type ReapableTable = (typeof REAPABLE_TABLES)[number];
  */
 const REAPABLE_TABLE_SET: ReadonlySet<RevocableTable> = new Set<RevocableTable>(REAPABLE_TABLES);
 const isReapableTable = (table: RevocableTable): table is ReapableTable => REAPABLE_TABLE_SET.has(table);
+
+/**
+ * Order {@link ControlDatabase.queryExtensions} reports installs in: code-unit order on the id,
+ * never `localeCompare`, so the order cannot depend on the machine's locale.
+ */
+const byExtensionId = (a: InstalledExtension, b: InstalledExtension): number =>
+  a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 
 /** One control read's rows, and whether it took the committed-read path ({@link ControlDatabase.readRowsOnce}). */
 interface RoutedRead {
@@ -2082,20 +2092,22 @@ export class ControlDatabase {
    * such collections, and nothing creates them later: the start-time schema apply runs on every
    * machine, possibly alone, where committing one would be exactly the fork genesis avoids.
    *
-   * NOTE: one `sync()` per collection, in sequence: 35 collections for today's schema (19 tables,
-   * 3 indexes, 13 `unique` columns). Measured 2026-11-23 against npm Optimystic 1.29.1 on a lone
-   * `CadreNode` over the network transactor (started, then `ensureOwnerKey` alone, 6 runs each):
-   * 1,010 raw-storage operations over 105 distinct blocks, plus 183 `flush` durability barriers —
-   * byte-identical run to run and the same on either backend — taking 2.0–2.9 s on `FileRawStorage`
-   * and 0.1–0.35 s in memory, so about 1/25 of the edge node's 60 s
-   * `DEFAULT_OWNER_GENESIS_TIMEOUT_MS`. The counts are budgeted by
-   * `control-start-storage-op-budget.spec.ts`'s genesis phase.
+   * NOTE: one `sync()` per collection, in sequence: 37 collections for today's schema (20 tables,
+   * 3 indexes, 14 `unique` columns). Measured 2026-12-09 against Optimystic 1.32.0 (the linked
+   * checkout at a1ad9169) in memory: 1,066 raw-storage operations over 111 distinct blocks, plus
+   * 191 `flush` durability barriers. The counts are budgeted by
+   * `control-start-storage-op-budget.spec.ts`'s genesis phase, which is where the history and the
+   * per-release attribution live. The timings behind "how long does this take" were taken on
+   * 2026-11-23 against npm Optimystic 1.29.1 at 35 collections and 183 barriers: 2.0–2.9 s on
+   * `FileRawStorage` and 0.1–0.35 s in memory, byte-identical run to run and the same count on
+   * either backend, so about 1/25 of the edge node's 60 s `DEFAULT_OWNER_GENESIS_TIMEOUT_MS`. Two
+   * collections have been added since, so expect slightly more, not less.
    *
-   * On disk the cost is the BARRIERS, not the writes: of a 2.1 s run, `flush` 183× cost 1.4–1.5 s
-   * and every non-barrier method together under 40 ms. Genesis makes 36 commits — the 35 here, one
-   * per collection, plus the owner-key insert; it is the `saveCommitProof` figure in that spec's
-   * printed breakdown, and `control-founding-consult-budget.spec.ts` pins the same 36 from above
-   * the cache — and writes 109 blocks over 105 distinct ones, so the 183 barriers
+   * On disk the cost is the BARRIERS, not the writes: of that 2.1 s run, `flush` 183× cost
+   * 1.4–1.5 s and every non-barrier method together under 40 ms. Genesis makes 38 commits — the 37
+   * here, one per collection, plus the owner-key insert; it is the `saveCommitProof` figure in that
+   * spec's printed breakdown, and `control-founding-consult-budget.spec.ts` pins the same 38 from
+   * above the cache — and writes 115 blocks over 111 distinct ones, so the 191 barriers
    * are two per commit (pend and commit) plus roughly one per block written. The per-commit pair
    * is what costs: the per-block flushes coalesce behind an already-sealed commit and are nearly
    * free. So the lever is FEWER COMMITS rather than cheaper ones: ask
@@ -3871,6 +3883,135 @@ export class ControlDatabase {
     signMessage: ControlSign
   ): Promise<boolean> {
     return this.lockedWithRetry(() => this.deleteGuardedRow('ValidationKey', key, ownerKey, signMessage), {}, 'validation-key-delete');
+  }
+
+  /**
+   * Record that this party has installed one extension — a private set of tables held in
+   * collections of this party's control network (`connectToExtension` in
+   * `@serfab/quereus-plugin-sereus`) — using an owner signature.
+   *
+   * Mirrors {@link insertValidationKey}: a fresh single-use `StampId` is minted and the owner
+   * signs the canonical row-bound `'add'` message over (Id, InstalledVersion, StampId), which the
+   * schema's `Extension.AuthorizedInsert` verifies. `installedVersion` is in the digest and in the
+   * row as provenance — what the party consented to at install, never what a machine runs; the
+   * schema comment on the column says why it is never updated. It must be an INTEGER: the SQL side
+   * digests `cast(new.InstalledVersion as text)` over the stored column, so a fractional value
+   * would render differently on the two sides and `AuthorizedInsert` would refuse the row.
+   *
+   * The id is NOT validated here, for the reason the schema comment on `Extension.Id` gives:
+   * `assertExtensionId` guards the seams that turn an id into a schema name, a collection-id
+   * segment and a journal label, which is where an invalid one does harm. Nor is reachability
+   * checked: this is the plain signed writer, as every other one on this class is, and whether an
+   * owner alone may install is `CadreNode`'s question.
+   *
+   * @param id - The extension id to record as installed
+   * @param installedVersion - The extension's own schema version at install
+   * @param ownerKey - Public key of the authorizing owner
+   * @param signMessage - Function that ed25519-signs the raw message bytes (no pre-hash)
+   *   with the owner's private key, returning a base64url signature
+   */
+  async insertExtension(
+    id: string,
+    installedVersion: number,
+    ownerKey: string,
+    signMessage: ControlSign
+  ): Promise<void> {
+    this.ensureInitialized();
+    log('Recording extension %s installed at schema version %d', id, installedVersion);
+
+    const stampId = generateStampId(this.config.libp2pNode.peerId.toString());
+    // Field order MUST match the schema's Extension `AuthorizedInsert` verify: Id,
+    // cast(InstalledVersion as text), StampId. Signed OUTSIDE execWrite's locked body, so a
+    // transient-failure re-run re-presents the same bytes (the contract at lockedWithRetry).
+    const signature = await signMessage(buildAuthorizationMessage(
+      'CadreControl.Extension', 'add', this.config.partyId, [id, String(installedVersion), stampId]
+    ));
+
+    await this.execWrite(`
+      insert into CadreControl.Extension (Id, InstalledVersion, StampId)
+        with context OwnerKey = ?, Signature = ?
+        values (?, ?, ?)
+    `, [ownerKey, signature, id, installedVersion, stampId], 'extension-insert');
+
+    log('Extension recorded: %s', id);
+  }
+
+  /**
+   * Remove this party's record of one installed extension, using an owner signature.
+   *
+   * The guarded removal every owner-signed delete runs ({@link deleteGuardedRow}): the owner
+   * signs the `'remove'`-tagged digest over (Id, StampId), and the delete and the `Revocation`
+   * tombstone retiring the row's stamp commit in ONE transaction, so the never-expiring install
+   * approval cannot re-seat the row. Installing the same extension again mints a fresh stamp and
+   * a fresh signature, which `Extension.NotRevoked` requires.
+   *
+   * Removes only the party's record. The extension's own tables and their collections are
+   * untouched — re-recording the install reaches the same data, which is the behaviour a user
+   * who removes an extension by mistake needs.
+   *
+   * A no-op (no throw, no tombstone) when the row does not exist — `false` then, `true` when a
+   * row was actually removed.
+   */
+  removeExtension(
+    id: string,
+    ownerKey: string,
+    signMessage: ControlSign
+  ): Promise<boolean> {
+    return this.lockedWithRetry(() => this.deleteGuardedRow('Extension', id, ownerKey, signMessage), {}, 'extension-delete');
+  }
+
+  /**
+   * The extensions this party has installed: every live `CadreControl.Extension` row, in id
+   * order, with whether the read reached an answer at all.
+   *
+   * Rows whose `StampId` is retired in `Revocation` are excluded, as {@link queryCadrePeers}
+   * excludes a removed machine's row: a replayed install approval planted at a retired stamp must
+   * not read as installed on a machine that holds the tombstone.
+   *
+   * `read: 'failed'` rather than an empty list when no machine could answer. On a party founded
+   * before control schema version 6 nothing holds this table's collection until an owner installs
+   * something, so the first read asks the cohort to prove the block absent and fails while no
+   * sibling is reachable (`backlog/feat-strand-tables-added-by-a-later-schema-get-their-collection`
+   * carries the gap and the reason a machine must not commit the missing collection itself). A
+   * caller cannot distinguish that from "nothing installed" by looking at an empty array, and
+   * acting on the wrong one of those would re-install or hide a party's extensions, so this read
+   * says which it was. Only that failure class ({@link isCohortUnreachableRead}) is reported;
+   * every other error throws, since it means something other than an unanswerable read.
+   *
+   * Sorted in TypeScript rather than SQL, as {@link queryValidationKeys} is: the order is then
+   * stable whatever the storage order, and a party installs a handful of extensions.
+   */
+  async queryExtensions(retry = true): Promise<InstalledExtensions> {
+    this.ensureInitialized();
+    const revoked = await this.queryRevokedStamps('Extension', retry);
+    const rows = await this.readExtensionRowsOrNone(retry);
+    if (rows === null) {
+      return { extensions: [], read: 'failed' };
+    }
+    const extensions = rows
+      .filter((row) => !revoked.has(row.StampId as string))
+      .map((row) => ({ id: row.Id as string, installedVersion: (row.InstalledVersion as number | null) ?? 0 }))
+      .sort(byExtensionId);
+    return { extensions, read: 'answered' };
+  }
+
+  /**
+   * The `Extension` rows behind {@link queryExtensions}, or null when no cohort member could
+   * answer the read ({@link isCohortUnreachableRead}). Separate from
+   * {@link readRevocationRowsOrNone} because that one answers "no revocations known" — a
+   * deliberate fail-open on a security-relevant table — where this one answers "I do not know",
+   * which is the whole point of {@link InstalledExtensions.read}.
+   */
+  private async readExtensionRowsOrNone(retry: boolean): Promise<readonly Record<string, SqlValue>[] | null> {
+    try {
+      return await this.readRows('select Id, InstalledVersion, StampId from CadreControl.Extension', undefined, 'extensions', retry);
+    } catch (error) {
+      if (!isCohortUnreachableRead(error)) {
+        throw error;
+      }
+      log('extensions: no cohort member reachable and this party has no Extension block; reporting the read as failed: %s', error);
+      return null;
+    }
   }
 
   /**
