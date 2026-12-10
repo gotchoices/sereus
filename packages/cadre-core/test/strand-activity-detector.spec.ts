@@ -126,6 +126,14 @@ describe('StrandActivityDetector', () => {
     detector.disarm();
   });
 
+  // NOTE: accepted tradeoff — this is the ONLY coverage of the in-flight write marker, and
+  // deliberately so. Reaching it end-to-end takes a CLOSED strand, because only a closed strand's
+  // replica writes membership rows at launch; that path has a flake history, and the scenario it
+  // would be added to (`strand-activity-wakes-hibernating-member`) proves a different thing — the
+  // detector's arming point. A second test of one behaviour at ten times the cost was weighed by
+  // `review/strand-activity-detector-scenario` and declined. Revisit if the marker's own shape
+  // changes (a per-arrival match against the write rather than "a write is in flight"), or if a
+  // closed-strand always-on scenario lands for other reasons and the assertion is nearly free.
   it('drops a window written entirely by this machine, and reports a mixed one', () => {
     const detector = build();
     detector.arm();

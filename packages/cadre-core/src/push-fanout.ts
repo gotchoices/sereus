@@ -278,7 +278,9 @@ export class PushFanoutService {
   }
 }
 
-/** Composite key for the per-`(peer, strand)` cooldown map. */
+/** Composite key for the per-`(peer, strand)` cooldown map, joined on NUL: no peer id or strand id
+ *  can contain one, so no pair of ids collides on another pair's key. Written as the `\0` escape —
+ *  a raw NUL in the source makes the whole file read as binary to `grep` and skip content search. */
 function cooldownKey(peerId: string, strandId: string): string {
-  return `${peerId} ${strandId}`;
+  return `${peerId}\0${strandId}`;
 }

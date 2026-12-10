@@ -172,19 +172,26 @@ async function seedReceiverRecord(
 }
 
 /**
- * Stand up a strand on the receiver and drive it to `hibernating`. The strand
- * stands up solo (the wake travels the control network, not the strand
- * network). Asserts `active` then `hibernating` so a silent hibernate no-op
- * (e.g. a realtime latency hint) fails loudly.
- */
-/**
  * Wait for a pushed wake to bring the strand up. The receiver acks at acceptance and resumes
  * the strand afterwards, so the ack alone does not mean the strand is active yet.
+ *
+ * NOTE: this budget is the `interactive` hint’s own check-in base (30 s), so a wake that ever
+ * took that long would be indistinguishable from the check-in resuming the strand by itself — a
+ * pass for the wrong reason. Harmless while every wake here is an explicit `pushWake` that lands
+ * in under a second. If one of these cases ever waits seconds for its wake, park the check-in
+ * chain rather than raising this: `ControlNodeOpts.hibernationTimeouts`, as
+ * `strand-activity-wakes-hibernating-member` does.
  */
 async function awaitPushedWake(Rx: CadreNode, strandId: string): Promise<void> {
 	await vi.waitFor(() => expect(Rx.getStrand(strandId)?.status).toBe('active'), { timeout: 30_000, interval: 100 });
 }
 
+/**
+ * Stand up a strand on the receiver and drive it to `hibernating`. The strand
+ * stands up solo (the wake travels the control network, not the strand
+ * network). Asserts `active` then `hibernating` so a silent hibernate no-op
+ * (e.g. a realtime latency hint) fails loudly.
+ */
 async function bringUpHibernatingStrand(Rx: CadreNode, strandId: string): Promise<void> {
 	const sApp = createSignedSAppConfig(SIMPLE_SCHEMA, '0.1.0');
 	// `founder: true`: a solo strand is a FOUNDED strand — a joiner launched alone comes

@@ -201,6 +201,8 @@ function recordingNotifier(): { notifier: PushNotifier; sent: PushMessage[] } {
 }
 
 interface Handles { owner?: CadreNode; alwaysOn?: CadreNode; sleeper?: CadreNode }
+/** The slots {@link enrollMachine} may fill: phone A's is {@link startOwnerPhone}'s alone. */
+type EnrolledSlot = Exclude<keyof Handles, 'owner'>;
 
 async function stopAll(handles: Handles): Promise<void> {
 	for (const node of [handles.sleeper, handles.alwaysOn, handles.owner]) {
@@ -269,8 +271,14 @@ type MachineOpts = Omit<ControlNodeOpts, 'partyId' | 'privateKey' | 'pinnedOwner
  * Enroll one machine into the owner's party over the production membership path: vouched before
  * start, `createSeed`/`applySeed`, membership converged both ways. Every event collector attaches
  * before `start()`, so nothing a machine reports in its first second is missed.
+ *
+ * The node is recorded in `handles` under `slot` BEFORE it starts, as {@link startOwnerPhone} does
+ * its own: every await below can throw or time out, and a node this function never returned would
+ * otherwise outlive the test with its libp2p node and storage still open.
  */
-async function enrollMachine(owner: Owner, label: string, opts: MachineOpts): Promise<Machine> {
+async function enrollMachine(
+	owner: Owner, label: string, handles: Handles, slot: EnrolledSlot, opts: MachineOpts,
+): Promise<Machine> {
 	const key: PrivateKey = await generateKeyPair('Ed25519');
 	const peerId = peerIdFromPrivateKey(key).toString();
 	await owner.node.authorizePeer(peerId);
@@ -288,6 +296,7 @@ async function enrollMachine(owner: Owner, label: string, opts: MachineOpts): Pr
 	node.on('strand:activity-detected', (report) => void detected.push(report));
 	const woken: string[] = [];
 	node.on('strand:waking', ({ strandId }) => void woken.push(strandId));
+	handles[slot] = node;
 	await node.start();
 	const applied = await node.applySeed(await owner.node.createSeed());
 	if (!applied.success) {
@@ -342,14 +351,13 @@ describe('Detected strand activity wakes a hibernating member', () => {
 			await writeRows(ownerDb, 'before-replica');
 
 			// ── Phase 2: phone B joins the strand from the row its watcher discovered ──
-			const sleeper = await enrollMachine(owner, 'phone B', {
+			const sleeper = await enrollMachine(owner, 'phone B', handles, 'sleeper', {
 				nodeClass: 'device', strandWatchMs: STRAND_WATCH_MS,
 				hibernation: true,
 				hibernationTimeouts: {
 					interactive: { checkInInterval: PARKED_CHECKIN_MS, checkInMaxInterval: PARKED_CHECKIN_MS },
 				},
 			});
-			handles.sleeper = sleeper.node;
 			await waitUntil(() => sleeper.discovered.some((row) => row.Id === strandId), {
 				timeoutMs: CONVERGE_BUDGET_MS, intervalMs: 250,
 				description: "phone B's watcher discovers the strand phone A published",
@@ -361,11 +369,10 @@ describe('Detected strand activity wakes a hibernating member', () => {
 
 			// ── Phase 3: the always-on machine joins and replicates the strand with no app ──
 			const { notifier, sent } = recordingNotifier();
-			const alwaysOn = await enrollMachine(owner, 'the always-on machine', {
+			const alwaysOn = await enrollMachine(owner, 'the always-on machine', handles, 'alwaysOn', {
 				nodeClass: 'server', hostUnclaimedStrands: true, strandWatchMs: STRAND_WATCH_MS,
 				storageProvider: alwaysOnCapture.open, push: { notifier },
 			});
-			handles.alwaysOn = alwaysOn.node;
 			await waitUntil(() => alwaysOn.node.getStrand(strandId)?.database !== undefined, {
 				timeoutMs: CONVERGE_BUDGET_MS, intervalMs: 250,
 				description: 'the always-on machine launches a storage replica and holds the strand Header',

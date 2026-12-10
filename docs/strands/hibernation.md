@@ -150,7 +150,7 @@ The protocol is `/sereus/strand-wake/1.0.0` on the control node (`packages/cadre
 
 Two things trigger it, and both arrive at the same pass, so a strand triggered both ways is debounced into one.
 
-**Detected.** A node that stores a strand's blocks watches its own storage and triggers the fan-out itself when data it did not write lands there: a commit another machine made, or a replica push carrying a revision this node did not hold. Nothing has to call anything, so push credentials alone are enough to wake the party's phones. The node's own membership writes are excluded, so launching a strand sends no wake. Several arrivals close together are folded into one trigger, which one transaction writing a table and its indexes produces.
+**Detected.** A node that stores a strand's blocks watches its own storage and triggers the fan-out itself when data it did not write lands there: a commit another machine made, or a replica push carrying a revision this node did not hold. Nothing has to call anything, so push credentials alone are enough to wake the party's phones. Two things keep launching a strand from sending a wake: watching starts only once the strand's database is published, so the whole store a first join pulls is not an arrival, and the node's own writes are excluded while one is in flight. Several arrivals close together are folded into one trigger, which one transaction writing a table and its indexes produces.
 
 **Explicit.** `CadreNode.notifyStrandActivity(strandId, reason?)` is the call an always-on host or app makes when it sees use of a strand the storage cannot show — a read, or an event of the app's own — and `recordStrandActivity` makes it too. Both return at once and never throw.
 
