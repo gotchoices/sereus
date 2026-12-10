@@ -348,8 +348,29 @@ Print which push platforms are configured, the APNs bundle id and host, and the 
 | `updates.autoApply` | `false` | Install updates without asking |
 | `updates.manifestUrl` | unset | Another update manifest URL |
 | `claimAddresses` | `{ "lan": "auto" }` | [Addresses in the claim code](#choose-the-addresses-in-the-claim-code) |
+| `extensions` | unset | [Extension packages](#extension-packages) the nodes load |
 
 The file also holds `push`, the settings of `cadre-host push` that are not secret (APNs bundle id and host, timing), and a record of the install. Network mode, UPnP, forwarded ports and DDNS are kept in `nat.json` and set with `cadre-host nat` or the Connectivity page; the `upnpEnabled` value in `host.config.json` records the install-time answer and is not read afterwards.
+
+### Extension packages
+
+A node this host runs can load extra packages — a notifier, a service that answers the cadre's phones — that you choose and that work on the cadre's data with no app open ([Packages an operator loads on a machine](https://github.com/gotchoices/sereus/blob/master/docs/cadre/extensions.md#packages-an-operator-loads-on-a-machine)).
+
+Install the package where cadre-host runs, in the same Node environment as the `cadre-cli` it spawns, then name it in `host.config.json`:
+
+```json
+"extensions": [
+  { "module": "@example/sereus-notifier", "options": { "topic": "home-5f2a" } }
+]
+```
+
+Every node on this host loads that list. `PUT /api/settings` writes the same key, and `PUT /api/hosted-nodes/<id>/extensions` with `{ "extensions": [...] }` gives one node a different list — which **replaces** the host-wide one for that node rather than adding to it; `{ "extensions": null }` puts it back on the host-wide list. There is no page for either yet and no `cadre-host` command.
+
+A `module` is a package name or an **absolute** path to the module's entry file. A relative path is resolved against the config file the node itself reads, which is the one cadre-host generates for it — not `host.config.json`.
+
+A package only does something for a cadre once an owner installs that extension from their app; until then it is loaded and idle, which `GET /status` on the node's health port reports. A package you name that is not installed on this machine stops the node from starting, and the node's log and status say which one.
+
+**A change applies the next time a node starts.** Nothing asks a running node to restart: `cadre-host node reset` makes a *new* node that has to be claimed again, and restarting the service re-attaches to the children rather than respawning them. Set the list before you add nodes, or wait for the machine's next reboot.
 
 ## Updates
 
@@ -397,6 +418,7 @@ A node whose `identity.key` is lost cannot be restored; the owner removes it fro
 - **Updates use `npm install -g`.** They update a global install whose npm prefix your account can write. A folder install is not updated by **Apply**: run `npm install @serfab/cadre-host@latest` in its folder and restart the service.
 - **No storage limit.** A node stores all the shared data of its cadre's strands.
 - **Hosted nodes send no push wake.** [Push credentials](#push-credentials) says why.
+- **No way to restart one node.** Push credentials and [extension packages](#extension-packages) are read as a node starts, and there is no Restart action, so a change to either waits for the node's next start.
 - **NSSM is not bundled.** On Windows you install it yourself.
 
 ## Development

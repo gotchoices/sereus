@@ -103,13 +103,14 @@ describe('/api/hosted-nodes join by invitation, over the real service', () => {
   let app: ReturnType<typeof Fastify>;
   let orch: FakeOrchestrator;
   let store: HostedNodeStore;
+  let hostedNodes: HostedNodeService;
   let tmpRoot: string;
 
   beforeEach(() => {
     tmpRoot = mkdtempSync(join(tmpdir(), 'cadre-host-hosted-route-'));
     orch = new FakeOrchestrator();
     store = new HostedNodeStore(tmpRoot);
-    const hostedNodes = new HostedNodeService({
+    hostedNodes = new HostedNodeService({
       orchestrator: orch,
       store,
       addresses: { publicAddressesFor: () => [], getStatus: () => ({ nodes: [], gateway: { lanAddress: null }, network: { mode: 'lan' } }) },
@@ -157,5 +158,42 @@ describe('/api/hosted-nodes join by invitation, over the real service', () => {
     const retried = await app.inject({ method: 'POST', url: `/api/hosted-nodes/${id}/retry` });
     expect(retried.statusCode).toBe(200);
     expect(retried.json()).toMatchObject({ ok: true, data: { node: { id, status: 'joining' } } });
+  });
+
+  // The record is the only place a node's own extension packages live, and the spawn request is
+  // the only way they reach the child — so both ends are checked here, over the real store.
+  it('sets, clears and refuses the extension packages of one node, and the list reaches its next spawn', async () => {
+    const NOTIFIER = { module: '@example/sereus-notifier', options: { topic: 'home' } };
+    const created = await app.inject({ method: 'POST', url: '/api/hosted-nodes' });
+    expect(created.statusCode).toBe(201);
+    const { id } = (created.json() as { data: { node: HostedNodeView } }).data.node;
+    const extensionsUrl = `/api/hosted-nodes/${id}/extensions`;
+
+    const set = await app.inject({ method: 'PUT', url: extensionsUrl, payload: { extensions: [NOTIFIER] } });
+    expect(set.statusCode).toBe(200);
+    expect(store.get(id)!.extensions).toEqual([NOTIFIER]);
+
+    orch.crash(store.get(id)!.dockerId!);
+    await hostedNodes.respawn(id);
+    expect(orch.createCalls.at(-1)!.extensions).toEqual([NOTIFIER]);
+
+    // Cleared: the record names nothing, so the spawn request does not either and the
+    // orchestrator reads the host-wide list for that node instead.
+    const cleared = await app.inject({ method: 'PUT', url: extensionsUrl, payload: { extensions: null } });
+    expect(cleared.statusCode).toBe(200);
+    expect(store.get(id)!).not.toHaveProperty('extensions');
+    orch.crash(store.get(id)!.dockerId!);
+    await hostedNodes.respawn(id);
+    expect(orch.createCalls.at(-1)!).not.toHaveProperty('extensions');
+
+    // The key is required — an empty body is a mistake, not a silent clear — and the list is
+    // checked with the same validator the settings route uses.
+    for (const payload of [{}, { extensions: [{ module: '  ' }] }]) {
+      const res = await app.inject({ method: 'PUT', url: extensionsUrl, payload });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ ok: false, error: { code: 'invalid_request' } });
+    }
+    const unknown = await app.inject({ method: 'PUT', url: '/api/hosted-nodes/hn_nobody/extensions', payload: { extensions: [] } });
+    expect(unknown.statusCode).toBe(404);
   });
 });

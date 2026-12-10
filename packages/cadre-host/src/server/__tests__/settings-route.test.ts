@@ -200,6 +200,40 @@ describe('/api/settings routes', () => {
     expect(settingsStore.read().claimAddresses?.lan).toBe('192.168.2.27');
   });
 
+  it('PUT extensions persists the list whole, and refuses a malformed one naming the entry', async () => {
+    writeConfig(dataDir);
+    app = Fastify();
+    registerErrorHandler(app);
+    const settingsStore = new HostSettingsStore({ dataDir });
+    registerSettingsRoutes(app, { settingsStore, nat: fakeNat().svc });
+    const put = (payload: unknown) => app!.inject({
+      method: 'PUT',
+      url: '/api/settings',
+      headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify(payload),
+    });
+
+    const ok = await put({ extensions: [{ module: '@example/sereus-notifier', options: { topic: 'home' } }] });
+    expect(ok.statusCode).toBe(200);
+    expect(settingsStore.read().extensions).toEqual([{ module: '@example/sereus-notifier', options: { topic: 'home' } }]);
+
+    for (const [payload, message] of [
+      [{ extensions: { module: 'one' } }, /must be a list/],
+      [{ extensions: ['@example/x'] }, /"extensions\[0\]" must be an object/],
+      [{ extensions: [{ module: '   ' }] }, /extensions\[0\]\.module/],
+      [{ extensions: [{ module: 'x', options: 'loud' }] }, /extensions\[0\]\.options/],
+      [{ extensions: [{ module: 'x', extra: 1 }] }, /Unknown setting "extensions\[0\]\.extra"/],
+    ] as const) {
+      const res = await put(payload);
+      expect(res.statusCode).toBe(400);
+      const { error } = res.json() as { error: { code: string; message: string } };
+      expect(error.code).toBe('invalid_setting');
+      expect(error.message).toMatch(message);
+    }
+    // A refused patch leaves the stored list as it was.
+    expect(settingsStore.read().extensions).toHaveLength(1);
+  });
+
   it('PUT unknown setting returns 400', async () => {
     writeConfig(dataDir);
     app = Fastify();

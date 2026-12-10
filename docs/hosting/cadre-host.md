@@ -148,6 +148,15 @@ A storage node can wake a suspended phone app through FCM or APNs when its confi
 
 The host rejects an incomplete set, such as an APNs key with no bundle id: it logs the error and spawns the node without push, so that a credential mistake does not take the node offline.
 
+### Extension packages
+
+A hosted node can load **extension packages**: modules the admin of this machine chooses, which work on the cadre's extension tables with no application open ([Packages an operator loads on a machine](../cadre/extensions.md#packages-an-operator-loads-on-a-machine)). The host-wide list is `extensions` in `host.config.json`; a node whose own record names a list runs that instead. Either way it reaches the child as `extensions` in the `cadre.json` the orchestrator writes, and nowhere else — the key has no environment variable.
+
+- **Read at every spawn.** The host-wide list is read as the spawn is assembled, as the push credentials are, so an admin's edit applies at a node's next spawn without restarting cadre-host. A list that will not parse is the one case that does not arrive: the read throws, the host logs it, and that child starts with no packages rather than every hosted node going offline for one bad file.
+- **A node's own list replaces the host-wide one.** It does not merge with it: two lists of module entries give no answer to whose settings win for a module both name, and an admin who wants the host-wide set plus one more writes the whole set. An empty list of its own is how one node is held out. The list belongs to the record, so a node that is reset — a new record — takes the host-wide list again.
+- **Enabling is the host's decision; acting for the cadre is the cadre's.** Loading a package says only that this machine may run that code. It does nothing for a cadre until that cadre holds a live `Extension` row for it, which an owner installs from their app. A host serving nodes in several cadres can therefore load one list, and each node activates only what its own cadre installed.
+- **The package has to be installed where cadre-host runs,** in the same Node environment as the `cadre-cli` it spawns. A node whose list names a package that is not there fails to start and lands `error` with the loader's message.
+
 ### Strand formation on a hosted node
 
 Every hosted node answers strand formation for its party ([Who answers formation](../strands/formation.md#who-answers-formation)), so another party can redeem a formation invitation there while the owner's phone is offline. The node needs no owner key for this.
@@ -256,5 +265,6 @@ The limits of making nodes reachable — relays, UPnP, the verdict's accuracy, w
 - **An owner's removal is heard only if it arrives.** A node that the cadre stops talking to before the removal reaches it stays `joined` with `connected` false until the admin removes it.
 - **`claimAddresses.addrs` is host-wide.** Every node's code carries the same addresses, which works only with one node or a port per node.
 - **Push credentials are shared.** An FCM service account or APNs key belongs to one app's publisher, and every hosted node receives the same set, whichever app its cadre uses.
+- **A per-spawn setting cannot be applied on demand.** The push credentials and the extension packages are read as a node is spawned, and nothing asks a running node to restart: Reset makes a new node that has to be claimed again, and a cadre-host restart re-attaches to the children rather than respawning them. An admin who changes one waits for the node's next start. (ticket `feat-cadre-host-restart-a-hosted-node`)
 - **No storage quota per node.** A hosted node replicates every strand of its party without a limit.
 - **Hosted nodes cannot enable strand change notifications.** A node's config is written before its party is known, and the setting is the party's choice. (ticket `feat-cadre-host-and-provider-nodes-carry-strand-reactivity`)

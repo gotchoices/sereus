@@ -3,6 +3,7 @@ import debug from 'debug';
 
 import { CLAIM_SECRET_BYTES, decodeCadreInvitation, type CadreInvitation, describeThrown } from '@serfab/cadre-core';
 import { primaryLanAddress } from '@serfab/cadre-core/primary-lan-address';
+import type { ExtensionConfig } from '@serfab/cadre-cli';
 import type { Orchestrator, OrchestratorCreateResult } from '@serfab/cadre-provider';
 
 import type { HostedSpawnRequest, ManagedNodeInfo, NodeStateListener } from '../orchestrator/types.js';
@@ -678,6 +679,32 @@ export class HostedNodeService {
     return this.store.list().map(redact);
   }
 
+  /**
+   * Set or clear ONE node's extension packages: the list it loads instead of the machine's
+   * host-wide `extensions`, or `undefined` to put it back on the host-wide list. Applies at
+   * that node's next spawn — nothing is restarted from here, because restarting a node to
+   * apply a configuration edit would take its cadre offline without the admin asking
+   * (docs/hosting/cadre-host.md → "Extension packages").
+   *
+   * Synchronous, so the read-decide-write is atomic against the event loop, as every other
+   * record write in this class is. 404 `not_found` on an unknown id; the SHAPE of the list is
+   * the caller's to check (`extensionSettingsProblem`).
+   */
+  setExtensions(id: string, extensions: ExtensionConfig[] | undefined): HostedNodeView {
+    const current = this.requireNode(id);
+    const next: HostedNode = { ...current, updatedAt: this.now().toISOString() };
+    if (extensions === undefined) delete next.extensions;
+    else next.extensions = extensions;
+    this.store.put(next);
+    log(
+      'hosted node %s now runs %s at its next spawn',
+      id,
+      extensions === undefined ? 'the host-wide extension packages' : `${extensions.length} of its own`,
+    );
+    this.emit({ kind: 'changed', id });
+    return redact(next);
+  }
+
   private requireNode(id: string): HostedNode {
     const node = this.store.get(id);
     if (!node) throw new HostedNodeError('not_found', `No such hosted node: ${id}`);
@@ -797,8 +824,8 @@ function decodeInvitation(encoded: string): DecodedInvitation {
 }
 
 /**
- * The spawn a record describes: its party, node class, and how it gets into its cadre. Used
- * by `join` and `respawn` alike.
+ * The spawn a record describes: its party, node class, its own extension packages when it has
+ * any, and how it gets into its cadre. Used by `join` and `respawn` alike.
  *
  * An invitation is passed until the node has joined, and never after: a joined node is a
  * member whose rows are in its own control database, and an invitation that expired
@@ -809,6 +836,9 @@ function spawnRequestFor(node: HostedNode): HostedSpawnRequest {
     containerId: node.id,
     partyId: node.partyId,
     nodeClass: node.nodeClass,
+    // Only when the record names one: absent means the node takes the host-wide list, which
+    // the orchestrator reads for itself at the spawn.
+    ...(node.extensions ? { extensions: node.extensions } : {}),
   };
   if (node.join.kind === 'claim') return { ...base, claimSecret: node.join.secret };
   return node.status === 'joined' ? base : { ...base, invitation: node.join.encoded };

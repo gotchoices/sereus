@@ -21,6 +21,7 @@ The listener binds `127.0.0.1` and asks for no credentials. It refuses a request
 | `DELETE /api/hosted-nodes/:id` | Remove the node; 204 | 404 |
 | `POST /api/hosted-nodes/:id/reset` | Remove the node and start a fresh one; 201 | 404; 500 `orchestrator_error` |
 | `POST /api/hosted-nodes/:id/retry` | Start an invitation node again | 404; 409 `invalid_state` unless retryable |
+| `PUT /api/hosted-nodes/:id/extensions` | Set this node's extension packages: `{ extensions }`, or `{ extensions: null }` for the host-wide list | 404 `not_found`; 400 `invalid_request` |
 | `GET /api/status` | Version, uptime, process handles, NAT status, update state | |
 | `GET /api/nodes`, `/api/nodes/:id` | Process handles; one handle with statistics | 404 |
 | `GET /api/nodes/:id/logs?lines=N` | End of the node's log (default 200 lines, at most 2000) | 404 |
@@ -35,6 +36,8 @@ The listener binds `127.0.0.1` and asks for no credentials. It refuses a request
 | `GET`, `PUT /update/settings` | Read or change `autoApply` and `manifestUrl` | |
 
 `/api/nodes` is read-only because the supervisor would undo a stop issued outside `/api/hosted-nodes`. A handle's `partyId` stays at the placeholder `unclaimed` until the node's first respawn after its claim; the hosted-node record carries the real party. The claim route answers 503 until the child reports an address.
+
+The extensions route **replaces** that node's list rather than merging with the host-wide one, and an empty list means the node runs no packages at all ([Extension packages](cadre-host.md#extension-packages)). It applies at the node's next spawn, not at once. The list belongs to the hosted-node record, so `POST /api/hosted-nodes/:id/reset` — which writes a fresh record — drops it and the new node takes the host-wide list.
 
 ## Server-Sent Events
 
@@ -59,6 +62,7 @@ The stream sends a comment line every 15 seconds so that proxies do not close an
 | `updates.autoApply` | Applied to the running `UpdateService` |
 | `updates.manifestUrl` | Applied to the running `UpdateService`; the environment variable still takes precedence |
 | `claimAddresses` | Replaced whole and validated; used by the next claim code |
+| `extensions` | Replaced whole and validated; read at each hosted node's next spawn, and nothing is restarted to apply it |
 
 Every other key, `uiPort` and `dataDir` included, is changed by editing the file and restarting. The file format is version 3 (`src/installer/config.ts`), and a file of another version is refused on read.
 

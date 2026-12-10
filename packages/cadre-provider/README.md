@@ -594,6 +594,10 @@ The container record holds the claim secret or the invitation bundle, so that a 
 
 Upgrade `docker.image` with the provider service, from the same release. The provider tells each container what kind of machine it runs on with `CADRE_NODE_CLASS`, and an image that does not know that variable ignores it: the node comes up as an always-on `server`, which is every image's own default, so a `nodeClass: "device"` request is lost with no error anywhere. Run a matched pair.
 
+### Containers run no extension packages
+
+A node a provider hosts loads none of the extension packages a self-hosted machine can ([Packages an operator loads on a machine](https://github.com/gotchoices/sereus/blob/master/docs/cadre/extensions.md#naming-the-packages-in-a-machines-configuration)): the module would have to be in `docker.image`, and the node has no environment variable that names one. A customer who wants a package runs a node on a machine of their own.
+
 ### Stuck provisions
 
 A provider that stops while a container is being created or removed leaves a record in `pending`, `creating`, `enrolling` or `stopping`. A sweep at start and every 5 minutes resolves such records and removes containers that never came up ([How the provider tracks a container](https://github.com/gotchoices/sereus/blob/master/docs/hosting/provider.md#how-the-provider-tracks-a-container)). A container waiting to be claimed is not stopped by the sweep; it runs, and is billed, until its customer deletes it.

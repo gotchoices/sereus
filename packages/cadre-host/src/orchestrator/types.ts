@@ -4,6 +4,7 @@
 
 import type { ChildProcess } from 'node:child_process';
 import type { NodeClass, PublicReach, PushCredentials } from '@serfab/cadre-core';
+import type { ExtensionConfig } from '@serfab/cadre-cli';
 import type { OrchestratorCreateRequest } from '@serfab/cadre-provider';
 
 /**
@@ -13,12 +14,22 @@ import type { OrchestratorCreateRequest } from '@serfab/cadre-provider';
  * (`CADRE_INVITATION`). At most one of the two. Each is a credential and reaches the child
  * through its environment only: never as an argument (an argument shows in the process
  * list), never in `state.json`, never in a log line.
+ *
+ * It may also carry the node's own extension packages, which are not a credential and travel
+ * in the generated config file instead.
  */
 export type HostedSpawnRequest = OrchestratorCreateRequest & {
   /** The node's one-time claim secret, base64url. Absent, the child starts with no claim. */
   claimSecret?: string;
   /** An encoded cadre invitation the child redeems right after it starts. */
   invitation?: string;
+  /**
+   * The extension packages THIS node loads, from its hosted-node record. Present, it replaces
+   * the host-wide list ({@link HostProcessConfig.extensionsResolver}) rather than adding to it;
+   * absent, the node takes the host-wide list. Not a credential: it reaches the child in the
+   * generated `cadre.json` only, as cadre-cli has no variable for the key.
+   */
+  extensions?: readonly ExtensionConfig[];
 };
 
 /** User-facing configuration for `HostProcessOrchestrator`. */
@@ -79,6 +90,20 @@ export interface HostProcessConfig {
    * `public-address.ts`).
    */
   publicReach?: (containerId: string, ports: NodePorts, strandWsPort?: number) => PublicReach;
+  /**
+   * The host-wide extension packages to write into a spawned node's `cadre.json`
+   * (`config.extensions`), which the node imports at start and runs for its cadre once that
+   * cadre has installed each one (docs/cadre/extensions.md). Called fresh on EVERY spawn, so an
+   * admin's edit of `host.config.json` applies at a node's next spawn with no cadre-host
+   * restart. A node whose spawn request carries its own list uses that instead
+   * ({@link HostedSpawnRequest.extensions}).
+   *
+   * Synchronous for the reason {@link publicReach} is: both spawn paths allocate ports inside a
+   * window that must contain no `await`, and `HostSettingsStore.read()` is a synchronous file
+   * read anyway. Fail-soft in the same way too — a throw is logged and the child spawns with no
+   * packages, because one malformed host config must not take every hosted node offline.
+   */
+  extensionsResolver?: () => readonly ExtensionConfig[];
 }
 
 /**

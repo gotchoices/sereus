@@ -16,6 +16,10 @@ import { isIP } from 'node:net';
 import { dirname } from 'node:path';
 
 import { destinationPeerIdOf } from '@serfab/cadre-core';
+// The host-wide extension list IS a cadre-cli `extensions` list — it is written into each
+// child's generated `cadre.json` unchanged — so the entry type is the CLI's own rather than a
+// copy that could drift from the key it fills.
+import type { ExtensionConfig } from '@serfab/cadre-cli';
 
 export interface UpdatesConfig {
   /** When true, the daily-check timer auto-applies updates. Default false. */
@@ -103,6 +107,43 @@ function exactClaimAddressProblem(addr: string): string | undefined {
   return destination === null ? undefined : 'must not end in /p2p/<peer id>: each node\'s own id is appended';
 }
 
+/**
+ * Why an `extensions` value is unacceptable, naming the entry and key; undefined when it is fine.
+ *
+ * This is the SHAPE check cadre-cli's own configuration validator makes over the same list
+ * (`config/schema.ts`'s `extensions` table) — `module` present and not blank, `options` a
+ * mapping, no other key — repeated here because a list the host accepts becomes a child that
+ * fails to start with no admin anywhere near it. What a package's `options` MEAN is the
+ * package's own business and is checked only once the module is imported, in the child
+ * (docs/cadre/extensions.md → "Naming the packages in a machine's configuration").
+ */
+export function extensionSettingsProblem(value: unknown): string | undefined {
+  if (!Array.isArray(value)) return '"extensions" must be a list of { module, options? } entries';
+  for (const [index, entry] of (value as unknown[]).entries()) {
+    const problem = extensionEntryProblem(entry, `extensions[${index}]`);
+    if (problem) return problem;
+  }
+  return undefined;
+}
+
+/** Why one `extensions` entry is unacceptable, named at the key path it sits at. */
+function extensionEntryProblem(entry: unknown, at: string): string | undefined {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return `"${at}" must be an object`;
+  const o = entry as Record<string, unknown>;
+  for (const key of Object.keys(o)) {
+    if (key !== 'module' && key !== 'options') return `Unknown setting "${at}.${key}"`;
+  }
+  if (typeof o.module !== 'string' || o.module.trim() === '') {
+    return `"${at}.module" must be a package name or a path to the module's entry file`;
+  }
+  // `null` counts as absent, as it does in the CLI's checker: `options:` with its children
+  // commented out parses to null, which means no settings.
+  if (o.options !== undefined && o.options !== null && (typeof o.options !== 'object' || Array.isArray(o.options))) {
+    return `"${at}.options" must be a mapping of settings for the package`;
+  }
+  return undefined;
+}
+
 export interface HostConfigFile {
   version: 3;
   /** A stable per-install id, for log correlation. */
@@ -127,6 +168,13 @@ export interface HostConfigFile {
   push?: PushSettings;
   /** Which addresses claim codes carry; absent ⇒ automatic. */
   claimAddresses?: ClaimAddressSettings;
+  /**
+   * Extension packages every hosted node on this machine loads, in the `extensions` shape
+   * `cadre start` takes. Absent or empty ⇒ none. A node whose own record names a list runs that
+   * list INSTEAD of this one ({@link HostedNode.extensions}); read on every spawn, so an edit
+   * applies at a node's next spawn (docs/hosting/cadre-host.md → "Extension packages").
+   */
+  extensions?: ExtensionConfig[];
 }
 
 const CURRENT_VERSION = 3;
@@ -177,6 +225,8 @@ export function readHostConfig(filePath: string): HostConfigFile {
   }
   const claimAddressesProblem = obj.claimAddresses === undefined ? undefined : claimAddressSettingsProblem(obj.claimAddresses);
   if (claimAddressesProblem) throw new Error(`host.config.json at ${filePath}: ${claimAddressesProblem}`);
+  const extensionsProblem = obj.extensions === undefined ? undefined : extensionSettingsProblem(obj.extensions);
+  if (extensionsProblem) throw new Error(`host.config.json at ${filePath}: ${extensionsProblem}`);
   return obj;
 }
 

@@ -18,7 +18,6 @@ import pidusage from 'pidusage';
 import {
   PortAllocator,
   type Orchestrator,
-  type OrchestratorCreateRequest,
   type OrchestratorCreateResult,
   type OrchestratorStats,
   type PortBlock,
@@ -39,7 +38,7 @@ import { assertPortFree, type PortBinding } from './port-probe.js';
 import type { NodeClass, PublicReach, PushCredentials } from '@serfab/cadre-core';
 // The child's `cadre.json` is typed against the CLI's own config schema, so a key the CLI stops
 // accepting (or starts requiring) is a compile error here rather than a child that fails to start.
-import { strandFilterConfigFromText, type CliConfig } from '@serfab/cadre-cli';
+import { strandFilterConfigFromText, type CliConfig, type ExtensionConfig } from '@serfab/cadre-cli';
 import {
   PublicReachRequestError,
   encodeDockerId,
@@ -178,11 +177,15 @@ function childPortBindings(ports: Partial<NodePorts>): PortBinding[] {
  * is low enough that this is acceptable.
  *
  * NOTE: this file holds the handle and port bookkeeping, the child's environment and
- * config assembly, and the PID-liveness and log plumbing together (about 1,280 lines);
- * when the next capability lands here, move the child-environment assembly
- * (`scrubbedParentEnv`, `joinEnv`, `childListenAddrs`, `childPortBindings`,
- * `buildChildConfig` and `launchChild`'s env block) into its own module — it is the one
- * part with no reference to a handle or an allocator.
+ * config assembly, and the PID-liveness and log plumbing together (about 1,325 lines).
+ * The child-environment assembly (`scrubbedParentEnv`, `joinEnv`, `childListenAddrs`,
+ * `childPortBindings`, `buildChildConfig` and `launchChild`'s env block) should be its own
+ * module — it is the one part with no reference to a handle or an allocator. That was
+ * written here as "when the next capability lands", and two have since (the shared strand
+ * port, the extension packages), so it is now a ticket rather than a condition to watch:
+ * `backlog/debt-split-the-child-launch-out-of-the-host-orchestrator`, which also says why
+ * it should run before or after the three open tickets that touch this file, not between
+ * two of them.
  */
 export class HostProcessOrchestrator implements Orchestrator {
   private readonly rootDir: string;
@@ -205,6 +208,8 @@ export class HostProcessOrchestrator implements Orchestrator {
   private readonly pushResolver?: PushCredentialsResolver;
   /** Where each node is reachable from outside, asked at every spawn (see HostProcessConfig). */
   private readonly publicReach?: HostProcessConfig['publicReach'];
+  /** The host-wide extension packages, asked at every spawn (see HostProcessConfig). */
+  private readonly extensionsResolver?: HostProcessConfig['extensionsResolver'];
   /** State-change listeners — invoked when a handle's alive state changes. */
   private readonly stateListeners = new Set<NodeStateListener>();
 
@@ -230,6 +235,7 @@ export class HostProcessOrchestrator implements Orchestrator {
     this.cliEntrypoint = cfg.spawn?.entrypoint ?? resolveCadreCliBin();
     this.pushResolver = cfg.pushResolver;
     this.publicReach = cfg.publicReach;
+    this.extensionsResolver = cfg.extensionsResolver;
     log('HostProcessOrchestrator rootDir=%s cli=%s', this.rootDir, this.cliEntrypoint);
   }
 
@@ -1039,7 +1045,7 @@ export class HostProcessOrchestrator implements Orchestrator {
   }
 
   private buildChildConfig(
-    req: OrchestratorCreateRequest,
+    req: HostedSpawnRequest,
     workdir: string,
     push?: PushCredentials,
   ): CliConfig {
@@ -1074,7 +1080,31 @@ export class HostProcessOrchestrator implements Orchestrator {
     // the same trust boundary as the control-DB storage in this workdir. The
     // private keys are NOT logged (the resolver redacts; we log only presence).
     if (push) cfg.push = push;
+    // The node's own list REPLACES the host-wide one rather than merging with it: two lists of
+    // module entries give no answer to whose `options` wins for a module both name, and an
+    // admin who wants the host-wide set plus one more writes it in full.
+    const extensions = req.extensions ?? this.resolveExtensions();
+    // Omitted rather than written as `[]`: a generated config that names a key it does not need
+    // invites whoever reads it to think something is configured.
+    if (extensions.length > 0) cfg.extensions = [...extensions];
     return cfg;
+  }
+
+  /**
+   * The host-wide extension packages for the spawn in progress, read through
+   * {@link HostProcessConfig.extensionsResolver} so an edit of `host.config.json` applies at
+   * the next spawn. Fail-soft, as the public-reach resolver is: one malformed host config must
+   * not take every hosted node offline, so the throw is logged and the node spawns with no
+   * packages — which `/api/settings` reports to the admin as a 500 of its own.
+   */
+  private resolveExtensions(): readonly ExtensionConfig[] {
+    if (!this.extensionsResolver) return [];
+    try {
+      return this.extensionsResolver();
+    } catch (err) {
+      log('extensions resolver threw; spawning with no extension packages: %o', err);
+      return [];
+    }
   }
 
   private persist(): void {

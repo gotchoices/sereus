@@ -296,6 +296,11 @@ program
         pushResolver: () => resolvePushCredentials(pushSecrets, readHostConfig(cfgPath).push),
         publicReach: (id, ports, strandWsPort) =>
           addresses.source?.publicReachFor(id, ports, strandWsPort) ?? noPublicReach(),
+        // The host-wide extension packages, re-read per spawn like the push settings above, so
+        // an edit of host.config.json (by hand or through PUT /api/settings) applies at each
+        // node's next spawn with no cadre-host restart. A node whose record names its own list
+        // uses that instead; the orchestrator is only asked when it does not.
+        extensionsResolver: () => readHostConfig(cfgPath).extensions ?? [],
       });
       await orchestrator.init();
 

@@ -9,6 +9,7 @@
  *   - updates.autoApply  accepted → propagated to UpdateService.putSettings
  *   - updates.manifestUrl accepted → propagated to UpdateService.putSettings
  *   - claimAddresses accepted (replaced whole) → read by the next claim code
+ *   - extensions    accepted (replaced whole) → read at each hosted node's next spawn
  *   - anything else 400 invalid_setting
  *
  * GET returns the full `HostConfigFile` (the SPA wants the full shape so it
@@ -16,15 +17,20 @@
  */
 
 import type { FastifyInstance } from 'fastify';
+import type { ExtensionConfig } from '@serfab/cadre-cli';
 
 import type { NatService } from '../../nat/index.js';
 import type { UpdateService } from '../../update/index.js';
 import type { HostSettingsStore } from '../settings-store.js';
-import { claimAddressSettingsProblem, type ClaimAddressSettings } from '../../installer/config.js';
+import {
+  claimAddressSettingsProblem,
+  extensionSettingsProblem,
+  type ClaimAddressSettings,
+} from '../../installer/config.js';
 
 const FORBIDDEN_KEYS = new Set<string>(['uiPort', 'dataDir', 'installId', 'installedAt', 'installerVersion', 'version']);
 
-const WRITABLE_TOP_KEYS = new Set<string>(['upnpEnabled', 'updates', 'claimAddresses']);
+const WRITABLE_TOP_KEYS = new Set<string>(['upnpEnabled', 'updates', 'claimAddresses', 'extensions']);
 const WRITABLE_UPDATES_KEYS = new Set<string>(['autoApply', 'manifestUrl']);
 
 export interface SettingsRoutesOptions {
@@ -52,7 +58,12 @@ export function registerSettingsRoutes(app: FastifyInstance, opts: SettingsRoute
     }
 
     const current = settingsStore.read();
-    const patch: { upnpEnabled?: boolean; updates?: typeof current.updates; claimAddresses?: ClaimAddressSettings } = {};
+    const patch: {
+      upnpEnabled?: boolean;
+      updates?: typeof current.updates;
+      claimAddresses?: ClaimAddressSettings;
+      extensions?: ExtensionConfig[];
+    } = {};
 
     if ('upnpEnabled' in body) {
       patch.upnpEnabled = body.upnpEnabled as boolean;
@@ -84,6 +95,12 @@ export function registerSettingsRoutes(app: FastifyInstance, opts: SettingsRoute
         ...(addrs !== undefined ? { addrs: addrs.map((a) => a.trim()).filter((a) => a.length > 0) } : {}),
       };
     }
+
+    // Replaced whole, as `claimAddresses` is: a list of module entries has no partial patch
+    // that means anything. Nothing is restarted — each hosted node picks the new list up at its
+    // next spawn, because restarting every node to apply a settings edit would take each of
+    // their cadres offline without the admin asking.
+    if ('extensions' in body) patch.extensions = body.extensions as ExtensionConfig[];
     const next = settingsStore.update(patch);
     return { ok: true, data: next };
   });
@@ -103,6 +120,10 @@ function validatePatch(body: Record<string, unknown>): { error?: string } {
   }
   if ('claimAddresses' in body) {
     const problem = claimAddressSettingsProblem(body.claimAddresses);
+    if (problem) return { error: problem };
+  }
+  if ('extensions' in body) {
+    const problem = extensionSettingsProblem(body.extensions);
     if (problem) return { error: problem };
   }
   if ('updates' in body) {
