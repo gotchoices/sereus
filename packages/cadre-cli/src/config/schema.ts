@@ -41,7 +41,7 @@ import {
   validateTree,
 } from '@serfab/config-check';
 import { describeThrown } from '@serfab/cadre-core';
-import type { CliConfig, StrandFilterConfig } from './types.js';
+import type { CliConfig, ExtensionConfig, StrandFilterConfig } from './types.js';
 import { ENV_MAPPINGS } from './env.js';
 import { parseStrandFilter } from './strand-filter.js';
 
@@ -320,6 +320,28 @@ const apns = objectOf<ApnsCredentials>({
   production: booleanValue,
 });
 
+/**
+ * An extension package's own settings. That it is a mapping is all this pass can check: what the
+ * keys inside it mean belongs to the package, whose `checkOptions` runs over them once the module
+ * has been imported — which is after this pass, and is the whole reason there are two
+ * (`extensions/load-extensions.ts`). A package without a checker takes them unchecked.
+ *
+ * `nullIsAbsent`, as a block checker is: `options:` with its children commented out parses to
+ * `null`, which means no settings — the same thing leaving the key out means.
+ */
+const extensionOptions: Checker<Record<string, unknown>> = Object.assign(
+  (value: unknown, keyPath: string, ctx: ValidationContext): Record<string, unknown> | undefined =>
+    isPlainObject(value)
+      ? value
+      : ctx.fail(keyPath, `${keyPath} must be a mapping of settings for the package, got ${ctx.describe(keyPath, value)}`),
+  { nullIsAbsent: true as const },
+);
+
+const extensions = arrayOf(objectOf<ExtensionConfig>(
+  { module: nonEmptyString, options: extensionOptions },
+  { required: ['module'] },
+));
+
 const push = objectOf<PushCredentials>({
   fcm,
   apns,
@@ -343,6 +365,7 @@ const root = objectOf<CliConfig>(
     push,
     claim,
     owner,
+    extensions,
   },
   { required: ['controlNetwork', 'nodeClass'] },
 );

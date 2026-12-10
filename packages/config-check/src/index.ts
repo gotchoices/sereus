@@ -7,4 +7,4 @@
 export * from './checkers.js';
 export * from './env.js';
 export { nearestKey } from './nearest-key.js';
-export { type ValidateOptions, validateTree } from './validate.js';
+export { type CheckValueOptions, type ValidateOptions, checkValue, configSource, validateTree } from './validate.js';

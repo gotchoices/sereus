@@ -24,7 +24,7 @@ import { resolveConfig, type ResolvedConfig } from '../config/index.js';
 import { commandEnv } from '../config/env.js';
 import { claimRecordPath, partyOnRecord, type ClaimRecord } from './claim-record.js';
 import { resolveClaimSecret } from './claim-secret.js';
-import { afterClaimSeedSettles, buildClaimedNode, buildConfiguredNode, claimConfigFor, stopWhenRemoved, warnRemoved } from './start-node.js';
+import { afterClaimSeedSettles, buildClaimedNode, buildConfiguredNode, claimConfigFor, stopWhenRemoved, warnRemoved, type NodeProcessResources } from './start-node.js';
 import { openNodeStorage } from './node-session.js';
 import {
   loadServerOwnerKey,
@@ -36,6 +36,7 @@ import {
   type ServerOwnerKey,
 } from './start-owner.js';
 import { readRemovalMarker } from './removal-marker.js';
+import { loadExtensions } from '../extensions/load-extensions.js';
 import {
   decodeInvitationFor,
   decodeOwnerGrantFor,
@@ -263,7 +264,7 @@ async function startHealthServer(
   flags: HealthServerFlags,
   nodeConfig: Pick<ResolvedConfig, 'nodeClass' | 'roles'>,
   node: CadreNode | undefined,
-  facts: Pick<HealthServerOptions, 'claim' | 'invitation' | 'ownerGrant' | 'removal' | 'publicReach' | 'applyPublicReach'>,
+  facts: Pick<HealthServerOptions, 'claim' | 'invitation' | 'ownerGrant' | 'removal' | 'publicReach' | 'applyPublicReach' | 'extensions'>,
 ): Promise<HealthServer | null> {
   if (flags.healthServer === false) return null;
   const healthPort = parseInt(commandEnv('CADRE_HEALTH_PORT') ?? flags.healthPort, 10);
@@ -464,13 +465,23 @@ export const startCommand = new Command('start')
         serverOwnerKey = await loadServerOwnerKey(config.ownerKeyFile, partyId);
       }
 
+      // The configured extension packages, imported here for the same reason as the owner key
+      // above: a package the operator asked for that this node cannot run is a configuration
+      // error, and must stop the start before a store is opened or a port is bound. The modules
+      // are imported ONCE and reused by the restart into a claimed party below.
+      const extensions = await loadExtensions(config);
+      for (const { module, exports } of extensions) {
+        console.log(`✓ Loaded extension package ${module} for extension ${exports.definition.id}`);
+      }
+
       // The raw stores of every node this process runs; closed after each node stops.
       const storage = openNodeStorage(config.storage);
+      const resources: NodeProcessResources = { storage, extensions };
       // The current node. Reassigned once, by the restart into the claimed party below; the
       // servers and the shutdown handler go through this variable so they follow it.
       let node = claimOnRecord
-        ? await buildClaimedNode(config, storage, claimOnRecord, claimConfig)
-        : await buildConfiguredNode(config, storage, pinnedKeys, seedTrustPolicy, claimConfig);
+        ? await buildClaimedNode(config, resources, claimOnRecord, claimConfig)
+        : await buildConfiguredNode(config, resources, pinnedKeys, seedTrustPolicy, claimConfig);
       // NOTE: a removal noticed before the steps after `node.start()` below finish stops the node
       // under them, and one that throws exits 1; the marker is already written, so the respawn
       // starts removed. If that exit is ever seen, skip those steps once `removal` is set.
@@ -494,7 +505,13 @@ export const startCommand = new Command('start')
         return applied;
       };
 
-      const healthServer = await startHealthServer(options, config, node, { ...statusFacts, applyPublicReach });
+      // `extensions` reads the node through the variable above, so it follows the claim restart;
+      // the removed start has no node and passes no supplier, which answers an empty list.
+      const healthServer = await startHealthServer(options, config, node, {
+        ...statusFacts,
+        applyPublicReach,
+        extensions: () => node.extensionStatus(),
+      });
 
       // The admin channel is created after owner init below; declared here
       // so graceful shutdown can close it.
@@ -531,7 +548,7 @@ export const startCommand = new Command('start')
         console.log(`• Restarting into party ${accepted.partyId}`);
         await node.stop();
         await storage.close();
-        node = await buildClaimedNode(config, storage, accepted, claimConfig, dialTargets);
+        node = await buildClaimedNode(config, resources, accepted, claimConfig, dialTargets);
         // The public reach belongs to the MACHINE, not to the node object: carry whatever is in
         // force onto the node built here, which otherwise starts from what the config file said
         // and would withdraw a mapping a manager has already told this process about.

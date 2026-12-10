@@ -1,7 +1,7 @@
 import http from 'node:http';
 import debug from 'debug';
 import { emptyConnectionPathSummary } from '@serfab/cadre-core';
-import type { CadreNode, CadreRemoval, ConnectionPathSummary, NodeRoles, PublicReach, StrandInstance, StrandPortReport } from '@serfab/cadre-core';
+import type { CadreNode, CadreRemoval, ConnectionPathSummary, NodeExtensionStatus, NodeRoles, PublicReach, StrandInstance, StrandPortReport } from '@serfab/cadre-core';
 import { bearerRefusal, type BearerRefusal } from './bearer.js';
 
 const log = debug('cadre:cli:health');
@@ -214,6 +214,14 @@ export interface HealthServerOptions {
    * undefined: not removed, and `node.removed` is null.
    */
   removal?: () => CadreRemoval | undefined;
+  /**
+   * What each extension package this machine's operator loaded is doing, read on every `/status`
+   * from `CadreNode.extensionStatus()`. A supplier rather than the attached node, because
+   * `cadre start` replaces the `CadreNode` when an unclaimed node is claimed and holds the current
+   * one itself. Absent (the default): an empty list — which is also what a node with no packages
+   * configured, and a node started removed from its cadre, report.
+   */
+  extensions?: () => readonly NodeExtensionStatus[];
 }
 
 /**
@@ -334,6 +342,16 @@ export interface HealthStatus {
      * names the cadre it was removed from. cadre-host's watcher reads it.
      */
     removed: RemovalStatus | null;
+    /**
+     * One entry per extension package the operator configured, in the order the config file names
+     * them: `active`, `idle` with what it is waiting for, or `failed` with how it failed. Empty on
+     * a node with no packages configured and on one with no node attached.
+     *
+     * A package the party has not installed shows `idle`, which is the question an operator
+     * actually asks — the package is loaded, and the party's own `Extension` row is what makes it
+     * run (docs/cadre/extensions.md → "Packages an operator loads on a machine").
+     */
+    extensions: readonly NodeExtensionStatus[];
   };
 }
 
@@ -390,6 +408,7 @@ export class HealthServer {
       invitation: options.invitation ?? (() => undefined),
       ownerGrant: options.ownerGrant ?? (() => undefined),
       removal: options.removal ?? (() => undefined),
+      extensions: options.extensions ?? (() => []),
     };
   }
 
@@ -467,6 +486,7 @@ export class HealthServer {
         ...(invitation ? { invitation } : {}),
         ...(ownerGrant ? { ownerGrant } : {}),
         removed: removal ? { stampId: removal.stampId, signerKey: removal.signerKey, at: removal.at } : null,
+        extensions: this.options.extensions(),
       },
     };
   }

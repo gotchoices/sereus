@@ -172,6 +172,7 @@ export async function resolveConfig(
   return {
     ...nodeFacing,
     privateKey,
+    configFile: fullConfigPath,
     nodeStateDir,
     ownerKeyFile,
     strandFilter: parseStrandFilter(strandFilter),

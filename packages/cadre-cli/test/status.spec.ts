@@ -46,6 +46,7 @@ const HEALTH: HealthStatus = {
     publicReach: { hosts: ['/dns4/node.example.com'], ports: { 7891: 31000 } },
     claim: 'none',
     removed: null,
+    extensions: [],
   },
 };
 

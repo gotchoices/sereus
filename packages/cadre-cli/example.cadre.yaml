@@ -50,6 +50,17 @@ strandFilter: all
 #   strandIds:            # absent or empty: every strand this node runs
 #     - "<strand id>"
 
+# Extension packages this machine runs for the party (optional, none when absent). Each
+# entry names a module — a package name, or a path resolved against THIS file's directory —
+# and may carry options the package itself owns and checks. The package must be installed
+# where the node runs, and one that cannot be loaded stops the start; a loaded package does
+# nothing until an owner installs its extension from their app. There is no environment
+# variable for this key. See the README's "Extension packages".
+# extensions:
+#   - module: "@example/sereus-notifier"
+#     options:
+#       topic: "home-5f2a"
+
 # Node-local durable state: the trusted-owner anchor
 # (trusted-owners.<partyId>.json) and the retained cold-start dial targets
 # (bootstrap-peers.<partyId>.json). Defaults to the directory holding THIS file

@@ -1,6 +1,28 @@
 import type { PrivateKey } from '@libp2p/interface';
 import type { NodeClass, NodeRoles, LatencyHint, StrandFilter, PushCredentials, StrandReactivityConfig } from '@serfab/cadre-core';
 
+/**
+ * One extension package this machine's operator loaded: a module the node imports at start and
+ * runs against the host interface in `@serfab/cadre-core`'s `node-extension.ts`, but only while
+ * the party's own `CadreControl.Extension` row makes that extension live
+ * (docs/cadre/extensions.md → "Packages an operator loads on a machine").
+ */
+export interface ExtensionConfig {
+  /**
+   * What to import: a package name (`@example/sereus-notifier`), or a path to the module's entry
+   * file. A relative or absolute path resolves against the config file's own directory; a package
+   * name is left to Node, which resolves it from cadre-cli's own location, so it must be installed
+   * where this node's cadre-cli can see it. See `extensions/load-extensions.ts`.
+   */
+  module: string;
+  /**
+   * The settings this package owns. Checked here only for being a mapping: a package that exports
+   * `checkOptions` has its settings checked against it once the module is imported, and one that
+   * does not gets them through unchecked, which is its author's choice.
+   */
+  options?: Record<string, unknown>;
+}
+
 /** The forms the `strandFilter` key may take in a config file. */
 export type StrandFilterConfig =
   | 'all'
@@ -275,6 +297,23 @@ export interface CliConfig {
     /** File holding the base64url claim secret (32 random bytes). Relative paths resolve against the working directory, as `identity.keyFile` does. */
     secretFile?: string;
   };
+
+  /**
+   * Extension packages to load at start, in the order written (`extensions/load-extensions.ts`).
+   * Each is imported before the node is built, and a package named here that cannot be loaded
+   * fails the start rather than being reported and skipped.
+   *
+   * Absent or empty means no packages, which is every deployment that has not asked for one:
+   * nothing is imported, the node builds no extension host, and `/status` reports an empty list.
+   * Unlike `network.publicPorts`, where absent and empty say opposite things, absent and empty say
+   * the same thing here — a list of packages has no "restrict to none" meaning to express — so no
+   * cross-field rule covers the empty list.
+   *
+   * Configuration only, read fresh on every start as `roles` and `strandFilter` are: nothing is
+   * persisted with the start. There is deliberately no `CADRE_*` variable for it; the cadre-cli
+   * README's "Extension packages" says why.
+   */
+  extensions?: ExtensionConfig[];
 }
 
 /**
@@ -303,6 +342,13 @@ export type CliConfigFile = DeepPartial<CliConfig>;
  */
 export interface ResolvedConfig extends Omit<CliConfig, 'identity' | 'nodeState' | 'strandFilter' | 'claim' | 'owner'> {
   privateKey?: PrivateKey;
+  /**
+   * The config file these values came from, as an absolute path. Carried because one setting
+   * resolves a path of its own against the file's directory rather than against the working
+   * directory: `extensions[].module` (`extensions/load-extensions.ts`). Not {@link nodeStateDir},
+   * which is only the file's directory by DEFAULT and can be pointed anywhere.
+   */
+  configFile: string;
   /**
    * Directory for this node's durable node-local stores (the bootstrap-peer
    * store and the trusted-owner anchor). Always set — resolved from

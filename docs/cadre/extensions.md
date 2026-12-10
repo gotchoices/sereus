@@ -109,6 +109,31 @@ Two decisions stay apart, and that separation is what the rest of this section i
 
 `CadreNode.extensionStatus()` reports what each configured package is doing: `active`, `idle` with what it is waiting for, or `failed` with how it failed.
 
+### Naming the packages in a machine's configuration
+
+Which packages a machine runs is a setting in its configuration file — for `cadre start`, the `extensions` key ([the cadre-cli README](../../packages/cadre-cli/README.md#extension-packages) says where that file lives and what else is in it):
+
+```yaml
+extensions:
+  - module: "@example/sereus-notifier"
+    options:
+      server: "https://ntfy.sh"
+      topic: "home-5f2a"
+  - module: "/opt/sereus/my-extension/index.js"
+```
+
+Each entry names one `module` and may carry `options`, a mapping the package itself owns. Absent or empty means no packages, which is every machine that has not asked for one. The list is configuration, read fresh on every start: nothing about a package is persisted with it.
+
+**Where a module is found.** A relative or absolute `module` resolves against the configuration file's own directory, so a path means what the person reading the file thinks it means rather than depending on which directory the node was started in. A package NAME is left to Node, which resolves it from the location of the program doing the loading — so the package has to be installed where that program can see it, which on a server means beside the cadre-cli it runs.
+
+**What stops the start.** Four things are configuration errors, and each fails the start naming the module rather than leaving a machine running without what the operator asked for: a module that does not resolve or throws while being imported; one that does not export the host interface; one built for another version of that interface, which is refused with both numbers; and two entries claiming one extension id, since nothing can tell which the operator meant. Every such problem in the file is reported at once, as the file's own problems are.
+
+**Settings are checked twice, because only one pass can run before the import.** The configuration validator checks each entry's SHAPE with the rest of the file — `module` present and not blank, `options` a mapping. Then, once a module is imported, a package that exports a `checkOptions` checker has its own settings checked against it, and a problem is reported at `extensions[<n>].options.<key>` naming the configuration file exactly as the first pass does. A package with no checker takes its settings unchecked, which is its author's choice.
+
+**There is deliberately no environment variable for the key.** A variable would be the only way a container could ask for a package, and a container cannot have one: the module has to be in the image. Offering it would accept a setting that resolves to nothing on exactly the deployment that needs it — which is also why a provider-hosted node runs no packages at all.
+
+**Where to read what each package is doing.** `cadre start` answers `CadreNode.extensionStatus()` as `node.extensions` in `GET /status` on its health port: one entry per configured package, `active`, `idle` with what it is waiting for, or `failed` with how it failed. There is no metric for it — "how many packages are active" is not a number worth graphing over time.
+
 ### A module runs with the machine's own trust
 
 A package runs in the node's own process and can reach anything that process can. An operator who loads one is trusting its author with the machine, which is the same trust as installing any other software on a server. That is why loading is the operator's decision and nobody else's.

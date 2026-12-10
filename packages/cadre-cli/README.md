@@ -356,7 +356,7 @@ Prints the enrolled approver keys, one per line, or a JSON array under `--json`.
 | `owner.keyFile` | `CADRE_OWNER_KEY_FILE` | The owner key file. Default: `owner.key` in the node-state directory |
 | `claim.secretFile` | `CADRE_CLAIM_SECRET_FILE` | File holding the claim secret |
 
-`strandReactivity` and `push` (variable `CADRE_PUSH`) have sections of their own. `storage.type` and `hibernation.enabled` are required when their block is present. Relative paths in `identity.keyFile`, `owner.keyFile` and `claim.secretFile` resolve against the working directory, not the config file's directory.
+`strandReactivity`, `push` (`CADRE_PUSH`) and `extensions` have sections of their own. `storage.type` and `hibernation.enabled` are required when their block is present. Relative paths in `identity.keyFile`, `owner.keyFile` and `claim.secretFile` resolve against the working directory, not the config file's directory.
 
 `storage.allotmentBytes` bounds **each** network this node serves rather than the machine: the control network and every strand are given the figure in full, so a node running N strands can hold up to (N+1) times it. A whole number above zero, and only on a `file` store — nothing measures a `memory` store, so naming one there is refused rather than ignored. Left out, or larger than the filesystem's free space, the node measures against that free space instead. [The storage allotment](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node-storage.md#the-storage-allotment) has what the node does as it fills.
 
@@ -453,6 +453,10 @@ push:
 ```
 
 Either platform block may be omitted. A block that is present must carry every field shown except `production`; a partial block stops the start. `CADRE_PUSH` supplies the whole block as one JSON object. Keep a config file that holds these keys readable by the node's account only.
+
+### Extension packages
+
+`extensions` names third-party packages this machine runs for the party, and is the one key with no variable. [Packages an operator loads on a machine](https://github.com/gotchoices/sereus/blob/master/docs/cadre/extensions.md#naming-the-packages-in-a-machines-configuration) documents the entries, what a package that will not load does to the start, and where `GET /status` reports each one.
 
 ### Environment variables
 
@@ -631,6 +635,7 @@ await node.start();
 - **`cadre strand` and `cadre validation-key` cannot run beside a running node on the same file store.** They start a second node from the config, and a file store is owned by one process at a time. Stop the node first, or use the running node's admin channel for strands; it has no route for approver keys.
 - **A seed is passed on the command line only.** `--seed` has no file or environment form, a seed grows with the number of machines it names, and Windows caps a command line near 32,000 characters.
 - **A start-up invitation or owner grant is tried once.** The node does not retry a `retryable` failure; start it again.
+- **A provider-hosted node runs no extension packages:** the module has to be in the container image, and nothing there names one.
 - **The identity key file carries no checksum.** A file damaged inside the key bytes still loads, as a different peer ID (ticket `debt-identity-key-file-has-no-integrity-check`).
 
 ## License

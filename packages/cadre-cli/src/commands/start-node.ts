@@ -15,6 +15,7 @@ import {
   type CadreRemoval,
   type EnrolledMachineStore,
   type NodeClaimRecord,
+  type NodeExtensionEntry,
   type SeedDialTarget,
   type SeedTrustPolicy,
   type StrandListenPortStore,
@@ -35,6 +36,21 @@ import { writeClaimRecord, type ClaimRecord } from './claim-record.js';
 import { removalMarkerPath, writeRemovalMarker } from './removal-marker.js';
 
 const log = debug('cadre:cli:start');
+
+/**
+ * What every node this process builds shares besides the configuration: the raw stores opened once
+ * for the process, and the extension packages already imported from the configuration file
+ * (`extensions/load-extensions.ts`).
+ *
+ * The in-process restart into a claimed party builds its node over the same two. Re-importing a
+ * module there would run a second copy of the package's own code; the host contract is that ONE
+ * module object is started, stopped and started again (`NodeExtensionModule` in cadre-core).
+ */
+export interface NodeProcessResources {
+  readonly storage: NodeStorageHandle;
+  /** Empty on a node with no `extensions` key, which is what makes cadre-core build no host at all. */
+  readonly extensions: readonly NodeExtensionEntry[];
+}
 
 /** The node-local file stores a node keeps under one party in its state directory. */
 interface NodeStores {
@@ -76,7 +92,7 @@ async function openNodeStores(nodeStateDir: string, partyId: string): Promise<No
 type ColdStartTrust = Pick<CadreNodeConfig, 'trustedOwners' | 'seedTrustPolicy' | 'claim'>;
 
 /**
- * The `CadreNodeConfig` for `partyId` over `stores` and `storage`: everything in the resolved
+ * The `CadreNodeConfig` for `partyId` over `stores` and `resources`: everything in the resolved
  * config, plus `trust`.
  *
  * Async only because the `network` block may have to load a transport (`node-network.ts`).
@@ -85,7 +101,7 @@ async function buildNodeConfig(
   config: ResolvedConfig,
   partyId: string,
   stores: NodeStores,
-  storage: NodeStorageHandle,
+  resources: NodeProcessResources,
   trust: ColdStartTrust,
 ): Promise<CadreNodeConfig> {
   return {
@@ -105,7 +121,7 @@ async function buildNodeConfig(
     // operator needs announce-only on an always-on node, surface the field in the CLI config.
     strandFilter: config.strandFilter,
     strandReactivity: config.strandReactivity,
-    storage: storage.config,
+    storage: resources.storage.config,
     network: await resolveNodeNetwork(config.network),
     hibernation: config.hibernation,
     strandWatchInterval: config.strandWatchInterval,
@@ -122,6 +138,10 @@ async function buildNodeConfig(
           debounceMs: config.push.debounceMs,
         }
       : undefined,
+    // Handed over already imported: cadre-core resolves no module itself, and the specifier an
+    // operator wrote reaches it only to be reported back in the status. An empty list means no
+    // host and no timer, which cadre-core owns.
+    extensions: { modules: resources.extensions },
   };
 }
 
@@ -161,7 +181,7 @@ export function claimConfigFor(
  */
 export async function buildClaimedNode(
   config: ResolvedConfig,
-  storage: NodeStorageHandle,
+  resources: NodeProcessResources,
   claim: NodeClaimRecord,
   claimConfig: CadreNodeConfig['claim'],
   dialTargets: readonly SeedDialTarget[] = [],
@@ -169,7 +189,7 @@ export async function buildClaimedNode(
   const stores = await openNodeStores(config.nodeStateDir, claim.partyId);
   await stores.trustedOwnerStore.trust(claim.ownerKey, 'claim');
   retainDialTargets(stores.bootstrapPeerStore, dialTargets);
-  const node = new CadreNode(await buildNodeConfig(config, claim.partyId, stores, storage, {
+  const node = new CadreNode(await buildNodeConfig(config, claim.partyId, stores, resources, {
     trustedOwners: { store: stores.trustedOwnerStore },
     claim: claimConfig,
   }));
@@ -198,14 +218,14 @@ function retainDialTargets(store: BootstrapPeerStore, targets: readonly SeedDial
  */
 export async function buildConfiguredNode(
   config: ResolvedConfig,
-  storage: NodeStorageHandle,
+  resources: NodeProcessResources,
   pinnedKeys: string[],
   seedTrustPolicy: SeedTrustPolicy | undefined,
   claimConfig: CadreNodeConfig['claim'],
 ): Promise<CadreNode> {
   const partyId = config.controlNetwork.partyId;
   const stores = await openNodeStores(config.nodeStateDir, partyId);
-  const node = new CadreNode(await buildNodeConfig(config, partyId, stores, storage, {
+  const node = new CadreNode(await buildNodeConfig(config, partyId, stores, resources, {
     trustedOwners: { store: stores.trustedOwnerStore, pinnedKeys, pinnedSource: 'operator' },
     seedTrustPolicy,
     claim: claimConfig,

@@ -34,11 +34,47 @@ export function validateTree<T>(tree: unknown, root: Checker<T>, options: Valida
   const ctx = new ValidationContext(options.suppliersOf, options.concealUnder);
   const checked = checkRoot(tree, root, ctx);
   if (checked === undefined || ctx.problems.length > 0) {
-    const provenance = options.provenance ?? new Map<string, string>();
-    const lines = ctx.problems.map((p) => `${sourceOf(p.keyPath, provenance, options.configPath)}: ${p.text}`);
+    throw new Error(problemLines(ctx, options).join('\n'));
+  }
+  return checked;
+}
+
+export interface CheckValueOptions extends ValidateOptions {
+  /** The path the checked value sits at, so problems read `extensions[1].options.<key>`. */
+  keyPath: string;
+}
+
+/**
+ * Check ONE value with `checker` at `options.keyPath`, throwing one `Error` listing every problem
+ * in {@link validateTree}'s format — so a value checked after the tree pass reads to an operator
+ * exactly as one checked during it.
+ *
+ * {@link validateTree} cannot serve this: it insists its value is a mapping at the root and
+ * reports paths from `''`, so a problem would read `server` rather than
+ * `extensions[1].options.server`. The caller is `@serfab/cadre-cli`, which runs an extension
+ * package's own `checkOptions` over that entry's options once the package has been imported —
+ * which cannot happen during the tree pass, because only the module knows its own settings
+ * (docs/cadre/extensions.md → "Packages an operator loads on a machine").
+ */
+export function checkValue<T>(value: unknown, checker: Checker<T>, options: CheckValueOptions): T {
+  const ctx = new ValidationContext(options.suppliersOf, options.concealUnder);
+  const checked = checker(value, options.keyPath, ctx);
+  if (checked === undefined || ctx.problems.length > 0) {
+    const lines = problemLines(ctx, options);
+    // `checker` may be third-party code (a package's `checkOptions`), so it may refuse without
+    // recording why. An empty message would be a start failure with nothing in it.
+    if (lines.length === 0) {
+      lines.push(`${configSource(options.configPath)}: ${options.keyPath} was refused, with no reason given`);
+    }
     throw new Error(lines.join('\n'));
   }
   return checked;
+}
+
+/** Every problem on `ctx` as one operator-facing line, each naming where its value came from. */
+function problemLines(ctx: ValidationContext, options: ValidateOptions): string[] {
+  const provenance = options.provenance ?? new Map<string, string>();
+  return ctx.problems.map((p) => `${sourceOf(p.keyPath, provenance, options.configPath)}: ${p.text}`);
 }
 
 function checkRoot<T>(tree: unknown, root: Checker<T>, ctx: ValidationContext): T | undefined {
@@ -60,5 +96,15 @@ function sourceOf(keyPath: string, provenance: ReadonlyMap<string, string>, conf
       envVar = variable;
     }
   }
-  return envVar !== undefined ? `Environment variable ${envVar}` : `Config ${configPath}`;
+  return envVar !== undefined ? `Environment variable ${envVar}` : configSource(configPath);
+}
+
+/**
+ * How a problem that came from the config file names its source — the prefix before the colon on
+ * every such line. Exported so a program reporting a problem this package did not find (cadre-cli
+ * refusing an extension package it could not load) writes the one format an operator reads, rather
+ * than a second one that only happens to match.
+ */
+export function configSource(configPath: string): string {
+  return `Config ${configPath}`;
 }
