@@ -9,8 +9,8 @@ import {
 	type NodeExtensionContext,
 	type NodeExtensionEntry,
 	type NodeExtensionModule,
+	type NodeExtensionStrandActivity,
 } from '../src/node-extension.js';
-import { extensionProtocolId, isValidExtensionProtocolName, InvalidExtensionProtocolNameError } from '../src/node-extension-protocol.js';
 
 /**
  * **What this protects: when a package an operator loaded is allowed to act for the party, and
@@ -30,15 +30,21 @@ import { extensionProtocolId, isValidExtensionProtocolName, InvalidExtensionProt
  *    to a package that is winding up.
  *  - **A package whose `start` throws is disabled alone.** The isolation claim, stated as one
  *    package failing while the next one in the same pass still activates.
- *  - **Two packages cannot see each other's node-local keys.** `list('')` is the one call that
- *    could leak them, because it is the only one with no key to namespace.
+ *  - **Two packages cannot see each other's node-local keys**, and no package can write the one key
+ *    that would fabricate a block id. `list('')` is the call a leak would show in, because it is the
+ *    only one with no key to namespace.
+ *  - **A protocol registered as the package was being stopped is unregistered again.** Otherwise it
+ *    would serve the party's members a package nothing is running, for the life of the node.
+ *  - **An arrival listener that throws disables its own package only.** The third way a package can
+ *    fail, and the one that arrives on a path no peer triggers.
  *  - **Two modules claiming one extension id are refused before the node starts.** At the
  *    activation pass one of them would silently win.
  *
  * The manager, the control node and the key-value store are fakes, so no libp2p node, control
  * database or storage is built. The real seams are covered where they live:
  * `extension-manager.spec.ts` for what `open` refuses, `control-protocol-guard.spec.ts` for the
- * class an extension protocol gets, and `node-extension-fixture.spec.ts` for the whole mechanism
+ * class an extension protocol gets, `node-extension-protocol.spec.ts` for the id and the exchange
+ * a package's handler sits behind, and `node-extension-fixture.spec.ts` for the whole mechanism
  * over a real control network.
  */
 
@@ -66,6 +72,10 @@ interface FakeNode {
 	readonly keys: Map<string, string>;
 	/** What another machine's uninstall does here: the release first, then the handle's database. */
 	tombstone(id: string): Promise<void>;
+	/** Awaited inside the control node's `handle`, so a case can land a tombstone mid-registration. */
+	holdHandle(hold: () => Promise<void>): void;
+	/** Raise one arrival on the node's activity feed, as the strand activity detector does. */
+	arrive(activity: NodeExtensionStrandActivity): void;
 	host(entries: readonly NodeExtensionEntry[]): NodeExtensionHost;
 }
 
@@ -82,8 +92,10 @@ function fakeNode(): FakeNode {
 		delete: async (key) => { keys.delete(key); },
 		list: async (prefix) => [...keys.keys()].filter((key) => key.startsWith(prefix)),
 	};
+	const arrivals = new Set<(activity: NodeExtensionStrandActivity) => void>();
+	let hold: (() => Promise<void>) | undefined;
 	const controlNode = {
-		handle: async (protocol: string) => { order.push(`handle:${protocol}`); },
+		handle: async (protocol: string) => { await hold?.(); order.push(`handle:${protocol}`); },
 		unhandle: async (protocol: string) => { order.push(`unhandle:${protocol}`); },
 	} as unknown as Pick<Libp2p, 'handle' | 'unhandle'>;
 	const manager: NodeExtensionManagerHandle = {
@@ -104,6 +116,8 @@ function fakeNode(): FakeNode {
 
 	return {
 		rows, manager, order, installed, keys,
+		holdHandle(next) { hold = next; },
+		arrive(activity) { for (const listener of [...arrivals]) listener(activity); },
 		async tombstone(id) {
 			// `ExtensionManager.closeHandle`'s own order: the release callback, then the database.
 			rows.delete(id);
@@ -121,7 +135,10 @@ function fakeNode(): FakeNode {
 				extensions: () => manager,
 				controlNode: () => controlNode,
 				nodeLocalStore: async () => store,
-				subscribeStrandActivity: () => () => undefined,
+				subscribeStrandActivity: (listener) => {
+					arrivals.add(listener);
+					return () => arrivals.delete(listener);
+				},
 				onInstalled: (id) => installed.push(id),
 			});
 		},
@@ -261,36 +278,103 @@ describe('when a loaded extension package may act for the party', () => {
 		await host.stop();
 	});
 
+	it('refuses a node-local key that a block listing would read as a block', async () => {
+		const node = fakeNode();
+		node.rows.add('notes');
+		let context: NodeExtensionContext | undefined;
+		const host = node.host([fakeEntry('notes', { start: (ctx) => { context = ctx; } })]);
+		host.arm();
+		await host.runActivationPass('spec');
+
+		// The node-local store shares its base path with block storage, and `sereus-ext/` is the one
+		// namespace in it that Optimystic's block listing does not skip. A file-backed store writes the
+		// key `meta` as `sereus-ext/notes/meta.json`, which that listing reads as the block
+		// `sereus-ext/notes` — so the key is refused rather than left to fabricate one.
+		await expect(context!.local.set('meta', 'x')).rejects.toThrow(/"meta"/);
+		await expect(context!.local.set('seen/meta', 'x')).rejects.toThrow(/"meta"/);
+		// A `meta` that is not the last segment names no metadata file, and is left alone.
+		await expect(context!.local.set('meta/peer-a', 'x')).resolves.toBeUndefined();
+		expect([...node.keys.keys()]).toEqual(['sereus-ext/notes/meta/peer-a']);
+
+		await host.stop();
+	});
+
+	it('unregisters a protocol whose registration was still in flight when the package stopped', async () => {
+		const node = fakeNode();
+		node.rows.add('notes');
+		let registering!: () => void;
+		let finishRegistration!: () => void;
+		const reached = new Promise<void>((resolve) => { registering = resolve; });
+		const gate = new Promise<void>((resolve) => { finishRegistration = resolve; });
+		node.holdHandle(async () => { registering(); await gate; });
+		const host = node.host([fakeEntry('notes', {
+			start: async (context) => { await context.registerProtocol('notify/1.0.0', () => undefined); },
+		})]);
+		host.arm();
+
+		const pass = host.runActivationPass('spec');
+		await reached;
+		// The party withdraws the extension while `node.handle` has not yet resolved, so the
+		// deactivation sweeps a protocol list this registration has not reached. Registering it anyway
+		// would leave the handler serving the party's members a package nothing is running, for the
+		// life of the node.
+		await node.tombstone('notes');
+		finishRegistration();
+		await pass;
+
+		expect(node.order).toEqual([
+			'open:notes',
+			'close:notes',
+			'handle:/sereus/ext/notes/notify/1.0.0',
+			'unhandle:/sereus/ext/notes/notify/1.0.0',
+		]);
+		// And the deactivation's own verdict stands: a package the party withdrew is idle, not failed.
+		expect(host.status()[0]).toMatchObject({ state: 'idle' });
+
+		await host.stop();
+	});
+
+	it('disables a package whose arrival listener throws, and keeps delivering to the others', async () => {
+		await withoutWarnings(async () => {
+			const node = fakeNode();
+			node.rows.add('broken');
+			node.rows.add('notes');
+			const delivered: string[] = [];
+			const host = node.host([
+				fakeEntry('broken', {
+					start: (context) => {
+						context.onStrandActivity(() => { throw new Error('the listener is broken'); });
+					},
+				}),
+				fakeEntry('notes', {
+					start: (context) => { context.onStrandActivity((activity) => delivered.push(activity.strandId)); },
+				}),
+			]);
+			host.arm();
+			await host.runActivationPass('spec');
+
+			// The feed runs on a timer with no remote trigger, so a throw here is the package's own bug
+			// rather than something a peer did — unlike a request handler's throw, which leaves it serving.
+			node.arrive({ strandId: 'strand-1', at: new Date() });
+			await vi.waitFor(() => expect(host.status()[0]).toMatchObject({
+				state: 'failed',
+				detail: expect.stringContaining('the listener is broken') as unknown as string,
+			}));
+			expect(host.status()[1], 'the other package is untouched').toMatchObject({ state: 'active' });
+			expect(delivered).toEqual(['strand-1']);
+
+			// And it stops hearing arrivals, because its listeners went with its run.
+			node.arrive({ strandId: 'strand-2', at: new Date() });
+			expect(delivered).toEqual(['strand-1', 'strand-2']);
+
+			await host.stop();
+		});
+	});
+
 	it('refuses two packages that claim one extension id, naming both modules', () => {
 		const node = fakeNode();
 		const second: NodeExtensionEntry = { ...fakeEntry('notes'), module: '@example/other-notes' };
 		expect(() => node.host([fakeEntry('notes'), second]))
 			.toThrow(/@example\/notes.*@example\/other-notes.*"notes"/s);
-	});
-});
-
-describe('the protocol id an extension package serves', () => {
-	it('builds one id per extension and name', () => {
-		expect(extensionProtocolId('notes', 'notify/1.0.0')).toBe('/sereus/ext/notes/notify/1.0.0');
-	});
-
-	// The name is the one half a package supplies, so every way of reaching outside its own prefix —
-	// or of naming something that is not one protocol — is refused here rather than registered.
-	it.each([
-		['', 'empty'],
-		['notify', 'no version'],
-		['notify/1.0', 'a two-part version'],
-		['notify/1.0.0.0', 'a four-part version'],
-		['notify/1.0.0/extra', 'a second slash'],
-		['../notify/1.0.0', 'a parent segment'],
-		['./notify/1.0.0', 'a dot segment'],
-		['Notify/1.0.0', 'an uppercase letter'],
-		['notify/v1.0.0', 'a non-numeric version'],
-		['notify/01.0.0', 'a zero-padded version'],
-		['no tify/1.0.0', 'a space'],
-		['notify//1.0.0', 'an empty segment'],
-	])('refuses %j (%s)', (name) => {
-		expect(isValidExtensionProtocolName(name)).toBe(false);
-		expect(() => extensionProtocolId('notes', name)).toThrow(InvalidExtensionProtocolNameError);
 	});
 });

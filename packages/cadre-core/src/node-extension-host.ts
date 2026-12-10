@@ -98,8 +98,25 @@ export const EXTENSION_STOP_TIMEOUT_MS = 5_000;
  * `@optimystic/quereus-plugin-optimystic`), so no journal label — `ext-<id>` included — can produce
  * a key under this prefix. That is the only thing keeping a package out of the journal, so a change
  * to this constant means re-checking that argument.
+ *
+ * This is also the one key-value namespace in that store NOT declared in Optimystic's
+ * `NODE_KV_NAMESPACES`, which is the list a file-backed store's block listing skips when it shares a
+ * base path with block storage — and the control scope's does. A listing therefore walks this
+ * prefix, which costs one directory read per package and yields nothing, because
+ * {@link assertLocalKey} refuses the one key that would make it yield: a block id is a directory
+ * holding `meta.json`. Declaring the prefix upstream would be the structural fix; until then that
+ * refusal is what keeps a package from fabricating a block id.
  */
 export const NODE_EXTENSION_LOCAL_KEY_PREFIX = 'sereus-ext/';
+
+/**
+ * The one key-name a node-local key may not end in. A file-backed store writes the key `a/b` as the
+ * file `a/b.json`, and Optimystic's block listing yields every directory holding a `meta.json` as a
+ * block id (`FileBatchBackend.listBlockIds`) — so a package writing the key `meta` would make this
+ * node report `sereus-ext/<extensionId>` as a block it holds. See the NOTE on
+ * {@link NODE_EXTENSION_LOCAL_KEY_PREFIX}.
+ */
+const RESERVED_LOCAL_KEY_SEGMENT = 'meta';
 
 /** What one node-local key may be made of: one or more `/`-separated segments within this charset. */
 const LOCAL_KEY_SEGMENT = /^[A-Za-z0-9._~@+-]+$/;
@@ -428,6 +445,17 @@ export class NodeExtensionHost {
 			const remotePeerId = (rawConnection as Connection).remotePeer.toString();
 			await answerExtensionRequest(rawStream as ControlStream, protocolId, remotePeerId, handler);
 		}, { runOnLimitedConnection: true });
+		// A deactivation that began while this registration was in flight has already swept
+		// `active.protocols`, so pushing onto it now would leave the handler registered for the life
+		// of the node — serving the party's members a package nothing is running. `deactivate` clears
+		// `supervised.active` before it awaits anything, so this check cannot miss one. It does not
+		// throw: the deactivation's own verdict stands (see the NOTE in {@link activate}), and the
+		// package has an aborted signal telling it to wind up.
+		if (supervised.active !== active) {
+			log('%s: %s was registered as the package stopped; unregistering it', supervised.extensionId, protocolId);
+			await this.unregisterProtocols(supervised.extensionId, [protocolId]);
+			return;
+		}
 		active.protocols.push(protocolId);
 		log('%s serves %s', supervised.extensionId, protocolId);
 	}
@@ -480,7 +508,7 @@ export class NodeExtensionHost {
 		}
 		supervised.active = null;
 		log('deactivating %s (%s)', supervised.extensionId, why);
-		await this.unregisterProtocols(supervised.extensionId, active);
+		await this.unregisterProtocols(supervised.extensionId, active.protocols);
 		active.activityListeners.clear();
 		active.abort.abort(new Error(`extension package ${supervised.extensionId} is stopping: ${why}`));
 		const failure = await this.callStop(supervised);
@@ -500,10 +528,10 @@ export class NodeExtensionHost {
 		}
 	}
 
-	/** No new inbound stream reaches the package: its protocols go before anything else. */
-	private async unregisterProtocols(extensionId: string, active: ActivePackage): Promise<void> {
+	/** No new inbound stream reaches the package: its protocols go before anything else. `protocols` is emptied. */
+	private async unregisterProtocols(extensionId: string, protocols: string[]): Promise<void> {
 		const node = this.deps.controlNode();
-		for (const protocolId of active.protocols.splice(0)) {
+		for (const protocolId of protocols.splice(0)) {
 			if (!node) {
 				continue;
 			}
@@ -623,22 +651,40 @@ function namespacedLocalStore(store: IKVStore, extensionId: string): NodeExtensi
 }
 
 /**
- * The key, if it is one this store may hold. A key becomes a file path in a filesystem-backed
- * store, so a `..` segment would write outside the party's own storage directory, and an empty
- * segment or a backslash would name something the store cannot read back.
+ * The key, if it is one this store may hold: {@link assertLocalPathShape}, and not one whose last
+ * segment would make a file a block listing reads as metadata
+ * ({@link RESERVED_LOCAL_KEY_SEGMENT}). A prefix is not held as a record and so is not refused for
+ * that, which is why the two checks are apart.
  */
 function assertLocalKey(extensionId: string, key: string): string {
+	assertLocalPathShape(extensionId, key, 'key');
 	const segments = key.split('/');
-	const valid = key.length > 0 && key.length <= MAX_LOCAL_KEY_LENGTH
-		&& segments.every((segment) => LOCAL_KEY_SEGMENT.test(segment) && segment !== '.' && segment !== '..');
-	if (!valid) {
+	if (segments[segments.length - 1] === RESERVED_LOCAL_KEY_SEGMENT) {
 		throw new Error(
-			`Extension ${JSON.stringify(extensionId)} cannot use the node-local key ${JSON.stringify(key)}: a key is `
-			+ `1-${MAX_LOCAL_KEY_LENGTH} characters of one or more '/'-separated segments within `
-			+ "[A-Za-z0-9._~@+-], and no segment may be '.' or '..' (a key becomes a file name)."
+			`Extension ${JSON.stringify(extensionId)} cannot use the node-local key ${JSON.stringify(key)}: no key may `
+			+ `end in the segment ${JSON.stringify(RESERVED_LOCAL_KEY_SEGMENT)}, because a key becomes a file name and `
+			+ "that one is read as a stored block's metadata file."
 		);
 	}
 	return key;
+}
+
+/**
+ * The shape both a key and a listing prefix must have. Each becomes a file path in a
+ * filesystem-backed store, so a `..` segment would reach outside the party's own storage directory,
+ * and an empty segment or a backslash would name something the store cannot read back.
+ */
+function assertLocalPathShape(extensionId: string, path: string, what: 'key' | 'prefix'): void {
+	const segments = path.split('/');
+	const valid = path.length > 0 && path.length <= MAX_LOCAL_KEY_LENGTH
+		&& segments.every((segment) => LOCAL_KEY_SEGMENT.test(segment) && segment !== '.' && segment !== '..');
+	if (!valid) {
+		throw new Error(
+			`Extension ${JSON.stringify(extensionId)} cannot use the node-local ${what} ${JSON.stringify(path)}: it is `
+			+ `1-${MAX_LOCAL_KEY_LENGTH} characters of one or more '/'-separated segments within `
+			+ "[A-Za-z0-9._~@+-], and no segment may be '.' or '..' (it becomes a file name)."
+		);
+	}
 }
 
 /**
@@ -657,6 +703,6 @@ function assertLocalPrefix(extensionId: string, prefix: string): string {
 			+ 'lists by group rather than by matching text.'
 		);
 	}
-	assertLocalKey(extensionId, prefix.slice(0, -1));
+	assertLocalPathShape(extensionId, prefix.slice(0, -1), 'prefix');
 	return prefix;
 }

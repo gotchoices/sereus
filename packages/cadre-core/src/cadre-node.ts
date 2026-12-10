@@ -1566,8 +1566,10 @@ export class CadreNode implements SAppIdLookup {
     // The extension packages the operator loaded. Built here, before anything starts, because its
     // constructor refuses a module built for another release and two modules claiming one
     // extension id — a node must not come up having silently picked one of them. It opens nothing
-    // and holds no timer until {@link start} arms it.
-    this.extensionHost = config.extensions
+    // and holds no timer until {@link start} arms it. An EMPTY list builds none at all, so a
+    // configuration that reached the key without naming a package costs no pass and no timer, which
+    // is what `CadreNodeConfig.extensions` promises.
+    this.extensionHost = config.extensions && config.extensions.modules.length > 0
       ? new NodeExtensionHost({
         partyId: config.controlNetwork.partyId,
         modules: config.extensions.modules,
@@ -1928,11 +1930,16 @@ export class CadreNode implements SAppIdLookup {
       this.extensionWatch = this.controlDatabase.watchTables(
         ['CadreControl.Extension', 'CadreControl.Revocation'],
         async () => {
-          await this.extensions?.reconcileOpenExtensions();
-          // The same change is the install edge a loaded extension package waits for. Nothing is
-          // read here: the host's own pass is what reads, and it holds no timer and does no work
-          // on a node with no packages configured.
-          this.extensionHost?.notifyChanged('the party\'s Extension rows changed');
+          try {
+            await this.extensions?.reconcileOpenExtensions();
+          } finally {
+            // The same change is the install edge a loaded extension package waits for, and it is
+            // not the reconcile's to lose: a reconcile that throws is the open HANDLES failing to
+            // catch up, which says nothing about whether a package may now start. Nothing is read
+            // here — the host's own pass is what reads, and it holds no timer and does no work on
+            // a node with no packages configured.
+            this.extensionHost?.notifyChanged('the party\'s Extension rows changed');
+          }
         },
         { label: 'extensions', backstopMs: this.controlReconcileBackstopMs() });
       // Committed-delete seam → write-while-alone revocation queue. Same wiring
