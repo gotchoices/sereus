@@ -20,6 +20,7 @@ The node's duties, each with the document that owns the mechanism:
 8. **Hibernates idle strands and wakes them**, when hibernation is enabled ([Strand hibernation and wake](../strands/hibernation.md)).
 9. **Publishes a device push token**, on a phone (`CadreNode.registerDeviceToken`), so an always-on node can wake it by push ([Push wake](../strands/hibernation.md#push-wake)).
 10. **Relays connections for the party's other machines**, when its relay server is on ([Relays](../network/relay.md)).
+11. **Holds the party's installed extensions open** — opened on demand, closed at stop, never hibernated ([Control database extensions](extensions.md)).
 
 ### The node's address record
 

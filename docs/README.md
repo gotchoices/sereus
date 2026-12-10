@@ -30,6 +30,7 @@ An index of the documentation by task and by folder. Every reader starts with [C
 - [The control schema](cadre/control-schema.md): the control tables, row authorization, schema versions.
 - [Control database replication](cadre/control-replication.md): cluster sizes, catch-up, read and write retry.
 - [How a party's machines converge](cadre/control-convergence.md): auto-connect, writes made while alone, change subscriptions.
+- [Control database extensions](cadre/extensions.md): a party's own private tables on its control network, installing and opening one, the trust boundary.
 - [Who a node trusts and admits](cadre/control-security.md): the anchor, seed trust, the connection gate, the protocol guard.
 - [Owner keys](cadre/owner-keys.md): the signer, export and import, owner grants, removal.
 - [Adding and removing machines](cadre/membership.md): seeds, claims, cadre invitations.

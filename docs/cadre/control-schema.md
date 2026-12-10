@@ -2,7 +2,7 @@
 
 This document describes the tables of a cadre's control database, how a row in them is authorized and removed, and how the schema changes between releases. It is for maintainers who change `schemas/control.qsql`, and for app developers and operators whose node refuses to open a control store.
 
-Related: [who a node trusts and admits](control-security.md), [owner keys](owner-keys.md), [adding and removing machines](membership.md), [control database replication](control-replication.md), [how a party's machines converge](control-convergence.md).
+Related: [who a node trusts and admits](control-security.md), [owner keys](owner-keys.md), [adding and removing machines](membership.md), [control database replication](control-replication.md), [how a party's machines converge](control-convergence.md), [control database extensions](extensions.md).
 
 The schema is `CadreControl`, declared in `schemas/control.qsql`. The comments in that file own every column and constraint: what a check verifies, which fields a signature covers, and why. This document gives the model those comments assume.
 

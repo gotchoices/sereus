@@ -2,7 +2,7 @@
 
 This document describes how a cadre's control database is stored and replicated across the party's nodes: which Optimystic network carries it, how many nodes hold each block and why, how a node that joins late receives blocks written before it arrived, and how a node serializes and retries its own control reads and writes. It is for maintainers changing `ControlDatabase`, the cluster policies or the retry classifiers.
 
-Related: [the control schema](control-schema.md) · [how a party's machines converge](control-convergence.md) · [deadlines and the link budget](../network/deadlines.md) · [the unbuilt consistency design](../design/control-consistency.md)
+Related: [the control schema](control-schema.md) · [how a party's machines converge](control-convergence.md) · [control database extensions](extensions.md) · [deadlines and the link budget](../network/deadlines.md) · [the unbuilt consistency design](../design/control-consistency.md)
 
 ## Control tables are network-backed
 

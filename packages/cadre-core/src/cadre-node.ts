@@ -74,7 +74,8 @@ import type {
   PendingJoinStatus,
   FormationReadinessGap,
   FormationReadyResponse,
-  StrandStatus
+  StrandStatus,
+  InstalledExtension
 } from './types.js';
 import { controlClusterPolicy, CONTROL_REPLICATION_BREADTH, DEFAULT_CHECKIN_WINDOW_MS, DEFAULT_CONNECTION_MONITOR } from './types.js';
 import { generatePrivateKey } from '@optimystic/quereus-plugin-crypto';
@@ -179,6 +180,12 @@ import { EnrollmentService } from './enrollment.js';
 import { HibernationManager, type HibernationCallbacks } from './hibernation-manager.js';
 import { secretTag } from './secret-tag.js';
 import { ControlDatabase, generateStampId, isPendingJoinConflict, isStrandIdConflict, IssuedRowNotHereYetError, pendingJoinId, type CadrePeerRetouchOutcome, type FoundingInvite, type JoinRequestFields, type PendingPartyKeyEntry, type RevokedRowRef } from './control-database.js';
+import {
+  ExtensionManager,
+  type ExtensionDefinition,
+  type ExtensionHandle,
+  type ExtensionUninstallOptions
+} from './extension-manager.js';
 import {
   CadreInviteHandler,
   encodeCadreInvitation,
@@ -656,6 +663,21 @@ export class CadreNode implements SAppIdLookup {
    */
   private trustedOwnerStore: TrustedOwnerStore | null = null;
   private controlNode: Libp2p | null = null;
+  /**
+   * This node's control database extensions: one handle per installed extension it has open
+   * ({@link installExtension}). Built in {@link start} once the control database is up, and
+   * nothing is opened until an app asks — an extension must not enter the budgeted control start
+   * (`control-start-storage-op-budget.spec.ts`).
+   */
+  private extensions: ExtensionManager | null = null;
+  /**
+   * The subscription that closes an open extension whose `CadreControl.Extension` row the party
+   * has tombstoned. `Revocation` is watched beside `Extension` because the tombstone is what a
+   * sibling's withdrawal replicates here, and because a table this `Database` has not read hears
+   * only local commits (`table-change-watch.ts`) — `Revocation` is read at start, `Extension` is
+   * not read until something lists or opens an extension.
+   */
+  private extensionWatch: TableChangeWatch | null = null;
   /**
    * Where this MACHINE is reachable from outside — the declared hosts and which of this
    * machine's bound ports they reach, which every node it runs expands against its own bound
@@ -1854,6 +1876,27 @@ export class CadreNode implements SAppIdLookup {
         ['CadreControl.StrandPartyKey', 'CadreControl.PendingStrandPartyKey'],
         () => this.onPartyKeyTablesChanged(),
         { label: 'strand-party-key', backstopMs: this.controlReconcileBackstopMs() });
+      // The extensions seam. The manager is built here — it reads everything it needs through
+      // callbacks, so building it opens nothing and costs nothing — and the watch beside it is
+      // what makes the party's withdrawal of an extension take effect on this machine: a
+      // tombstoned `Extension` row closes the handle and emits `extension:uninstalled`, because
+      // an extension whose row has gone must stop being writable through this node.
+      this.extensions = new ExtensionManager({
+        partyId: this.config.controlNetwork.partyId,
+        networkName: this.controlNetworkName(),
+        controlNode: () => ({ node: this.controlNode!, coordinatedRepo }),
+        journal: async () => (await this.resolveControlStorage())?.storage.kv,
+        controlDatabase: () => this.controlDatabase!,
+        ownerSigner: () => this.getOwnerSigner(),
+        controlWriteCouldFork: () => this.controlWriteCouldFork(),
+        cohortReachability: () => (this.controlNode as Libp2pNodeWithRepo | null)?.cohortReachability,
+        committedAlone: () => this.committedAlone(),
+        onUninstalled: (id) => this.emit('extension:uninstalled', { id }),
+      });
+      this.extensionWatch = this.controlDatabase.watchTables(
+        ['CadreControl.Extension', 'CadreControl.Revocation'],
+        () => this.extensions?.reconcileOpenExtensions() ?? Promise.resolve(),
+        { label: 'extensions' });
       // Committed-delete seam → write-while-alone revocation queue. Same wiring
       // window argument as the membership listener above.
       this.controlDatabase.setGuardedDeleteListener((revocation) => this.noteGuardedDelete(revocation));
@@ -3484,7 +3527,15 @@ export class CadreNode implements SAppIdLookup {
       const loadChain = this.invitationChainSource(this.controlDatabase, false);
       const rows = await this.controlDatabase.queryCadrePeers(false);
       const members = this.authorizedAmong(rows, await this.chainFor(rows, loadChain));
+      // Read before the snapshot is replaced: `controlWriteCouldFork` asks only whether the party
+      // has any other authorized member, so that is the one membership change the extension
+      // queues' gate can turn on — the party's last other machine being removed opens the gate
+      // for a machine that is alone and will stay alone.
+      const hadOtherMembers = this.authorizedControlPeers.size > 0;
       this.authorizedControlPeers = new Set(members.map((m) => m.peerId));
+      if (hadOtherMembers !== (this.authorizedControlPeers.size > 0)) {
+        this.extensions?.notifyCohortChanged();
+      }
       log('refreshAuthorizedControlPeers(%s): %d authorized peer(s)', reason, this.authorizedControlPeers.size);
       // Remember the party's size for the NEXT launch's control-node repair yardstick
       // (see `enrolled-machine-store.ts`): this is the only place the count is known,
@@ -5944,6 +5995,10 @@ export class CadreNode implements SAppIdLookup {
       return;
     }
     this.controlSiblingReachable = reachable;
+    // Both directions, before the early return below: the extension queues' gate answers on this
+    // predicate, so a transaction held while this node was alone drains on the rise, and one
+    // about to be sent re-checks on the fall rather than committing into a fork.
+    this.extensions?.notifyCohortChanged();
     if (!reachable) {
       return;
     }
@@ -6700,6 +6755,19 @@ export class CadreNode implements SAppIdLookup {
     if (this.webrtcUpgrade) {
       this.webrtcUpgrade.stop();
       this.webrtcUpgrade = null;
+    }
+
+    // Every open extension, BEFORE the control database closes and the control node stops: each
+    // extension rides that node's repo and its storage, and its own release order is its queue,
+    // then its transaction bridge, then its collection factory (`connectToExtension`). Here
+    // rather than in `stop()` for the reason this method's own comment gives — a failed `start()`
+    // comes here too.
+    this.extensionWatch?.dispose();
+    this.extensionWatch = null;
+    if (this.extensions) {
+      const extensions = this.extensions;
+      this.extensions = null;
+      await extensions.closeAll().catch((error: unknown) => log('Closing the open extensions failed: %o', error));
     }
 
     // Close control database (this also shuts down the collection factory).
@@ -8171,6 +8239,92 @@ export class CadreNode implements SAppIdLookup {
       throw new Error('CadreNode must be started before listing validation keys');
     }
     return await this.controlDatabase.queryValidationKeys();
+  }
+
+  // ============================================================================
+  // Control database extensions (docs/cadre/extensions.md)
+  // ============================================================================
+
+  /**
+   * Install one extension in this party — a named, versioned set of tables kept on the party's
+   * control network, reaching exactly the machines the control database reaches — and return the
+   * open handle.
+   *
+   * An owner machine only: the party's consent is an owner-signed `CadreControl.Extension` row.
+   * An id this party already has a live row for is not installed twice; the call is then
+   * {@link openExtension}, so a repeat install writes and creates nothing.
+   *
+   * Refused while this machine can reach none of the party's other machines and the party has
+   * others, because the empty collections an install creates would fork if another machine
+   * created them too ({@link ExtensionInstallRefusedError}, code `alone`). A party with no other
+   * machines cannot fork, so a founder on its own installs at once.
+   *
+   * @throws ExtensionInstallRefusedError `alone`, before any write; ExtensionsUnreadableError
+   *   when this party's installed extensions could not be read at all; InvalidExtensionIdError;
+   *   or when the node is not started or holds no owner signer.
+   */
+  async installExtension(def: ExtensionDefinition): Promise<ExtensionHandle> {
+    return await this.requireExtensions(`install extension ${def.id}`).install(def);
+  }
+
+  /**
+   * Open an extension this party has installed, and return the handle its app reads and writes
+   * through. One handle per id per node: a second call for an id this node already has open
+   * answers with the same handle, and closing is the node's job — `stop()` closes them all.
+   *
+   * Refused with `ExtensionNotInstalledError` when the party has no live row for the id.
+   *
+   * Refused with {@link ExtensionOpenRefusedError} (code `alone`) when this is the FIRST open on
+   * this machine and it can reach none of the party's other machines: a first open applies the
+   * extension's schema to this machine's own catalog, which creates the tables and so could
+   * invent a second copy of collections the installer already created. Retryable — try again once
+   * {@link hasReachableControlSibling} answers true, for which `control:connected` is the coarse
+   * signal. Every later open on this machine needs nobody.
+   */
+  async openExtension(def: ExtensionDefinition): Promise<ExtensionHandle> {
+    return await this.requireExtensions(`open extension ${def.id}`).open(def);
+  }
+
+  /**
+   * Withdraw this party's consent for an extension: the owner-signed tombstone over its
+   * `CadreControl.Extension` row. Every machine of the party then stops opening it, and this
+   * node's own handle is closed (`extension:uninstalled`).
+   *
+   * Refuses while the extension's write queue on this machine holds transactions, unless
+   * `options.discardQueued` — the app was told each of those writes was saved, so dropping them
+   * is the user's choice. The check and the discard run before the control write, so an uninstall
+   * refused afterwards leaves them discarded. Same rule as leaving a strand
+   * (docs/strands/writes.md → "Leaving a strand with unsent transactions").
+   *
+   * The extension's stored tables and their collections STAY: Optimystic cannot drop a
+   * collection, so this hides the extension rather than erasing it, and installing the same id
+   * again resumes the same rows (docs/cadre/extensions.md → "Limits and accepted tradeoffs").
+   *
+   * @throws ExtensionQueueNotEmptyError when the queue holds transactions and `discardQueued` is
+   *   not set; nothing was written. Or when the node is not started or holds no owner signer.
+   */
+  async uninstallExtension(id: string, options?: ExtensionUninstallOptions): Promise<void> {
+    await this.requireExtensions(`uninstall extension ${id}`).uninstall(id, options);
+  }
+
+  /**
+   * Every extension this party has installed, in id order. Read-only, so unlike the three above it
+   * needs no owner signer.
+   *
+   * @throws ExtensionsUnreadableError when the read reached no answer at all, rather than
+   *   answering with an empty list — an app that treated that as "none installed" would offer to
+   *   re-install an extension the party already has.
+   */
+  async listExtensions(): Promise<readonly InstalledExtension[]> {
+    return await this.requireExtensions('list extensions').list();
+  }
+
+  /** The extensions seam, which exists from the moment the control database is up in {@link start}. */
+  private requireExtensions(action: string): ExtensionManager {
+    if (!this._running || !this.extensions) {
+      throw new Error(`CadreNode must be started before attempting to ${action}`);
+    }
+    return this.extensions;
   }
 
   /**

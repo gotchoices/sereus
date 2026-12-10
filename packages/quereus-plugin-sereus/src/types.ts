@@ -334,6 +334,19 @@ export interface ExtensionConnectionOptions {
 	 * Registered before any table opens, so every table takes it.
 	 */
 	readonly cohortReachability?: ICohortReachability;
+	/**
+	 * Asked once, after the catalog hydrate and BEFORE `apply schema`, only when this machine's
+	 * catalog holds no table of this extension — a COLD apply, which runs `create table` and so
+	 * invents this extension's collections. THROW to refuse the connect; the throw reaches the
+	 * caller unwrapped, with the plugin released.
+	 *
+	 * It exists because a cold apply is the one step of a connect that can fork the extension:
+	 * two machines that each invent the same empty collection while apart take it to the same
+	 * revision with different content, and nothing heals that. The layer above refuses a cold
+	 * apply while it can fork (`ExtensionManager` in `@serfab/cadre-core`); a warm apply invents
+	 * nothing and is never asked.
+	 */
+	readonly refuseColdApply?: () => Promise<void>;
 }
 
 /**

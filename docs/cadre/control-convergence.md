@@ -138,6 +138,8 @@ So a write that no caller waits on does not commit while no sibling is reachable
 
 A write that a caller awaits commits alone and is queued for re-issue: `registerSelf`, `registerDeviceToken`, a membership write, `requestJoin`. So is the recorded outcome of a join attempt already made, which exists only in memory until it is written. A party with no other members cannot fork, so a founder on its own writes at once.
 
+A write to one of the party's [extensions](extensions.md) uses this queue not at all. Such a write is never committed alone: the extension's own write queue holds it until the same predicate passes, so there is nothing to re-issue afterwards.
+
 ### Owner-key changes are refused while alone
 
 An `OwnerKey` insert has no re-issue path, because the table permits no update and so leaves no row to re-issue. `CadreNode.addOwner` therefore refuses before any write, with `OwnerKeyAddRefusedError` and code `alone`, when no sibling is reachable and the party has other authorized members. The owner retries once a sibling is reachable.

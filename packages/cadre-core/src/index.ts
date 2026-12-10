@@ -272,6 +272,32 @@ export {
 // because this is the package a node embedder has.
 export { isValidExtensionId, assertExtensionId, InvalidExtensionIdError } from '@serfab/quereus-plugin-sereus';
 
+// Control database extensions: a party's own named, versioned set of tables, kept on the control
+// network its machines already share and reaching exactly those machines
+// (docs/cadre/extensions.md). `CadreNode.installExtension` / `openExtension` /
+// `uninstallExtension` / `listExtensions` are the API; everything here is what they take and
+// hand back.
+export {
+  ExtensionInstallRefusedError,
+  ExtensionOpenRefusedError,
+  ExtensionNotInstalledError,
+  ExtensionsUnreadableError,
+  ExtensionQueueNotEmptyError,
+  ExtensionStorageUnavailableError,
+  type ExtensionDefinition,
+  type ExtensionHandle,
+  type ExtensionApproval,
+  type ExtensionInstallRefusal,
+  type ExtensionOpenRefusal,
+  type ExtensionUninstallOptions
+} from './extension-manager.js';
+// An extension's write queue: a strand's, minus the two methods that would leave it — the mode is
+// load-bearing on the control network and an app does not get to turn it off.
+export type { ExtensionOfflineController } from '@serfab/quereus-plugin-sereus';
+// What `connectToExtension` refuses a schema text or a volatile journal with, so an app can name
+// the refusal without depending on the plugin package.
+export { ExtensionSchemaMalformedError, ExtensionJournalNotDurableError, ExtensionSchemaVersionError, ExtensionStoreIncompatibleError } from '@serfab/quereus-plugin-sereus';
+
 // Strand database
 export { StrandDatabase, type StrandDatabaseConfig, type StrandDatabaseOffline } from './strand-database.js';
 export type { StrandCommitDurability, StrandCommitHeld } from './strand-commit-durability.js';

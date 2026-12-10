@@ -2341,6 +2341,23 @@ export interface CadreNodeEvents {
    * longer succeed. Stopping the node and deleting the cadre's data are the embedder's.
    */
   'cadre:removed': CadreRemoval;
+  /**
+   * Emitted when an extension this node had open has stopped being writable through it, because
+   * the party withdrew its consent: the `CadreControl.Extension` row was tombstoned here
+   * (`CadreNode.uninstallExtension`) or on another machine, and the tombstone reached this one.
+   * The handle's `database` is closed; a later `openExtension` for the id is refused with
+   * `ExtensionNotInstalledError` until an owner installs it again.
+   *
+   * Emitted only for an extension this node actually had open, and once per closing. The
+   * extension's stored rows are not erased — nothing can drop an Optimystic collection — so a
+   * re-install of the same id resumes them (docs/cadre/extensions.md → "Limits and accepted
+   * tradeoffs").
+   *
+   * It is the only extension event. Unlike a strand's, an extension's `Database` is never closed
+   * and rebuilt underneath the app, so the handle outlives everything else an app would subscribe
+   * for, and the app reads `handle.offline` directly rather than through node events.
+   */
+  'extension:uninstalled': { id: string };
 }
 
 // ============================================================================

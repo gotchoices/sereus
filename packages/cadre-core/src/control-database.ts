@@ -16,7 +16,7 @@ import { refuseIncompatibleControlStore } from './control-schema-version.js';
 import { decodeAlwaysOn } from './node-class.js';
 import type { PublishedProfile } from './node-class.js';
 import { canonicalDatetime } from './canonical-datetime.js';
-import { controlAuthorizationFields, unboundAuthorizationFields, cadreInviteRowFields, ownerGrantRowFields, strandPeerRowFields, pendingStrandPartyKeyRowFields, CONTROL_TABLES } from './control-authorization.js';
+import { controlAuthorizationFields, unboundAuthorizationFields, extensionAuthorizationFields, cadreInviteRowFields, ownerGrantRowFields, strandPeerRowFields, pendingStrandPartyKeyRowFields, CONTROL_TABLES } from './control-authorization.js';
 import type { ControlTable, RevocableTable, BoundControlDomain, UnboundControlDomain, ControlAction, CadreInviteSignedFields, OwnerGrantSignedFields, StrandPeerSignedFields } from './control-authorization.js';
 import { requireEd25519PublicKeyB64 } from './ed25519-key.js';
 import { strandMemberKeyPair } from './strand-member-key.js';
@@ -300,7 +300,7 @@ export function buildAuthorizationMessage(
   partyId: string,
   rowFields: string[],
 ): Uint8Array {
-  return digest(controlAuthorizationFields(domain, action, partyId, rowFields), 'sha256', 'bytes') as Uint8Array;
+  return digestAuthorizationFields(controlAuthorizationFields(domain, action, partyId, rowFields));
 }
 
 /**
@@ -312,7 +312,39 @@ function buildUnboundAuthorizationMessage(
   action: ControlAction,
   rowFields: string[],
 ): Uint8Array {
-  return digest(unboundAuthorizationFields(domain, action, rowFields), 'sha256', 'bytes') as Uint8Array;
+  return digestAuthorizationFields(unboundAuthorizationFields(domain, action, rowFields));
+}
+
+/**
+ * The bytes an owner signs to approve one action of one control database EXTENSION
+ * (`ExtensionHandle.signOwner`): {@link buildAuthorizationMessage}'s layout over the `Ext.<id>`
+ * domain ({@link extensionAuthorizationFields}).
+ *
+ * `extensionId` comes from the handle the application holds and never from the caller, so an
+ * application cannot ask for an approval tagged with another extension's domain — or with a
+ * control one, which the disjoint domain sets already make unverifiable either way.
+ *
+ * Nothing in this repository verifies these: an extension's own SQL cannot reach
+ * `CadreControl.OwnerKey`, so an extension that wants a tamper-evident record stores the signer
+ * and the signature on its row and its app verifies them against `ExtensionHandle.ownerKeys()`
+ * (docs/cadre/extensions.md → "The trust boundary").
+ */
+export function buildExtensionApprovalMessage(
+  extensionId: string,
+  action: string,
+  partyId: string,
+  rowFields: readonly string[],
+): Uint8Array {
+  return digestAuthorizationFields(extensionAuthorizationFields(extensionId, action, partyId, rowFields));
+}
+
+/**
+ * The ONE place a field vector becomes signable bytes: the crypto plugin's injective multi-field
+ * encoding, SHA-256, raw bytes. Every signer above goes through it so the byte layout has a single
+ * definition, as the field vectors have one in `control-authorization.ts`.
+ */
+function digestAuthorizationFields(fields: readonly string[]): Uint8Array {
+  return digest(fields, 'sha256', 'bytes') as Uint8Array;
 }
 
 /**
@@ -1604,6 +1636,16 @@ export class ControlDatabase {
 
     // Declaring runs no DDL; it only records the declaration the check and the apply both read.
     await this.db!.exec(declaration);
+    // NOTE: accepted tradeoff — the hydrate that ran before this reads the network's ONE catalog
+    // tree, so on a party with an extension installed it has put that extension's tables into
+    // this `Database`'s catalog too. Harmless and left alone: `apply schema CadreControl` is
+    // scoped, every empty-collection step names its schemas, and nothing in cadre-core reads an
+    // extension's tables through the control database. An extension's own connect does the
+    // opposite narrowing, because its handle is an application's and its writes must not go round
+    // the write lock (`narrowCatalogToExtension` in `@serfab/quereus-plugin-sereus`;
+    // docs/cadre/extensions.md → "Limits and accepted tradeoffs"). Revisit if cadre-core ever
+    // runs an unqualified statement over this catalog, or if the extra records show up in the
+    // control start's storage-op budget.
     // The apply below is also the MIGRATION of a warm store written under an older control
     // schema version: its diff runs each version's changes in order, every one applied to a
     // table's catalog record without a row rewritten, and ends by recording this build's version

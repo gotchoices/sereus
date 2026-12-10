@@ -82,8 +82,10 @@ export class ExtensionJournalNotDurableError extends Error {
  * Steps, mirroring {@link import('./compose-strand.js').composeStrand}: check the schema text,
  * register the crypto and optimystic plugins, register `party_id()`, register the caller's
  * reachability gate and the control node, route the default vtab to optimystic, hydrate the
- * catalog, declare the extension's schema, refuse a store this build must not apply it to, apply
- * it — and only then enter the offline queue.
+ * catalog, narrow it to this extension's own schema and let the caller refuse a cold apply
+ * ({@link narrowCatalogToExtension}, {@link ExtensionConnectionOptions.refuseColdApply}), declare
+ * the extension's schema, refuse a store this build must not apply it to, apply it — and only then
+ * enter the offline queue.
  *
  * `options.extensionId` is checked here ({@link assertExtensionId}), not merely assumed valid: by
  * the time the id has reached the plugin config it is a Quereus schema name, a segment of every
@@ -103,7 +105,7 @@ export async function connectToExtension(
 	db: Database,
 	options: ExtensionConnectionOptions
 ): Promise<ExtensionConnection> {
-	const { extensionId, networkName, partyId, libp2pNode, coordinatedRepo, schema, schemaVersion, journal, cohortReachability } = options;
+	const { extensionId, networkName, partyId, libp2pNode, coordinatedRepo, schema, schemaVersion, journal, cohortReachability, refuseColdApply } = options;
 
 	// Up front, so an unusable id, a declaration that is not this extension's, or a journal that
 	// cannot keep an acknowledgement fails before any plugin registration has happened.
@@ -170,6 +172,20 @@ export async function connectToExtension(
 		// nothing. No-op on a cold store (`{ tables: 0, indexes: 0 }`).
 		const hydrated = await pluginResult.hydrate(db);
 		log('Hydrated extension %s (tables=%d, indexes=%d)', extensionId, hydrated.tables, hydrated.indexes);
+		// The hydrate's catalog is the Optimystic plugin's ONE catalog tree per network
+		// (`tree://optimystic/schema`), which on a control network also holds every
+		// `CadreControl` table's record — so a bare hydrate puts the party's whole control
+		// schema into this extension's `Database`. Dropped here, before anything can run a
+		// statement, so an extension's SQL reaches its own tables and nothing else: the
+		// control tables are the control database's to write, under its write lock and its
+		// own queue-free connection (docs/cadre/extensions.md → "What an extension is").
+		const hydratedOwn = narrowCatalogToExtension(db, extensionId);
+		// A cold apply is the fork hazard, so the layer above gets to refuse it here — after the
+		// hydrate, which is what answers "cold", and before the apply that would invent the
+		// collections. A warm apply re-emits nothing and is never asked.
+		if (hydratedOwn === 0) {
+			await refuseColdApply?.();
+		}
 
 		// Declaring runs no DDL; it only records the declaration the check and the apply both read. The
 		// apply below is also the MIGRATION of a warm store written under an older version of this
@@ -181,6 +197,13 @@ export async function connectToExtension(
 		// open until the queue drains. Unreachable on a first version, which has nothing to change, and
 		// `composeStrand`'s step 7 (`applyAppSchemaOrDefer`) is the machinery to copy if a released
 		// extension ever ships a version that changes how a table's rows are stored.
+		//
+		// NOTE: this writes the extension's table records into the network's ONE catalog collection,
+		// the same one the control database's own `apply schema` writes (`narrowCatalogToExtension`).
+		// No overlap today: the control apply runs inside the control database's bring-up, before any
+		// extension can be opened, and an extension is opened on demand afterwards. If a control
+		// schema migration ever runs on a node with an extension open, the two applies can conflict
+		// on that collection and one will have to retry.
 		await db.exec(`apply schema ${extensionId};`);
 		log('Applied schema for extension %s', extensionId);
 
@@ -206,6 +229,39 @@ export async function connectToExtension(
 			await releaseOptimysticPlugin(pluginResult, null);
 		},
 	};
+}
+
+/**
+ * Drop every schema the catalog hydrate put into `db` that is not `extensionId`'s, and return how
+ * many tables of the extension's OWN schema the hydrate found.
+ *
+ * Two jobs, one walk. **Isolation:** the Optimystic plugin keeps one catalog tree per network and
+ * lists every table in it, so hydrating an extension over a party's control network also hydrates
+ * `CadreControl` — removed here so an extension's SQL cannot read or write the control tables
+ * (it would do so outside the control write lock and through the extension's own always-on
+ * offline queue). Nothing is deleted from storage: `removeSchema` is Quereus's DETACH, over this
+ * `Database`'s in-memory catalog, and the records stay where the control database wrote them.
+ * **Coldness:** the count that remains is what says whether the apply that follows is a cold one
+ * (see {@link ExtensionConnectionOptions.refuseColdApply}).
+ *
+ * NOTE: the hydrate registers ONE Optimystic connection with the `Database`, named after the first
+ * table it hydrated, which may be one of the schemas dropped here; the extension's own first touch
+ * then registers a second rather than adopting it (`registerBridgeConnection` upstream). Costs one
+ * extra connection's share of every commit on a warm connect, which upstream's note on
+ * `OptimysticVirtualTableConnection.commit` prices. If an extension's commit cost ever matters,
+ * ask upstream to hydrate one schema rather than registering around the whole catalog.
+ */
+function narrowCatalogToExtension(db: Database, extensionId: string): number {
+	const foreign = [...db.schemaManager._getAllSchemas()]
+		.map((schema) => schema.name)
+		// `main` and `temp` are Quereus's own and cannot be detached; the extension's is the point.
+		.filter((name) => name !== 'main' && name !== 'temp' && name !== extensionId);
+	for (const name of foreign) {
+		db.schemaManager.removeSchema(name);
+		log('Extension %s: dropped hydrated schema %s from its catalog', extensionId, name);
+	}
+	const own = db.schemaManager.getSchema(extensionId);
+	return own ? [...own.getAllTables()].length : 0;
 }
 
 /**

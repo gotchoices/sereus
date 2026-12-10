@@ -25,6 +25,11 @@
  * schema's `FormationUsage.Authorized` comment), and the offline `'Cadre.Enrollment'`
  * vouch, which no table checks.
  *
+ * One more family of approvals is built here and read nowhere in this repository:
+ * {@link extensionAuthorizationFields}, the `Ext.<id>` domain an extension's own
+ * application asks the node's owner signer for. Same layout, disjoint domain —
+ * see {@link ExtensionDomain} at the bottom of this file.
+ *
  * This module deliberately has no Quereus / Optimystic / libp2p imports so the
  * lightweight verifiers (`peer-authorization.ts`, consumed by the offline
  * `cadre enroll register` check) can use it without pulling in the runtime.
@@ -288,4 +293,40 @@ export function unboundAuthorizationFields(
   rowFields: string[],
 ): string[] {
   return [domain, action, ...rowFields];
+}
+
+/**
+ * What an approval an EXTENSION's application asks for is scoped to: `Ext.<extension id>`.
+ *
+ * A separate type beside {@link ControlDomain}, not a template literal widening it: widened,
+ * `'CadreControl.Extention'` would typecheck as a control domain and the compiler would stop
+ * catching a misspelled table. Kept apart, the two sets are disjoint by construction — every
+ * control domain is `CadreControl.<Table>` or `Cadre.Enrollment` — so an approval minted for an
+ * extension can never satisfy a control rule, and a control approval can never satisfy an
+ * extension's check.
+ */
+export type ExtensionDomain = `Ext.${string}`;
+
+/** The domain tag extension `extensionId`'s approvals are scoped to. */
+export function extensionDomain(extensionId: string): ExtensionDomain {
+  return `Ext.${extensionId}`;
+}
+
+/**
+ * The full ordered field vector an extension approval covers — {@link controlAuthorizationFields}
+ * with the extension's own domain in front:
+ *
+ *   digest('Ext.<id>', <action>, <party id>, <field 1>, ..., <field n>)
+ *
+ * `action` is the application's own word for what the owner approved. Nothing in this repository
+ * reads it, so it is an arbitrary string rather than a {@link ControlAction}; the extension that
+ * asked for the approval is the only thing that knows what its actions mean.
+ */
+export function extensionAuthorizationFields(
+  extensionId: string,
+  action: string,
+  partyId: string,
+  rowFields: readonly string[],
+): string[] {
+  return [extensionDomain(extensionId), action, partyId, ...rowFields];
 }
