@@ -309,13 +309,17 @@ function newestMtime(dir) {
  * objects that pass between our packages and Optimystic's are used duck-typed. Those three
  * are printed, not refused.
  *
- * NOTE: duplicates do occur below libp2p's own dependencies. An npm install of the ranges our
- * manifests declared on 2026-12-09 carried `multiformats` four times (13.4.2 under three
- * packages, 14.0.8 hoisted) and two unrelated packages both named `@libp2p/noise`. Neither is
- * refused: this repository declares none of those ranges, so a release could not clear the
- * failure, and no observed defect has been attributed to them. If one ever is — a CID or a
- * connection encrypter that is rejected as the wrong kind — add the package here with that
- * evidence, and expect the fix to be an `overrides` entry upstream rather than a range here.
+ * A list of what to refuse rather than a list of what to allow, because duplicates are ordinary:
+ * `npm install @serfab/cadre-host@2.2.0` on 2026-12-09 produced 643 package directories under
+ * 559 names, and 40 of those names had more than one copy — `uint8arrays` seven times, `ws`
+ * five, `multiformats` four (13.4.2 under three packages, 14.0.8 hoisted), and two copies of
+ * `@libp2p/noise` so far apart in version (1.0.1 and 17.0.11) that they are not one package's
+ * history. An allow list would name most of the tree and churn on every dependency bump.
+ *
+ * NOTE: none of those 40 is refused, because this repository declares none of their ranges — so
+ * a release could not clear the failure — and no observed defect has been attributed to them. If
+ * one ever is (a CID or a connection encrypter rejected as the wrong kind), add the package here
+ * with that evidence, and expect the fix to be an `overrides` entry upstream, not a range here.
  */
 export const REFUSED_DUPLICATES = [
 	{
@@ -356,8 +360,11 @@ export function installedPackages(projectDir) {
 function collectInstalled(dir, packages) {
 	for (const packageDir of installedPackageDirs(join(dir, 'node_modules'))) {
 		const manifestPath = join(packageDir, 'package.json');
-		if (existsSync(manifestPath)) {
-			const manifest = readJson(manifestPath);
+		const manifest = existsSync(manifestPath) ? readJson(manifestPath) : undefined;
+		// A directory under `node_modules` whose manifest names no package is not one — a
+		// tool's cache, or a `package.json` carrying only `"type"`. Skipping it is what lets
+		// every caller treat `name` as a string.
+		if (manifest?.name) {
 			packages.push({ name: manifest.name, version: manifest.version, dir: packageDir, manifest });
 		}
 		collectInstalled(packageDir, packages);

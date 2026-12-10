@@ -359,3 +359,19 @@ test('duplicateInstances tolerates a duplicate outside the refuse set', () => {
 		assert.deepEqual(duplicateInstances(root), []);
 	});
 });
+
+test('a refuse-set scope entry covers every package in that scope and nothing that merely starts with it', () => {
+	withTempDir((root) => {
+		// Two of the three refuse-set entries are whole scopes (`@optimystic/*`, `@serfab/*`),
+		// matched by string prefix. A prefix one character short would refuse unrelated scopes
+		// and — worse, because the gate would stay green — a wrong slice would refuse none.
+		writeManifest(root, { name: 'consumer', dependencies: { '@serfab/cadre-core': '2.3.0' } });
+		const core = installPackage(root, '@serfab/cadre-core', '2.3.0', { '@optimystic/db-p2p': '^1.32.0', '@optimysticx/lookalike': '^1.0.0' });
+		installPackage(root, '@optimystic/db-p2p', '1.32.0');
+		installPackage(core, '@optimystic/db-p2p', '1.31.0');
+		installPackage(root, '@optimysticx/lookalike', '1.0.0');
+		installPackage(core, '@optimysticx/lookalike', '0.9.0');
+
+		assert.deepEqual(duplicateInstances(root).map(({ name }) => name), ['@optimystic/db-p2p']);
+	});
+});
