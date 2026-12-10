@@ -137,6 +137,12 @@ Three places hold today: the connection gate keeps a peer it cannot place until 
 
 Owned by [Who a node trusts and admits](cadre/control-security.md) and [Owner keys](cadre/owner-keys.md).
 
+### Extensions
+
+A party can also keep tables of its own on this network, beside the control database: an extension, a named and versioned set of tables an application declares and an owner installs, recorded by an owner-signed row the party can withdraw. They are a separate database that no control statement reaches, and the same replication carries their blocks, so an application gets state that follows one party across its own machines and reaches nobody else. Because this network cannot heal a fork, the two steps that could create one collection twice are refused while a machine reaches none of the party's others, and every write after that waits in a queue rather than committing alone.
+
+Owned by [Control database extensions](cadre/extensions.md).
+
 ## A node
 
 A started node replicates the control database, stays connected to its siblings, publishes its own signed address record, watches the party's strands and starts or stops them, redeems invitations for newcomers, and answers other parties' requests to join a strand.

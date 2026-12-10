@@ -297,6 +297,11 @@ export type { ExtensionOfflineController } from '@serfab/quereus-plugin-sereus';
 // What `connectToExtension` refuses a schema text or a volatile journal with, so an app can name
 // the refusal without depending on the plugin package.
 export { ExtensionSchemaMalformedError, ExtensionJournalNotDurableError, ExtensionSchemaVersionError, ExtensionStoreIncompatibleError } from '@serfab/quereus-plugin-sereus';
+// The tag an extension's own schema text must carry on exactly one of its tables, declaring the
+// version the open passes. Re-exported for the same reason the id checks above are: the schema
+// text is written in the APP, which has this package and not the plugin, and a hand-typed tag name
+// fails only at the connect.
+export { EXTENSION_SCHEMA_VERSION_TAG } from '@serfab/quereus-plugin-sereus';
 // The bytes `ExtensionHandle.signOwner` signs, and the field vector behind them — exported for the
 // same reason `buildAuthorizationMessage` is: the verification is the application's to make, in
 // TypeScript against `ExtensionHandle.ownerKeys()`, because an extension's SQL cannot reach

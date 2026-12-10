@@ -14,6 +14,11 @@ export {
 	type JoinCadreResult,
 	type UnfinishedRemoval,
 } from './edge-node.js';
+// What the extension calls on `EdgeNode` take and hand back — `ExtensionDefinition`,
+// `ExtensionHandle`, `InstalledExtension` and the refusal classes — comes from the ROOT entry,
+// `@serfab/cadre-core`, which is where they are defined and where every app already imports
+// `CadreNode` from. Not re-exported here, for the reason `StrandMoveReport` is not: one import
+// path per type, so the two entries cannot drift into two spellings of one thing.
 export {
 	DEFAULT_DEVICE_STORAGE_ALLOTMENT_BYTES,
 	DEFAULT_EDGE_NODE_NAMES,

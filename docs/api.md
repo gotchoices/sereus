@@ -35,6 +35,7 @@ An app on a phone or in a browser creates an edge node, which builds and runs a 
 - `joinCadre(credential, options?)`: Moves the app's node into the cadre a cadre invitation or owner grant names, keeping its peer id. A failed join restarts what was running before and throws. See [An app joins an existing cadre](cadre/apps.md#an-app-joins-an-existing-cadre).
 - `pendingStrandMove()`, `finishStrandMove()`, `dissolveFormerParty(options?)`: After leaving a party the app founded: adopt its strands in the joined party, then delete its local data. See [Moving the app's strands](cadre/apps.md#moving-the-apps-strands) and [Dissolving the party it left](cadre/apps.md#dissolving-the-party-it-left).
 - `setStrandOfflineMode(mode)`: Puts every strand, running and later, in the mode and saves it for the next start. Throws a plain `Error` while no node runs and on a platform with no offline journal.
+- `installExtension`, `openExtension`, `uninstallExtension`, `listExtensions`: The [extension](#extensions) calls on the running node; `openExtension` follows every start, as nothing about an extension is saved with it.
 - `listOwnerKeys()`, `exportOwnerKey()`, `importOwnerKey()`, `planOwnerKeyRemoval()`, `removeOwner()`, `createOwnerGrant()`, `redeemOwnerGrant(text)`: The [owner-key](#owner-keys) calls over the key store's owner slot. Export and import work with no node running.
 
 The same entry exports `attachStrandWhenWritable(node, config, options?)`, which calls `addStrand` and, when the first sync outlasts its timeout, keeps waiting up to `patienceMs` (default 240 seconds) instead of failing.
@@ -99,8 +100,8 @@ The node connects to the party's other machines itself ([Cohort auto-connect](ca
 
 An extension is the party's own named, versioned set of tables, kept on the control network its machines already share. See [control database extensions](cadre/extensions.md).
 
-- `installExtension(def)`: Owner call. Gives the extension's tables their collections, records the party's consent, and returns the handle. An id the party already has is opened instead. Refused while this machine can reach none of the party's others.
-- `openExtension(def)`: The handle for an extension the party has installed. One handle per id per node, and there is no `close()`: `stop()` closes them all. A machine's FIRST open applies the schema to its own catalog, so that one is refused while the machine is alone; later opens are not.
+- `installExtension(def)`: Owner call. Records the party's consent and returns the handle. An id the party already has is opened instead. Refused while this machine can reach none of the party's others.
+- `openExtension(def)`: The handle for an extension the party has installed. One handle per id per node, and there is no `close()`: `stop()` closes them all. A machine's FIRST open is refused while the machine is alone; later opens are not.
 - `uninstallExtension(id, options?)`: Owner call. Withdraws the party's consent and closes this node's handle. Refuses while the extension's write queue holds transactions, unless `options.discardQueued`.
 - `listExtensions()`: Every extension the party has installed, in id order.
 - `ExtensionHandle`: `database` (the app reads and writes `<id>.<Table>`), `offline` (the write queue, which can never be left), `signOwner(action, fields)` and `ownerKeys()`. Every commit is acknowledged out of the queue and held while the party's own machines are unreachable.

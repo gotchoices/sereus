@@ -479,14 +479,16 @@ The three reference chat apps implement this rule; the web app's version is `new
 
 ## Party-private app state
 
-An sApp often needs state that belongs to one party alone and should follow that party across its own devices: a read position, a draft, a display preference. Sereus has no store that is private to one party and replicated across that party's devices. The guidance is to keep such a value in the strand database, in a table keyed by the owning party (one row per member id, for example).
+An sApp often needs state that belongs to one party alone and should follow that party across its own devices: a read position, a draft, a display preference, a private label on an invitation. That store is an **extension**: the party's own named, versioned set of tables, declared by the app and kept on the control network the party's machines already share, so the rows reach exactly those machines and nobody outside the party ever sees them. The app installs it once (an owner machine's call), opens it after every start, and reads and writes it as ordinary SQL over its own tables.
 
-What that arrangement does and does not give:
+[Control database extensions](cadre/extensions.md) is the whole of it: what an extension is, how its writes are acknowledged, and how to shape its tables so that machines which were apart never conflict — which is the one thing worth reading before designing one.
+
+A per-party key in a strand table remains an option, and remains a poor one for anything private:
 
 - **Every member can read it.** The strand database is visible to every member of the strand, whatever key a row is stored under. A per-party key partitions the data by owner and hides it from nobody. Do not store anything there whose disclosure to another member of the strand would matter.
 - **The key does not restrict writes.** Nothing about a per-party key stops another member writing that row. If only the owner may change its value, the schema has to say so with a check over the writer's identity: see [Roles and permissions](#roles-and-permissions) and [Audit columns and signature checks](#audit-columns-and-signature-checks).
-- **Device-local storage is not an alternative.** The app's own local storage and cadre-core's node-local records (`packages/cadre-core/src/node-local-snapshot.ts`) are never replicated, so state kept there does not reach the party's second device, which is usually the reason the state is wanted.
-- **No migration is defined.** If Sereus adds a private store, an app that used strand tables moves its data itself.
+- **Device-local storage is not an alternative either.** The app's own local storage and cadre-core's node-local records (`packages/cadre-core/src/node-local-snapshot.ts`) are never replicated, so state kept there does not reach the party's second device, which is usually the reason the state is wanted.
+- **No migration is defined.** An app that already keeps this state in strand tables moves the rows into an extension itself; nothing does it for the app.
 
 ## Queries
 
@@ -734,6 +736,5 @@ Planning proves that a check or query compiles, not that it succeeds when run.
 - **Commit order is not readable from SQL.** Optimystic keeps a per-table commit order, and no column or function exposes it, so an app orders rows by a value its writers assert (ticket `expose-commit-order-to-sql-decision`).
 - **Timestamps and other context values are unverified.** A value passed as mutation context is the writer's claim. Only a check the schema itself makes, such as a signature check, constrains it.
 - **Strand writes are not protected against a repeated attempt.** The app must hold a stable key across retries, as described under [Client-Generated Keys and Retrying a Write](#client-generated-keys-and-retrying-a-write).
-- **There is no party-private replicated store.** Per-party state kept in strand tables is readable by every member (ticket `edge-node-extensions`).
 - **Seed rows are not applied to a strand.** The founding app inserts the rows a strand needs at creation.
 - **A large value still crosses the JavaScript boundary on a phone.** Putting and reading a blob straight from a file, which is several times faster, needs a piece store that can cut and join files in its own code, and only the Node.js store has one — so on React Native, NativeScript and in the browser the bytes pass through JavaScript (ticket `feat-rn-piece-store-puts-and-reads-blobs-by-file-path`). An app branches on `pathAccess()` and keeps the stream path ([Putting and reading by file path](strands/blobs.md#putting-and-reading-by-file-path)).

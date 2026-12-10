@@ -48,6 +48,7 @@ Terms used in the rows:
 | Two machines insert the same primary key in the same tick | `control-concurrent-same-pk-insert.integration.ts` | — |
 | Two machines insert different primary keys with one unique-column value in the same tick | `control-concurrent-unique-column-race.integration.ts` | — |
 | One machine inserts a unique-column value its sibling has already committed | `control-cross-machine-unique-column.integration.ts` | The same-tick race (`control-concurrent-unique-column-race.integration.ts`) |
+| Two machines on file-backed storage; one installs a control database extension and writes its rows, the other opens it and reads them; a row written while alone is held, survives the writer's restart and drains when the sibling returns | `extension-rows-converge.integration.ts` | The two refusals, an install and a machine's first open while alone (cadre-core unit spec); forming the cohort after the restart: the test hand-dials |
 
 ## One party: forming the control cohort
 

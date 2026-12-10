@@ -32,12 +32,14 @@ import type {
 	CadreRemoval,
 	CreateOwnerGrantOptions,
 	CreateOwnerGrantResult,
+	InstalledExtension,
 	OwnerGrantStatus,
 	OwnerKeyRemovalPlan,
 	OwnerKeyRemovalResult,
 	RedeemCadreInvitationResult,
 	RemoveOwnerOptions,
 } from '../types.js';
+import type { ExtensionDefinition, ExtensionHandle, ExtensionUninstallOptions } from '../extension-manager.js';
 import type { NoiseCryptoInterface } from '@optimystic/db-p2p';
 import type { StrandOfflineMode } from '../strand-offline.js';
 import { defaultWebTransports } from '../default-web-transports.js';
@@ -332,6 +334,40 @@ export interface EdgeNode {
 	 * `OwnerGrantIssuerUnknownError`, `OwnerGrantUnreachableError`.
 	 */
 	redeemOwnerGrant(text: string): Promise<RedeemedOwnerGrant>;
+	/**
+	 * Install one extension in the running party — the app's own named, versioned set of tables,
+	 * kept on the party's control network and reaching exactly that party's machines
+	 * (cadre-core's `CadreNode.installExtension`). An owner machine's call, and the handle it
+	 * returns is open.
+	 *
+	 * Refused with `ExtensionInstallRefusedError` while this machine can reach none of the party's
+	 * other machines, because the empty collections an install creates would fork if another
+	 * machine created them too.
+	 */
+	installExtension(def: ExtensionDefinition): Promise<ExtensionHandle>;
+	/**
+	 * The handle for an extension the party has installed (cadre-core's `CadreNode.openExtension`):
+	 * `handle.database` is where the app reads and writes `<id>.<Table>`.
+	 *
+	 * **Called after every start**, the way `addStrand` is. Nothing about an extension is saved
+	 * with the start: `def` — the id, the schema text and the version it declares — is a build
+	 * artefact of the app, and a saved copy would be a second, stale source for it.
+	 *
+	 * One handle per id per node, and there is no `close()`: `stop()` closes them all, and the
+	 * closed handle's `database` then throws rather than accepting a write nothing would send.
+	 * Refused with `ExtensionOpenRefusedError` when this is the FIRST open on this machine and it
+	 * can reach none of the party's others; retryable, and every later open on this machine needs
+	 * nobody.
+	 */
+	openExtension(def: ExtensionDefinition): Promise<ExtensionHandle>;
+	/**
+	 * Withdraw the party's consent for an extension and close this node's handle (cadre-core's
+	 * `CadreNode.uninstallExtension`). Refused with `ExtensionQueueNotEmptyError` while the
+	 * extension's write queue holds transactions, unless `options.discardQueued`.
+	 */
+	uninstallExtension(id: string, options?: ExtensionUninstallOptions): Promise<void>;
+	/** Every extension the running party has installed, in id order (cadre-core's `CadreNode.listExtensions`). */
+	listExtensions(): Promise<readonly InstalledExtension[]>;
 }
 
 /** One handler, closed over its event, so re-applying it to a new node needs no cast. */
@@ -606,13 +642,49 @@ class EdgeNodeRuntime implements EdgeNode, JoinRuntime, OwnerGrantRuntime {
 		});
 	}
 
+	// ── extensions ───────────────────────────────────────────────────────────
+	// Pass-throughs to the `CadreNode` call of the same name (docs/cadre/extensions.md). The two
+	// that write to the control database and create storage run in turn with start, stop and join,
+	// as every other such call here does; the two that only read do not, so an app can list the
+	// party's extensions, or re-open one, while a join is waiting for a member.
+	//
+	// Nothing is added to `EdgeNodePlatform` for them, and no storage hook: an extension journals
+	// into the `kv` of the `NodeStorage` the platform already opened for `controlStorageScope(partyId)`
+	// (`EdgeNodeStorage.nodeStorage`), which the node reaches on its own, so every platform in this
+	// repository has one for free. `EdgeNodeStorage.offlineJournal` is the STRAND hook and must not
+	// be routed here: it would put a SECOND key-value store over the same handle, which cannot see
+	// the first's unflushed writes (docs/strands/writes.md → "Where queued transactions are saved").
+
+	installExtension(def: ExtensionDefinition): Promise<ExtensionHandle> {
+		return this.onRunningNode((node) => node.installExtension(def));
+	}
+
+	async openExtension(def: ExtensionDefinition): Promise<ExtensionHandle> {
+		return await this.requireRunningNode().openExtension(def);
+	}
+
+	uninstallExtension(id: string, options?: ExtensionUninstallOptions): Promise<void> {
+		return this.onRunningNode((node) => node.uninstallExtension(id, options));
+	}
+
+	async listExtensions(): Promise<readonly InstalledExtension[]> {
+		return await this.requireRunningNode().listExtensions();
+	}
+
 	/** Run `op` on the running node, in turn with start, stop and join; throws when none is running. */
 	private onRunningNode<T>(op: (node: CadreNode) => Promise<T>): Promise<T> {
-		return this.inTurn(async () => {
-			const node = this.node;
-			if (!node?.isRunning) throw new Error('The edge node is not running; start it first');
-			return await op(node);
-		});
+		return this.inTurn(async () => await op(this.requireRunningNode()));
+	}
+
+	/**
+	 * The running node, or the one refusal every call here that names the node makes. Shared with
+	 * {@link onRunningNode} so a call that runs outside the transitions refuses in the same words
+	 * as one that runs in turn; a caller of this one is `async`, so the throw is a rejection.
+	 */
+	private requireRunningNode(): CadreNode {
+		const node = this.node;
+		if (!node?.isRunning) throw new Error('The edge node is not running; start it first');
+		return node;
 	}
 
 	/** A key was wired after the start settled: a start reported as a member is an owner now. */
@@ -827,9 +899,9 @@ class EdgeNodeRuntime implements EdgeNode, JoinRuntime, OwnerGrantRuntime {
 	}
 
 	// ── dissolve ─────────────────────────────────────────────────────────────
-	// NOTE: this file is about 1050 lines (`wc -l`), the dissolve's and the removal's transitions
+	// NOTE: this file is about 1175 lines (`wc -l`), the dissolve's and the removal's transitions
 	// the largest part (the storage they delete is in `dissolve.ts`; the join is `edge-join.ts`,
-	// the owner-grant redemption `owner-grant.ts`), then the owner-key and owner-grant
+	// the owner-grant redemption `owner-grant.ts`), then the owner-key, owner-grant and extension
 	// pass-throughs. If any of them grows further, move it to a module of its own over a narrow
 	// view of this runtime, as the join is.
 
@@ -1010,6 +1082,10 @@ class EdgeNodeRuntime implements EdgeNode, JoinRuntime, OwnerGrantRuntime {
 			}
 		} finally {
 			// The node-local store first, flushed, then every raw store: the platform's contract.
+			// An open extension's write queue journals into the CONTROL scope's own store, which
+			// this closes — safe because `stopping.stop()` above has already closed every extension
+			// handle (`CadreNode.cleanup`, before it closes the control database), so nothing can
+			// write to that journal after this line.
 			await this.platform.storage.close();
 			this.setStatus({ state: 'stopped' });
 		}

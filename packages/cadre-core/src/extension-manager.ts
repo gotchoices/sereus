@@ -278,6 +278,13 @@ export class ExtensionManager {
    * open" answer a second `open` returns.
    */
   private readonly extensions = new Map<string, Promise<OpenExtension>>();
+  /**
+   * One entry per {@link install} that has opened a handle and not yet recorded the party's
+   * `Extension` row. Between those two steps the party has no live row for the id, so
+   * {@link reconcileOpenExtensions} would read the install's own handle as consent withdrawn and
+   * close the database the install is still committing through.
+   */
+  private readonly installing = new Set<string>();
   /** The gate every extension's queue asks, and the handle this node pokes on its edges. */
   private readonly gate: ExtensionCohortGate;
   private stopped = false;
@@ -320,6 +327,18 @@ export class ExtensionManager {
     if (await this.deps.controlWriteCouldFork()) {
       throw new ExtensionInstallRefusedError(def.id, 'alone');
     }
+    // Claimed BEFORE the handle is registered, so no reconcile can ever see the handle without the
+    // claim, and released only once the row is written or the install has cleaned up.
+    this.installing.add(def.id);
+    try {
+      return await this.composeThenRecord(def, signer);
+    } finally {
+      this.installing.delete(def.id);
+    }
+  }
+
+  /** The steps of {@link install} that run with the id claimed: the collections, then the party's row. */
+  private async composeThenRecord(def: ExtensionDefinition, signer: OwnerSigner): Promise<ExtensionHandle> {
     const opened = await this.openOnce(def, () => new ExtensionInstallRefusedError(def.id, 'alone'));
     try {
       const committed = await opened.connection.createEmptyCollections();
@@ -458,6 +477,11 @@ export class ExtensionManager {
     if (this.stopped || this.extensions.size === 0) {
       return;
     }
+    // Snapshotted before the read and consulted again after it: an install claimed at EITHER
+    // moment may not have written its `Extension` row yet, and the read below would then report the
+    // install's own handle as disowned. One of the two alone leaves a window — an install that
+    // started before this read and finished during it, or one that started during it.
+    const claimedBeforeRead = new Set(this.installing);
     const { extensions, read } = await this.deps.controlDatabase().queryExtensions();
     if (read === 'failed') {
       log('reconcile: the party\'s extensions could not be read; keeping every open handle');
@@ -465,7 +489,10 @@ export class ExtensionManager {
     }
     const live = new Set(extensions.map((extension) => extension.id));
     for (const id of [...this.extensions.keys()]) {
-      if (!live.has(id) && await this.closeHandle(id, 'its row is gone')) {
+      if (live.has(id) || claimedBeforeRead.has(id) || this.installing.has(id)) {
+        continue;
+      }
+      if (await this.closeHandle(id, 'its row is gone')) {
         this.deps.onUninstalled(id);
       }
     }

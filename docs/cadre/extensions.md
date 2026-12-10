@@ -16,6 +16,20 @@ Three things keep an extension out of the control database proper, and all three
 
 A fork — two machines taking one collection to the same revision with different content, which nothing can heal — stays inside the extension's own collections. That is the reason for the refusals below, and the reason an extension never writes while it is alone.
 
+## The calls an application makes
+
+The four calls are on `CadreNode`, and on `EdgeNode` under the same names for an app that runs its node through `createEdgeNode` — where each throws while no node is running, as every other call there that names the node does:
+
+- `installExtension(def)`, once, from an owner machine. An id the party already has a live row for is opened instead, so an app that cannot tell whether this party has the extension may always call this one.
+- `openExtension(def)`, after every start, the way an app calls `addStrand`. Nothing about an extension is saved with the start: `def` is the id, the schema text and the version that text declares (the tag `EXTENSION_SCHEMA_VERSION_TAG` on one of its tables, see [Versions](#versions)), and all three are build artefacts of the application. A copy saved on the device would be a second, stale source for them.
+- `uninstallExtension(id, options?)`, from an owner machine, and `listExtensions()` from any machine.
+
+A handle belongs to the node that opened it. An app that stops and starts its node drops the handles it held and opens again: a write on a handle whose node has stopped throws rather than reaching anything.
+
+Two applications sharing one cadre each install their own extension under their own id, and neither sees the other's tables; nothing has to be arranged for that beyond choosing distinct ids.
+
+**There is deliberately no `@serfab/cadre-client` wrapper.** A handle's `database` is a Quereus `Database`, and cadre-client does not wrap a strand's database either — an app uses `StrandInstance.database` directly — so a wrapper here would be a layer with nothing to do, and a second place for the extension's lifetime to be described. Revisit if a user interface turns out to need cadre-client to own that lifetime rather than the node.
+
 ## Install, and why it refuses while alone
 
 `CadreNode.installExtension` is an owner machine's call. In order:
@@ -72,6 +86,11 @@ So key each row by the machine that writes it, or write a row only on the machin
 - **An append-only record** — a log, an inbox, a list of things that happened. Give each row an id the writing machine mints (its peer id and a nonce, or `StampId()`), and never update a row after the machine that created it has written it. Readers order by a column the writers assert.
 
 What to avoid: a single row several machines update, such as one counter row or one "current state" row. A shared counter becomes a per-machine count the readers sum; a shared state row becomes one row per machine, with the readers deciding which is current.
+
+Two examples, the two things applications asked this store for:
+
+- **A private label on an invitation.** One table keyed by the invitation's own token, holding the note and the machine that wrote it. Only the machine that minted the invitation has its token, so only that machine ever writes that row; every machine of the party reads all of them, and the person invited sees none of it. The append-only shape, with a key the writer already holds rather than one it has to mint.
+- **A reading position.** One table keyed by the strand id and the writing machine's control peer id, holding how far through that strand the machine has read. Two machines reading the same strand write two rows and never one. A party that wants a single answer takes the furthest of them at read time — a decision the reader makes, instead of a row two machines overwrite. The per-machine shape, with the strand id added because the state is per strand as well as per machine.
 
 ## Uninstalling
 

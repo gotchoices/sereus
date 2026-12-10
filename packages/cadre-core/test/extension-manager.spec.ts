@@ -25,7 +25,7 @@ import { createControlNode, freshPartyId, scopedWithin } from './control-db-node
  * were saved.
  *
  * What this file is evidence for. Each case pins something nothing else in the suite shows, and
- * all five rest on the same fact: an extension's collections live on the party's control network,
+ * most rest on the same fact: an extension's collections live on the party's control network,
  * where a fork cannot be healed. So the two steps that can CREATE a collection are refused while
  * this machine is alone and the party has other machines, and every step after that is a write the
  * queue holds instead of committing alone.
@@ -36,6 +36,9 @@ import { createControlNode, freshPartyId, scopedWithin } from './control-db-node
  *    `create table` and so invents collections the installer already created; once the catalog
  *    holds them the apply re-emits nothing and needs nobody.
  *  - **An install gives the party a row, the tables their collections, and the app a database.**
+ *  - **An install survives a reconcile inside its own window.** Between the collections and the
+ *    row the party has no live row for the id, which the reconcile must not read as consent
+ *    withdrawn — it would close the install's own database under it.
  *  - **An uninstall respects the queue, then closes the handle.** Both arms, because refusing and
  *    discarding are the two halves of one decision the user makes.
  *  - **A row tombstoned elsewhere closes the handle here.** The diff `reconcileOpenExtensions`
@@ -97,8 +100,12 @@ interface Party {
 	readonly fork: { could: boolean };
 	/** Every id reported through `extension:uninstalled`, in order. */
 	readonly uninstalled: string[];
-	/** A manager over this machine, as `CadreNode.start` builds one. */
-	manager(): ExtensionManager;
+	/**
+	 * A manager over this machine, as `CadreNode.start` builds one. `ownerSigner` defaults to the
+	 * party's; a case passes one of its own to run something at the moment an owner write asks for
+	 * an approval.
+	 */
+	manager(ownerSigner?: OwnerSigner): ExtensionManager;
 }
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -142,14 +149,14 @@ async function startParty(tag: string): Promise<Party> {
 		partyId, node, controlDb, storage,
 		signer: softwareOwnerSigner(owner.privateKey),
 		fork, uninstalled,
-		manager() {
+		manager(ownerSigner?: OwnerSigner) {
 			const manager = new ExtensionManager({
 				partyId,
 				networkName: `control-${partyId}`,
 				controlNode: () => ({ node, coordinatedRepo: node.coordinatedRepo }),
 				journal: async () => storage.kv,
 				controlDatabase: () => controlDb,
-				ownerSigner: () => party.signer,
+				ownerSigner: () => ownerSigner ?? party.signer,
 				controlWriteCouldFork: async () => fork.could,
 				cohortReachability: () => node.cohortReachability,
 				committedAlone: () => fork.could,
@@ -171,6 +178,17 @@ async function rows(db: Database, sql: string): Promise<Record<string, unknown>[
 		read.push(row as Record<string, unknown>);
 	}
 	return read;
+}
+
+/** `signer`, with `run` awaited at the start of every `approve` — for a case that must act inside an owner write's window. */
+function approvingAfter(signer: OwnerSigner, run: () => Promise<void>): OwnerSigner {
+	return {
+		publicKey: signer.publicKey,
+		async approve(request, body) {
+			await run();
+			return await signer.approve(request, body);
+		},
+	};
 }
 
 /** Record `def` as installed WITHOUT applying its schema here — the row another machine's install leaves. */
@@ -225,6 +243,30 @@ describe('installing a control database extension', () => {
 
 		// A repeat install is an open of the same handle, not a second row or a second connection.
 		expect(await within('re-install', OP_TIMEOUT_MS, () => manager.install(NOTES))).toBe(handle);
+		expect(await manager.list()).toEqual([{ id: 'notes', installedVersion: 1 }]);
+	}, CASE_TIMEOUT_MS);
+
+	it('survives a reconcile that runs inside its own window, before the row is written', async () => {
+		const party = await startParty('extension-install-reconcile');
+		// `reconcileOpenExtensions` is driven by the node's `Extension` watch AND by that watch's
+		// periodic backstop, so it can run at any moment — including the one moment an install has a
+		// handle open and the party has no live row for it yet: after the collections are committed
+		// and before the row is written. Reading that as consent withdrawn closed the install's own
+		// database under it, and the install then failed with Quereus's `Database is closed`.
+		//
+		// Driven through the owner signer, which the install asks for exactly in that window, so the
+		// window is hit on every run rather than raced for.
+		// The manager has to be reachable from the signer that builds it, so the hook reads it from a
+		// box filled immediately afterwards; nothing calls the hook until the install does.
+		const box: { manager?: ExtensionManager } = {};
+		const manager = party.manager(approvingAfter(party.signer, async () => {
+			await box.manager!.reconcileOpenExtensions();
+		}));
+		box.manager = manager;
+
+		const handle = await within('install', GENESIS_TIMEOUT_MS, () => manager.install(NOTES));
+		await within('insert', OP_TIMEOUT_MS, () => handle.database.exec("insert into notes.Note (Id, Body) values ('n1', 'kept')"));
+		expect(party.uninstalled, 'nothing was reported uninstalled').toEqual([]);
 		expect(await manager.list()).toEqual([{ id: 'notes', installedVersion: 1 }]);
 	}, CASE_TIMEOUT_MS);
 });
