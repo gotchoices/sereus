@@ -9,7 +9,7 @@ difficulty: low
 
 ## Why
 
-Reported against a cadre-host 2.2.0 node (2026-12-09). After a restart, a strand whose app schema has a `blobref` column and holds rows never opens again: "Type mismatch for column 'Blob' … its rows were written as 'BLOBREF', but its declared spelling 'blobref' resolves to 'BLOB' in this process".
+Reported against a cadre-host 2.2.0 node (2026-12-09), GitHub issue gotchoices/sereus#82, whose `npm ls` shows the split: `quereus-plugin-optimystic` and `quereus-plugin-crypto` 1.32.0 on Quereus 6.1.1, and `cadre-core` and `quereus-plugin-sereus` 2.2.0 on 5.10.0. After a restart, a strand whose app schema has a `blobref` column and holds rows never opens again: "Type mismatch for column 'Blob' … its rows were written as 'BLOBREF', but its declared spelling 'blobref' resolves to 'BLOB' in this process".
 
 The cause is the install, not the open path. A fresh `npm install @serfab/cadre-host@2.2.0` resolved after Optimystic 1.32.0 was published gives:
 
