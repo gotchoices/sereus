@@ -28,6 +28,7 @@ import { registerPartyIdFunction } from './party-id-function.js';
 import { assertExtensionId } from './extension-id.js';
 import { createEmptyCollections } from './empty-collections.js';
 import { refuseIncompatibleExtensionStore } from './extension-schema-version.js';
+import { isWarmStore } from './schema-version-guard.js';
 
 const log = debug('sereus:plugin:extension');
 
@@ -179,11 +180,12 @@ export async function connectToExtension(
 		// statement, so an extension's SQL reaches its own tables and nothing else: the
 		// control tables are the control database's to write, under its write lock and its
 		// own queue-free connection (docs/cadre/extensions.md → "What an extension is").
-		const hydratedOwn = narrowCatalogToExtension(db, extensionId);
+		narrowCatalogToExtension(db, extensionId);
 		// A cold apply is the fork hazard, so the layer above gets to refuse it here — after the
 		// hydrate, which is what answers "cold", and before the apply that would invent the
-		// collections. A warm apply re-emits nothing and is never asked.
-		if (hydratedOwn === 0) {
+		// collections. A warm apply re-emits nothing and is never asked. `isWarmStore` is the same
+		// predicate `refuseIncompatibleExtensionStore` below judges a store by, asked earlier.
+		if (!isWarmStore(db, extensionId)) {
 			await refuseColdApply?.();
 		}
 
@@ -232,26 +234,29 @@ export async function connectToExtension(
 }
 
 /**
- * Drop every schema the catalog hydrate put into `db` that is not `extensionId`'s, and return how
- * many tables of the extension's OWN schema the hydrate found.
+ * Drop every schema the catalog hydrate put into `db` that is not `extensionId`'s.
  *
- * Two jobs, one walk. **Isolation:** the Optimystic plugin keeps one catalog tree per network and
- * lists every table in it, so hydrating an extension over a party's control network also hydrates
- * `CadreControl` — removed here so an extension's SQL cannot read or write the control tables
- * (it would do so outside the control write lock and through the extension's own always-on
- * offline queue). Nothing is deleted from storage: `removeSchema` is Quereus's DETACH, over this
- * `Database`'s in-memory catalog, and the records stay where the control database wrote them.
- * **Coldness:** the count that remains is what says whether the apply that follows is a cold one
- * (see {@link ExtensionConnectionOptions.refuseColdApply}).
+ * The Optimystic plugin keeps one catalog tree per network and lists every table in it, so
+ * hydrating an extension over a party's control network also hydrates `CadreControl` — removed
+ * here so an extension's SQL cannot read or write the control tables (it would do so outside the
+ * control write lock and through the extension's own always-on offline queue). Nothing is deleted
+ * from storage: `removeSchema` is Quereus's DETACH, over this `Database`'s in-memory catalog, and
+ * the records stay where the control database wrote them.
+ *
+ * The id is lowercase by {@link assertExtensionId}, which the connect above runs first, and a
+ * `Schema`'s own `name` is always the lowercased one — so comparing the two directly is safe.
  *
  * NOTE: the hydrate registers ONE Optimystic connection with the `Database`, named after the first
- * table it hydrated, which may be one of the schemas dropped here; the extension's own first touch
- * then registers a second rather than adopting it (`registerBridgeConnection` upstream). Costs one
- * extra connection's share of every commit on a warm connect, which upstream's note on
- * `OptimysticVirtualTableConnection.commit` prices. If an extension's commit cost ever matters,
- * ask upstream to hydrate one schema rather than registering around the whole catalog.
+ * table it hydrated (`registerBridgeConnection` upstream), which on a party with a control
+ * database is a `CadreControl` table; the extension's own first touch then registers a second
+ * rather than adopting it, and each extra registered connection adds an empty begin and commit to
+ * every later transaction (upstream's note on `OptimysticVirtualTableConnection.commit` prices
+ * it). That registration happens inside the hydrate, BEFORE this narrowing, so the cost is the
+ * same whether or not the foreign schemas are dropped — removing this would not recover it. The
+ * fix, if an extension's commit cost ever matters, is upstream: hydrate one schema rather than
+ * registering around the whole catalog.
  */
-function narrowCatalogToExtension(db: Database, extensionId: string): number {
+function narrowCatalogToExtension(db: Database, extensionId: string): void {
 	const foreign = [...db.schemaManager._getAllSchemas()]
 		.map((schema) => schema.name)
 		// `main` and `temp` are Quereus's own and cannot be detached; the extension's is the point.
@@ -260,8 +265,6 @@ function narrowCatalogToExtension(db: Database, extensionId: string): number {
 		db.schemaManager.removeSchema(name);
 		log('Extension %s: dropped hydrated schema %s from its catalog', extensionId, name);
 	}
-	const own = db.schemaManager.getSchema(extensionId);
-	return own ? [...own.getAllTables()].length : 0;
 }
 
 /**

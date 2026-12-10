@@ -126,8 +126,12 @@ function incompatibilityOf(
 	return pending.some((change) => change.kind === 'unmigratable') ? 'not-migratable' : undefined;
 }
 
-/** Whether the hydrated catalog lists at least one table of `schemaName`, i.e. the store was written before. */
-function isWarmStore(db: Database, schemaName: string): boolean {
+/**
+ * Whether the hydrated catalog lists at least one table of `schemaName`, i.e. the store was
+ * written before. Exported because a composition may need the same answer before it declares
+ * anything — `connectToExtension` refuses a COLD apply, and a cold store is this, negated.
+ */
+export function isWarmStore(db: Database, schemaName: string): boolean {
 	const schema = db.schemaManager.getSchema(schemaName);
 	return schema !== undefined && !schema.getAllTables().next().done;
 }

@@ -1893,10 +1893,15 @@ export class CadreNode implements SAppIdLookup {
         committedAlone: () => this.committedAlone(),
         onUninstalled: (id) => this.emit('extension:uninstalled', { id }),
       });
+      // The backstop is the path the seam does not cover: a tombstone this node's storage takes in
+      // without announcing it (`table-change-watch.ts`), which would otherwise leave a disowned
+      // extension writable here until the next restart. It costs nothing while no extension is
+      // open — a run with an empty handle map returns before it reads anything — and shares the
+      // reconcile backstop for the reason the party-key watch above does.
       this.extensionWatch = this.controlDatabase.watchTables(
         ['CadreControl.Extension', 'CadreControl.Revocation'],
         () => this.extensions?.reconcileOpenExtensions() ?? Promise.resolve(),
-        { label: 'extensions' });
+        { label: 'extensions', backstopMs: this.controlReconcileBackstopMs() });
       // Committed-delete seam → write-while-alone revocation queue. Same wiring
       // window argument as the membership listener above.
       this.controlDatabase.setGuardedDeleteListener((revocation) => this.noteGuardedDelete(revocation));

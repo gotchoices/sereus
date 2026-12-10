@@ -297,6 +297,12 @@ export type { ExtensionOfflineController } from '@serfab/quereus-plugin-sereus';
 // What `connectToExtension` refuses a schema text or a volatile journal with, so an app can name
 // the refusal without depending on the plugin package.
 export { ExtensionSchemaMalformedError, ExtensionJournalNotDurableError, ExtensionSchemaVersionError, ExtensionStoreIncompatibleError } from '@serfab/quereus-plugin-sereus';
+// The bytes `ExtensionHandle.signOwner` signs, and the field vector behind them — exported for the
+// same reason `buildAuthorizationMessage` is: the verification is the application's to make, in
+// TypeScript against `ExtensionHandle.ownerKeys()`, because an extension's SQL cannot reach
+// `CadreControl.OwnerKey` (docs/cadre/extensions.md → "The trust boundary").
+export { buildExtensionApprovalMessage } from './control-database.js';
+export { extensionDomain, extensionAuthorizationFields, type ExtensionDomain } from './control-authorization.js';
 
 // Strand database
 export { StrandDatabase, type StrandDatabaseConfig, type StrandDatabaseOffline } from './strand-database.js';

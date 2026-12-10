@@ -95,6 +95,17 @@ The node connects to the party's other machines itself ([Cohort auto-connect](ca
 - `reserveRelays(addrs, opts?)`, `getRelayReservationState()`: For a node that learns its relay at run time: request a reservation, which the node renews whenever it is lost, and read its state. `reserveRelays` never throws. See [Reservations are requested explicitly](network/relay.md#reservations-are-requested-explicitly).
 - `setPublicReach(reach)`, `getPublicReach()`: For a manager that learns at run time where its machine is reachable from outside — the declared hosts (`network.publicHosts`) and which of this machine's bound ports they reach, under which outside number (`network.publicPorts`). `setPublicReach` validates the value, returns it, and applies it at once to the control node and every running strand node; addresses the new value no longer produces are withdrawn. It throws on a malformed value, leaving the value in force untouched, and may be called before `start()` or while stopped, in which case the next start uses it. See [A node's own public address](network/strand-addressing.md#a-nodes-own-public-address).
 
+### Extensions
+
+An extension is the party's own named, versioned set of tables, kept on the control network its machines already share. See [control database extensions](cadre/extensions.md).
+
+- `installExtension(def)`: Owner call. Gives the extension's tables their collections, records the party's consent, and returns the handle. An id the party already has is opened instead. Refused while this machine can reach none of the party's others.
+- `openExtension(def)`: The handle for an extension the party has installed. One handle per id per node, and there is no `close()`: `stop()` closes them all. A machine's FIRST open applies the schema to its own catalog, so that one is refused while the machine is alone; later opens are not.
+- `uninstallExtension(id, options?)`: Owner call. Withdraws the party's consent and closes this node's handle. Refuses while the extension's write queue holds transactions, unless `options.discardQueued`.
+- `listExtensions()`: Every extension the party has installed, in id order.
+- `ExtensionHandle`: `database` (the app reads and writes `<id>.<Table>`), `offline` (the write queue, which can never be left), `signOwner(action, fields)` and `ownerKeys()`. Every commit is acknowledged out of the queue and held while the party's own machines are unreachable.
+- `buildExtensionApprovalMessage(id, action, partyId, fields)` (function): The bytes `signOwner` signed, for an app verifying a stored approval against `ownerKeys()` — an extension's SQL cannot ([the trust boundary](cadre/extensions.md#the-trust-boundary)).
+
 ## Strands
 
 ### Founding
@@ -302,6 +313,7 @@ A formation invitation may carry a `validationUrl`: an HTTP endpoint run by an a
 | `seed:error` | A delivered seed was refused or failed to apply. |
 | `claim:accepted` | Once, on a node started with `claim`, when an owner claimed it. Fires before that seed's `seed:applied`. |
 | `cadre:removed` | This node learned that an owner removed it from the cadre. Not guaranteed to arrive. Nothing is stopped or deleted. |
+| `extension:uninstalled` | An extension this node had open stopped being writable, because the party withdrew its `Extension` row here or elsewhere. The handle is closed. |
 
 ## Errors
 
@@ -327,6 +339,11 @@ The table lists the errors an app's own calls throw. Described elsewhere: the pr
 | `OwnerGrantRejectedError`, `OwnerGrantUnreachableError`, `OwnerGrantReplyInvalidError`, `OwnerGrantIssuerUnknownError` | `redeemOwnerGrant`, `joinWithOwnerGrant` | The same three cases for an owner grant; or its issuer is not an owner here. |
 | `OwnerKeyAddRefusedError` | `addOwner`, `redeemOwnerGrant` | `code` is `alone`: the party has other machines and none is reachable. Connect and retry. |
 | `OwnerKeyRemovalRefusedError`, `MachineRemovalRefusedError` | `removeOwner`, `removeMachine` | `code` is `not-an-owner`, `self` or, for an owner key, `unknown`, `last-owner` or `alone`. Nothing was written. |
+| `ExtensionInstallRefusedError`, `ExtensionOpenRefusedError` | `installExtension`, `openExtension` | `code` is `alone`: the party has other machines and none is reachable, and this step would create collections that could fork. Nothing was written. Retry when one is reachable. |
+| `ExtensionNotInstalledError`, `ExtensionsUnreadableError` | `openExtension`, `listExtensions` | The party has no live row for the id; or its extensions could not be read at all, which is not "none installed". |
+| `ExtensionQueueNotEmptyError` | `uninstallExtension` | The extension's write queue holds transactions (`transactionIds`). Nothing was written or discarded. |
+| `ExtensionStorageUnavailableError`, `ExtensionJournalNotDurableError` | `installExtension`, `openExtension` | This node has no control storage, or its journal would not survive the process — an extension's queue cannot acknowledge a write it may lose. |
+| `InvalidExtensionIdError`, `ExtensionSchemaMalformedError`, `ExtensionSchemaVersionError`, `ExtensionStoreIncompatibleError` | `installExtension`, `openExtension` | The id cannot be used; the schema text is not exactly this extension's declaration; it does not declare the version the call passed; or this build must not apply it to the stored tables. |
 | `OwnerSigningDeclinedError` | Any owner call | The user declined the signer's prompt, or it timed out. |
 | `OwnerKeySlotOccupiedError`, `OwnerKeyExportError` | `createOwnerKey`, owner-key import and export | The owner slot already holds a key; or the text is not an owner key, needs a passphrase, or the passphrase is wrong (`code`). |
 | `KeyStoreAccessError` | A `KeyStore` backend | The key store refused a read, for example a cancelled unlock prompt. It does not mean the key is absent. |

@@ -359,10 +359,9 @@ export class ExtensionManager {
    */
   async open(def: ExtensionDefinition): Promise<ExtensionHandle> {
     assertExtensionId(def.id);
-    if (this.extensions.has(def.id)) {
-      return await this.openInstalled(def);
-    }
-    if (!(await this.isInstalled(def.id))) {
+    // An id this node already has open needs no control read: the party's consent was confirmed
+    // when it was opened, and withdrawing it closes the handle (`reconcileOpenExtensions`).
+    if (!this.extensions.has(def.id) && !(await this.isInstalled(def.id))) {
       throw new ExtensionNotInstalledError(def.id);
     }
     return await this.openInstalled(def);
@@ -598,8 +597,12 @@ export class ExtensionManager {
    * begun on a released plugin re-subscribes a durability follower nothing releases.
    */
   private async closeHandle(id: string, why: string): Promise<boolean> {
-    const opened = await this.openedOrNothing(id);
+    // Claimed before the first await, so two closes of one id — an uninstall here and the
+    // `Extension` watch's diff over the same tombstone — cannot both release the composition and
+    // both report it. The loser finds no entry and answers false.
+    const entry = this.extensions.get(id);
     this.extensions.delete(id);
+    const opened = entry === undefined ? undefined : await entry.catch(() => undefined);
     if (!opened) {
       return false;
     }

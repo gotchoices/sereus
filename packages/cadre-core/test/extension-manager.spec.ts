@@ -25,7 +25,7 @@ import { createControlNode, freshPartyId, scopedWithin } from './control-db-node
  * were saved.
  *
  * What this file is evidence for. Each case pins something nothing else in the suite shows, and
- * all four rest on the same fact: an extension's collections live on the party's control network,
+ * all five rest on the same fact: an extension's collections live on the party's control network,
  * where a fork cannot be healed. So the two steps that can CREATE a collection are refused while
  * this machine is alone and the party has other machines, and every step after that is a write the
  * queue holds instead of committing alone.
