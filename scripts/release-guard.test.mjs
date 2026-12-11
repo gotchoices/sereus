@@ -1,7 +1,7 @@
 /**
- * Unit tests for the refusals `scripts/release-guard.mjs` makes between `yarn bump --no-push` and
- * `yarn pub` — the point where a refusal still costs nothing, because the release commit and its
- * tag exist only locally and npm has nothing.
+ * Unit tests for the refusals `scripts/release-guard.mjs` makes between `yarn bump --no-push --yes`
+ * and `yarn pub` — the point where a refusal still costs nothing, because the release commit and
+ * its tag exist only locally and npm has nothing.
  *
  * The git shell-outs and the registry probe are not exercised here; the module guards its `main()`
  * invocation, so importing it for these tests never runs them.
@@ -10,15 +10,26 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { alreadyFullyPublishedFailure, localGuardFailures, undoCommands } from './release-guard.mjs';
+import {
+	alreadyFullyPublishedFailure,
+	localGuardFailures,
+	releaseCommitSubject,
+	undoAdvice,
+	undoCommands,
+} from './release-guard.mjs';
 
 const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
 
-/** A release that should sail through: every package bumped, tag at HEAD, stable version. */
+/**
+ * A release that should sail through: every package bumped, tag at HEAD, stable version, and HEAD
+ * the release commit the bump just made, still local. The subject is derived so that an override
+ * naming a different version still describes a matching release commit.
+ */
 function healthy(overrides = {}) {
+	const version = overrides.version ?? '0.14.0';
 	return {
-		version: '0.14.0',
-		tagName: 'v0.14.0',
+		version,
+		tagName: `v${version}`,
 		packages: [
 			{ name: '@serfab/quereus-plugin-sereus', version: '0.14.0' },
 			{ name: '@serfab/cadre-core', version: '0.14.0' },
@@ -27,6 +38,8 @@ function healthy(overrides = {}) {
 		tagExists: true,
 		tagCommit: HEAD,
 		headCommit: HEAD,
+		headSubject: releaseCommitSubject(version),
+		headPushed: false,
 		...overrides,
 	};
 }
@@ -52,7 +65,6 @@ test('a package left behind by the bump is refused, and named', () => {
 test('the 2026-09-10 case: a prerelease with no dist-tag is refused before anything is pushed', () => {
 	const failures = localGuardFailures(healthy({
 		version: '1.0.0-beta.1',
-		tagName: 'v1.0.0-beta.1',
 		packages: [
 			{ name: '@serfab/quereus-plugin-sereus', version: '1.0.0-beta.1' },
 			{ name: '@serfab/cadre-core', version: '1.0.0-beta.1' },
@@ -65,7 +77,7 @@ test('the 2026-09-10 case: a prerelease with no dist-tag is refused before anyth
 });
 
 test('a prerelease under an explicit dist-tag is fine, including the deliberate latest', () => {
-	const prerelease = { version: '1.0.0-beta.1', tagName: 'v1.0.0-beta.1', packages: [{ name: '@serfab/cadre-core', version: '1.0.0-beta.1' }] };
+	const prerelease = { version: '1.0.0-beta.1', packages: [{ name: '@serfab/cadre-core', version: '1.0.0-beta.1' }] };
 	assert.deepEqual(localGuardFailures(healthy({ ...prerelease, tag: 'beta' })), []);
 	assert.deepEqual(localGuardFailures(healthy({ ...prerelease, tag: 'latest' })), []);
 });
@@ -82,16 +94,46 @@ test('a missing tag is refused — the bump did not finish', () => {
 
 test('a tag that is not at HEAD is refused, naming both commits', () => {
 	const other = '9876543210fedcba9876543210fedcba98765432';
+	// It keeps this message, rather than the "bump did not run" one below, because the fixture's
+	// HEAD *is* a release commit for the version in the manifests: the bump plainly ran.
 	const failures = localGuardFailures(healthy({ tagCommit: other }));
 	assert.equal(failures.length, 1);
 	assert.match(failures[0], /tag v0\.14\.0 points at 98765432/);
 	assert.match(failures[0], /HEAD is a1b2c3d4/);
 });
 
+test('an unbumped tree is refused as a bump that did not run, with nothing to undo', () => {
+	// The 2026-12-10 case: bumpp's prompt got no answer, bumpp exited 0 having written nothing, and
+	// the chain reached the guard with the previous release in the manifests and its tag behind HEAD.
+	const previousRelease = '9876543210fedcba9876543210fedcba98765432';
+	const state = healthy({
+		tagCommit: previousRelease,
+		headSubject: 'release notes for 2.3.0: extensions, activity detector; garden report',
+	});
+	const failures = localGuardFailures(state);
+	// Alone: the version, the tag and HEAD all still describe the release that already shipped.
+	assert.equal(failures.length, 1);
+	assert.match(failures[0], /the bump did not run: the manifests still say 0\.14\.0/);
+	assert.match(failures[0], /release notes for 2\.3\.0/);
+	// Here `git tag -d` would delete a published tag and `git reset` would drop an unrelated commit.
+	assert.deepEqual(undoAdvice(state), []);
+});
+
+test('a release commit whose tag is missing still gets the undo commands', () => {
+	const state = healthy({ tagExists: false, tagCommit: undefined });
+	assert.match(localGuardFailures(state)[0], /tag v0\.14\.0 does not exist/);
+	assert.deepEqual(undoAdvice(state), undoCommands('0.14.0'));
+});
+
+test('a release commit already on the upstream gets no undo commands', () => {
+	// `git reset --keep HEAD~1` on a pushed commit diverges from origin, and the tag may name a
+	// release that has already been published.
+	assert.deepEqual(undoAdvice(healthy({ headPushed: true })), []);
+});
+
 test('several problems at once are all reported, not just the first', () => {
 	const failures = localGuardFailures(healthy({
 		version: '1.0.0-beta.1',
-		tagName: 'v1.0.0-beta.1',
 		packages: [{ name: '@serfab/cadre-core', version: '0.14.0' }],
 		tagExists: false,
 		tagCommit: undefined,

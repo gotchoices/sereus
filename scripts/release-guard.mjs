@@ -3,16 +3,19 @@
  * Release guard — the last refusal before anything leaves the machine.
  *
  * `release-preflight.mjs` runs before the version exists, so it can only warn about the things that
- * depend on it. This runs immediately after `yarn bump --no-push`, when the version *is* known and
- * the release commit and its tag exist only locally, and before `yarn pub` reaches npm. That makes
- * it the one place where a refusal costs nothing: no tag on origin, no package on the registry.
+ * depend on it. This runs immediately after `yarn bump --no-push --yes`, when the version *is*
+ * known and the release commit and its tag exist only locally, and before `yarn pub` reaches npm.
+ * That makes it the one place where a refusal costs nothing: no tag on origin, no package on the
+ * registry.
  *
  * It exists because of 2026-09-10, when a `1.0.0-beta.1` tag was pushed to origin and the publish
  * then correctly refused it for having no dist-tag. The check was right; it simply ran after the
  * push. Everything that can refuse a release now runs here instead.
  *
  * On refusal it prints the commands to undo the unpushed bump rather than running them — undoing a
- * commit is the operator's decision, not a script's.
+ * commit is the operator's decision, not a script's. It prints them only when HEAD is the release
+ * commit the bump made and that commit has not been pushed; see
+ * docs/contributing/releasing.md → "The guard refused".
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -33,14 +36,69 @@ export function undoCommands(version) {
 }
 
 /**
+ * The commit subject bumpp writes for a release: its default `commit.message` is the literal
+ * `chore: release v` with the version appended. One home for the string that both the
+ * "bump did not run" refusal and the undo advice compare HEAD against.
+ */
+export function releaseCommitSubject(version) {
+	return `chore: release v${version}`;
+}
+
+/** HEAD's subject, quoted for a one-line report. Subjects in this repository run past 80 characters. */
+function quotedSubject(subject) {
+	const text = subject ?? '';
+	return `"${text.length > 72 ? `${text.slice(0, 71)}…` : text}"`;
+}
+
+/**
+ * The refusal for a bump that never happened: the manifests still hold the previous release, and
+ * HEAD is not its release commit either. `yarn bump` exits 0 when one of bumpp's prompts gets no
+ * answer, so the `&&` chain reaches the guard with nothing written at all.
+ *
+ * Both halves are required. A tag that is missing or behind HEAD on its own can also mean a
+ * legitimately hand-made release commit, which the existing tag refusals describe better.
+ */
+export function bumpDidNotRunFailure(state) {
+	const tagAtHead = state.tagExists && state.tagCommit === state.headCommit;
+	if (tagAtHead || state.headSubject === releaseCommitSubject(state.version)) {
+		return undefined;
+	}
+	return (
+		`the bump did not run: the manifests still say ${state.version}, and HEAD is not its release\n` +
+		`   commit (HEAD is ${quotedSubject(state.headSubject)}).\n` +
+		'   `yarn bump` exits 0 when one of its prompts gets no answer, which is what happens with no\n' +
+		'   terminal on standard input, so the chain reached here with nothing bumped. Re-run the bump\n' +
+		'   from a terminal, or name the version: `yarn bump --no-push --yes --release <version>`.'
+	);
+}
+
+/**
+ * Whether `undoCommands` are safe to offer, decided from the repository with no network call. They
+ * undo *the commit the bump just made*, so HEAD has to be that commit and it has to be local: on a
+ * pushed commit `git reset --keep HEAD~1` diverges from origin and `git tag -d` deletes a published
+ * release's tag.
+ */
+export function undoAdvice(state) {
+	const headIsReleaseCommit = state.headSubject === releaseCommitSubject(state.version);
+	return headIsReleaseCommit && !state.headPushed ? undoCommands(state.version) : [];
+}
+
+/**
  * Every refusal that can be decided from the repository alone, in severity order. Kept separate
  * from the registry check below so a broken bump is reported without one network round-trip per
  * package first — and so a registry outage cannot mask a failure the operator could have fixed offline.
  *
  * `state` is `{ version, tagName, packages: [{ name, version }], tag, tagExists, tagCommit,
- * headCommit }`.
+ * headCommit, headSubject, headPushed }`.
  */
 export function localGuardFailures(state) {
+	// A bump that never ran is reported alone: every other finding in that state describes the
+	// *previous* release, because the version, the tag and HEAD all still say what shipped last time.
+	const bumpDidNotRun = bumpDidNotRunFailure(state);
+	if (bumpDidNotRun !== undefined) {
+		return [bumpDidNotRun];
+	}
+
 	const failures = [];
 
 	const mismatched = state.packages.filter((pkg) => pkg.version !== state.version);
@@ -97,8 +155,15 @@ function gitState(tagName) {
 	// `cwd: repoRoot`, matching where the version was read from: the script resolves the repository
 	// from its own location, so asking git about whatever directory the operator happened to be in
 	// could compare this repo's version against another repo's HEAD.
-	const git = (...args) => execFileSync('git', args, { encoding: 'utf8', cwd: repoRoot }).trim();
+	// `stdio` pipes stderr instead of inheriting it, so the lookups below that are *expected* to
+	// fail — a missing tag, a branch with no upstream — do not print git's `fatal:` into the report.
+	const git = (...args) => execFileSync('git', args, {
+		encoding: 'utf8',
+		cwd: repoRoot,
+		stdio: ['ignore', 'pipe', 'pipe'],
+	}).trim();
 	const headCommit = git('rev-parse', 'HEAD');
+	const headSubject = git('log', '-1', '--format=%s');
 	let tagCommit;
 	try {
 		// `rev-list -n 1` peels an annotated tag down to the commit it names.
@@ -106,19 +171,33 @@ function gitState(tagName) {
 	} catch {
 		tagCommit = undefined;
 	}
-	return { headCommit, tagExists: tagCommit !== undefined, tagCommit };
+	let headPushed;
+	try {
+		git('merge-base', '--is-ancestor', 'HEAD', '@{upstream}');
+		headPushed = true;
+	} catch {
+		// Non-zero here is either "HEAD is not on the upstream branch" or "there is no upstream".
+		// Both mean the commit has not left this machine, which is the only thing the advice needs.
+		headPushed = false;
+	}
+	return { headCommit, headSubject, tagExists: tagCommit !== undefined, tagCommit, headPushed };
 }
 
-function reportRefusal(version, failures) {
+function reportRefusal(version, failures, undo) {
 	stdout.write('\nRelease guard\n');
 	stdout.write('─────────────\n\n');
 	stdout.write(`Refusing to publish v${version}:\n\n`);
 	for (const failure of failures) {
 		stdout.write(`!  ${failure}\n\n`);
 	}
-	stdout.write('Nothing has been pushed and nothing has been published. The release commit and its\n');
-	stdout.write('tag exist only on this machine. To undo them:\n\n');
-	for (const command of undoCommands(version)) {
+	if (undo.length === 0) {
+		stdout.write('Nothing has been pushed and nothing has been published by this run, so there is nothing\n');
+		stdout.write('to undo here.\n\n');
+		return;
+	}
+	stdout.write('Nothing has been pushed and nothing has been published. HEAD is an unpushed release\n');
+	stdout.write(`commit for v${version}; assuming it is the one the bump just made, undo it and its tag:\n\n`);
+	for (const command of undo) {
 		stdout.write(`  ${command}\n`);
 	}
 	stdout.write('\n`--keep`, not `--hard`: it refuses rather than discarding uncommitted work.\n\n');
@@ -131,9 +210,10 @@ async function main() {
 	const tag = resolveDistTag(argv.slice(2), env);
 
 	const packages = workspaces.map(({ manifest }) => ({ name: manifest.name, version: manifest.version }));
-	const local = localGuardFailures({ version, tagName, packages, tag, ...gitState(tagName) });
+	const state = { version, tagName, packages, tag, ...gitState(tagName) };
+	const local = localGuardFailures(state);
 	if (local.length > 0) {
-		reportRefusal(version, local);
+		reportRefusal(version, local, undoAdvice(state));
 		return 1;
 	}
 
@@ -146,7 +226,9 @@ async function main() {
 
 	const alreadyPublished = alreadyFullyPublishedFailure(version, probed);
 	if (alreadyPublished !== undefined) {
-		reportRefusal(version, [alreadyPublished]);
+		// No undo advice: HEAD is a release commit for the manifests' version, but it is the previous
+		// release's and long since pushed. That refusal points at "Recovering" instead.
+		reportRefusal(version, [alreadyPublished], []);
 		return 1;
 	}
 

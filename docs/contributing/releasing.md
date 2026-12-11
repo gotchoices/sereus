@@ -32,7 +32,7 @@ No commit or tag is pushed until every package is on npm. Every check that can r
 | # | Command | What it does | What it can refuse |
 |---|---|---|---|
 | 1 | `node scripts/release-preflight.mjs` | Reports the tree, branch, dist-tag and GitHub state, then asks for confirmation | No confirmation; `gh` missing or logged out; pending notes missing or empty |
-| 2 | `yarn bump --no-push` | Prompts for the version, commits and tags locally | Nothing |
+| 2 | `yarn bump --no-push --yes` | Prompts for the version, commits and tags locally | Nothing |
 | 3 | `node scripts/release-guard.mjs` | Checks the bumped state | A package the bump missed; a prerelease without a dist-tag; a tag that is missing or not at `HEAD`; a version already fully published |
 | 4 | `yarn pub` | Cleans, builds and publishes each package in order | A prerelease without a dist-tag; the cadre-host placeholder release key; a build failure |
 | 5 | `yarn await-published` | Waits until every package can be installed from npm | Nothing; it exits non-zero when its deadline passes |
@@ -54,14 +54,20 @@ Do not append arguments to `yarn release`. Yarn passes an appended argument to t
 
 The preflight does not run the checks. It lists what `yarn check` covers and requires the word `checked` to be typed at its prompt, as confirmation that `yarn check` passed. Letter case and surrounding spaces are ignored. Any other answer, `y` and `yes` included, aborts with nothing bumped or published.
 
-`CI=1` or `CI=true` in the environment skips the prompt; no other value of `CI` does. So does `--yes` or `-y`, but only when the script is run on its own (`node scripts/release-preflight.mjs --yes`), because `yarn release` does not pass arguments to it. Without a terminal and without a bypass the script aborts instead of assuming consent; its message suggests `--yes`, and inside `yarn release` the bypass that works is `CI=1`. The bypass skips only the prompt. The refusals for `gh` and for the release notes still apply; only `SEREUS_GH_RELEASE=0` removes them.
+`CI=1` or `CI=true` in the environment skips the prompt; no other value of `CI` does. So does `--yes` or `-y`, but only when the script is run on its own (`node scripts/release-preflight.mjs --yes`), because `yarn release` does not pass arguments to it. Without a terminal and without a bypass the script aborts instead of assuming consent; its message suggests `--yes`, and inside `yarn release` the bypass that works is `CI=1`.
+
+The bypass skips this one prompt. The refusals for `gh` and for the release notes still apply; only `SEREUS_GH_RELEASE=0` removes them. Nor does it make the chain runnable without a terminal: the next step has a prompt of its own, and only naming the version removes that one ([Bump](#bump)).
 
 ### Bump
 
-`yarn bump --no-push` prompts for the release type. `--no-push` keeps the release commit and its tag on this machine until the last step, so a refusal in the guard or a failure in the publish leaves nothing public to clean up. To choose the version without the prompt, run the steps by hand and pass `--release`:
+`yarn bump --no-push --yes` prompts for the release type, sets it in every manifest, commits and tags. `--no-push` keeps the commit and its tag on this machine until the last step, so a refusal in the guard or a failure in the publish leaves nothing public to clean up.
+
+`--yes` answers bumpp's `Bump?` confirmation, a second confirmation of a version chosen one keystroke earlier, after the preflight already required the word `checked`. The cost is bumpp's plan display — the manifest paths, the commit subject, the tag, and the from-to — which it prints only in the branch that is about to ask. In exchange bumpp still logs each updated file, the commit and the tag, and the guard then reports `v{version} tagged at HEAD` and refuses if any publishable package's version differs from the root's, which is what the manifest list existed to let the operator check by eye.
+
+The one prompt left is the release type, and a person has to answer it. A prompt that gets no answer does not fail: bumpp exits with a success status having written nothing, and the `&&` chain carries on with nothing bumped. The guard catches that and refuses with "the bump did not run". So a release driven by a script, with no terminal on standard input, has to name the version; `CI=1` skips only the preflight's prompt and does not change this.
 
 ```bash
-yarn bump --no-push --release patch      # or minor, major, or an exact version
+yarn bump --no-push --yes --release patch      # or minor, major, or an exact version
 ```
 
 ### Publish
@@ -88,7 +94,7 @@ yarn bump --no-push --release patch      # or minor, major, or an exact version
 
 ### The guard refused
 
-Nothing is published and nothing is pushed. The bump commit and its tag are local. Fix what the guard named and run `yarn release` again, or undo the bump first with the two commands the guard prints:
+Nothing is published and nothing is pushed. Fix what the guard named and run `yarn release` again, or undo the bump first with the two commands the guard prints:
 
 ```bash
 git tag -d v{version}
@@ -96,6 +102,8 @@ git reset --keep HEAD~1
 ```
 
 `--keep`, not `--hard`: it refuses instead of discarding uncommitted work that is unrelated to the release.
+
+The guard prints those two commands only when `HEAD` is a release commit for the version in the manifests and that commit is not yet on the upstream branch — otherwise they would delete a published tag or throw away a commit the bump never made. In every other case it says there is nothing to undo. When the refusal is "the bump did not run", nothing was written at all: run the bump again as [Bump](#bump) describes.
 
 ### `yarn pub` failed partway
 
@@ -144,7 +152,7 @@ SEREUS_DIST_TAG=rc yarn release
 $env:SEREUS_DIST_TAG = 'rc'; yarn release
 ```
 
-At the bump prompt choose a prerelease type. By hand, the bump is `yarn bump --no-push --release prerelease --preid rc`, followed by the guard, `yarn pub`, `yarn await-published` and the finish script, all with the variable set.
+At the bump prompt choose a prerelease type. By hand, the bump is `yarn bump --no-push --yes --release prerelease --preid rc`, followed by the guard, `yarn pub`, `yarn await-published` and the finish script, all with the variable set.
 
 The environment variable, not `--tag`, is what tags the whole chain. `yarn pub` is a chain of per-package publishes joined with `&&`, and a `--tag` appended to it reaches only the last package. `--tag` works on a single package's script: `yarn pub:cadre-core --tag rc`.
 

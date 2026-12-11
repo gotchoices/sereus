@@ -2,7 +2,7 @@
 /**
  * Release preflight — the confirmation gate in front of the release chain.
  *
- * `yarn release` is six steps: this script, `yarn bump --no-push`, `release-guard.mjs`, `yarn pub`,
+ * `yarn release` is six steps: this script, `yarn bump --no-push --yes`, `release-guard.mjs`, `yarn pub`,
  * `yarn await-published`, `release-finish.mjs`. This one runs before the version has been chosen, so
  * it can only judge the things that do not depend on it. Everything that needs the version — the
  * dist-tag refusal, the tag checks — belongs to the guard, which runs after the bump and still before
