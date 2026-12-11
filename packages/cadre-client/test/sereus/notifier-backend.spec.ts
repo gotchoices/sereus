@@ -4,7 +4,7 @@
  * says so); a test notice goes through a cadron when one runs the package, and is left to the
  * device when none does.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CadreNode } from '@serfab/cadre-core';
 import { decodeNotifierRequest, encodeNotifierMessage, type NotifierRequest, type NotifierReply } from '@serfab/cadre-notifier';
 import { createExtensionNotifierBackend } from '../../src/sereus/notifier-backend.js';
@@ -48,6 +48,27 @@ function fakeNode(answer: (peer: string, request: NotifierRequest) => NotifierRe
 const settle = () => new Promise((r) => setTimeout(r, 20));
 
 describe('the notifier backend, to cadrons', () => {
+	afterEach(() => { vi.useRealTimers(); });
+
+	it('asks again a cadron that did not answer, a few seconds later', async () => {
+		vi.useFakeTimers();
+		let failing = true;
+		const { node, peers, heard } = fakeNode(() => {
+			if (failing) throw new Error('stale connection');
+			return { ok: true, value: undefined };
+		});
+		peers.push('cadron');
+		const backend = createExtensionNotifierBackend({ node: () => node, sAppId: 'chat', notice, log: { warn: () => undefined } });
+		await backend.seen(Date.now(), true);
+		await vi.advanceTimersByTimeAsync(100);
+		expect(heard).toHaveLength(1);
+		failing = false;
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect(heard).toHaveLength(2);
+		await vi.advanceTimersByTimeAsync(30_000);
+		expect(heard, 'heard: nothing more to send').toHaveLength(2);
+	});
+
 	it('tells connected cadrons of presence, and later ones once they connect', async () => {
 		const { node, peers, heard } = fakeNode(() => ({ ok: true, value: undefined }));
 		const backend = createExtensionNotifierBackend({ node: () => node, sAppId: 'chat', notice, log: { warn: () => undefined } });

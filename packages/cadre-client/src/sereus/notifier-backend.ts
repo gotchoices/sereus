@@ -24,6 +24,8 @@ import { callExtension, connectedMachines } from './extension-call.js';
 
 /** How long a presence message waits for a cadron's answer: short, a phone leaving has seconds. */
 const PRESENCE_CALL_MS = 4_000;
+/** When to ask again the cadrons that did not answer a presence message. */
+const PRESENCE_RETRY_MS = [5_000, 15_000] as const;
 /** How long a test through a cadron waits: the cadron's own request to the service is inside it. */
 const TEST_CALL_MS = 20_000;
 
@@ -101,11 +103,24 @@ export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOpt
 
 	/** The latest presence this device reported, and the cadrons that have heard it. */
 	let presence: { present: boolean; heard: Set<string> } | null = null;
-	const tellPresence = (): void => {
+	/**
+	 * Tell the connected cadrons that have not heard it. A cadron that did not answer is asked again
+	 * after `PRESENCE_RETRY_MS`: a device back in the app first speaks over connections that went
+	 * stale while it was away, and libp2p notices that only when a call on one fails.
+	 */
+	const tellPresence = (attempt = 0): void => {
 		const current = presence;
 		if (!current) return;
 		void tellCadrons({ kind: 'presence', sAppId: opts.sAppId, present: current.present }, PRESENCE_CALL_MS, current.heard)
-			.then((answers) => { for (const a of answers) if ('reply' in a && a.reply?.ok) current.heard.add(a.peerId); });
+			.then((answers) => {
+				let missed = false;
+				for (const a of answers) {
+					if ('reply' in a && a.reply?.ok) current.heard.add(a.peerId);
+					else if ('error' in a) missed = true;
+				}
+				const wait = PRESENCE_RETRY_MS[attempt];
+				if (missed && wait !== undefined && presence === current) setTimeout(() => { if (presence === current) tellPresence(attempt + 1); }, wait);
+			});
 	};
 
 	const run = async <T>(work: () => Promise<T>): Promise<CadreResult<T>> => {
@@ -155,7 +170,7 @@ export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOpt
 			if (!replies.length) return null;
 			return replies.find((r) => r.ok) ?? replies[0]!;
 		},
-		resendPresence: tellPresence,
+		resendPresence: () => tellPresence(),
 		async delivery() {
 			try {
 				const h = await handle(false);
