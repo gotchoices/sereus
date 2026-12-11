@@ -31,3 +31,14 @@ declare function fetch(url: string, init?: { method?: string; headers?: Record<s
 	status: number;
 	text(): Promise<string>;
 }>;
+
+/** Cancelling a dial or a call that takes too long (`sereus/extension-call.ts`). */
+declare interface AbortSignal {
+	readonly aborted: boolean;
+	addEventListener(type: 'abort', listener: () => void, options?: { once?: boolean }): void;
+	removeEventListener(type: 'abort', listener: () => void): void;
+}
+declare class AbortController {
+	readonly signal: AbortSignal;
+	abort(reason?: unknown): void;
+}

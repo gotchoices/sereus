@@ -1,7 +1,12 @@
 /**
- * `NotifierBackend` over the party's `notifier` extension (`../notifier-extension.ts`): this
- * device's registration and presence go into the extension's tables, where the party's always-on
- * machines read them and the notifier package on each (`../notifier-node/`) sends the notices.
+ * `NotifierBackend` over the party's `notifier` extension (`@serfab/cadre-notifier`): this device's
+ * registration and presence go into the extension's tables, where the party's always-on machines
+ * read them and the notifier package on each (`@serfab/cadre-notifier/node`) sends the notices.
+ *
+ * Presence also goes straight to the cadrons this device is connected to, by message: a phone that
+ * leaves the app is suspended before a queued write goes out, and a cadron that has heard it left
+ * does not wait for its mark to go stale. A test notice goes through such a cadron too, so it
+ * proves the cadron can reach the service.
  *
  * The extension is installed the first time a device registers, by that device: installing is the
  * party's consent and needs an owner key, which a person's phone holds. A device without one can
@@ -9,10 +14,18 @@
  */
 import type { CadreNode, ExtensionHandle } from '@serfab/cadre-core';
 import { describeThrown } from '@serfab/cadre-core';
+import {
+	decodeNotifierReply, encodeNotifierMessage, NOTIFIER_EXTENSION, NOTIFIER_EXTENSION_ID, NOTIFIER_PROTOCOL,
+	type Notice, type NotifierRequest, type SentRow,
+} from '@serfab/cadre-notifier';
 import type { NotifierBackend } from '../notifier-model.js';
-import type { Notice } from '../notifier.js';
-import { NOTIFIER_EXTENSION, type SentRow } from '../notifier-extension.js';
 import { cadreFail, cadreOk, CadreFailure, type CadreResult } from '../result.js';
+import { callExtension, connectedMachines } from './extension-call.js';
+
+/** How long a presence message waits for a cadron's answer: short, a phone leaving has seconds. */
+const PRESENCE_CALL_MS = 4_000;
+/** How long a test through a cadron waits: the cadron's own request to the service is inside it. */
+const TEST_CALL_MS = 20_000;
 
 export interface ExtensionNotifierBackendOptions {
 	/** The running node, or null while it is not up. */
@@ -62,6 +75,20 @@ export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOpt
 		}
 	};
 
+	/** Send `request` to every connected cadron; the replies, by peer id (machines without the package refuse). */
+	const tellCadrons = async (request: NotifierRequest, timeoutMs: number) => {
+		const node = opts.node();
+		if (!node) return [];
+		const bytes = encodeNotifierMessage(request);
+		return Promise.all(connectedMachines(node).map(async (peerId) => {
+			try {
+				return { peerId, reply: decodeNotifierReply(await callExtension(node, peerId, NOTIFIER_EXTENSION_ID, NOTIFIER_PROTOCOL, bytes, timeoutMs)) };
+			} catch (err) {
+				return { peerId, error: describeThrown(err) };
+			}
+		}));
+	};
+
 	const run = async <T>(work: () => Promise<T>): Promise<CadreResult<T>> => {
 		try {
 			return cadreOk(await work());
@@ -88,6 +115,8 @@ export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOpt
 			await h.database.exec('delete from notifier.Registration where Device = ? and SAppId = ?', [deviceId(requireNode()), opts.sAppId]);
 		}),
 		async seen(at, present) {
+			// The message first: it is what reaches a cadron before a phone is suspended.
+			void tellCadrons({ kind: 'presence', sAppId: opts.sAppId, present }, PRESENCE_CALL_MS);
 			let h: ExtensionHandle;
 			try { h = await handle(false); } catch { return; } // not installed: nobody to tell
 			try {
@@ -98,6 +127,13 @@ export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOpt
 			} catch (err) {
 				log.warn('[notifier] presence not recorded:', describeThrown(err));
 			}
+		},
+		async test(settings, notice) {
+			const answers = await tellCadrons({ kind: 'test', settings, notice }, TEST_CALL_MS);
+			const replies = answers.flatMap((a) => ('reply' in a && a.reply ? [a.reply] : []));
+			// No cadron runs the package (or none is connected): the caller sends from this device.
+			if (!replies.length) return null;
+			return replies.find((r) => r.ok) ?? replies[0]!;
 		},
 		async delivery() {
 			try {

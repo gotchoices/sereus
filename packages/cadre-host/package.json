@@ -65,6 +65,7 @@
     "@libp2p/peer-id": "^6.0.15",
     "@serfab/cadre-cli": "workspace:^",
     "@serfab/cadre-core": "workspace:^",
+    "@serfab/cadre-notifier": "workspace:^",
     "@serfab/cadre-provider": "workspace:^",
     "commander": "^14.0.2",
     "debug": "^4.4.3",

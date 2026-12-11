@@ -1,12 +1,12 @@
 /**
  * The notifier package an always-on machine loads (sereus `docs/cadre/extensions.md` → "Packages an
  * operator loads on a machine"): it tells a person's devices, through the notification service each
- * registered (`../notifier-extension.ts`), that something new arrived while they were away.
+ * registered (`../extension.ts`), that something new arrived while they were away.
  *
- * Load it by naming it in the machine's configuration — `cadre start`'s `extensions`, or
- * cadre-host's settings for one node or all:
+ * cadre-host loads it on every node it runs unless its settings say otherwise. Elsewhere, name it
+ * in the machine's configuration (`cadre start`'s `extensions`):
  *
- *     { "module": "@serfab/cadre-client/notifier-node" }
+ *     { "module": "@serfab/cadre-notifier/node" }
  *
  * It does nothing for a party until one of the party's owner devices turns notices on (installing
  * the `notifier` extension). It needs outbound HTTPS. Options, all optional:
@@ -23,8 +23,13 @@
  *    that cannot reach each other can both send; that duplicate is accepted.
  * 4. Sends, and records the notice (or the failure) for every registration with that address.
  * 5. An arrival held back only because a device looked present is planned again once that
- *    presence goes stale: a device's "left" mark is a queued write that often waits for the app's
- *    next start, so without this, what arrived just after the person left would never be told.
+ *    presence goes stale, in case the device could not say it left.
+ *
+ * ## What devices tell it directly
+ *
+ * It serves the notifier protocol (`../protocol.ts`): a device says when it comes to the app and
+ * leaves it, which this machine holds in memory beside the durable `Seen` marks (the newer counts),
+ * and asks for a test notice through this machine.
  *
  * An arrival carries no writer identity (sereus `report-change-event-carries-no-writer-identity`),
  * so "not your own write" is approximated by "none of your devices is in the app".
@@ -38,14 +43,16 @@ import {
 } from '@serfab/cadre-core';
 import {
 	NOTIFIER_EXTENSION,
-	NOTIFIER_PRESENT_TTL_MS,
-	planNotices,
 	registrationNotice,
 	type RegistrationRow,
 	type SeenRow,
 	type SentRow,
-} from '../notifier-extension.js';
-import { sendNotice } from '../notifier.js';
+} from '../extension.js';
+import { NOTIFIER_PRESENT_TTL_MS, planNotices } from '../plan.js';
+import { decodeNotifierRequest, encodeNotifierMessage, NOTIFIER_PROTOCOL } from '../protocol.js';
+import { sendNotice } from '../service.js';
+
+export { planNotices, NOTIFIER_PRESENT_TTL_MS, NOTIFIER_OWN_WRITE_MS, type NotifierPlan, type NotifierSkip } from '../plan.js';
 
 export const hostApiVersion = NODE_EXTENSION_API_VERSION;
 export const definition: ExtensionDefinition = NOTIFIER_EXTENSION;
@@ -109,6 +116,8 @@ async function run(ctx: NodeExtensionContext): Promise<Run> {
 		for await (const row of db.eval(sql, params as never)) out.push(row as unknown as T);
 		return out;
 	};
+	/** What devices told this machine directly, by device and app; newer than their `Seen` row when so. */
+	const reported = new Map<string, SeenRow>();
 	const read = async () => ({
 		registrations: (await rows<RegistrationRow>('select * from notifier.Registration')).map((r) => ({ ...r, At: Number(r.At) })),
 		seen: (await rows<SeenRow>('select * from notifier.Seen')).map((r) => ({ ...r, At: Number(r.At), Present: Number(r.Present) })),
@@ -134,7 +143,7 @@ async function run(ctx: NodeExtensionContext): Promise<Run> {
 
 	const evaluate = async (sAppId: string | undefined, at: number): Promise<void> => {
 		const state = await read();
-		const plan = planNotices({ ...state, ...(sAppId !== undefined ? { sAppId } : {}), at, now: Date.now(), presentTtlMs: options.presentTtlMs });
+		const plan = planNotices({ ...state, reported: [...reported.values()], ...(sAppId !== undefined ? { sAppId } : {}), at, now: Date.now(), presentTtlMs: options.presentTtlMs });
 		for (const s of plan.skipped) ctx.log('notice skipped for %s (%s): %s', s.device.slice(-8), s.sAppId, s.why);
 		if (plan.recheckAt !== undefined) recheck(sAppId, at, plan.recheckAt);
 		await Promise.all(plan.notify.map(async (reg) => {
@@ -142,7 +151,7 @@ async function run(ctx: NodeExtensionContext): Promise<Run> {
 			if (stopped) return;
 			// Another machine of the party may have sent it meanwhile.
 			const again = await read();
-			const replan = planNotices({ ...again, sAppId: reg.SAppId, at, now: Date.now(), presentTtlMs: options.presentTtlMs });
+			const replan = planNotices({ ...again, reported: [...reported.values()], sAppId: reg.SAppId, at, now: Date.now(), presentTtlMs: options.presentTtlMs });
 			if (!replan.notify.some((r) => r.Device === reg.Device && r.SAppId === reg.SAppId)) {
 				ctx.log('notice for %s already sent by another machine', reg.Device.slice(-8));
 				return;
@@ -183,6 +192,21 @@ async function run(ctx: NodeExtensionContext): Promise<Run> {
 		waiting.set(key, { at: Math.max(at, prior?.at ?? 0), timer });
 	};
 	const off = ctx.onStrandActivity(onArrival);
+
+	await ctx.registerProtocol(NOTIFIER_PROTOCOL, async (bytes, from) => {
+		const request = decodeNotifierRequest(bytes);
+		if (!request) {
+			return encodeNotifierMessage({ ok: false, error: { kind: 'invalid-notifier', retryable: false, message: 'Not a request this machine knows', reason: 'unknown-request' } });
+		}
+		if (request.kind === 'presence') {
+			reported.set(`${from.peerId}\u0000${request.sAppId}`, { Device: from.peerId, SAppId: request.sAppId, At: Date.now(), Present: request.present ? 1 : 0 });
+			ctx.log('%s %s (%s)', from.peerId.slice(-8), request.present ? 'is in the app' : 'left the app', request.sAppId);
+			return encodeNotifierMessage({ ok: true, value: undefined });
+		}
+		const result = await sendNotice(request.settings, request.notice);
+		ctx.log('test notice for %s: %s', from.peerId.slice(-8), result.ok ? 'sent' : result.error.message);
+		return encodeNotifierMessage(result);
+	});
 	ctx.log('notifier running (sender %s)', me);
 
 	const stopRun = () => {
@@ -193,6 +217,7 @@ async function run(ctx: NodeExtensionContext): Promise<Run> {
 		timers.clear();
 		waiting.clear();
 		rechecks.clear();
+		reported.clear();
 	};
 	ctx.signal.addEventListener('abort', stopRun, { once: true });
 	return { stop: stopRun };

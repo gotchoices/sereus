@@ -1,0 +1,62 @@
+{
+	"name": "@serfab/cadre-notifier",
+	"version": "2.3.0",
+	"type": "module",
+	"description": "Notices that something arrived, sent by a Sereus party's always-on machines through a notification service the person chose (ntfy, a web address): what devices and cadrons share, and the package a cadron loads",
+	"main": "dist/index.js",
+	"types": "dist/index.d.ts",
+	"files": [
+		"src",
+		"dist",
+		"README.md",
+		"!**/*.tsbuildinfo"
+	],
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		},
+		"./node": {
+			"types": "./dist/node/index.d.ts",
+			"import": "./dist/node/index.js"
+		},
+		"./package.json": "./package.json"
+	},
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/gotchoices/sereus.git",
+		"directory": "packages/cadre-notifier"
+	},
+	"keywords": [
+		"sereus",
+		"cadre",
+		"cadron",
+		"notifications",
+		"ntfy"
+	],
+	"scripts": {
+		"clean": "rimraf dist",
+		"build": "tsc -p tsconfig.build.json",
+		"typecheck": "tsc -p tsconfig.typecheck.json --noEmit",
+		"test": "vitest run",
+		"dev:test": "vitest"
+	},
+	"peerDependencies": {
+		"@serfab/cadre-core": "workspace:^"
+	},
+	"peerDependenciesMeta": {
+		"@serfab/cadre-core": {
+			"optional": true
+		}
+	},
+	"devDependencies": {
+		"@quereus/quereus": "^6.1.1",
+		"@serfab/cadre-core": "workspace:^",
+		"@types/node": "^25.0.10",
+		"rimraf": "^6.1.2",
+		"typescript": "^5.9.3",
+		"vitest": "^4.0.17"
+	},
+	"author": "Got Choices Foundation",
+	"license": "MIT"
+}

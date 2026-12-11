@@ -12,8 +12,8 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Database } from '@quereus/quereus';
 import type { NodeExtensionContext, NodeExtensionStrandActivity } from '@serfab/cadre-core';
-import { NOTIFIER_EXTENSION, type SentRow } from '../src/notifier-extension.js';
-import * as pkg from '../src/notifier-node/index.js';
+import { decodeNotifierReply, encodeNotifierMessage, NOTIFIER_EXTENSION, NOTIFIER_PROTOCOL, type NotifierRequest, type SentRow } from '../src/index.js';
+import * as pkg from '../src/node/index.js';
 
 interface Received { path: string; headers: IncomingMessage['headers']; body: string }
 
@@ -40,7 +40,10 @@ async function extensionDb(): Promise<Database> {
 	return db;
 }
 
-function context(db: Database, options: Record<string, number> = {}): { ctx: NodeExtensionContext; arrive(a: Partial<NodeExtensionStrandActivity>): void; logs: string[] } {
+type Call = (request: NotifierRequest, from: string) => Promise<ReturnType<typeof decodeNotifierReply>>;
+
+function context(db: Database, options: Record<string, number> = {}): { ctx: NodeExtensionContext; arrive(a: Partial<NodeExtensionStrandActivity>): void; call: Call; logs: string[] } {
+	const handlers = new Map<string, (request: Uint8Array, from: { peerId: string }) => Promise<Uint8Array | undefined> | Uint8Array | undefined>();
 	const listeners = new Set<(a: NodeExtensionStrandActivity) => void>();
 	const local = new Map<string, string>();
 	const abort = new AbortController();
@@ -59,13 +62,14 @@ function context(db: Database, options: Record<string, number> = {}): { ctx: Nod
 			list: async () => [...local.keys()],
 		},
 		onStrandActivity: (fn: (a: NodeExtensionStrandActivity) => void) => { listeners.add(fn); return () => listeners.delete(fn); },
-		registerProtocol: async () => undefined,
+		registerProtocol: async (name: string, handler: (request: Uint8Array, from: { peerId: string }) => Promise<Uint8Array | undefined>) => { handlers.set(name, handler); },
 		log: (...a: unknown[]) => logs.push(a.map(String).join(' ')),
 		warn: (...a: unknown[]) => logs.push(`WARN ${a.map(String).join(' ')}`),
 		signal: abort.signal,
 	} as unknown as NodeExtensionContext;
 	return {
 		ctx, logs,
+		call: async (request, from) => decodeNotifierReply((await handlers.get(NOTIFIER_PROTOCOL)!(encodeNotifierMessage(request), { peerId: from }))!),
 		arrive: (a) => { for (const fn of listeners) fn({ strandId: 's1', sAppId: 'chat', at: new Date(), ...a } as NodeExtensionStrandActivity); },
 	};
 }
@@ -151,6 +155,46 @@ describe('the notifier package', () => {
 		await settle(6_500);
 		expect(received).toHaveLength(1);
 	}, 15_000);
+
+	it('a device that says it left is told at once, though its durable mark still says present', async () => {
+		const { base, received } = await service();
+		const db = await extensionDb();
+		const { ctx, arrive, call } = context(db);
+		await register(db, 'phone', `ntfy://${base}/a`, Date.now() - 60_000);
+		await seen(db, 'phone', Date.now() - 60_000, true);
+		await pkg.start(ctx);
+		expect(await call({ kind: 'presence', sAppId: 'chat', present: false }, 'phone')).toEqual({ ok: true, value: undefined });
+		arrive({ at: new Date(Date.now() + 20_000) });
+		await settle();
+		expect(received).toHaveLength(1);
+	});
+
+	it('a device that says it is in the app is not told', async () => {
+		const { base, received } = await service();
+		const db = await extensionDb();
+		const { ctx, arrive, call } = context(db);
+		await register(db, 'phone', `ntfy://${base}/a`, Date.now() - 60_000);
+		await seen(db, 'phone', Date.now() - 60_000, false);
+		await pkg.start(ctx);
+		await call({ kind: 'presence', sAppId: 'chat', present: true }, 'tablet');
+		arrive({ at: new Date(Date.now() + 20_000) });
+		await settle();
+		expect(received).toEqual([]);
+	});
+
+	it('sends a test notice for a device, and says when the service refused it', async () => {
+		const ok = await service();
+		const refusing = await service(500);
+		const db = await extensionDb();
+		const { ctx, call } = context(db);
+		await pkg.start(ctx);
+		const notice = { title: 'Sereus Chat', text: 'Test: New messages', link: 'https://sereus.org/chat/open' };
+		expect(await call({ kind: 'test', settings: { provider: 'ntfy', config: `ntfy://${ok.base}/t` }, notice }, 'phone')).toEqual({ ok: true, value: undefined });
+		expect(ok.received[0]!.body).toBe('Test: New messages');
+		const refused = await call({ kind: 'test', settings: { provider: 'ntfy', config: `ntfy://${refusing.base}/t` }, notice }, 'phone');
+		expect(refused).toMatchObject({ ok: false, error: { kind: 'notifier-unreachable', reason: '500' } });
+		expect(await sent(db, 0), 'a test is not a notice').toEqual([]);
+	});
 
 	it('records a failed send where the device reads it, and tries again on the next arrival', async () => {
 		const { base, received } = await service(500);

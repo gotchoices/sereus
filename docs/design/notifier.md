@@ -1,6 +1,7 @@
 # Notifiers: telling a person something has arrived
 
-Built in cadre-client (`@serfab/cadre-client`) on the sereus 2.3 extension mechanism.
+Built as `@serfab/cadre-notifier` (shared parts and the cadron side) and cadre-client (the app
+side), on the sereus 2.3 extension mechanism.
 
 A party's always-on machines (cadrons) hold its strands while its phones sleep. This design lets
 them tell the person, once, that something new has arrived, through a notification service the
@@ -74,25 +75,35 @@ ntfy and the generic webhook come first; each further provider is a descriptor a
 
 ## When a notice is sent
 
-The cadron side is a package an operator loads on an always-on machine
-(`@serfab/cadre-client/notifier-node`, named in cadre-cli's or cadre-host's `extensions`). It starts
-once the party has installed the extension, listens to the node's strand arrivals and applies
-`planNotices`:
+The cadron side is a package an always-on machine loads (`@serfab/cadre-notifier/node`): cadre-host
+loads it on every node it runs unless its settings say otherwise, and cadre-cli loads it when its
+`extensions` name it. It starts once the party has installed the extension, listens to the node's
+strand arrivals and applies `planNotices`:
 
 1. Arrivals within `debounceMs` (2 s) on strands of one app are one evaluation.
-2. **Nobody is told while any of the person's devices is in that app** (a `Seen` row with `Present`
-   fresher than 5 minutes; a device in the app marks every 2). An arrival carries no writer
-   identity, so this stands in for "not your own write". What is held back this way is planned
-   again when that presence goes stale: a device's "left" mark is a queued write, and on a phone it
-   usually waits for the app's next start, because the system suspends the app first. So a person
-   who just left is told at most about 5 minutes later.
+2. **Nobody is told while any of the person's devices is in that app.** An arrival carries no
+   writer identity, so this stands in for "not your own write". Presence comes from two places,
+   and the newer counts:
+   - **A message.** When the app comes to the front or leaves it, the device tells each cadron it
+     is connected to, over the notifier's protocol (`/sereus/ext/notifier/notifier/1.0.0`). That
+     is one round trip, which fits in the few seconds a phone has after leaving the app; a durable
+     write does not (it is queued, and the system suspends the app before it goes out). The
+     cadron holds it in memory.
+   - **The `Seen` row**, written every 2 minutes while in the app and on leaving, which every
+     cadron reads, including one the device was not connected to. A `Present` mark counts for 5
+     minutes. What is held back by a mark is planned again when it goes stale, so a person whose
+     device could not say it left is told at most about 5 minutes later.
 3. An arrival within 15 s after a device's last mark is taken as that device's own write (a write
    made just before leaving reaches the machine after the leave mark).
 4. A device is told only if the arrival is newer than its last visit and nothing was sent to it
    since that visit: **once, then not again until it has been back.**
 
-The app writes `Seen` through cadre-client: on coming to the foreground, every 2 minutes while
-there, and on leaving.
+The app reports presence through cadre-client's notifier model (`present(true|false)`), which
+sends the messages and writes `Seen`.
+
+A device can also ask a cadron, over the same protocol, to send a **test notice** to settings not
+yet saved. That proves the cadron, not only the phone, can reach the service. With no cadron
+connected or none running the package, the device sends the test itself.
 
 ## Exactly one sender
 
@@ -107,17 +118,20 @@ accepted, since the extension database has no atomic claim (below).
 
 ## Where it runs
 
-- **cadre-client:** everything:
-  - the provider descriptors, settings, the setup handover and sending (`notifier.ts`);
-  - the per-device model (`notifier-model.ts`) and its backend over the extension
-    (`sereus/notifier-backend.ts`);
-  - the tables and the rule (`notifier-extension.ts`);
-  - the cadron package (`notifier-node/`).
-
-  An app turns it on by passing `notice` and `notifierSAppId` to `createCadreClient`.
+- **`@serfab/cadre-notifier`**, what both sides share and the cadron's side:
+  - the shared entry point, which loads nothing of the stack: the services, their settings and
+    sending (`service.ts`); the extension's tables (`extension.ts`); the protocol (`protocol.ts`);
+  - `@serfab/cadre-notifier/node`, the package a cadron loads: the rule (`plan.ts`), presence held
+    in memory, and the runner that sends.
+- **cadre-client**, the app's side, depending on cadre-notifier's shared entry and re-exporting it:
+  the per-device model (`notifier-model.ts`), its backend over the extension and the protocol
+  (`sereus/notifier-backend.ts`), and the caller's half of an extension protocol
+  (`sereus/extension-call.ts`). An app turns it on by passing `notice` and `notifierSAppId` to
+  `createCadreClient`.
 - **cadre-core:** nothing notifier-specific; the 2.3 extension mechanism and node packages.
-- **cadre-host / cadre-cli:** the operator lists the package for a node:
-  `{ "module": "@serfab/cadre-client/notifier-node" }`. The machine needs outbound HTTPS.
+- **cadre-host:** depends on cadre-notifier and loads it on every node by default
+  (`"extensions": []` in `host.config.json` turns it off). **cadre-cli** on its own: name it in
+  `extensions` (`{ "module": "@serfab/cadre-notifier/node" }`). The machine needs outbound HTTPS.
 - **The app:** its title, text and link; routing the link when opened; the settings screen.
 
 ## What the 2.3 extension mechanism does not give us yet
@@ -126,9 +140,11 @@ accepted, since the extension database has no atomic claim (below).
   presence, and an arrival while the person is in the app on another device tells nobody.
 - **No atomic claim.** The extension database has no conditional write, so "exactly one sender"
   is a staggered delay plus a re-read, and partitioned machines can both send.
-- **No client-side call to a package's protocol.** `extensionProtocolId` is exported, but there is
-  no helper for an app to ask a cadron to send a test notice, so "test" is sent from the device
-  itself.
+- **No client-side call to a package's protocol.** `extensionProtocolId` is exported, but the
+  caller's half is not; cadre-client has its own (`sereus/extension-call.ts`), which may belong in
+  cadre-core.
+- **No connect/disconnect events in a package's context.** A cadron that saw a device's connection
+  close could take it as having left, which would cover a phone killed before it could say so.
 - **Provider-hosted nodes cannot load packages,** so a person whose only always-on machine is a
   provider's gets no notices.
 - **A party of servers alone cannot install** (installing needs an owner key, which only devices

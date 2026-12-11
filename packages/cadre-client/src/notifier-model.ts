@@ -2,11 +2,10 @@
  * `createNotifierModel`: a `NotifierModel` over one small device-local value and the cadre's
  * machine list. Stack-free, so an app's mock can use it as is.
  *
- * Where the registration goes: INTERIM. sereus's design (`docs/design/notifier.md`) keeps each
- * device's registration in the party's control database, where the machines that send notices
- * read it, with the presence marks beside it. Until cadre-core has that, the registration lives
- * here, on this device only, behind `NotifierBackend`, so swapping in cadre-core's changes
- * nothing above it. With the local backend nothing is sent on its own; `test` works end to end.
+ * Where the registration goes is the `NotifierBackend`'s: the party's `notifier` extension
+ * (`sereus/notifier-backend.ts`), where the cadrons that send read it; or, without one (an app's
+ * mock, or no sApp id given), this device only, where nothing is sent on its own and `test` still
+ * works end to end.
  */
 import type { CadreMachine } from './model.js';
 import { cadronPresence } from './model.js';
@@ -25,6 +24,11 @@ export interface NotifierBackend {
 	 * they are in the app now (marked again every few minutes while they stay), or have just left.
 	 */
 	seen(at: number, present: boolean): Promise<void>;
+	/**
+	 * Send a test notice through a machine of the party, proving that machine can reach the service;
+	 * null when none can be asked (then the device sends it itself).
+	 */
+	test?(settings: NotifierSettings, notice: Notice): Promise<CadreResult<void> | null>;
 	/** What the senders last did for this device, when the backend knows. */
 	delivery(): Promise<{ lastSentAt: number | null; lastFailure: { at: number; message: string } | null }>;
 }
@@ -99,7 +103,8 @@ export function createNotifierModel(opts: NotifierModelOptions): NotifierModel {
 		prepare: (provider, input) => notifierSettings(provider, input),
 		handover: (settings) => notifierHandover(settings, opts.notice.title),
 		async test(settings) {
-			const result = await sendNotice(settings, { ...opts.notice, text: `Test: ${opts.notice.text}` });
+			const notice = { ...opts.notice, text: `Test: ${opts.notice.text}` };
+			const result = (await backend.test?.(settings, notice)) ?? await sendNotice(settings, notice);
 			await write((s) => { s.lastTest = { at: Date.now(), ok: result.ok, ...(result.ok ? {} : { message: result.error.message }) }; });
 			return result;
 		},

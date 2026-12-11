@@ -54,6 +54,9 @@ const config: KnipConfig = {
 				// Resolved at runtime via `req.resolve('@serfab/cadre-cli/bin/cadre.js')`
 				// to spawn the CLI as a child process; never statically imported.
 				'@serfab/cadre-cli',
+				// Resolved at runtime via `import.meta.resolve('@serfab/cadre-notifier/node')`
+				// and handed to each node as its default extension package; never imported here.
+				'@serfab/cadre-notifier',
 			],
 		},
 

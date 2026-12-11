@@ -356,6 +356,8 @@ The file also holds `push`, the settings of `cadre-host push` that are not secre
 
 A node this host runs can load extra packages — a notifier, a service that answers the cadre's phones — that you choose and that work on the cadre's data with no app open ([Packages an operator loads on a machine](https://github.com/gotchoices/sereus/blob/master/docs/cadre/extensions.md#packages-an-operator-loads-on-a-machine)).
 
+**Notices come with cadre-host.** With no `extensions` key in `host.config.json`, every node loads the notifier (`@serfab/cadre-notifier`, installed with cadre-host), which tells a cadre's people through a notification service they chose, such as ntfy, that something arrived while they were away. It does nothing for a cadre until someone turns notices on in their app, and it needs outbound HTTPS. To turn it off, set `"extensions": []`. A list of your own replaces it: include `{ "module": "@serfab/cadre-notifier/node" }` to keep it.
+
 Install the package where cadre-host runs, in the same Node environment as the `cadre-cli` it spawns, then name it in `host.config.json`:
 
 ```json

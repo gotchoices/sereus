@@ -14,6 +14,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { destinationPeerIdOf } from '@serfab/cadre-core';
 // The host-wide extension list IS a cadre-cli `extensions` list — it is written into each
@@ -178,11 +179,30 @@ export interface HostConfigFile {
   claimAddresses?: ClaimAddressSettings;
   /**
    * Extension packages every hosted node on this machine loads, in the `extensions` shape
-   * `cadre start` takes. Absent or empty ⇒ none. A node whose own record names a list runs that
+   * `cadre start` takes. Absent ⇒ {@link defaultExtensions} (the notifier); empty ⇒ none. A node
+   * whose own record names a list runs that
    * list INSTEAD of this one ({@link HostedNode.extensions}); read on every spawn, so an edit
    * applies at a node's next spawn (docs/hosting/cadre-host.md → "Extension packages").
    */
   extensions?: ExtensionConfig[];
+}
+
+/**
+ * The extension packages a hosted node loads when `host.config.json` names none: the notifier
+ * (`@serfab/cadre-notifier`), so a party's always-on machines can tell its people that something
+ * arrived, with nothing to install or configure. It does nothing for a party until one of its
+ * owner devices turns notices on. `"extensions": []` turns it off.
+ *
+ * By absolute path, resolved from here: the child (cadre-cli) resolves a package NAME from its own
+ * location, which in some installs is not where this dependency was put.
+ */
+export function defaultExtensions(): ExtensionConfig[] {
+  try {
+    return [{ module: fileURLToPath(import.meta.resolve('@serfab/cadre-notifier/node')) }];
+  } catch {
+    // Not installed (a build without it): run nodes without it rather than failing every spawn.
+    return [];
+  }
 }
 
 const CURRENT_VERSION = 3;

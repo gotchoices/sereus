@@ -3,7 +3,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { readHostConfig, updateHostConfig, writeHostConfig, type HostConfigFile } from '../config.js';
+import { pathToFileURL } from 'node:url';
+
+import { defaultExtensions, readHostConfig, updateHostConfig, writeHostConfig, type HostConfigFile } from '../config.js';
 
 describe('host.config.json round-trip', () => {
   let tmp: string;
@@ -105,5 +107,16 @@ describe('host.config.json round-trip', () => {
     const patch = { version: 1 } as unknown as Partial<Omit<HostConfigFile, 'version'>>;
     expect(updateHostConfig(path, patch).version).toBe(3);
     expect(readHostConfig(path).version).toBe(3);
+  });
+});
+
+describe('defaultExtensions', () => {
+  it('is the notifier, by a path cadre-cli can import from anywhere', async () => {
+    const [entry, ...rest] = defaultExtensions();
+    expect(rest).toEqual([]);
+    expect(entry!.module).toMatch(/cadre-notifier[\\/]dist[\\/]node[\\/]index\.js$/);
+    const mod = await import(pathToFileURL(entry!.module).href) as { hostApiVersion: number; definition: { id: string } };
+    expect(mod.definition.id).toBe('notifier');
+    expect(mod.hostApiVersion).toBe(1);
   });
 });

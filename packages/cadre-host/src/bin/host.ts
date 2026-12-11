@@ -25,7 +25,7 @@ import { Command, InvalidArgumentError } from 'commander';
 
 import { Installer } from '../installer/index.js';
 import { packageVersion } from '../package-version.js';
-import { readHostConfig, updateHostConfig } from '../installer/config.js';
+import { defaultExtensions, readHostConfig, updateHostConfig } from '../installer/config.js';
 import {
   configPath as resolveConfigPath,
   defaultDataDir,
@@ -299,8 +299,9 @@ program
         // The host-wide extension packages, re-read per spawn like the push settings above, so
         // an edit of host.config.json (by hand or through PUT /api/settings) applies at each
         // node's next spawn with no cadre-host restart. A node whose record names its own list
-        // uses that instead; the orchestrator is only asked when it does not.
-        extensionsResolver: () => readHostConfig(cfgPath).extensions ?? [],
+        // uses that instead; the orchestrator is only asked when it does not. No list at all
+        // means the defaults (the notifier).
+        extensionsResolver: () => readHostConfig(cfgPath).extensions ?? defaultExtensions(),
       });
       await orchestrator.init();
 

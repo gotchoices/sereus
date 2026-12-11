@@ -67,7 +67,7 @@ export interface CadreClientOptions {
 	notice?: Notice;
 	/**
 	 * The app's sApp id. Given, this device's notifier registration goes into the party's `notifier`
-	 * extension, where the party's always-on machines running `@serfab/cadre-client/notifier-node`
+	 * extension, where the party's always-on machines running `@serfab/cadre-notifier/node`
 	 * send the notices; absent, it stays on this device and only a test is ever sent.
 	 */
 	notifierSAppId?: string;
