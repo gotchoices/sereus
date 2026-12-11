@@ -1,6 +1,6 @@
 {
 	"name": "@serfab/cadre-client",
-	"version": "2.2.0",
+	"version": "2.3.0",
 	"type": "module",
 	"description": "Cadre management for Sereus apps, without UI: cadrons (the cadre's machines), claiming a node by its code, owner key backup, relays, reachability, and which cadrons an invitation names",
 	"main": "dist/index.js",
