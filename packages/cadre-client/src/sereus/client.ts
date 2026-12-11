@@ -454,12 +454,15 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 
 	const notifierListeners = new Set<() => void>();
 	const notice = opts.notice ?? { title: 'Sereus', text: 'Something new has arrived', link: 'https://sereus.org/' };
+	const notifierBackend = opts.notifierSAppId
+		? createExtensionNotifierBackend({ node: () => host.node.node, sAppId: opts.notifierSAppId, notice, log })
+		: null;
+	// A device back in the app reconnects after saying so: say it again to the cadrons that connect.
+	if (notifierBackend) onPeers(() => notifierBackend.resendPresence());
 	const notifier = createNotifierModel({
 		...(host.notifierState ? { slot: host.notifierState } : {}),
 		notice,
-		...(opts.notifierSAppId ? {
-			backend: createExtensionNotifierBackend({ node: () => host.node.node, sAppId: opts.notifierSAppId, notice, log }),
-		} : {}),
+		...(notifierBackend ? { backend: notifierBackend } : {}),
 		machines: async () => { const st = await cadre.status(); return st.ok ? st.value.machines : null; },
 		onChange: () => { for (const l of [...notifierListeners]) l(); },
 	});

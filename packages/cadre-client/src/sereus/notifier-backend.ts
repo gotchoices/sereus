@@ -37,7 +37,17 @@ export interface ExtensionNotifierBackendOptions {
 	log?: { warn(...args: unknown[]): void };
 }
 
-export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOptions): NotifierBackend {
+/** The backend, and what its owner calls when a machine of the party connects. */
+export interface ExtensionNotifierBackend extends NotifierBackend {
+	/**
+	 * Tell any connected cadron that has not heard it this device's latest presence. A device coming
+	 * back to the app reconnects after it says so, so the first message reaches nobody; this is
+	 * called again once its machines are connected.
+	 */
+	resendPresence(): void;
+}
+
+export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOptions): ExtensionNotifierBackend {
 	const log = opts.log ?? console;
 	let opened: { node: CadreNode; handle: Promise<ExtensionHandle> } | null = null;
 
@@ -75,18 +85,27 @@ export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOpt
 		}
 	};
 
-	/** Send `request` to every connected cadron; the replies, by peer id (machines without the package refuse). */
-	const tellCadrons = async (request: NotifierRequest, timeoutMs: number) => {
+	/** Send `request` to every connected cadron (but `skip`); the replies, by peer id (machines without the package refuse). */
+	const tellCadrons = async (request: NotifierRequest, timeoutMs: number, skip: ReadonlySet<string> = new Set()) => {
 		const node = opts.node();
 		if (!node) return [];
 		const bytes = encodeNotifierMessage(request);
-		return Promise.all(connectedMachines(node).map(async (peerId) => {
+		return Promise.all(connectedMachines(node).filter((p) => !skip.has(p)).map(async (peerId) => {
 			try {
 				return { peerId, reply: decodeNotifierReply(await callExtension(node, peerId, NOTIFIER_EXTENSION_ID, NOTIFIER_PROTOCOL, bytes, timeoutMs)) };
 			} catch (err) {
 				return { peerId, error: describeThrown(err) };
 			}
 		}));
+	};
+
+	/** The latest presence this device reported, and the cadrons that have heard it. */
+	let presence: { present: boolean; heard: Set<string> } | null = null;
+	const tellPresence = (): void => {
+		const current = presence;
+		if (!current) return;
+		void tellCadrons({ kind: 'presence', sAppId: opts.sAppId, present: current.present }, PRESENCE_CALL_MS, current.heard)
+			.then((answers) => { for (const a of answers) if ('reply' in a && a.reply?.ok) current.heard.add(a.peerId); });
 	};
 
 	const run = async <T>(work: () => Promise<T>): Promise<CadreResult<T>> => {
@@ -116,7 +135,8 @@ export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOpt
 		}),
 		async seen(at, present) {
 			// The message first: it is what reaches a cadron before a phone is suspended.
-			void tellCadrons({ kind: 'presence', sAppId: opts.sAppId, present }, PRESENCE_CALL_MS);
+			presence = { present, heard: new Set() };
+			tellPresence();
 			let h: ExtensionHandle;
 			try { h = await handle(false); } catch { return; } // not installed: nobody to tell
 			try {
@@ -135,6 +155,7 @@ export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOpt
 			if (!replies.length) return null;
 			return replies.find((r) => r.ok) ?? replies[0]!;
 		},
+		resendPresence: tellPresence,
 		async delivery() {
 			try {
 				const h = await handle(false);
