@@ -125,6 +125,13 @@ test('a release commit whose tag is missing still gets the undo commands', () =>
 	assert.deepEqual(undoAdvice(state), undoCommands('0.14.0'));
 });
 
+test('an unpushed release commit with a tag at HEAD gets the undo commands whatever its subject', () => {
+	// The other arm: `commit.message` is configurable, so the subject alone is not what makes the
+	// commit and its tag local and undoable — its own tag sitting at HEAD does.
+	const state = healthy({ headSubject: 'release 0.14.0' });
+	assert.deepEqual(undoAdvice(state), undoCommands('0.14.0'));
+});
+
 test('a release commit already on the upstream gets no undo commands', () => {
 	// `git reset --keep HEAD~1` on a pushed commit diverges from origin, and the tag may name a
 	// release that has already been published.

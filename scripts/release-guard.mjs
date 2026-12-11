@@ -37,8 +37,8 @@ export function undoCommands(version) {
 
 /**
  * The commit subject bumpp writes for a release: its default `commit.message` is the literal
- * `chore: release v` with the version appended. One home for the string that both the
- * "bump did not run" refusal and the undo advice compare HEAD against.
+ * `chore: release v` with the version appended. There is no `bump.config.*` in this repository, so
+ * the default stands.
  */
 export function releaseCommitSubject(version) {
 	return `chore: release v${version}`;
@@ -51,16 +51,28 @@ function quotedSubject(subject) {
 }
 
 /**
+ * Whether HEAD is what a bump leaves behind. Either fact on its own is enough: the tag for the
+ * manifests' version sits at HEAD, or HEAD's subject is the one bumpp writes. Neither is reliable
+ * alone — a tag can be deleted by hand, and `commit.message` can be configured — so both decisions
+ * below ask this whole question rather than one of its halves.
+ */
+function headIsBumpOutput(state) {
+	const tagAtHead = state.tagExists && state.tagCommit === state.headCommit;
+	return tagAtHead || state.headSubject === releaseCommitSubject(state.version);
+}
+
+/**
  * The refusal for a bump that never happened: the manifests still hold the previous release, and
- * HEAD is not its release commit either. `yarn bump` exits 0 when one of bumpp's prompts gets no
- * answer, so the `&&` chain reaches the guard with nothing written at all.
+ * HEAD is not a release commit for it either. `yarn bump` exits 0 when one of bumpp's prompts gets
+ * no answer, so the `&&` chain reaches the guard with nothing written at all.
  *
- * Both halves are required. A tag that is missing or behind HEAD on its own can also mean a
- * legitimately hand-made release commit, which the existing tag refusals describe better.
+ * NOTE: accepted tradeoff — if bumpp writes the manifests and then dies before committing, this
+ * fires and the word "still" reads as though nothing was written. The refusal is right and the
+ * operator is pointed at the bump either way; a third branch for a crash window inside bumpp was
+ * weighed and declined. Revisit if that state is ever actually reached.
  */
 export function bumpDidNotRunFailure(state) {
-	const tagAtHead = state.tagExists && state.tagCommit === state.headCommit;
-	if (tagAtHead || state.headSubject === releaseCommitSubject(state.version)) {
+	if (headIsBumpOutput(state)) {
 		return undefined;
 	}
 	return (
@@ -79,8 +91,7 @@ export function bumpDidNotRunFailure(state) {
  * release's tag.
  */
 export function undoAdvice(state) {
-	const headIsReleaseCommit = state.headSubject === releaseCommitSubject(state.version);
-	return headIsReleaseCommit && !state.headPushed ? undoCommands(state.version) : [];
+	return headIsBumpOutput(state) && !state.headPushed ? undoCommands(state.version) : [];
 }
 
 /**
@@ -226,8 +237,8 @@ async function main() {
 
 	const alreadyPublished = alreadyFullyPublishedFailure(version, probed);
 	if (alreadyPublished !== undefined) {
-		// No undo advice: HEAD is a release commit for the manifests' version, but it is the previous
-		// release's and long since pushed. That refusal points at "Recovering" instead.
+		// No undo advice, whatever the repository looks like: these packages are on npm, so undoing
+		// the commit and tag that name them is the wrong move. That refusal points at "Recovering".
 		reportRefusal(version, [alreadyPublished], []);
 		return 1;
 	}

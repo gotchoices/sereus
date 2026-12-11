@@ -33,7 +33,7 @@ No commit or tag is pushed until every package is on npm. Every check that can r
 |---|---|---|---|
 | 1 | `node scripts/release-preflight.mjs` | Reports the tree, branch, dist-tag and GitHub state, then asks for confirmation | No confirmation; `gh` missing or logged out; pending notes missing or empty |
 | 2 | `yarn bump --no-push --yes` | Prompts for the version, commits and tags locally | Nothing |
-| 3 | `node scripts/release-guard.mjs` | Checks the bumped state | A package the bump missed; a prerelease without a dist-tag; a tag that is missing or not at `HEAD`; a version already fully published |
+| 3 | `node scripts/release-guard.mjs` | Checks the bumped state | A bump that did not run; a package the bump missed; a prerelease without a dist-tag; a tag that is missing or not at `HEAD`; a version already fully published |
 | 4 | `yarn pub` | Cleans, builds and publishes each package in order | A prerelease without a dist-tag; the cadre-host placeholder release key; a build failure |
 | 5 | `yarn await-published` | Waits until every package can be installed from npm | Nothing; it exits non-zero when its deadline passes |
 | 6 | `node scripts/release-finish.mjs` | Pushes the commit and tag, creates the GitHub release, resets the notes file | Nothing |
