@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EXTENSION_SCHEMA_VERSION_TAG } from '@serfab/cadre-core';
 import {
-	createNotifierModel, describeNotifier, generateTopic, noticeRequest, NOTIFIER_EXTENSION, NOTIFIER_SCHEMA_VERSION_TAG,
+	createNotifierModel, describeNotifier, generateTopic, noticeRequest, NOTIFIER_EXTENSION, NOTIFIER_PRESENT_TTL_MS, NOTIFIER_SCHEMA_VERSION_TAG,
 	notifierHandover, notifierSettings, parseNotifierConfig, planNotices, type CadreMachine, type NotifierSettings,
 	type RegistrationRow,
 } from '../src/index.js';
@@ -169,11 +169,12 @@ describe('planNotices', () => {
 		], sent: [], sAppId: 'chat', at: T, now: T });
 		expect(plan.notify).toEqual([]);
 		expect(plan.skipped.map((s) => s.why)).toEqual(['someone-present', 'someone-present']);
+		expect(plan.recheckAt, 'planned again when that presence goes stale').toBe(T - 60_000 + NOTIFIER_PRESENT_TTL_MS);
 	});
 
 	it('a presence mark too old to trust does not hold notices back', () => {
 		const plan = planNotices({ registrations: [reg('phone')], seen: [
-			{ Device: 'tablet', SAppId: 'chat', At: T - 60 * 60_000, Present: 1 },
+			{ Device: 'tablet', SAppId: 'chat', At: T - 20 * 60_000, Present: 1 },
 		], sent: [], sAppId: 'chat', at: T, now: T });
 		expect(plan.notify.map((r) => r.Device)).toEqual(['phone']);
 	});

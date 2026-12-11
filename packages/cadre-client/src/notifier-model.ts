@@ -78,7 +78,7 @@ export function createNotifierModel(opts: NotifierModelOptions): NotifierModel {
 		seen: async (at) => { await write((s) => { s.seenAt = at; }); },
 		delivery: async () => ({ lastSentAt: null, lastFailure: null }),
 	};
-	const presenceEveryMs = opts.presenceEveryMs ?? 5 * 60_000;
+	const presenceEveryMs = opts.presenceEveryMs ?? 2 * 60_000;
 	let presentSince: number | null = null;
 	let lastMark = 0;
 	const mark = (): void => {

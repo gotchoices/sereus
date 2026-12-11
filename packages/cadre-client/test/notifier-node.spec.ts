@@ -40,7 +40,7 @@ async function extensionDb(): Promise<Database> {
 	return db;
 }
 
-function context(db: Database): { ctx: NodeExtensionContext; arrive(a: Partial<NodeExtensionStrandActivity>): void; logs: string[] } {
+function context(db: Database, options: Record<string, number> = {}): { ctx: NodeExtensionContext; arrive(a: Partial<NodeExtensionStrandActivity>): void; logs: string[] } {
 	const listeners = new Set<(a: NodeExtensionStrandActivity) => void>();
 	const local = new Map<string, string>();
 	const abort = new AbortController();
@@ -49,7 +49,7 @@ function context(db: Database): { ctx: NodeExtensionContext; arrive(a: Partial<N
 	const ctx = {
 		extensionId: 'notifier',
 		partyId: 'party',
-		options: { graceMs: 0, debounceMs: 50 },
+		options: { graceMs: 0, debounceMs: 50, ...options },
 		database: db,
 		offline: false,
 		local: {
@@ -136,6 +136,21 @@ describe('the notifier package', () => {
 		await settle();
 		expect(received).toEqual([]);
 	});
+
+	it("tells a device once its presence goes stale, when its 'left' mark never arrived", async () => {
+		const { base, received } = await service();
+		const db = await extensionDb();
+		// RECHECK_SLACK_MS (5 s) is added to the stale time.
+		const { ctx, arrive } = context(db, { presentTtlMs: 1_000 });
+		await register(db, 'phone', `ntfy://${base}/a`, Date.now() - 60_000);
+		await seen(db, 'phone', Date.now() - 500, true);
+		await pkg.start(ctx);
+		arrive({ at: new Date(Date.now() + 20_000) });
+		await settle();
+		expect(received).toEqual([]);
+		await settle(6_500);
+		expect(received).toHaveLength(1);
+	}, 15_000);
 
 	it('records a failed send where the device reads it, and tries again on the next arrival', async () => {
 		const { base, received } = await service(500);

@@ -22,6 +22,9 @@
  *    first to send records it and the others, seeing the record, do not send again. Two machines
  *    that cannot reach each other can both send; that duplicate is accepted.
  * 4. Sends, and records the notice (or the failure) for every registration with that address.
+ * 5. An arrival held back only because a device looked present is planned again once that
+ *    presence goes stale: a device's "left" mark is a queued write that often waits for the app's
+ *    next start, so without this, what arrived just after the person left would never be told.
  *
  * An arrival carries no writer identity (sereus `report-change-event-carries-no-writer-identity`),
  * so "not your own write" is approximated by "none of your devices is in the app".
@@ -35,6 +38,7 @@ import {
 } from '@serfab/cadre-core';
 import {
 	NOTIFIER_EXTENSION,
+	NOTIFIER_PRESENT_TTL_MS,
 	planNotices,
 	registrationNotice,
 	type RegistrationRow,
@@ -49,12 +53,14 @@ export const definition: ExtensionDefinition = NOTIFIER_EXTENSION;
 interface Options {
 	graceMs: number;
 	debounceMs: number;
+	/** How long a presence mark counts; for tests (the app's mark cadence is fixed to the default). */
+	presentTtlMs: number;
 }
 
 function readOptions(raw: unknown): Options {
 	const o = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof Options, unknown>>;
 	const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : d);
-	return { graceMs: num(o.graceMs, 8000), debounceMs: num(o.debounceMs, 2000) };
+	return { graceMs: num(o.graceMs, 8000), debounceMs: num(o.debounceMs, 2000), presentTtlMs: num(o.presentTtlMs, NOTIFIER_PRESENT_TTL_MS) };
 }
 
 /** A small stable hash, for this machine's own delay per device. */
@@ -63,6 +69,9 @@ function spread(text: string, range: number): number {
 	for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
 	return range > 0 ? (h >>> 0) % range : 0;
 }
+
+/** How long after a presence goes stale an arrival it held back is planned again. */
+const RECHECK_SLACK_MS = 5_000;
 
 /** One run of the package against one context; `stop` ends it. */
 interface Run { stop(): void }
@@ -106,17 +115,35 @@ async function run(ctx: NodeExtensionContext): Promise<Run> {
 		sent: (await rows<SentRow>('select * from notifier.Sent')).map((r) => ({ ...r, At: Number(r.At), Ok: Number(r.Ok) })),
 	});
 
-	const evaluate = async (sAppId: string | undefined, at: number) => {
+	// An arrival held back while a device looked present, planned again when that presence goes
+	// stale: the device's "left" mark often arrives only at its next start.
+	const rechecks = new Map<string, ReturnType<typeof setTimeout>>();
+	const recheck = (sAppId: string | undefined, at: number, when: number) => {
+		const key = sAppId ?? '';
+		const prior = rechecks.get(key);
+		if (prior) { clearTimeout(prior); timers.delete(prior); }
+		const timer = setTimeout(() => {
+			timers.delete(timer);
+			rechecks.delete(key);
+			if (stopped) return;
+			evaluate(sAppId, at).catch((err) => ctx.warn('notifier evaluation failed: %s', describeThrown(err)));
+		}, Math.max(0, when - Date.now()) + RECHECK_SLACK_MS);
+		timers.add(timer);
+		rechecks.set(key, timer);
+	};
+
+	const evaluate = async (sAppId: string | undefined, at: number): Promise<void> => {
 		const state = await read();
-		const plan = planNotices({ ...state, ...(sAppId !== undefined ? { sAppId } : {}), at, now: Date.now() });
+		const plan = planNotices({ ...state, ...(sAppId !== undefined ? { sAppId } : {}), at, now: Date.now(), presentTtlMs: options.presentTtlMs });
 		for (const s of plan.skipped) ctx.log('notice skipped for %s (%s): %s', s.device.slice(-8), s.sAppId, s.why);
+		if (plan.recheckAt !== undefined) recheck(sAppId, at, plan.recheckAt);
 		await Promise.all(plan.notify.map(async (reg) => {
 			await sleep(spread(`${me}|${reg.Device}|${reg.SAppId}`, options.graceMs));
 			if (stopped) return;
 			// Another machine of the party may have sent it meanwhile.
 			const again = await read();
-			const recheck = planNotices({ ...again, sAppId: reg.SAppId, at, now: Date.now() });
-			if (!recheck.notify.some((r) => r.Device === reg.Device && r.SAppId === reg.SAppId)) {
+			const replan = planNotices({ ...again, sAppId: reg.SAppId, at, now: Date.now(), presentTtlMs: options.presentTtlMs });
+			if (!replan.notify.some((r) => r.Device === reg.Device && r.SAppId === reg.SAppId)) {
 				ctx.log('notice for %s already sent by another machine', reg.Device.slice(-8));
 				return;
 			}
@@ -165,6 +192,7 @@ async function run(ctx: NodeExtensionContext): Promise<Run> {
 		for (const t of timers) clearTimeout(t);
 		timers.clear();
 		waiting.clear();
+		rechecks.clear();
 	};
 	ctx.signal.addEventListener('abort', stopRun, { once: true });
 	return { stop: stopRun };

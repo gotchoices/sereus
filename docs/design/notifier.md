@@ -81,14 +81,17 @@ once the party has installed the extension, listens to the node's strand arrival
 
 1. Arrivals within `debounceMs` (2 s) on strands of one app are one evaluation.
 2. **Nobody is told while any of the person's devices is in that app** (a `Seen` row with `Present`
-   fresher than 12 minutes). An arrival carries no writer identity, so this stands in for "not your
-   own write".
+   fresher than 5 minutes; a device in the app marks every 2). An arrival carries no writer
+   identity, so this stands in for "not your own write". What is held back this way is planned
+   again when that presence goes stale: a device's "left" mark is a queued write, and on a phone it
+   usually waits for the app's next start, because the system suspends the app first. So a person
+   who just left is told at most about 5 minutes later.
 3. An arrival within 15 s after a device's last mark is taken as that device's own write (a write
    made just before leaving reaches the machine after the leave mark).
 4. A device is told only if the arrival is newer than its last visit and nothing was sent to it
    since that visit: **once, then not again until it has been back.**
 
-The app writes `Seen` through cadre-client: on coming to the foreground, every few minutes while
+The app writes `Seen` through cadre-client: on coming to the foreground, every 2 minutes while
 there, and on leaving.
 
 ## Exactly one sender

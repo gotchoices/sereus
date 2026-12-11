@@ -101,8 +101,13 @@ export function registrationNotice(row: RegistrationRow): { settings: NotifierSe
 	};
 }
 
-/** How long a device counts as in the app after its last presence mark (it marks every few minutes). */
-export const NOTIFIER_PRESENT_TTL_MS = 12 * 60_000;
+/**
+ * How long a device counts as in the app after its last presence mark. It marks every 2 minutes
+ * while there (`notifier-model.ts`), so this allows one missed mark. A device's "left" mark is a
+ * queued write that often waits for the app's next start (the system suspends the app first), so
+ * this is also how long after leaving a person may wait for a notice.
+ */
+export const NOTIFIER_PRESENT_TTL_MS = 5 * 60_000;
 /**
  * An arrival this close after a device's last mark is taken as that device's own doing: a write it
  * made just before leaving reaches the machine after the leave mark.
@@ -117,6 +122,12 @@ export interface NotifierPlan {
 	notify: RegistrationRow[];
 	/** Every other registration of the party, and why it was left out. */
 	skipped: Array<{ device: string; sAppId: string; why: NotifierSkip }>;
+	/**
+	 * When something was held back only because a device looked present: the time that presence
+	 * goes stale, when the arrival should be planned again (a device that has since been back is
+	 * then not told).
+	 */
+	recheckAt?: number;
 }
 
 /**
@@ -158,12 +169,21 @@ export function planNotices(input: {
 		return false;
 	});
 	const apps = new Set(relevant.map((r) => r.SAppId));
-	const present = new Set([...apps].filter((app) => input.seen.some((s) =>
-		s.SAppId === app && s.Present && input.now - s.At <= presentTtl)));
+	const presentUntil = new Map<string, number>();
+	for (const s of input.seen) {
+		if (!apps.has(s.SAppId) || !s.Present || input.now - s.At > presentTtl) continue;
+		presentUntil.set(s.SAppId, Math.max(presentUntil.get(s.SAppId) ?? 0, s.At + presentTtl));
+	}
+	const present = new Set(presentUntil.keys());
 	const addresses = new Set<string>();
 	for (const r of relevant) {
 		const skip = (why: NotifierSkip) => plan.skipped.push({ device: r.Device, sAppId: r.SAppId, why });
-		if (present.has(r.SAppId)) { skip('someone-present'); continue; }
+		if (present.has(r.SAppId)) {
+			skip('someone-present');
+			const until = presentUntil.get(r.SAppId)!;
+			plan.recheckAt = Math.min(plan.recheckAt ?? until, until);
+			continue;
+		}
 		const seenAt = seenBy.get(key(r.Device, r.SAppId))?.At ?? r.At;
 		const anyMark = input.seen.filter((s) => s.SAppId === r.SAppId).reduce((m, s) => Math.max(m, s.At), 0);
 		if (input.at <= anyMark + ownWrite && input.at >= anyMark) { skip('own-write'); continue; }
