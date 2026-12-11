@@ -29,6 +29,10 @@
 			"types": "./dist/lifecycle/index.d.ts",
 			"import": "./dist/lifecycle/index.js"
 		},
+		"./notifier-node": {
+			"types": "./dist/notifier-node/index.d.ts",
+			"import": "./dist/notifier-node/index.js"
+		},
 		"./package.json": "./package.json"
 	},
 	"repository": {

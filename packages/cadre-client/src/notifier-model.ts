@@ -20,8 +20,11 @@ import { cadreOk, type CadreResult } from './result.js';
 export interface NotifierBackend {
 	register(settings: NotifierSettings): Promise<CadreResult<void>>;
 	unregister(): Promise<CadreResult<void>>;
-	/** The person was here at `at` (epoch ms): the next notice waits for something newer. */
-	seen(at: number): Promise<void>;
+	/**
+	 * The person was here at `at` (epoch ms): the next notice waits for something newer. `present`:
+	 * they are in the app now (marked again every few minutes while they stay), or have just left.
+	 */
+	seen(at: number, present: boolean): Promise<void>;
 	/** What the senders last did for this device, when the backend knows. */
 	delivery(): Promise<{ lastSentAt: number | null; lastFailure: { at: number; message: string } | null }>;
 }
@@ -82,7 +85,7 @@ export function createNotifierModel(opts: NotifierModelOptions): NotifierModel {
 		const now = Date.now();
 		if (now - lastMark < presenceEveryMs) return;
 		lastMark = now;
-		void backend.seen(now).catch(() => {});
+		void backend.seen(now, presentSince !== null).catch(() => {});
 	};
 	let ticker: unknown = null;
 	const tick = (): void => {

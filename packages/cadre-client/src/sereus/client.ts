@@ -35,6 +35,7 @@ import { classifyClaimFailure, readNodeCode } from './node-code.js';
 import type { CadreHost } from './host.js';
 import { createInvitations } from './invitations.js';
 import { createNotifierModel } from '../notifier-model.js';
+import { createExtensionNotifierBackend } from './notifier-backend.js';
 import type { Notice, NotifierModel, NotifierView } from '../notifier.js';
 
 export interface CadreClientOptions {
@@ -64,6 +65,12 @@ export interface CadreClientOptions {
 	 * opens it. Default: a generic Sereus notice.
 	 */
 	notice?: Notice;
+	/**
+	 * The app's sApp id. Given, this device's notifier registration goes into the party's `notifier`
+	 * extension, where the party's always-on machines running `@serfab/cadre-client/notifier-node`
+	 * send the notices; absent, it stays on this device and only a test is ever sent.
+	 */
+	notifierSAppId?: string;
 }
 
 export interface CadreClient extends CadreView, ReachabilityView, InvitationsView, NotifierView {
@@ -446,9 +453,13 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 	};
 
 	const notifierListeners = new Set<() => void>();
+	const notice = opts.notice ?? { title: 'Sereus', text: 'Something new has arrived', link: 'https://sereus.org/' };
 	const notifier = createNotifierModel({
 		...(host.notifierState ? { slot: host.notifierState } : {}),
-		notice: opts.notice ?? { title: 'Sereus', text: 'Something new has arrived', link: 'https://sereus.org/' },
+		notice,
+		...(opts.notifierSAppId ? {
+			backend: createExtensionNotifierBackend({ node: () => host.node.node, sAppId: opts.notifierSAppId, notice, log }),
+		} : {}),
 		machines: async () => { const st = await cadre.status(); return st.ok ? st.value.machines : null; },
 		onChange: () => { for (const l of [...notifierListeners]) l(); },
 	});

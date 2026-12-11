@@ -1,6 +1,6 @@
 # Notifiers: telling a person something has arrived
 
-Design, not built.
+Built in cadre-client (`@serfab/cadre-client`) on the sereus 2.3 extension mechanism.
 
 A party's always-on machines (cadrons) hold its strands while its phones sleep. This design lets
 them tell the person, once, that something new has arrived, through a notification service the
@@ -33,23 +33,24 @@ the app. Each app supplies its own text and link; a link names no strand or pers
 
 ## Registration: per device, at the person's option
 
-A device registers itself, if and when its user chooses to. A record per registration lives in the
-party's control database, so every machine of the party can see it:
+A device registers itself, if and when its user chooses to. The records live in the party's
+`notifier` **extension** (`docs/cadre/extensions.md`; cadre-client `src/notifier-extension.ts`):
+tables in the control database that every machine of the party reads. The first device to turn
+notices on installs the extension, which is the party's consent and needs an owner key. Each row has
+one writer, so nothing conflicts:
 
-| Field | Meaning |
-|---|---|
-| `Id` | the registration |
-| `DeviceId` | the machine (peer id) that registered, and whose visits clear it |
-| `SAppId` | the app that registered (its text and link come with it) |
-| `Provider` | the service: `ntfy` and `webhook` first; `pushover`, `gotify` and others as descriptors are added |
-| `Config` | that provider's settings, as one string: an [Apprise](https://github.com/caronc/apprise)-style URL (`ntfys://ntfy.sh/<topic>`, `pover://<user>@<token>`, `gotify://<host>/<token>`, or a webhook URL). Holds secrets: party-private, never logged |
-| `Title`, `Text`, `Link` | what the app asked to be sent |
-| `SeenAt` | the last time this device was in the app |
-| `NotifiedAt` | the last time a notice was sent for this registration |
+| Table | Written by | Columns |
+|---|---|---|
+| `Registration` | the device | `Device` (its peer id), `SAppId`, `Provider`, `Config`, `Title`, `Body`, `Link`, `At` |
+| `Seen` | the device | `Device`, `SAppId`, `At` (last in the app), `Present` (in the app now) |
+| `Sent` | each sending machine | `Sender`, `Device`, `SAppId`, `At`, `Ok`, `Error` |
 
-Two registrations with the same `Config` are one notice: the person subscribed one address on
-two devices. The sender notifies once per endpoint, and a visit on any of the devices that share it
-clears it.
+`Config` is the provider's settings as one [Apprise](https://github.com/caronc/apprise)-style string
+(`ntfys://ntfy.sh/<topic>`, `jsons://host/path` for a webhook). It holds secrets: party-private and
+never logged.
+
+Two registrations with the same `Config` get one notice: the person subscribed one address on two
+devices.
 
 ## Providers
 
@@ -73,51 +74,62 @@ ntfy and the generic webhook come first; each further provider is a descriptor a
 
 ## When a notice is sent
 
-A machine that holds the party's strands sends a notice for a registration when:
+The cadron side is a package an operator loads on an always-on machine
+(`@serfab/cadre-client/notifier-node`, named in cadre-cli's or cadre-host's `extensions`). It starts
+once the party has installed the extension, listens to the node's strand arrivals and applies
+`planNotices`:
 
-1. a commit **by another party** lands in a strand the party is a member of, with the registration's
-   app (`SAppId`),
-2. after the device was last in the app (`commit time > SeenAt`), and
-3. no notice has gone since (`NotifiedAt <= SeenAt`).
+1. Arrivals within `debounceMs` (2 s) on strands of one app are one evaluation.
+2. **Nobody is told while any of the person's devices is in that app** (a `Seen` row with `Present`
+   fresher than 12 minutes). An arrival carries no writer identity, so this stands in for "not your
+   own write".
+3. An arrival within 15 s after a device's last mark is taken as that device's own write (a write
+   made just before leaving reaches the machine after the leave mark).
+4. A device is told only if the arrival is newer than its last visit and nothing was sent to it
+   since that visit: **once, then not again until it has been back.**
 
-Then it records the notice (`NotifiedAt := now`) and sends it. Nothing more is sent for that
-registration until the device visits again (`SeenAt` moves past `NotifiedAt`). A device that is in
-the app keeps `SeenAt` current, so nothing is sent while the person is looking.
-
-`SeenAt` is written by the app, through cadre-client: on coming to the foreground, while in the
-foreground (at most every few minutes), and on leaving.
+The app writes `Seen` through cadre-client: on coming to the foreground, every few minutes while
+there, and on leaving.
 
 ## Exactly one sender
 
-A party may have one cadron or a hundred; the person gets one notice.
+A party may have one cadron or a hundred; the person should get one notice. Each machine waits its
+own delay before sending to a device (a stable hash of machine and device, up to `graceMs`, 8 s),
+then re-reads `Sent`. If another machine has recorded the notice, it does not send. The sender
+records `Sent` for every registration sharing the address, and records failures there too, where
+the app shows them; a failed notice is tried again on the next arrival.
 
-- **The claim is the control write.** The sender updates `NotifiedAt` conditionally
-  (`where NotifiedAt is <the value it read>`). Concurrent claims conflict in the control database; one
-  wins. A machine that loses re-reads and finds the notice already claimed.
-- **To keep claims from colliding,** the machines that see the commit are ordered (for example by
-  peer id). The first sends at once, and each later one waits a further grace period before trying,
-  so a second claim happens only if the earlier machines are down.
-- **A claimed notice that was not delivered** (the service unreachable) is retried by the claimant a
-  few times, then recorded as failed on the registration, where the app can show it.
+Two machines that cannot see each other's `Sent` rows in time can both send. That duplicate is
+accepted, since the extension database has no atomic claim (below).
 
 ## Where it runs
 
-- **cadre-core:** the control table (a schema version, with migration); the watcher that sees
-  foreign commits on hosted strands, the claim, and the sending interface `Notifier` with an `ntfy`
-  implementation (one HTTP POST).
-- **cadre-host / cadre-cli:** nothing to configure; a node sends what its party registered. Outbound
-  HTTPS must be allowed.
-- **cadre-client:** the per-device model and store, as for relays:
-  - `notifier.status()`: registered or not, endpoint (masked), last sent, last failure, and whether
-    any machine of the party is up to send;
-  - `notifier.providers()`: the known descriptors (fields, how the secret is made, subscribe link);
-  - `notifier.set(provider, config)`, `notifier.clear()`; for topic-style providers,
-    `notifier.generateTopic()` and the subscribe link;
-  - `notifier.test()`: sends a test notice through a machine of the party, proving the whole path;
-  - presence: `setForeground(boolean)` from the app, which maintains `SeenAt`;
-  - link helpers: build and parse the app's `https` link.
-- **The app:** its title, text and link; routing the link when it is opened; the settings screen
-  (cadre-ui can provide one beside the relay picker).
+- **cadre-client:** everything:
+  - the provider descriptors, settings, the setup handover and sending (`notifier.ts`);
+  - the per-device model (`notifier-model.ts`) and its backend over the extension
+    (`sereus/notifier-backend.ts`);
+  - the tables and the rule (`notifier-extension.ts`);
+  - the cadron package (`notifier-node/`).
+
+  An app turns it on by passing `notice` and `notifierSAppId` to `createCadreClient`.
+- **cadre-core:** nothing notifier-specific; the 2.3 extension mechanism and node packages.
+- **cadre-host / cadre-cli:** the operator lists the package for a node:
+  `{ "module": "@serfab/cadre-client/notifier-node" }`. The machine needs outbound HTTPS.
+- **The app:** its title, text and link; routing the link when opened; the settings screen.
+
+## What the 2.3 extension mechanism does not give us yet
+
+- **No writer identity on an arrival.** Without it, "not your own write" is approximated by
+  presence, and an arrival while the person is in the app on another device tells nobody.
+- **No atomic claim.** The extension database has no conditional write, so "exactly one sender"
+  is a staggered delay plus a re-read, and partitioned machines can both send.
+- **No client-side call to a package's protocol.** `extensionProtocolId` is exported, but there is
+  no helper for an app to ask a cadron to send a test notice, so "test" is sent from the device
+  itself.
+- **Provider-hosted nodes cannot load packages,** so a person whose only always-on machine is a
+  provider's gets no notices.
+- **A party of servers alone cannot install** (installing needs an owner key, which only devices
+  hold), which is as intended.
 
 ## Not in scope
 
@@ -130,11 +142,7 @@ A party may have one cadron or a hundred; the person gets one notice.
 
 ## Open questions
 
-- Schema: a control table in cadre-core (versioned) or a cadre-client-owned schema in the control
-  database. The watcher and claim need cadre-core either way.
-- The grace period and retry budget.
+- The grace period and debounce defaults.
 - iOS: the ntfy app on iOS delivers notices from ntfy.sh (which forwards through its own APNs). A
   self-hosted ntfy server must be configured to forward through ntfy.sh for iOS.
-- Whether `SeenAt` writes from a busy app need batching (they are control writes).
-- A test from the device itself (no machine involved) as a first check of the address, before the
-  end-to-end test.
+- Whether presence writes from a busy app need batching (they are queued extension writes).
