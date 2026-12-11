@@ -63,10 +63,22 @@ describe('the notifier backend, to cadrons', () => {
 		await vi.advanceTimersByTimeAsync(100);
 		expect(heard).toHaveLength(1);
 		failing = false;
-		await vi.advanceTimersByTimeAsync(5_000);
+		await vi.advanceTimersByTimeAsync(3_000);
 		expect(heard).toHaveLength(2);
-		await vi.advanceTimersByTimeAsync(30_000);
+		await vi.advanceTimersByTimeAsync(60_000);
 		expect(heard, 'heard: nothing more to send').toHaveLength(2);
+	});
+
+	it('asks again when no cadron is connected yet (a device resuming)', async () => {
+		vi.useFakeTimers();
+		const { node, peers, heard } = fakeNode(() => ({ ok: true, value: undefined }));
+		const backend = createExtensionNotifierBackend({ node: () => node, sAppId: 'chat', notice, log: { warn: () => undefined } });
+		await backend.seen(Date.now(), true);
+		await vi.advanceTimersByTimeAsync(100);
+		expect(heard).toEqual([]);
+		peers.push('cadron');
+		await vi.advanceTimersByTimeAsync(3_000);
+		expect(heard.map((h) => h.peer)).toEqual(['cadron']);
 	});
 
 	it('tells connected cadrons of presence, and later ones once they connect', async () => {

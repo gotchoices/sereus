@@ -25,7 +25,7 @@ import { callExtension, connectedMachines } from './extension-call.js';
 /** How long a presence message waits for a cadron's answer: short, a phone leaving has seconds. */
 const PRESENCE_CALL_MS = 4_000;
 /** When to ask again the cadrons that did not answer a presence message. */
-const PRESENCE_RETRY_MS = [5_000, 15_000] as const;
+const PRESENCE_RETRY_MS = [3_000, 10_000, 30_000] as const;
 /** How long a test through a cadron waits: the cadron's own request to the service is inside it. */
 const TEST_CALL_MS = 20_000;
 
@@ -104,16 +104,17 @@ export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOpt
 	/** The latest presence this device reported, and the cadrons that have heard it. */
 	let presence: { present: boolean; heard: Set<string> } | null = null;
 	/**
-	 * Tell the connected cadrons that have not heard it. A cadron that did not answer is asked again
-	 * after `PRESENCE_RETRY_MS`: a device back in the app first speaks over connections that went
-	 * stale while it was away, and libp2p notices that only when a call on one fails.
+	 * Tell the connected cadrons that have not heard it. When one did not answer, or none is
+	 * connected yet, ask again after `PRESENCE_RETRY_MS`: a device back in the app speaks while its
+	 * node is still resuming, over connections that are gone or not yet made.
 	 */
 	const tellPresence = (attempt = 0): void => {
 		const current = presence;
 		if (!current) return;
 		void tellCadrons({ kind: 'presence', sAppId: opts.sAppId, present: current.present }, PRESENCE_CALL_MS, current.heard)
 			.then((answers) => {
-				let missed = false;
+				// Nobody connected yet (a device resuming is still reconnecting) counts as missed too.
+				let missed = answers.length === 0;
 				for (const a of answers) {
 					if ('reply' in a && a.reply?.ok) current.heard.add(a.peerId);
 					else if ('error' in a) missed = true;

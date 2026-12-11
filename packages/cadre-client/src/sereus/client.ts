@@ -458,7 +458,10 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 		? createExtensionNotifierBackend({ node: () => host.node.node, sAppId: opts.notifierSAppId, notice, log })
 		: null;
 	// A device back in the app reconnects after saying so: say it again to the cadrons that connect.
-	if (notifierBackend) onPeers(() => notifierBackend.resendPresence());
+	if (notifierBackend) {
+		onPeers(() => notifierBackend.resendPresence());
+		host.node.on('control:connected', () => notifierBackend.resendPresence());
+	}
 	const notifier = createNotifierModel({
 		...(host.notifierState ? { slot: host.notifierState } : {}),
 		notice,
