@@ -44,3 +44,9 @@ Run `yarn release < /dev/null` with `SEREUS_GH_RELEASE=0` on a scratch clone and
 No step is missing. `yarn lint` is now `eslint . && yarn check:docs`, so the documentation check (`scripts/check-docs.mjs`) runs inside a step the list already names. Only the purpose text is behind: it says "eslint across the monorepo" and does not mention the documentation check. This is cosmetic.
 
 One related observation at the same site: the spec named "the advertised check steps match the scripts a release actually depends on" (`scripts/release-preflight.test.mjs`) compares `CHECK_STEPS` with a literal list, not with the `check` script in `package.json`. A sixth step added to `yarn check` would leave the spec green and the printed list short. Reading the `check` script in the spec would make the name true.
+
+## Related: `CI=1` gets past this step and stops at the next one
+
+Filed from `fix/release-continues-past-an-unanswered-bump-prompt` (now `implement/release-chain-survives-an-unanswered-bump-prompt`), which measured the step after this one. `yarn bump` asks its questions through a prompt library that resolves on a keypress and never listens for the end of input, so with no terminal on standard input the question is never answered, the process exits 0, and nothing is bumped. No flag removes that: `--yes` drops the `Bump?` confirmation but not the version choice, which only `--release <version>` answers.
+
+So `CI=1` makes `yarn release` get past the preflight and stop at the bump instead. Whatever message Arm 1 settles on should name `CI=1` as the bypass for *this step* and not imply that it makes a whole release runnable without a terminal. The bump's own behaviour, the `--yes` in the chain, and the guard's refusal when nothing was bumped belong to that other ticket, not here.
