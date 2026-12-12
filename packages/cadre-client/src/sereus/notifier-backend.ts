@@ -183,6 +183,9 @@ export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOpt
 		},
 		async test(settings, notice) {
 			const answers = await tellCadrons({ kind: 'test', settings, notice }, TEST_CALL_MS);
+			log.warn('[notifier] test through cadrons:', answers.length
+				? answers.map((a) => `${a.peerId.slice(-8)} ${'reply' in a && a.reply ? (a.reply.ok ? 'sent' : a.reply.error.message) : `no (${'error' in a ? a.error : '?'})`}`).join('; ')
+				: 'none connected');
 			const replies = answers.flatMap((a) => ('reply' in a && a.reply ? [a.reply] : []));
 			// No cadron runs the package (or none is connected): the caller sends from this device.
 			if (!replies.length) return null;

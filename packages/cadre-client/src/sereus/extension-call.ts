@@ -39,6 +39,27 @@ export async function callExtension(
 	request: Uint8Array,
 	timeoutMs: number,
 ): Promise<Uint8Array> {
+	// A dial that ignores its abort signal (seen on a phone, to a peer that had gone) would hold
+	// the caller forever: the call gives up at `timeoutMs` whatever the stream does.
+	let timer: unknown;
+	const deadline = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => reject(new Error(`No answer from ${peerId} within ${timeoutMs} ms`)), timeoutMs + 1_000);
+	});
+	try {
+		return await Promise.race([exchange(node, peerId, extensionId, name, request, timeoutMs), deadline]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+async function exchange(
+	node: CadreNode,
+	peerId: string,
+	extensionId: string,
+	name: string,
+	request: Uint8Array,
+	timeoutMs: number,
+): Promise<Uint8Array> {
 	const control = node.getControlNode();
 	if (!control) throw new Error('The node is not running');
 	const target = control.getConnections().find((c) => c.remotePeer.toString() === peerId)?.remotePeer;
