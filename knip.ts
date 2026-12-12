@@ -49,7 +49,6 @@ const config: KnipConfig = {
 				// Loaded lazily via dynamic `import()` / runtime `require` so the
 				// node can degrade gracefully when they're absent — knip can't see
 				// the string-literal specifiers.
-				'@achingbrain/nat-port-mapper',
 				'qrcode-terminal',
 				// Resolved at runtime via `req.resolve('@serfab/cadre-cli/bin/cadre.js')`
 				// to spawn the CLI as a child process; never statically imported.
