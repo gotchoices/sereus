@@ -153,6 +153,8 @@ When an owner removes this app while it runs, the kit or the edge node stops the
 - **Failures are mapped by error type.** `describeClaimFailure` turns `PeerUnreachableError` and each `ClaimRefusedError` code into a sentence and says whether the same code can succeed again. Its table is typed by the error's own code type, so a code added to cadre-core fails type-checking until it has a sentence.
 - **A retry keeps the code.** The host stops displaying a code soon after a claim reaches it, so after a retryable failure the section offers **Try again** with the code it holds.
 
+The browser app has the same card without a camera (`src/AddNode.svelte`): the user pastes the code, and the card calls `decodeNodeClaimPayload` and `CadreNode.claimNode`. It does not map failures to sentences or offer **Try again**; it shows the error's message and code. One limit is the browser's: a page served over HTTPS dials only `wss` addresses ([Transport and reachability](browser.md#transport-and-reachability)), so the card refuses a code whose addresses are all plain `ws` before dialling, and the node's operator supplies a `wss` address through cadre-host's `claimAddresses.addrs` or `cadre code --addr`, with TLS ended at a reverse proxy in front of the node's WebSocket port.
+
 On Android the app registers the `sereus-join` scheme, so the system camera can open a code in the app; the approval prompt still appears. On iOS it does not register the scheme: when two installed apps register one custom scheme, iOS does not define which opens, and a code could reach an app whose cadre the user did not intend.
 
 The steps for trying this against a real cadre-host are in [Device testing](../contributing/device-testing.md#adding-a-home-machines-node).
@@ -232,7 +234,7 @@ The section does four things:
 | Join an existing cadre | Paste, scan, or link from another app; invitation or owner grant | Paste; invitation or owner grant | Paste a machine invitation, while connected (ticket `feat-reference-app-ns-owner-grant-join`) |
 | Add a device or app, Devices and nodes, Owner keys | Yes | Yes, paste only; Download in place of Share | No |
 | Recommend an app; links between apps | Yes | No | No |
-| Add an always-on node by claim | Yes | No | No |
+| Add an always-on node by claim | Yes | Yes, paste only; from an HTTPS page the code must carry a `wss` address | No |
 | Rent a provider node | Yes | No | No |
 | Closed strand by invitation | Yes | Yes | No |
 | Offline mode and send marks | Yes | Yes | "Not yet delivered" only |
