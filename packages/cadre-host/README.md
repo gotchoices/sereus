@@ -414,7 +414,7 @@ A node whose `identity.key` is lost cannot be restored; the owner removes it fro
 - **Per-user install only.** `cadre-host install --system` fails. There is no install under a dedicated system user.
 - **No login.** Any account on the machine can call the management API. Do not run cadre-host on a machine with users you do not trust.
 - **Carrier-grade NAT.** A node behind it cannot be reached from outside the home network, because hosted nodes do not use relays. No forward and no UPnP mapping helps, the strand range included.
-- **UPnP only.** NAT-PMP is not supported, and some older routers' UPnP is not found. Forward ports by hand in those cases.
+- **UPnP only.** NAT-PMP is not supported. UPnP 1.0 and 2.0 routers are both found; forward ports by hand for a router with UPnP turned off.
 - **Updates use `npm install -g`.** They update a global install whose npm prefix your account can write. A folder install is not updated by **Apply**: run `npm install @serfab/cadre-host@latest` in its folder and restart the service.
 - **No storage limit.** A node stores all the shared data of its cadre's strands.
 - **Hosted nodes send no push wake.** [Push credentials](#push-credentials) says why.
