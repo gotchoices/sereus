@@ -39,6 +39,9 @@ export interface NotifierSlot {
 	save(text: string): Promise<void>;
 }
 
+/** How long `status` waits for what the senders did before showing the rest without it. */
+const DELIVERY_MS = 3_000;
+
 type State = {
 	settings?: NotifierSettings;
 	seenAt?: number;
@@ -120,7 +123,14 @@ export function createNotifierModel(opts: NotifierModelOptions): NotifierModel {
 		},
 		async status(): Promise<CadreResult<NotifierStatus>> {
 			const s = await read();
-			const delivery = await backend.delivery();
+			// What the senders did is a read of the party's tables, which can be slow while the device
+			// catches up: the screen shows the registration at once and the rest when it is known.
+			const unknown = { lastSentAt: null, lastFailure: null };
+			let timer: unknown;
+			const delivery = await Promise.race([
+				backend.delivery().catch(() => unknown),
+				new Promise<typeof unknown>((resolve) => { timer = setTimeout(() => resolve(unknown), DELIVERY_MS); }),
+			]).finally(() => clearTimeout(timer));
 			let machineAwake: boolean | null = null;
 			try {
 				const machines = await opts.machines?.();

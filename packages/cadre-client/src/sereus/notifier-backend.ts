@@ -24,6 +24,20 @@ import { callExtension, connectedMachines } from './extension-call.js';
 
 /** How long a presence message waits for a cadron's answer: short, a phone leaving has seconds. */
 const PRESENCE_CALL_MS = 4_000;
+/** How long opening the extension may take before a read gives up (it is tried again next time). */
+const OPEN_MS = 20_000;
+/** How long turning notices on (opening, or installing) may take. */
+const INSTALL_MS = 90_000;
+
+/** `work`, or a `CadreFailure('unavailable')` once `ms` have passed. */
+function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+	let timer: unknown;
+	const timeout = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => reject(new CadreFailure('unavailable', 'Your network did not answer in time; try again in a moment.', { reason: 'timeout', retryable: true })), ms);
+	});
+	return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+}
+
 /** When to ask again the cadrons that did not answer a presence message. */
 const PRESENCE_RETRY_MS = [3_000, 10_000, 30_000] as const;
 /** How long a test through a cadron waits: the cadron's own request to the service is inside it. */
@@ -51,7 +65,7 @@ export interface ExtensionNotifierBackend extends NotifierBackend {
 
 export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOptions): ExtensionNotifierBackend {
 	const log = opts.log ?? console;
-	let opened: { node: CadreNode; handle: Promise<ExtensionHandle> } | null = null;
+	let opened: { node: CadreNode; handle: ExtensionHandle } | null = null;
 
 	const requireNode = (): CadreNode => {
 		const node = opts.node();
@@ -64,12 +78,15 @@ export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOpt
 		return id;
 	};
 
-	/** The open handle; installs the extension first when `install` and the party has none. */
+	/**
+	 * The open handle; installs the extension first when `install` and the party has none. Only a
+	 * handle that opened is kept: an open still under way is not shared, so a slow one (a party
+	 * whose control data is still arriving) cannot hold up a later install, and each wait is
+	 * bounded by `OPEN_MS`.
+	 */
 	const handle = async (install: boolean): Promise<ExtensionHandle> => {
 		const node = requireNode();
-		if (opened && opened.node === node) {
-			try { return await opened.handle; } catch { opened = null; }
-		}
+		if (opened && opened.node === node) return opened.handle;
 		const attempt = (async () => {
 			try {
 				return await node.openExtension(NOTIFIER_EXTENSION);
@@ -78,11 +95,11 @@ export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOpt
 				return await node.installExtension(NOTIFIER_EXTENSION);
 			}
 		})();
-		opened = { node, handle: attempt };
 		try {
-			return await attempt;
+			const h = await withTimeout(attempt, install ? INSTALL_MS : OPEN_MS);
+			opened = { node, handle: h };
+			return h;
 		} catch (err) {
-			opened = null;
 			throw explain(err);
 		}
 	};
