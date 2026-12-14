@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { Database, Parser, createScalarFunction, quoteIdentifier } from '@quereus/quereus';
-import type { TableSchema } from '@quereus/quereus';
+import { Database, MemoryTableModule, Parser, createScalarFunction, quoteIdentifier } from '@quereus/quereus';
+import type { ContentStore, TableSchema } from '@quereus/quereus';
 import { applyAppSchema, registerAppSchemaTypes } from '../src/app-schema.js';
 import { fencedBlocks } from './helpers/fenced-blocks.js';
 import { applyStrandSchema } from './helpers/strand-schema.js';
@@ -89,8 +89,22 @@ function schemaNames(blocks: GuideBlock[]): string[] {
 	return blocks.flatMap(b => (b.fence?.marker === 'schema' && b.fence.schemaName !== undefined ? [b.fence.schemaName] : []));
 }
 
+/**
+ * The memory module, declaring a content store it does not have. Quereus refuses a `blobref`
+ * column on a table whose module offers no `getContentStore`, and a strand's `App` tables are
+ * Optimystic's, which offers one. The gate only checks that the method exists, so this lets
+ * the Large values example create its table here. Nothing in this spec puts or reads content.
+ */
+class GuideMemoryModule extends MemoryTableModule {
+	getContentStore(): ContentStore | undefined {
+		return undefined;
+	}
+}
+
 async function guideDatabase(): Promise<Database> {
 	const db = new Database();
+	db.registerModule('guide_memory', new GuideMemoryModule());
+	db.setDefaultVtabName('guide_memory');
 	for (const fn of APP_SUPPLIED_FUNCTIONS) {
 		db.registerFunction(fn);
 	}
