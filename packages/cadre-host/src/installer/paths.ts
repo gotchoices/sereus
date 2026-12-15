@@ -88,6 +88,15 @@ export function configPath(dataDir: string): string {
   return join(dataDir, 'host.config.json');
 }
 
+/**
+ * Where a running `cadre-host start` records the listener it actually bound
+ * (`src/runtime-record.ts`). Describes the process, not the install, so it is
+ * separate from {@link configPath}.
+ */
+export function runtimeRecordPath(dataDir: string): string {
+  return join(dataDir, 'host.runtime.json');
+}
+
 /** Logs directory (used by launchd / NSSM unit templates). */
 export function logsDir(dataDir: string): string {
   return join(dataDir, 'logs');

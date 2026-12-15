@@ -34,7 +34,7 @@ With a folder install, run commands as `npx cadre-host <command>` from inside `~
 ln -s ~/cadre/node_modules/.bin/cadre-host ~/.local/bin/cadre-host
 ```
 
-A folder install also uses a data directory that is not the default. The commands that read files directly (`ui`, `start`, `push`, `uninstall`) then need `--data-dir ~/cadre/data`; `ui`, `start` and `push` also accept `CADRE_HOST_DATA_DIR`.
+A folder install also uses a data directory that is not the default, so every command needs `--data-dir ~/cadre/data` — the ones that read its files (`start`, `push`, `uninstall`) and the ones that look there for the running host (`join`, `node`, `nat`, `status`, `ui`). All but `uninstall` also accept `CADRE_HOST_DATA_DIR`.
 
 `cadre-host install` does the following:
 
@@ -67,7 +67,7 @@ After `install` the service is running and hosts no nodes. A node starts when yo
 cadre-host status
 ```
 
-It prints `Service installed: yes` and `Service running: yes`. If it is not running, read the log:
+It prints `Service installed: yes`, `Service running: yes`, and a `Host:` line with the address the host is listening on, its process id, its version and how long it has been up. After `install --no-service` the first two say `no` and the `Host:` line is the one to read: nothing is registered with the service manager, and you start the host yourself. If the `Host:` line says the host is not running, read the log:
 
 | Platform | Service state | Log |
 |---|---|---|
@@ -239,12 +239,15 @@ Storing the credentials is all that is needed. A node given them sends a wake by
 
 ## CLI reference
 
-`install`, `uninstall`, `status`, `start`, `ui` and the `push` group work on files and the OS service directly. The `join`, `node` and `nat` commands are clients of the running service's management API and accept two more options:
+`install`, `uninstall`, `start` and the `push` group work on files and the OS service directly. The `join`, `node`, `nat`, `status` and `ui` commands find the running host's management API, and accept three more options:
 
-- `--port <port>`: the management API port. The default is `CADRE_HOST_PORT`, or 8765 when that is unset. These commands do not read `host.config.json`, so if you installed with another `--ui-port`, or the service reported that it bound a different port, pass `--port` or set `CADRE_HOST_PORT`.
+- `--port <port>`: the management API port.
 - `--host <host>`: the management API host, default `127.0.0.1`. The API accepts only loopback names.
+- `--data-dir <path>`: which install to look in, default `CADRE_HOST_DATA_DIR` or the platform data directory.
 
-They exit with status 2 when the service cannot be reached and 1 when it refuses the request.
+Without `--port` they use the port the running host recorded when it bound, which is not always the `uiPort` you installed with: if that port was taken, `start` moves to the next free one. The order is `--port`, then `CADRE_HOST_PORT`, then the record a running host left in its data directory, then `uiPort` from `host.config.json`, then 8765. `cadre-host status` prints which of those it used.
+
+Every cadre-host response carries an `x-cadre-host` header, and these commands check for it before reading a reply. A reply without it means another program holds that port: they say so, say where cadre-host is listening instead, and exit 2. They also exit 2 when nothing answers at all, and 1 when cadre-host itself refuses the request.
 
 ### `cadre-host install [--non-interactive] [--data-dir <path>] [--ui-port <port>] [--no-upnp] [--no-browser] [--no-service] [--node-path <path>]`
 
@@ -254,9 +257,9 @@ Set up the data directory and register the service ([Install](#install)). `--no-
 
 Stop and deregister the service. The data directory is kept unless you pass `--remove-data`, which deletes node identities, records and settings after a confirmation; `--yes` skips the confirmation and is required when stdin is not a terminal. `--data-dir` names the directory to delete when it is not the default.
 
-### `cadre-host status`
+### `cadre-host status [--data-dir <path>]`
 
-Print whether the service is registered and whether it is running.
+Print whether the OS service is registered and running, then what is answering for this data directory: the host's address, process id, version and uptime, and how many nodes it runs in each state. The service lines alone do not say whether cadre-host is up — after `install --no-service` nothing is registered and you run `cadre-host start` yourself. It exits 0 whether or not a host is running; a host that is not running is a result, not an error.
 
 ### `cadre-host start [--data-dir <path>] [--no-tui]`
 
@@ -264,49 +267,49 @@ Run cadre-host in the foreground. The service runs this command; after `install 
 
 ### `cadre-host ui [--no-browser] [--data-dir <path>]`
 
-Print the UI's URL and open it in the default browser. Over SSH or with no display it prints the `ssh -L` command instead. It reads `uiPort` from `host.config.json` and does not check that the service is running.
+Print the UI's URL and open it in the default browser. Over SSH or with no display it prints the `ssh -L` command instead. The address is the running host's recorded one, falling back to `uiPort` from `host.config.json` (see the options above); `ui` does not call the API, so it does not check that the host is running. With no install to read it says so and exits 1 rather than guessing 8765.
 
-### `cadre-host join [--invitation <encoded>] [--no-qr] [--no-wait]`
+### `cadre-host join [--invitation <encoded>] [--no-qr] [--no-wait] [--data-dir <path>]`
 
 Start a hosted node. Without `--invitation`, show the code the owner's phone scans, wait for the claim and print `✓ Claimed by owner <fingerprint> into cadre <partyId>`. The text of the code goes to stdout alone and everything else to stderr, so `--no-qr`, which omits the QR code, can be piped. With `--invitation`, redeem a cadre invitation and print `✓ Joined cadre <partyId> at member <peerId>`, or `✗ Could not join: <reason>` and exit 1. `--no-wait` exits once the code is shown or the node started. Ctrl-C while waiting leaves the node as it is.
 
-### `cadre-host node list`
+### `cadre-host node list [--data-dir <path>]`
 
 Print every hosted node: id, status (`spawning`, `unclaimed`, `joining`, `joined` or `error`), cadre, the first 8 characters of the owner key, whether a joined node is connected, and the error of a failed one.
 
-### `cadre-host node remove <id>`
+### `cadre-host node remove <id> [--data-dir <path>]`
 
 Stop a hosted node and delete its record, its process and its working directory.
 
-### `cadre-host node reset <id> [--no-qr] [--no-wait]`
+### `cadre-host node reset <id> [--no-qr] [--no-wait] [--data-dir <path>]`
 
 Remove a hosted node and start a fresh one waiting to be claimed, then show its code and wait as `join` does. Use it for a node the wrong person claimed or one that failed. A node that joined by invitation is also replaced by one waiting to be claimed.
 
-### `cadre-host node retry <id> [--no-wait]`
+### `cadre-host node retry <id> [--no-wait] [--data-dir <path>]`
 
 Start an invitation node again with the same invitation and identity, after no member could be reached, and wait as `join --invitation` does. The service refuses it for any other node, including one whose invitation the cadre refused.
 
-### `cadre-host nat status [--json]`
+### `cadre-host nat status [--json] [--data-dir <path>]`
 
 Print the network mode, UPnP and router state, the external IP, whether carrier-grade NAT was detected, the overall reachability, the strand port range with the forward to make for it, and the DDNS state. Then, for each node: its verdict, its TCP, WebSocket and strand ports as internal → external with the source of the route, its public addresses, and for an unreachable node the reason and the fix. `--json` prints the raw API response.
 
-### `cadre-host nat test [--json]`
+### `cadre-host nat test [--json] [--data-dir <path>]`
 
 Run router discovery and the external IP probes again, then print the status.
 
-### `cadre-host nat settings [--network <auto|lan|public>] [--upnp] [--no-upnp] [--strand-range-forwarded] [--no-strand-range-forwarded]`
+### `cadre-host nat settings [--network <auto|lan|public>] [--upnp] [--no-upnp] [--strand-range-forwarded] [--no-strand-range-forwarded] [--data-dir <path>]`
 
 Set the network mode, turn UPnP on or off, or declare the strand port range forwarded on your router. `auto` (the default) picks `public` when an interface holds a public IPv4 address. Turning UPnP off releases the router's mappings and keeps the ports you forwarded by hand. `--strand-range-forwarded` stops UPnP being asked for the strand ports and treats each as reached at its own number ([Forward the strand port range](#forward-the-strand-port-range)).
 
-### `cadre-host nat forward <nodeId> [--tcp <port>] [--ws <port>] [--clear-tcp] [--clear-ws] [--clear]`
+### `cadre-host nat forward <nodeId> [--tcp <port>] [--ws <port>] [--clear-tcp] [--clear-ws] [--clear] [--data-dir <path>]`
 
 Record the external ports your router forwards to one node's TCP and WebSocket ports, or forget them. Ports are whole numbers from 1 to 65535. If that changes where the node is reachable, the running node is told within a minute; it is not restarted.
 
-### `cadre-host nat ddns set <provider> --hostname <hostname> [--token <token>]`
+### `cadre-host nat ddns set <provider> --hostname <hostname> [--token <token>] [--data-dir <path>]`
 
 Have cadre-host keep a dynamic DNS record current. The only `<provider>` is `duckdns`. Without `--token` the command prompts for it; when stdin is not a terminal the flag is required.
 
-### `cadre-host nat ddns external --hostname <hostname>`
+### `cadre-host nat ddns external --hostname <hostname> [--data-dir <path>]`
 
 Use a hostname that something else keeps current. cadre-host puts it in the nodes' addresses and never updates it.
 
@@ -334,8 +337,8 @@ Print which push platforms are configured, the APNs bundle id and host, and the 
 
 | Environment variable | Read by | Meaning |
 |---|---|---|
-| `CADRE_HOST_PORT` | `join`, `node`, `nat` | Default for `--port` |
-| `CADRE_HOST_DATA_DIR` | `start`, `ui`, `push` | Default for `--data-dir` |
+| `CADRE_HOST_PORT` | `join`, `node`, `nat`, `status`, `ui` | Overrides the port the running host recorded |
+| `CADRE_HOST_DATA_DIR` | every command that takes `--data-dir` | Default for `--data-dir` |
 | `CADRE_HOST_UPDATE_MANIFEST_URL` | `start` | Where to fetch the update manifest; overrides `updates.manifestUrl` |
 | `CADRE_HOST_UPDATE_DEV_KEY` | `start` | Development only: a different key for verifying update manifests |
 
@@ -395,6 +398,7 @@ The default data directory is `~/.local/share/cadre-host` on Linux (or `$XDG_DAT
 | Path | Contents |
 |---|---|
 | `<dataDir>/host.config.json` | Install settings |
+| `<dataDir>/host.runtime.json` | The running host: bound port, pid, version, start time. Written when it binds, removed on a clean stop |
 | `<dataDir>/nat.json` | Network mode, UPnP, forwarded ports, DDNS hostname |
 | `<dataDir>/hosted-nodes.json` | One record per node, including claim secrets and invitations |
 | `<dataDir>/update-state.json` | Last update check and its result |

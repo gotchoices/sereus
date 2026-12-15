@@ -247,7 +247,7 @@ node packages/cadre-host/dist/bin/host.js join
 - **`start`** runs the host until Ctrl+C and prints `cadre-host local UI: http://127.0.0.1:<port>`. Run `join` from a second terminal.
 - **`join`** starts a node, prints its code as a QR code and as text, and waits for the claim. The **Create a node for a phone to claim** button on the local UI's **Add node** page does the same and shows a larger code, which is easier to scan.
 
-The management port is `uiPort` in `<dir>/host.config.json`, 8765 unless `install` was given `--ui-port`. `start` binds it, or the next free port of the nine above it, and prints the one it bound. `join` talks to 8765, or `$CADRE_HOST_PORT`, unless given `--port`. Only the PC uses this port.
+The management port is `uiPort` in `<dir>/host.config.json`, 8765 unless `install` was given `--ui-port`. `start` binds it, or the next free port of the nine above it, prints the one it bound, and records it in `<dir>/host.runtime.json`. `join` reads that record, so it reaches the host wherever it landed; `--port`, then `$CADRE_HOST_PORT`, override it. Only the PC uses this port.
 
 If cadre-host is already installed as a service, that service is the running host: skip `install` and `start` and run only `join`. Running `start` beside the service starts a second host on the same data directory.
 

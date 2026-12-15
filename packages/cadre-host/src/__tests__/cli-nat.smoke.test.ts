@@ -6,6 +6,11 @@
  *   - PUTs /nat/ddns with the expected body
  *   - PUTs /nat/settings
  *   - Exits non-zero when the host is not reachable
+ *   - Exits 2 when the reply carries no `x-cadre-host` header (gotchoices/sereus#85)
+ *
+ * The stub sends that header on every reply, as the real server's `onSend` hook
+ * does (`src/server/service-marker.ts`) — without it the CLI would refuse every
+ * case here as a reply from another program.
  *
  * Relies on `yarn build` having produced dist/bin/host.js.
  */
@@ -71,6 +76,7 @@ async function startStub(): Promise<StubServer> {
   let handler: (req: IncomingMessage, res: ServerResponse) => void = (_req, res) => {
     res.statusCode = 200;
     res.setHeader('content-type', 'application/json');
+    res.setHeader('x-cadre-host', '0.0.0-stub');
     res.end(JSON.stringify(DEFAULT_STATUS));
   };
 
@@ -144,6 +150,24 @@ describe('cadre-host nat status', () => {
     const result = await runCli(['nat', 'status', '--port', String(port)]);
     expect(result.code).toBe(2);
     expect(result.stderr).toMatch(/cadre-host start|Failed to reach/);
+  });
+
+  // gotchoices/sereus#85: with the configured port taken by another program, the
+  // host binds elsewhere and the CLI reached nginx, printing its 404 page as
+  // `cadre-host returned 404: …`. A reply with no marker header is now named as
+  // another program's and exits 2, not 1.
+  it('exits 2 and names the address when the reply is not from cadre-host', async () => {
+    stub.setResponse((_req, res) => {
+      res.statusCode = 404;
+      res.setHeader('content-type', 'text/html');
+      res.end('<html><head><title>404 Not Found</title></head><body>nginx</body></html>');
+    });
+    const result = await runCli(['nat', 'status', '--port', String(stub.port)]);
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain(`http://127.0.0.1:${stub.port}`);
+    expect(result.stderr).toMatch(/is not cadre-host/);
+    // The old failure mode: the foreign body reported as a cadre-host error.
+    expect(result.stderr).not.toMatch(/cadre-host returned 404/);
   });
 });
 

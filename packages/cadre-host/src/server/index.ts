@@ -2,6 +2,7 @@
  * Public surface for the cadre-host local UI server.
  *
  * `createLocalUiServer(opts)` wires:
+ *   - the `x-cadre-host` response marker
  *   - the origin guard + error handler
  *   - existing NAT / update typed handlers, mounted at `/nat/*`, `/update/*`
  *     (the CLI contract)
@@ -26,6 +27,7 @@ import { EventBus } from './events/bus.js';
 import { registerSseRoute } from './events/sse-route.js';
 import { registerErrorHandler } from './error-handler.js';
 import { registerOriginGuard } from './origin-guard.js';
+import { registerServiceMarker } from './service-marker.js';
 import { registerStaticMount } from './static.js';
 import { buildFastify, startListening, stopListening } from './server.js';
 import { registerNatRoutes, publishConnectivity } from './routes/nat.js';
@@ -93,6 +95,10 @@ export function createLocalUiServer(opts: LocalUiServerOptions): LocalUiServer {
   const app = buildFastify();
 
   // Bound port is unknown until start(); the guard is registered then.
+
+  // Names every reply as cadre-host's, so a client that reached another program
+  // on this port can tell (`service-marker.ts`).
+  registerServiceMarker(app);
 
   registerErrorHandler(app);
 
@@ -220,3 +226,4 @@ export { EventBus } from './events/bus.js';
 export type { LocalUiEventListener } from './events/bus.js';
 export type { LocalUiEvent, LocalUiEventType } from './events/types.js';
 export { HostSettingsStore } from './settings-store.js';
+export { SERVICE_MARKER_HEADER } from './service-marker.js';

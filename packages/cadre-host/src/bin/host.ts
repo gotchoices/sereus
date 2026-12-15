@@ -3,12 +3,14 @@
 /**
  * CLI entrypoint for cadre-host — the self-hosted cadre node manager.
  *
- * Most subcommands (`join`, `node`, `nat`) are thin HTTP clients against the
- * running cadre-host management API on loopback — they don't spin up an inline
- * service, so cadre-host must be running.
+ * Most subcommands (`join`, `node`, `nat`, `status`) are thin HTTP clients
+ * against the running cadre-host management API on loopback — they don't spin up
+ * an inline service, so cadre-host must be running. Where that API is listening
+ * is `api-target.ts`'s job, not a constant here.
  *
  * The exceptions operate on disk directly and need no running service:
- * `install`, `uninstall`, `start`, `ui`, and the `push` group.
+ * `install`, `uninstall`, `start`, and the `push` group. (`ui` only prints and
+ * opens an address, so it needs no running service either.)
  *
  * Every command here needs a matching `### ` heading in the package README's
  * `## CLI reference`; `__tests__/cli-reference.test.ts` enforces that.
@@ -25,10 +27,10 @@ import { Command, InvalidArgumentError } from 'commander';
 
 import { Installer } from '../installer/index.js';
 import { packageVersion } from '../package-version.js';
+import { clearRuntimeRecord, writeRuntimeRecord } from '../runtime-record.js';
 import { readHostConfig, updateHostConfig } from '../installer/config.js';
 import {
   configPath as resolveConfigPath,
-  defaultDataDir,
   defaultHostJs,
   defaultServiceDir,
   ensurePrivateDataDir,
@@ -54,9 +56,21 @@ import {
   clearPushSecret,
   pushStatus,
 } from '../push/index.js';
-import { createLocalUiServer, HostSettingsStore } from '../server/index.js';
+import { createLocalUiServer, HostSettingsStore, SERVICE_MARKER_HEADER } from '../server/index.js';
 import { openBrowser } from '../installer/browser.js';
+import {
+  describeSource,
+  foreignReplyMessage,
+  liveHostTarget,
+  liveRecord,
+  resolveApiTarget,
+  resolveDataDir,
+  withApiTargetOptions,
+  type ApiTarget,
+  type ApiTargetOptions,
+} from './api-target.js';
 import { printForwardResult, printNatStatus, type NatStatusLike } from './nat-output.js';
+import { hostStatusLines, probeHost, serviceStatusLines } from './status-output.js';
 import { isHeadless, uiAccessLines } from './ui-access.js';
 import {
   printClaimPayload,
@@ -66,17 +80,6 @@ import {
   type ClaimDetailsLike,
   type HostedNodeLike,
 } from './join-output.js';
-
-const DEFAULT_PORT = Number(process.env.CADRE_HOST_PORT ?? '8765');
-
-function resolvePort(raw: string): number {
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n <= 0 || n > 65535) {
-    console.error(`Invalid --port: ${raw}`);
-    process.exit(1);
-  }
-  return n;
-}
 
 const program = new Command();
 
@@ -194,19 +197,39 @@ program
   });
 
 // ============================================================================
-// status — show service-host registration / running state
+// status — the OS service, the running host, and the nodes it runs
 // ============================================================================
+//
+// The service lines answer only "did install register a unit": all three
+// `ServiceHost.status` implementations ask the service manager and read nothing
+// from the data directory, so after `install --no-service` they say "no" while
+// the host is up. The host line is what answers "is cadre-host running", and it
+// never exits — see `status-output.ts`.
 
-program
-  .command('status')
-  .description('Show running status of cadre-host and the cadre nodes it manages')
-  .action(async () => {
+withApiTargetOptions(
+  program
+    .command('status')
+    .description('Show running status of cadre-host and the cadre nodes it manages'),
+)
+  .action(async (opts: ApiTargetOptions) => {
     const installer = new Installer();
     try {
-      const status = await installer.status();
-      console.log(`Service installed: ${status.installed ? 'yes' : 'no'}`);
-      console.log(`Service running:   ${status.running ? 'yes' : 'no'}`);
-      process.exit(0);
+      const service = await installer.status();
+      const target = resolveApiTarget(opts);
+      const probe = await probeHost(target);
+      for (const line of serviceStatusLines(service)) console.log(line);
+      for (const line of hostStatusLines(target, probe, liveRecord(target.dataDir))) console.log(line);
+      // NOTE: returns rather than `process.exit(0)` like its neighbours, and must
+      // keep doing so. On Node 24.2.0 for Windows, a `process.exit()` that follows
+      // more than a couple of `fetch` calls to one origin races the HTTP client's
+      // socket teardown and aborts with
+      // `Assertion failed: !(handle->flags & UV_HANDLE_CLOSING)` in libuv's Windows
+      // async handling, exit 0xC0000409 — after the output is printed, so the
+      // command looks right and fails anyway. `status` is the one command here that
+      // makes two requests.
+      // Reproduction, no cadre-host involved: three sequential fetches to one
+      // loopback server followed by `process.exit(0)` (letting the loop drain
+      // instead exits promptly — the idle sockets do not hold it open).
     } catch (err) {
       console.error(`status failed: ${(err as Error).message}`);
       process.exit(1);
@@ -226,8 +249,7 @@ program
     try {
       void opts.tui;
       const platform = detectPlatform();
-      const dataDir = opts.dataDir ?? process.env.CADRE_HOST_DATA_DIR ?? defaultDataDir(platform);
-      const cfgPath = resolveConfigPath(dataDir);
+      const cfgPath = resolveConfigPath(resolveDataDir(opts.dataDir));
       if (!existsSync(cfgPath)) {
         console.error(
           `cadre-host start: ${cfgPath} not found. ` +
@@ -391,6 +413,16 @@ program
       if (port !== cfg.uiPort) {
         console.log(`(configured port ${cfg.uiPort} was in use — bound on ${port} instead)`);
       }
+      // Written only now: before the bind there is no port to publish, and the one
+      // that was bound may not be `cfg.uiPort`. This is what lets `join`, `node`,
+      // `nat`, `status` and `ui` find the host (`bin/api-target.ts`).
+      writeRuntimeRecord(cfg.dataDir, {
+        port,
+        host: new URL(url).hostname,
+        pid: process.pid,
+        version: packageVersion,
+        startedAt: new Date().toISOString(),
+      });
       console.log(`cadre-host local UI: ${url}`);
 
       await waitForTermination();
@@ -398,6 +430,12 @@ program
       hostedNodes.stopWatching();
       hostedNodeSupervisor.stop();
       try { await server.stop(); } catch { /* ignore */ }
+      // After the listener is closed, so nothing reads a record naming a port that
+      // no longer answers. A host killed without this leaves the file behind; the
+      // readers' liveness check is what catches that.
+      try { clearRuntimeRecord(cfg.dataDir); } catch (err) {
+        console.error(`failed to remove the runtime record: ${(err as Error).message}`);
+      }
       try { await natService.stop(); } catch { /* ignore */ }
       updateService.stop();
       console.log('cadre-host stopped.');
@@ -412,26 +450,27 @@ program
 // ui — print the local-UI URL and open it in a browser
 // ============================================================================
 
-program
-  .command('ui')
-  .description('Print the local-UI URL and open it in the default browser')
-  .option('--data-dir <path>', 'Override the data directory (env: CADRE_HOST_DATA_DIR)')
-  .option('--no-browser', 'Print the URL but do not open a browser')
-  .action((opts: { dataDir?: string; browser?: boolean }) => {
+withApiTargetOptions(
+  program
+    .command('ui')
+    .description('Print the local-UI URL and open it in the default browser')
+    .option('--no-browser', 'Print the URL but do not open a browser'),
+)
+  .action((opts: ApiTargetOptions & { browser?: boolean }) => {
     try {
-      const platform = detectPlatform();
-      const dataDir = opts.dataDir ?? process.env.CADRE_HOST_DATA_DIR ?? defaultDataDir(platform);
-      const cfgPath = resolveConfigPath(dataDir);
-      if (!existsSync(cfgPath)) {
-        console.error(`cadre-host ui: ${cfgPath} not found. Run \`cadre-host install\` first.`);
+      const target = resolveApiTarget(opts);
+      // `default` is precisely "nothing on this machine said where the UI is" — no
+      // live record and no readable config. Opening a browser at 8765 on a machine
+      // that was never installed would be a guess dressed up as an answer.
+      if (target.source === 'default') {
+        console.error(`cadre-host ui: ${resolveConfigPath(target.dataDir)} not found. Run \`cadre-host install\` first.`);
         process.exit(1);
         return;
       }
-      const cfg = readHostConfig(cfgPath);
-      const url = `http://127.0.0.1:${cfg.uiPort}`;
+      const url = target.base;
       if (isHeadless()) {
         // A browser here would open nowhere the admin can see: say how to reach it instead.
-        for (const line of uiAccessLines(cfg.uiPort, true)) console.log(line);
+        for (const line of uiAccessLines(target.port, true)) console.log(line);
         process.exit(0);
         return;
       }
@@ -497,33 +536,31 @@ const CLAIM_DETAILS_POLL_MS = 500;
 /** How often `join` re-reads the node while waiting for the claim or the redemption. */
 const CLAIM_WAIT_POLL_MS = 2_000;
 
-interface JoinOptions {
+interface JoinOptions extends ApiTargetOptions {
   qr?: boolean;
   wait?: boolean;
   invitation?: string;
-  port: string;
-  host: string;
 }
 
-program
-  .command('join')
-  .description('Start a node waiting to be claimed and show the code the owner\'s phone scans to add it to their cadre, or with --invitation one that redeems a cadre invitation')
-  .option('--invitation <encoded>', 'Join with a cadre invitation the owner\'s app copied instead of showing a code; a member of the cadre must be reachable from this machine')
-  .option('--no-qr', 'Print only the join text, no QR code')
-  .option('--no-wait', 'Exit once the code is shown (or the node started) instead of waiting for it to join')
-  .option('--port <port>', 'cadre-host management API port', String(DEFAULT_PORT))
-  .option('--host <host>', 'cadre-host management API host', '127.0.0.1')
+withApiTargetOptions(
+  program
+    .command('join')
+    .description('Start a node waiting to be claimed and show the code the owner\'s phone scans to add it to their cadre, or with --invitation one that redeems a cadre invitation')
+    .option('--invitation <encoded>', 'Join with a cadre invitation the owner\'s app copied instead of showing a code; a member of the cadre must be reachable from this machine')
+    .option('--no-qr', 'Print only the join text, no QR code')
+    .option('--no-wait', 'Exit once the code is shown (or the node started) instead of waiting for it to join'),
+)
   .action(async (opts: JoinOptions) => {
-    const base = `http://${opts.host}:${resolvePort(opts.port)}`;
+    const target = resolveApiTarget(opts);
     if (opts.invitation !== undefined) {
       const { node } = await callApi<{ node: HostedNodeLike }>(
-        `${base}/api/hosted-nodes`, 'POST', { invitation: opts.invitation },
+        target, '/api/hosted-nodes', 'POST', { invitation: opts.invitation },
         (error) => `cadre-host refused the invitation: ${error.message} (${error.code})`,
       );
-      process.exit(await followInvitationJoin(base, node, opts));
+      process.exit(await followInvitationJoin(target, node, opts));
     }
-    const { node } = await callApi<{ node: HostedNodeLike }>(`${base}/api/hosted-nodes`, 'POST', {});
-    await showClaimAndWait(base, node, opts);
+    const { node } = await callApi<{ node: HostedNodeLike }>(target, '/api/hosted-nodes', 'POST', {});
+    await showClaimAndWait(target, node, opts);
     process.exit(0);
   });
 
@@ -531,14 +568,14 @@ program
  * Print the node's claim code once its child answers, then — unless `--no-wait`
  * — follow the node until a phone claims it. Ctrl-C leaves the node waiting.
  */
-async function showClaimAndWait(base: string, node: HostedNodeLike, opts: JoinOptions): Promise<void> {
+async function showClaimAndWait(target: ApiTarget, node: HostedNodeLike, opts: JoinOptions): Promise<void> {
   const id = node.id ?? '';
   console.error(`Started hosted node ${id}; waiting for it to report its addresses…`);
-  const details = await waitForClaimDetails(base, id);
+  const details = await waitForClaimDetails(target, id);
   printClaimPayload(details, { qr: opts.qr !== false });
   if (opts.wait === false) return;
   console.error('Waiting for a phone to claim this node (Ctrl-C leaves it waiting)…');
-  const settled = await waitUntilSettled(base, id);
+  const settled = await waitUntilSettled(target, id);
   if (settled.status === 'error') {
     console.error(`✗ Hosted node ${id} failed: ${settled.error ?? 'unknown error'}`);
     process.exit(1);
@@ -550,20 +587,20 @@ async function showClaimAndWait(base: string, node: HostedNodeLike, opts: JoinOp
  * Follow a node redeeming its invitation until a member admits it or the redemption fails,
  * unless `--no-wait`. Returns the exit code: 1 when it failed. Ctrl-C leaves the node joining.
  */
-async function followInvitationJoin(base: string, node: HostedNodeLike, opts: { wait?: boolean }): Promise<number> {
+async function followInvitationJoin(target: ApiTarget, node: HostedNodeLike, opts: { wait?: boolean }): Promise<number> {
   console.error(`Joining cadre ${node.partyId ?? '?'} through the invitation…`);
   if (opts.wait === false) return 0;
-  const settled = await waitUntilSettled(base, node.id ?? '');
+  const settled = await waitUntilSettled(target, node.id ?? '');
   printInvitationOutcome(settled);
   return settled.status === 'joined' ? 0 : 1;
 }
 
 /** Poll `GET …/:id/claim` until the child answers (503 meanwhile), up to `CLAIM_DETAILS_WAIT_MS`. */
-async function waitForClaimDetails(base: string, id: string): Promise<ClaimDetailsLike> {
-  const url = `${base}/api/hosted-nodes/${encodeURIComponent(id)}/claim`;
+async function waitForClaimDetails(target: ApiTarget, id: string): Promise<ClaimDetailsLike> {
+  const path = `/api/hosted-nodes/${encodeURIComponent(id)}/claim`;
   const deadline = Date.now() + CLAIM_DETAILS_WAIT_MS;
   while (true) {
-    const response = await fetchOrExit(url, { method: 'GET' });
+    const response = await fetchOrExit(target, path, { method: 'GET' });
     if (response.ok) return (await response.json() as ApiEnvelope<ClaimDetailsLike>).data;
     if (response.status !== 503 || Date.now() >= deadline) {
       const text = await response.text().catch(() => '');
@@ -575,10 +612,10 @@ async function waitForClaimDetails(base: string, id: string): Promise<ClaimDetai
 }
 
 /** Poll `GET …/:id` until the node is `joined` or `error`. */
-async function waitUntilSettled(base: string, id: string): Promise<HostedNodeLike> {
-  const url = `${base}/api/hosted-nodes/${encodeURIComponent(id)}`;
+async function waitUntilSettled(target: ApiTarget, id: string): Promise<HostedNodeLike> {
+  const path = `/api/hosted-nodes/${encodeURIComponent(id)}`;
   while (true) {
-    const { node } = await callApi<{ node: HostedNodeLike }>(url, 'GET');
+    const { node } = await callApi<{ node: HostedNodeLike }>(target, path, 'GET');
     if (node.status === 'joined' || node.status === 'error') return node;
     await sleep(CLAIM_WAIT_POLL_MS);
   }
@@ -592,70 +629,70 @@ const node = program
   .command('node')
   .description('List, remove, reset or retry the nodes this host runs');
 
-node
-  .command('list')
-  .description('List hosted nodes: id, status, cadre, owner fingerprint, connected')
-  .option('--port <port>', 'cadre-host management API port', String(DEFAULT_PORT))
-  .option('--host <host>', 'cadre-host management API host', '127.0.0.1')
-  .action(async (opts: { port: string; host: string }) => {
-    const base = `http://${opts.host}:${resolvePort(opts.port)}`;
-    const { nodes } = await callApi<{ nodes: HostedNodeLike[] }>(`${base}/api/hosted-nodes`, 'GET');
+withApiTargetOptions(
+  node
+    .command('list')
+    .description('List hosted nodes: id, status, cadre, owner fingerprint, connected'),
+)
+  .action(async (opts: ApiTargetOptions) => {
+    const target = resolveApiTarget(opts);
+    const { nodes } = await callApi<{ nodes: HostedNodeLike[] }>(target, '/api/hosted-nodes', 'GET');
     printNodeList(nodes);
     process.exit(0);
   });
 
-node
-  .command('remove')
-  .description('Stop a hosted node and delete its data on this machine (its cadre keeps its row until the owner removes it there)')
-  .argument('<id>', 'Hosted node id (hn_…), as `cadre-host node list` shows it')
-  .option('--port <port>', 'cadre-host management API port', String(DEFAULT_PORT))
-  .option('--host <host>', 'cadre-host management API host', '127.0.0.1')
-  .action(async (id: string, opts: { port: string; host: string }) => {
-    const base = `http://${opts.host}:${resolvePort(opts.port)}`;
-    await callApi(`${base}/api/hosted-nodes/${encodeURIComponent(id)}`, 'DELETE', undefined, (error) => (error.code === 'not_found'
+withApiTargetOptions(
+  node
+    .command('remove')
+    .description('Stop a hosted node and delete its data on this machine (its cadre keeps its row until the owner removes it there)')
+    .argument('<id>', 'Hosted node id (hn_…), as `cadre-host node list` shows it'),
+)
+  .action(async (id: string, opts: ApiTargetOptions) => {
+    const target = resolveApiTarget(opts);
+    await callApi(target, `/api/hosted-nodes/${encodeURIComponent(id)}`, 'DELETE', undefined, (error) => (error.code === 'not_found'
       ? `No hosted node with id "${id}". Run \`cadre-host node list\` to list them.`
       : `cadre-host refused the removal: ${error.message} (${error.code})`));
     console.log(`removed hosted node ${id}`);
     process.exit(0);
   });
 
-node
-  .command('reset')
-  .description('Remove a hosted node and start a fresh one with a new code (for a node someone else claimed, or one that failed)')
-  .argument('<id>', 'Hosted node id (hn_…) to replace')
-  .option('--no-qr', 'Print only the join text, no QR code')
-  .option('--no-wait', 'Exit once the code is shown instead of waiting for the claim')
-  .option('--port <port>', 'cadre-host management API port', String(DEFAULT_PORT))
-  .option('--host <host>', 'cadre-host management API host', '127.0.0.1')
+withApiTargetOptions(
+  node
+    .command('reset')
+    .description('Remove a hosted node and start a fresh one with a new code (for a node someone else claimed, or one that failed)')
+    .argument('<id>', 'Hosted node id (hn_…) to replace')
+    .option('--no-qr', 'Print only the join text, no QR code')
+    .option('--no-wait', 'Exit once the code is shown instead of waiting for the claim'),
+)
   .action(async (id: string, opts: JoinOptions) => {
-    const base = `http://${opts.host}:${resolvePort(opts.port)}`;
+    const target = resolveApiTarget(opts);
     const { node: fresh } = await callApi<{ node: HostedNodeLike }>(
-      `${base}/api/hosted-nodes/${encodeURIComponent(id)}/reset`, 'POST', {},
+      target, `/api/hosted-nodes/${encodeURIComponent(id)}/reset`, 'POST', {},
       (error) => (error.code === 'not_found'
         ? `No hosted node with id "${id}". Run \`cadre-host node list\` to list them.`
         : `cadre-host refused the reset: ${error.message} (${error.code})`),
     );
     console.error(`Removed hosted node ${id}.`);
-    await showClaimAndWait(base, fresh, opts);
+    await showClaimAndWait(target, fresh, opts);
     process.exit(0);
   });
 
-node
-  .command('retry')
-  .description('Start an invitation node again after no member of its cadre could be reached, and wait until it joins or fails')
-  .argument('<id>', 'Hosted node id (hn_…) whose invitation failed')
-  .option('--no-wait', 'Exit once the node is started again instead of waiting for it to join')
-  .option('--port <port>', 'cadre-host management API port', String(DEFAULT_PORT))
-  .option('--host <host>', 'cadre-host management API host', '127.0.0.1')
-  .action(async (id: string, opts: { wait?: boolean; port: string; host: string }) => {
-    const base = `http://${opts.host}:${resolvePort(opts.port)}`;
+withApiTargetOptions(
+  node
+    .command('retry')
+    .description('Start an invitation node again after no member of its cadre could be reached, and wait until it joins or fails')
+    .argument('<id>', 'Hosted node id (hn_…) whose invitation failed')
+    .option('--no-wait', 'Exit once the node is started again instead of waiting for it to join'),
+)
+  .action(async (id: string, opts: ApiTargetOptions & { wait?: boolean }) => {
+    const target = resolveApiTarget(opts);
     const { node: retried } = await callApi<{ node: HostedNodeLike }>(
-      `${base}/api/hosted-nodes/${encodeURIComponent(id)}/retry`, 'POST', {},
+      target, `/api/hosted-nodes/${encodeURIComponent(id)}/retry`, 'POST', {},
       (error) => (error.code === 'not_found'
         ? `No hosted node with id "${id}". Run \`cadre-host node list\` to list them.`
         : `cadre-host refused the retry: ${error.message} (${error.code})`),
     );
-    process.exit(await followInvitationJoin(base, retried, opts));
+    process.exit(await followInvitationJoin(target, retried, opts));
   });
 
 function sleep(ms: number): Promise<void> {
@@ -670,15 +707,14 @@ const nat = program
   .command('nat')
   .description('Manage NAT traversal, port forwarding, and dynamic DNS');
 
-nat
-  .command('status')
-  .description('Show NAT, external-IP, and DDNS status')
-  .option('--port <port>', 'cadre-host management API port', String(DEFAULT_PORT))
-  .option('--host <host>', 'cadre-host management API host', '127.0.0.1')
-  .option('--json', 'Output raw JSON instead of a human-readable summary')
-  .action(async (opts: { port: string; host: string; json?: boolean }) => {
-    const url = `http://${opts.host}:${resolvePort(opts.port)}/nat/status`;
-    const body = await getJson(url);
+withApiTargetOptions(
+  nat
+    .command('status')
+    .description('Show NAT, external-IP, and DDNS status')
+    .option('--json', 'Output raw JSON instead of a human-readable summary'),
+)
+  .action(async (opts: ApiTargetOptions & { json?: boolean }) => {
+    const body = await getJson(resolveApiTarget(opts), '/nat/status');
     if (opts.json) {
       console.log(JSON.stringify(body, null, 2));
     } else {
@@ -687,15 +723,14 @@ nat
     process.exit(0);
   });
 
-nat
-  .command('test')
-  .description('Re-run reachability probes and print the result')
-  .option('--port <port>', 'cadre-host management API port', String(DEFAULT_PORT))
-  .option('--host <host>', 'cadre-host management API host', '127.0.0.1')
-  .option('--json', 'Output raw JSON instead of a human-readable summary')
-  .action(async (opts: { port: string; host: string; json?: boolean }) => {
-    const url = `http://${opts.host}:${resolvePort(opts.port)}/nat/test`;
-    const body = await postJson(url, {});
+withApiTargetOptions(
+  nat
+    .command('test')
+    .description('Re-run reachability probes and print the result')
+    .option('--json', 'Output raw JSON instead of a human-readable summary'),
+)
+  .action(async (opts: ApiTargetOptions & { json?: boolean }) => {
+    const body = await postJson(resolveApiTarget(opts), '/nat/test', {});
     if (opts.json) {
       console.log(JSON.stringify(body, null, 2));
     } else {
@@ -704,24 +739,21 @@ nat
     process.exit(0);
   });
 
-nat
-  .command('settings')
-  .description('Update NAT settings (network mode, UPnP toggle, strand range forwarded)')
-  .option('--network <mode>', 'auto (default: public when this machine holds a public IPv4), lan (behind a router) or public (reached directly, e.g. a VPS)')
-  .option('--upnp', 'Ask the router for port mappings over UPnP')
-  .option('--no-upnp', 'Stop asking the router for port mappings (manual forwards stay)')
-  .option('--strand-range-forwarded', 'You forwarded the whole strand port range on your router (`cadre-host nat status` prints it)')
-  .option('--no-strand-range-forwarded', 'The strand port range is not forwarded by hand')
-  .option('--port <port>', 'cadre-host management API port', String(DEFAULT_PORT))
-  .option('--host <host>', 'cadre-host management API host', '127.0.0.1')
-  .action(async (opts: {
+withApiTargetOptions(
+  nat
+    .command('settings')
+    .description('Update NAT settings (network mode, UPnP toggle, strand range forwarded)')
+    .option('--network <mode>', 'auto (default: public when this machine holds a public IPv4), lan (behind a router) or public (reached directly, e.g. a VPS)')
+    .option('--upnp', 'Ask the router for port mappings over UPnP')
+    .option('--no-upnp', 'Stop asking the router for port mappings (manual forwards stay)')
+    .option('--strand-range-forwarded', 'You forwarded the whole strand port range on your router (`cadre-host nat status` prints it)')
+    .option('--no-strand-range-forwarded', 'The strand port range is not forwarded by hand'),
+)
+  .action(async (opts: ApiTargetOptions & {
     network?: string;
     upnp?: boolean;
     strandRangeForwarded?: boolean;
-    port: string;
-    host: string;
   }) => {
-    const url = `http://${opts.host}:${resolvePort(opts.port)}/nat/settings`;
     const patch: Record<string, unknown> = {};
     if (opts.network !== undefined) patch.network = opts.network;
     // Commander assigns `upnp: false` when `--no-upnp` is passed.
@@ -729,36 +761,34 @@ nat
     if (opts.upnp === true) patch.upnpEnabled = true;
     if (opts.strandRangeForwarded !== undefined) patch.strandRangeForwarded = opts.strandRangeForwarded;
 
-    const body = await putJson(url, patch);
+    const body = await putJson(resolveApiTarget(opts), '/nat/settings', patch);
     printNatStatus(body);
     process.exit(0);
   });
 
-interface ForwardOptions {
+interface ForwardOptions extends ApiTargetOptions {
   tcp?: number;
   ws?: number;
   clearTcp?: boolean;
   clearWs?: boolean;
   clear?: boolean;
-  port: string;
-  host: string;
 }
 
-nat
-  .command('forward')
-  .description('Tell cadre-host the external ports you forwarded on your router for one node')
-  .argument('<nodeId>', 'Node id as `cadre-host nat status` lists it')
-  .option('--tcp <port>', "External port your router forwards to the node's TCP port", parsePortArg)
-  .option('--ws <port>', "External port your router forwards to the node's WebSocket port", parsePortArg)
-  .option('--clear-tcp', 'Forget the TCP forward')
-  .option('--clear-ws', 'Forget the WebSocket forward')
-  .option('--clear', 'Forget both forwards')
-  .option('--port <port>', 'cadre-host management API port', String(DEFAULT_PORT))
-  .option('--host <host>', 'cadre-host management API host', '127.0.0.1')
+withApiTargetOptions(
+  nat
+    .command('forward')
+    .description('Tell cadre-host the external ports you forwarded on your router for one node')
+    .argument('<nodeId>', 'Node id as `cadre-host nat status` lists it')
+    .option('--tcp <port>', "External port your router forwards to the node's TCP port", parsePortArg)
+    .option('--ws <port>', "External port your router forwards to the node's WebSocket port", parsePortArg)
+    .option('--clear-tcp', 'Forget the TCP forward')
+    .option('--clear-ws', 'Forget the WebSocket forward')
+    .option('--clear', 'Forget both forwards'),
+)
   .action(async (nodeId: string, opts: ForwardOptions) => {
     const patch = forwardPatchFrom(opts);
-    const url = `http://${opts.host}:${resolvePort(opts.port)}/nat/nodes/${encodeURIComponent(nodeId)}/forward`;
-    const body = await callJson<NatStatusLike>(url, 'PUT', patch, (error) => (error.code === 'unknown_node'
+    const path = `/nat/nodes/${encodeURIComponent(nodeId)}/forward`;
+    const body = await callJson<NatStatusLike>(resolveApiTarget(opts), path, 'PUT', patch, (error) => (error.code === 'unknown_node'
       ? `No node with id "${nodeId}" runs on this host. Run \`cadre-host nat status\` to list node ids.`
       : `cadre-host refused the forward: ${error.message} (${error.code})`));
     printForwardResult(nodeId, body);
@@ -799,19 +829,17 @@ const ddns = nat
   .command('ddns')
   .description('Configure dynamic DNS');
 
-ddns
-  .command('set')
-  .description('Configure a DDNS provider (and store credentials in the keychain)')
-  .argument('<provider>', 'Provider ID (e.g. "duckdns")')
-  .option('--hostname <hostname>', 'Hostname to publish (e.g. foo.duckdns.org)')
-  .option('--token <token>', 'Provider token (a secret value; prompts if omitted)')
-  .option('--port <port>', 'cadre-host management API port', String(DEFAULT_PORT))
-  .option('--host <host>', 'cadre-host management API host', '127.0.0.1')
-  .action(async (provider: string, opts: {
+withApiTargetOptions(
+  ddns
+    .command('set')
+    .description('Configure a DDNS provider (and store credentials in the keychain)')
+    .argument('<provider>', 'Provider ID (e.g. "duckdns")')
+    .option('--hostname <hostname>', 'Hostname to publish (e.g. foo.duckdns.org)')
+    .option('--token <token>', 'Provider token (a secret value; prompts if omitted)'),
+)
+  .action(async (provider: string, opts: ApiTargetOptions & {
     hostname?: string;
     token?: string;
-    port: string;
-    host: string;
   }) => {
     if (!opts.hostname) {
       console.error('--hostname is required');
@@ -839,8 +867,7 @@ ddns
       }
     }
 
-    const url = `http://${opts.host}:${resolvePort(opts.port)}/nat/ddns`;
-    const body = await putJson(url, {
+    const body = await putJson(resolveApiTarget(opts), '/nat/ddns', {
       providerId: provider,
       hostname: opts.hostname,
       config,
@@ -850,15 +877,14 @@ ddns
     process.exit(0);
   });
 
-ddns
-  .command('external')
-  .description('Declare an externally-managed DDNS hostname (cadre-host does not update it)')
-  .requiredOption('--hostname <hostname>', 'Hostname (no provider; cadre-host will not push updates)')
-  .option('--port <port>', 'cadre-host management API port', String(DEFAULT_PORT))
-  .option('--host <host>', 'cadre-host management API host', '127.0.0.1')
-  .action(async (opts: { hostname: string; port: string; host: string }) => {
-    const url = `http://${opts.host}:${resolvePort(opts.port)}/nat/settings`;
-    const body = await putJson(url, {
+withApiTargetOptions(
+  ddns
+    .command('external')
+    .description('Declare an externally-managed DDNS hostname (cadre-host does not update it)')
+    .requiredOption('--hostname <hostname>', 'Hostname (no provider; cadre-host will not push updates)'),
+)
+  .action(async (opts: ApiTargetOptions & { hostname: string }) => {
+    const body = await putJson(resolveApiTarget(opts), '/nat/settings', {
       ddns: {
         providerId: 'external',
         hostname: opts.hostname,
@@ -1012,9 +1038,7 @@ push
 
 /** Resolve the data dir + config path for a direct-on-disk push subcommand. */
 function resolveHostPaths(dataDirOpt?: string): { dataDir: string; cfgPath: string } {
-  const platform = detectPlatform();
-  const dataDir = dataDirOpt ?? process.env.CADRE_HOST_DATA_DIR ?? defaultDataDir(platform);
-  const cfgPath = resolveConfigPath(dataDir);
+  const cfgPath = resolveConfigPath(resolveDataDir(dataDirOpt));
   if (!existsSync(cfgPath)) {
     console.error(`${cfgPath} not found. Run \`cadre-host install\` first (or pass --data-dir).`);
     process.exit(1);
@@ -1040,16 +1064,16 @@ function readPrivateKeyArg(file: string | undefined, inline: string | undefined,
   throw new Error('unreachable');
 }
 
-async function getJson(url: string): Promise<NatStatusLike> {
-  return await callJson<NatStatusLike>(url, 'GET');
+async function getJson(target: ApiTarget, path: string): Promise<NatStatusLike> {
+  return await callJson<NatStatusLike>(target, path, 'GET');
 }
 
-async function postJson(url: string, body: unknown): Promise<NatStatusLike> {
-  return await callJson<NatStatusLike>(url, 'POST', body);
+async function postJson(target: ApiTarget, path: string, body: unknown): Promise<NatStatusLike> {
+  return await callJson<NatStatusLike>(target, path, 'POST', body);
 }
 
-async function putJson(url: string, body: unknown): Promise<NatStatusLike> {
-  return await callJson<NatStatusLike>(url, 'PUT', body);
+async function putJson(target: ApiTarget, path: string, body: unknown): Promise<NatStatusLike> {
+  return await callJson<NatStatusLike>(target, path, 'PUT', body);
 }
 
 /** The `{ code, message }` of a management-API error response. */
@@ -1069,12 +1093,13 @@ interface ApiEnvelope<T> {
  * Exits on failure as `callJson` does; a 204 answers `undefined`.
  */
 async function callApi<T = undefined>(
-  url: string,
+  target: ApiTarget,
+  path: string,
   method: string,
   body?: unknown,
   describeError?: (error: ApiErrorBody) => string,
 ): Promise<T> {
-  const envelope = await callJson<ApiEnvelope<T> | undefined>(url, method, body, describeError);
+  const envelope = await callJson<ApiEnvelope<T> | undefined>(target, path, method, body, describeError);
   return envelope?.data as T;
 }
 
@@ -1084,7 +1109,8 @@ async function callApi<T = undefined>(
  * response carries a typed error and the caller has words for it.
  */
 async function callJson<T>(
-  url: string,
+  target: ApiTarget,
+  path: string,
   method: string,
   body?: unknown,
   describeError?: (error: ApiErrorBody) => string,
@@ -1094,7 +1120,7 @@ async function callJson<T>(
     init.headers = { 'content-type': 'application/json' };
     init.body = JSON.stringify(body);
   }
-  const response = await fetchOrExit(url, init);
+  const response = await fetchOrExit(target, path, init);
   if (!response.ok) {
     const text = await response.text().catch(() => '');
     const error = describeError ? apiErrorOf(response, text) : null;
@@ -1108,18 +1134,33 @@ async function callJson<T>(
   return await response.json() as T;
 }
 
-/** `fetch`, exiting 2 with a hint when cadre-host cannot be reached at all. */
-async function fetchOrExit(url: string, init: RequestInit): Promise<Response> {
+/**
+ * `fetch` against the management API, exiting 2 when the reply is not cadre-host's
+ * — the address could not be reached at all, or something else is answering there.
+ *
+ * The marker check is presence-only, so an older or newer host still matches; the
+ * version in the header's value is only for the message. Checked here rather than
+ * per caller, so a stale record, a `--port` typed wrong and another program on the
+ * configured port all read the same.
+ */
+async function fetchOrExit(target: ApiTarget, path: string, init: RequestInit): Promise<Response> {
+  let response: Response;
   try {
-    return await fetch(url, init);
+    response = await fetch(`${target.base}${path}`, init);
   } catch (err) {
     console.error(
-      `Failed to reach cadre-host at ${url}: ${(err as Error).message}\n` +
+      `Failed to reach cadre-host at ${target.base}${path}: ${(err as Error).message}\n` +
+      `Tried ${describeSource(target)}.\n` +
       `Hint: is cadre-host running? Try \`cadre-host start\`.`,
     );
     process.exit(2);
     throw err;
   }
+  if (response.headers.get(SERVICE_MARKER_HEADER) === null) {
+    console.error(foreignReplyMessage(target, liveHostTarget(target.dataDir)));
+    process.exit(2);
+  }
+  return response;
 }
 
 /** The typed error in a `{ ok: false, error: { code, message } }` body (`server/error-handler.ts`), or null. */

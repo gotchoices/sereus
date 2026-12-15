@@ -73,6 +73,16 @@ export type {
   SupervisedOrchestrator,
 } from './hosted/index.js';
 
+/* ──────────────── where the running host is listening ──────────────── */
+
+export {
+  readRuntimeRecord,
+  writeRuntimeRecord,
+  clearRuntimeRecord,
+  isRuntimeRecordLive,
+} from './runtime-record.js';
+export type { HostRuntimeRecord } from './runtime-record.js';
+
 export { Installer, readHostConfig, updateHostConfig, writeHostConfig } from './installer/index.js';
 export type {
   InstallOptions,
@@ -219,6 +229,7 @@ export {
   createLocalUiServer,
   EventBus,
   HostSettingsStore,
+  SERVICE_MARKER_HEADER,
 } from './server/index.js';
 export type {
   LocalUiServer,

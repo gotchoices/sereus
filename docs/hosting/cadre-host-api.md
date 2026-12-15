@@ -8,6 +8,8 @@ Related: [cadre-host design](cadre-host.md) · [cadre-host package README](../..
 
 The listener binds `127.0.0.1` and asks for no credentials. It refuses a request with `403 forbidden_origin` unless the `Host` header, and the `Origin` header when present, name loopback ([Binding and origin policy](cadre-host.md#binding-and-origin-policy)). [No login](cadre-host.md#no-login) gives the reason there is no password.
 
+Every response carries `x-cadre-host: <version>`, including errors, the static mount's 404 and the origin guard's 403. A loopback port is reserved to nobody, so a client that expected cadre-host may reach whatever else holds that port; the header is how a client tells, and `cadre-host`'s own commands refuse a reply without it. Check for the header's presence, not its value: the version is there for a client's message, and a client that matched on it would break against every other release.
+
 ## API surface
 
 `/api/hosted-nodes`, `/api/nodes` and `/api/settings` wrap a success as `{ ok: true, data }`. `/api/status`, `/nat/*` and `/update/*` return the bare object. Every error is `{ ok: false, error: { code, message } }`; `src/server/error-handler.ts` maps each code to an HTTP status. A request that declares a JSON content type and sends no body is treated as having no body.

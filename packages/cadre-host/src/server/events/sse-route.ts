@@ -16,6 +16,9 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import debug from 'debug';
 
+import { packageVersion } from '../../package-version.js';
+import { SERVICE_MARKER_HEADER } from '../service-marker.js';
+
 import type { EventBus } from './bus.js';
 import type { LocalUiEvent } from './types.js';
 
@@ -42,6 +45,9 @@ export function registerSseRoute(app: FastifyInstance, opts: SseRouteOptions): v
       'Cache-Control': 'no-cache, no-transform',
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
+      // The instance-wide `onSend` hook cannot reach a hijacked reply, and the API
+      // document promises the marker on every response (`../service-marker.ts`).
+      [SERVICE_MARKER_HEADER]: packageVersion,
     });
     reply.raw.write(`retry: ${RECONNECT_HINT_MS}\n\n`);
     reply.raw.write(`: connected\n\n`);
