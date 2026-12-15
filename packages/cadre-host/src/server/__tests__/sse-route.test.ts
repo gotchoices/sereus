@@ -72,8 +72,13 @@ describe('GET /api/events (SSE)', () => {
       headers: { accept: 'text/event-stream' },
     });
 
+    // Asserted after the handler returns, not inside it: a throw from this callback
+    // leaves the HTTP parser mid-headers and reports as a parser error instead.
+    let marker: string | string[] | undefined;
+
     const responseReady = new Promise<void>((resolve) => {
       req.on('response', (res) => {
+        marker = res.headers['x-cadre-host'];
         res.setEncoding('utf8');
         res.on('data', (chunk: string) => {
           leftover = parseSseChunk(leftover + chunk, state, events);
@@ -84,6 +89,11 @@ describe('GET /api/events (SSE)', () => {
     });
     req.end();
     await responseReady;
+
+    // This route hijacks the reply and writes its own head, so the instance-wide
+    // `onSend` marker hook never runs for it: the header has a second home here
+    // (`events/sse-route.ts`), and the API document promises it on every response.
+    expect(marker).toBeTruthy();
 
     // Give the connection a beat to settle on the server, then publish.
     await new Promise<void>((r) => setTimeout(r, 30));

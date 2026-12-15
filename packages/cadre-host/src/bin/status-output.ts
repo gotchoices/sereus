@@ -52,12 +52,15 @@ export async function probeHost(target: ApiTarget): Promise<HostProbe> {
     return { state: 'down', reason: (err as Error).message };
   }
   if (response.headers.get(SERVICE_MARKER_HEADER) === null) return { state: 'foreign' };
-  if (!response.ok) return { state: 'running', problem: `GET /api/status returned ${response.status}` };
 
-  const service = await serviceBlockOf(response);
+  // The nodes route is asked even when `/api/status` is unhappy: a host that fails
+  // one of them may answer the other, and the `Nodes:` line says "the host did not
+  // answer" — which has to be true when it says it.
+  const service = response.ok ? await serviceBlockOf(response) : {};
   const nodes = await nodeCountsOf(target);
   return {
     state: 'running',
+    ...(response.ok ? {} : { problem: `GET /api/status returned ${response.status}` }),
     ...(service.version !== undefined ? { version: service.version } : {}),
     ...(service.uptimeSeconds !== undefined ? { uptimeSeconds: service.uptimeSeconds } : {}),
     ...(nodes ? { nodes } : {}),

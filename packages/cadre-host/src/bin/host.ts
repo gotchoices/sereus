@@ -23,7 +23,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 
-import { Command, InvalidArgumentError } from 'commander';
+import { Command } from 'commander';
 
 import { Installer } from '../installer/index.js';
 import { packageVersion } from '../package-version.js';
@@ -63,6 +63,7 @@ import {
   foreignReplyMessage,
   liveHostTarget,
   liveRecord,
+  parsePortOption,
   resolveApiTarget,
   resolveDataDir,
   withApiTargetOptions,
@@ -416,13 +417,26 @@ program
       // Written only now: before the bind there is no port to publish, and the one
       // that was bound may not be `cfg.uiPort`. This is what lets `join`, `node`,
       // `nat`, `status` and `ui` find the host (`bin/api-target.ts`).
-      writeRuntimeRecord(cfg.dataDir, {
-        port,
-        host: new URL(url).hostname,
-        pid: process.pid,
-        version: packageVersion,
-        startedAt: new Date().toISOString(),
-      });
+      //
+      // A failure here is reported and survived, never fatal: the listener is
+      // already up, and the record is only a hint the commands fall back from. The
+      // case that made this a `try` is a user running `start` beside the Windows
+      // service, where the record belongs to LocalSystem and cannot be replaced —
+      // refusing to serve over an unwritable hint file would be the worse answer.
+      try {
+        writeRuntimeRecord(cfg.dataDir, {
+          port,
+          host: new URL(url).hostname,
+          pid: process.pid,
+          version: packageVersion,
+          startedAt: new Date().toISOString(),
+        });
+      } catch (err) {
+        console.error(
+          `failed to record the bound port in ${cfg.dataDir}: ${(err as Error).message}\n` +
+          `cadre-host is running; commands that do not pass --port will look for it on ${cfg.uiPort}.`,
+        );
+      }
       console.log(`cadre-host local UI: ${url}`);
 
       await waitForTermination();
@@ -433,7 +447,7 @@ program
       // After the listener is closed, so nothing reads a record naming a port that
       // no longer answers. A host killed without this leaves the file behind; the
       // readers' liveness check is what catches that.
-      try { clearRuntimeRecord(cfg.dataDir); } catch (err) {
+      try { clearRuntimeRecord(cfg.dataDir, process.pid); } catch (err) {
         console.error(`failed to remove the runtime record: ${(err as Error).message}`);
       }
       try { await natService.stop(); } catch { /* ignore */ }
@@ -779,8 +793,8 @@ withApiTargetOptions(
     .command('forward')
     .description('Tell cadre-host the external ports you forwarded on your router for one node')
     .argument('<nodeId>', 'Node id as `cadre-host nat status` lists it')
-    .option('--tcp <port>', "External port your router forwards to the node's TCP port", parsePortArg)
-    .option('--ws <port>', "External port your router forwards to the node's WebSocket port", parsePortArg)
+    .option('--tcp <port>', "External port your router forwards to the node's TCP port", parsePortOption)
+    .option('--ws <port>', "External port your router forwards to the node's WebSocket port", parsePortOption)
     .option('--clear-tcp', 'Forget the TCP forward')
     .option('--clear-ws', 'Forget the WebSocket forward')
     .option('--clear', 'Forget both forwards'),
@@ -817,14 +831,6 @@ function forwardPatchFrom(opts: ForwardOptions): ManualForwardPatch {
 }
 
 /** Commander parser for an external port. */
-function parsePortArg(raw: string): number {
-  const n = Number(raw);
-  if (!Number.isInteger(n) || n < 1 || n > 65535) {
-    throw new InvalidArgumentError('expected a whole number from 1 to 65535.');
-  }
-  return n;
-}
-
 const ddns = nat
   .command('ddns')
   .description('Configure dynamic DNS');

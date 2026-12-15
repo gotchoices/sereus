@@ -125,6 +125,41 @@ describe('createLocalUiServer smoke', () => {
     expect(await res.json()).toEqual({ ok: true, data: { nodes: [] } });
   });
 
+  // docs/hosting/cadre-host-api.md promises the marker on *every* response, which is
+  // what lets a client tell cadre-host from whatever else holds a loopback port. One
+  // `onSend` hook is meant to cover all of these; nothing else would notice if a
+  // route, the hand-rolled static mount or the origin guard started replying without it.
+  it('marks every kind of response with x-cadre-host', async () => {
+    for (const path of ['/api/status', '/api/hosted-nodes', '/nat/status', '/', '/api/this-does-not-exist']) {
+      const res = await fetch(`${baseUrl}${path}`);
+      expect(res.headers.get('x-cadre-host'), `GET ${path}`).toBeTruthy();
+      await res.text();
+    }
+    // HEAD has no body for the hook to pass along, and the origin guard's 403 is
+    // sent from a hook of its own — both still carry it.
+    const head = await fetch(`${baseUrl}/api/status`, { method: 'HEAD' });
+    expect(head.headers.get('x-cadre-host')).toBeTruthy();
+
+    const { request: httpRequest } = await import('node:http');
+    const u = new URL(`${baseUrl}/api/status`);
+    const forbidden = await new Promise<{ status: number; marker?: string }>((resolve, reject) => {
+      const req = httpRequest(
+        { hostname: u.hostname, port: u.port, path: u.pathname, method: 'GET', headers: { host: 'evil.example.com' } },
+        (res) => {
+          res.resume();
+          res.on('end', () => resolve({
+            status: res.statusCode ?? 0,
+            ...(typeof res.headers['x-cadre-host'] === 'string' ? { marker: res.headers['x-cadre-host'] } : {}),
+          }));
+        },
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    expect(forbidden.status).toBe(403);
+    expect(forbidden.marker).toBeTruthy();
+  });
+
   it('serves the NAT surface (GET /nat/status)', async () => {
     const res = await fetch(`${baseUrl}/nat/status`);
     expect(res.status).toBe(200);

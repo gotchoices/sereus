@@ -73,13 +73,17 @@ export interface ApiTargetOptions {
  */
 export function withApiTargetOptions(cmd: Command): Command {
   return cmd
-    .option('--port <port>', 'cadre-host management API port (default: the port the running host bound)', parseApiPort)
+    .option('--port <port>', 'cadre-host management API port (default: the port the running host bound)', parsePortOption)
     .option('--host <host>', `cadre-host management API host (default: ${DEFAULT_API_HOST})`)
     .option('--data-dir <path>', 'Override the data directory (env: CADRE_HOST_DATA_DIR)');
 }
 
-/** Commander parser for `--port`: a refusal here is commander's own error, not a silent fallback. */
-function parseApiPort(raw: string): number {
+/**
+ * Commander parser for any `<port>` option, `--port` and `nat forward`'s
+ * `--tcp`/`--ws` alike: a refusal here is commander's own error, not a silent
+ * fallback to some other source.
+ */
+export function parsePortOption(raw: string): number {
   const n = Number(raw);
   if (!Number.isInteger(n) || n < 1 || n > 65535) {
     throw new InvalidArgumentError('expected a whole number from 1 to 65535.');
