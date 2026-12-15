@@ -25,6 +25,8 @@ table Attachment (
 
 The column type comes from Optimystic's SQL plugin, which every Sereus strand connection registers. A build that lacks it refuses both opening and writing a catalog record for such a table, naming the table and the column, so an older member cannot quietly make the table unopenable. Adding a `blobref` column is a schema change like any other: raise the app's schema version, and the existing version gate is what keeps an older member from writing to the table ([App schemas](app-schema.md#every-member-on-the-same-schema-version)).
 
+A column of Quereus's built-in `contentref` type is a blob reference column on a strand table too, with the same handle and holds. Use it when one schema must also run on a module that is not Optimystic's. The type itself accepts any text, so on a strand table a value that is not a well-formed reference is refused when the row is written, as a type mismatch naming the column.
+
 ## The API
 
 The handle is `StrandDatabase.blobs`, beside `offline`:
