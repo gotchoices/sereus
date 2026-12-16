@@ -124,8 +124,6 @@ export class UpnpPortMapper implements PortMapper {
   private readonly description: string;
   private client: Client | null = null;
   private lanAddress: string | null = null;
-  /** External port granted per internal port and protocol, so `unmap` deletes what `map` made. */
-  private readonly granted = new Map<string, number>();
 
   constructor(opts: { description?: string } = {}) {
     this.description = opts.description ?? 'sereus-cadre-host';
@@ -135,7 +133,9 @@ export class UpnpPortMapper implements PortMapper {
     this.client?.close();
     this.client = null;
     this.lanAddress = null;
-    const client = new Client({ timeout: GATEWAY_DISCOVERY_TIMEOUT_MS, cacheGateway: true });
+    // The library's own search timer runs a second past ours, so the search ends on our
+    // abort and "no router answered" is read from our signal, not from its error text.
+    const client = new Client({ timeout: GATEWAY_DISCOVERY_TIMEOUT_MS + 1_000, cacheGateway: true });
     const info = await this.findGateway(client);
     if (!info) {
       client.close();
@@ -173,7 +173,6 @@ export class UpnpPortMapper implements PortMapper {
         ttl: Math.ceil(req.ttlMs / 1000),
         signal: op.signal,
       });
-      this.granted.set(grantKey(req.internalPort, req.protocol), req.internalPort);
       return { externalPort: req.internalPort, leaseExpiresAt: new Date(Date.now() + req.ttlMs) };
     } catch (err) {
       throw new NatError(
@@ -186,15 +185,14 @@ export class UpnpPortMapper implements PortMapper {
   }
 
   // NOTE: a port mapped by a previous host process is deleted too, since the delete
-  // names the external port rather than a mapping this process tracked; one the router
-  // no longer holds is a no-op (UPnP error 714, reported by the library as success).
+  // names the external port (always the internal one, see `map`) rather than a mapping
+  // this process tracked; one the router no longer holds is a no-op (UPnP error 714,
+  // reported by the library as success).
   async unmap(internalPort: number, protocol: 'tcp' | 'udp'): Promise<void> {
     if (!this.client) return;
-    const key = grantKey(internalPort, protocol);
     const op = deadline(GATEWAY_OPERATION_TIMEOUT_MS);
     try {
-      await this.client.removeMapping({ public: this.granted.get(key) ?? internalPort, protocol, signal: op.signal });
-      this.granted.delete(key);
+      await this.client.removeMapping({ public: internalPort, protocol, signal: op.signal });
     } catch (err) {
       log('unmap(%d) failed: %s', internalPort, (err as Error).message);
     } finally {
@@ -237,18 +235,14 @@ export class UpnpPortMapper implements PortMapper {
    * discovery timeout.
    */
   private async findGateway(client: Client): Promise<UpnpInfo | null> {
-    const search = deadline(GATEWAY_DISCOVERY_TIMEOUT_MS + 1_000);
+    const search = deadline(GATEWAY_DISCOVERY_TIMEOUT_MS);
     try {
       return await client.getGateway({ signal: search.signal });
     } catch (err) {
-      if (search.signal.aborted || /timed out while searching/.test((err as Error).message)) return null;
+      if (search.signal.aborted) return null;
       throw new NatError('router_unreachable', `UPnP discovery failed: ${(err as Error).message}`);
     } finally {
       search.done();
     }
   }
-}
-
-function grantKey(internalPort: number, protocol: 'tcp' | 'udp'): string {
-  return `${protocol}:${internalPort}`;
 }
