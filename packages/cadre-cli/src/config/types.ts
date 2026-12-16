@@ -1,5 +1,5 @@
 import type { PrivateKey } from '@libp2p/interface';
-import type { NodeClass, NodeRoles, LatencyHint, StrandFilter, PushCredentials, StrandReactivityConfig } from '@serfab/cadre-core';
+import type { ConnectionCounts, NodeClass, NodeRoles, LatencyHint, StrandFilter, PushCredentials, StrandReactivityConfig } from '@serfab/cadre-core';
 
 /**
  * One extension package this machine's operator loaded: a module the node imports at start and
@@ -241,6 +241,18 @@ export interface CliConfig {
      * `NetworkConfig.linkRoundTripMs` in `@serfab/cadre-core`.
      */
     linkRoundTripMs?: number;
+    /**
+     * How many other machines this one stays connected to, and how fast inbound connections may
+     * arrive, for this machine's control node and every strand node it runs. Each of the three
+     * counts is independent and each is unset unless written; a count left out takes Optimystic's
+     * own default, which for `maxConnections` is 16 — low enough that a deployment where machines
+     * talk to more than sixteen others has to raise it. A value that is not a whole number above
+     * zero fails startup naming the key. See `NetworkConfig.connectionCounts` in
+     * `@serfab/cadre-core` for what each count bounds, what libp2p does once one is reached, and
+     * why a node running the relay server holds at least as many connections as it grants
+     * reservation slots.
+     */
+    connectionCounts?: ConnectionCounts;
   };
 
   /** Hibernation settings */

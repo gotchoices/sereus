@@ -64,6 +64,13 @@ export const ENV_MAPPINGS = {
   // variable take the same spelling.
   CADRE_STUN_URLS: { path: 'network.stunUrls', kind: 'string' },
   CADRE_ENABLE_RELAY: { path: 'network.enableRelay', kind: 'boolean' },
+  // One plain variable per admission count rather than one JSON block, as the roles are: an
+  // operator raising a single count should not have to write JSON, and each leaf keeps its own
+  // attribution when the validator rejects its value. cadre-provider configures its containers
+  // through the environment alone, so these are what let a hosted node take the counts at all.
+  CADRE_MAX_CONNECTIONS: { path: 'network.connectionCounts.maxConnections', kind: 'number' },
+  CADRE_INBOUND_CONNECTION_THRESHOLD: { path: 'network.connectionCounts.inboundConnectionThreshold', kind: 'number' },
+  CADRE_MAX_INCOMING_PENDING_CONNECTIONS: { path: 'network.connectionCounts.maxIncomingPendingConnections', kind: 'number' },
   CADRE_HIBERNATION_ENABLED: { path: 'hibernation.enabled', kind: 'boolean' },
   CADRE_LATENCY_HINT: { path: 'hibernation.defaultLatencyHint', kind: 'string' },
   CADRE_STRAND_WATCH_INTERVAL: { path: 'strandWatchInterval', kind: 'number' },

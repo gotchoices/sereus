@@ -403,21 +403,29 @@ roles:                      # optional, and so is every role in it
 | `network.stunUrls` | `CADRE_STUN_URLS` | Comma-separated `stun:` URLs for `network.webrtc`, replacing the ones derived from the relays |
 | `network.enableRelay` | `CADRE_ENABLE_RELAY` | Run a circuit-relay server. Default: the `alwaysOn` role, so on for a `server` and off for a `device` unless [`roles`](#node-roles) says otherwise |
 
-`network.publicHosts` is what makes this machine's per-strand nodes reachable from another party by name: a strand node's own ports carry no announce entry. A machine whose own interface holds a public address needs no setting at all — each node publishes that itself. `network.publicPorts` says which of the ports you opened those hosts reach, and under which number from outside; without it every bound port is advertised at its own, a strand node's unopened TCP port included. A manager that learns the mapping only once the node runs sends it to [`PUT /public-reach`](#public-reach) instead. See [A node's own public address](https://github.com/gotchoices/sereus/blob/master/docs/network/strand-addressing.md#a-nodes-own-public-address).
+With `publicHosts` but no `publicPorts`, every bound port is advertised at its own number, a strand node's unopened TCP port included. A machine whose interface already holds a public address needs neither key — each node publishes it. A manager that learns the mapping only once the node runs sends it to [`PUT /public-reach`](#public-reach) instead. See [A node's own public address](https://github.com/gotchoices/sereus/blob/master/docs/network/strand-addressing.md#a-nodes-own-public-address).
 
-Three more keys have no variable: `network.unauthorizedRelayReservationCap` (default `8`), `network.linkRoundTripMs` (default `3500`; set the same value on every machine of a party) and `network.cohortQueryTimeoutMs` (default: two link round trips). [Configuration](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node.md#configuration) and [Deadlines and the link budget](https://github.com/gotchoices/sereus/blob/master/docs/network/deadlines.md) say what they govern.
+Three more keys have no variable: `network.unauthorizedRelayReservationCap` (default `8`), `network.linkRoundTripMs` (default `3500`; set the same value on every machine of a party) and `network.cohortQueryTimeoutMs` (default: two link round trips). [Configuration](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node.md#configuration) and [Deadlines and the link budget](https://github.com/gotchoices/sereus/blob/master/docs/network/deadlines.md) say what they govern. The [connection counts](#connection-counts) do have variables: a provider-hosted node is configured through the environment alone.
 
 - **Bindable transports.** A config file can bind TCP and WebSocket (`/ws`, `/wss`) addresses only. WebRTC has `network.webrtc` instead; a `/webrtc` entry written into `listenAddrs` is refused, since the flag is what also supplies the transport and the ICE servers.
 - **Relays.** Name a relay in `relayAddrs`, not as a `/p2p-circuit` listen address. When no named relay grants a reservation on the first attempt, the start fails ([Relays](https://github.com/gotchoices/sereus/blob/master/docs/network/relay.md)).
-- **Strand nodes.** The configured ports and announce addresses belong to the machine's control node. `network.strandWsPort` publishes every strand node on one port instead, with its own peer ID in the address path, and it is the only strand port to open: each strand node's other port is a TCP one the OS assigns, for the party's own machines on the LAN. See [Where the port comes from](https://github.com/gotchoices/sereus/blob/master/docs/network/strand-addressing.md#where-the-port-comes-from).
+- **Strand nodes.** The configured ports and announce addresses belong to the machine's control node. `network.strandWsPort` is the only strand port to open: each strand node's other port is a TCP one the OS assigns, for the party's own machines on the LAN. See [Where the port comes from](https://github.com/gotchoices/sereus/blob/master/docs/network/strand-addressing.md#where-the-port-comes-from).
 
 ### Direct connections over WebRTC
 
-`network.webrtc: true` gives the node a WebRTC address alongside its relayed one, so a peer that reached it through a relay can move onto a direct path ([Direct connections over WebRTC](https://github.com/gotchoices/sereus/blob/master/docs/network/relay.md#direct-connections-over-webrtc)). Worth turning on for a machine behind NAT that others reach only through a relay, worth nothing on one with a public or forwarded address.
-
-It needs `network.relayAddrs`: WebRTC's setup is signalled over the relayed connection, so with no relay the node logs one line at start and runs unchanged. Off is the default, including in the Docker image.
+`network.webrtc: true` gives the node a WebRTC address alongside its relayed one, so a peer that reached it through a relay can move onto a direct path. It needs `network.relayAddrs` — with no relay the node logs one line at start and runs unchanged — and off is the default, including in the Docker image. [Direct connections over WebRTC](https://github.com/gotchoices/sereus/blob/master/docs/network/relay.md#direct-connections-over-webrtc) says which machines gain.
 
 **Platform support.** The transport is `@libp2p/webrtc`, which loads a `node-datachannel` native binary. Prebuilt binaries ship for Linux x64 and arm64 (glibc and musl, so Alpine is covered), macOS x64 and arm64, and Windows x64 and arm64, as platform-filtered optional dependencies — so an install never fails for want of one, but on a platform with none (32-bit ARM) a node with the flag on fails at start naming `node-datachannel`. With it off nothing WebRTC-related loads, so such a platform is unaffected.
+
+### Connection counts
+
+`network.connectionCounts` bounds how many connections each of this machine's nodes holds and how fast it accepts inbound ones. Each is a whole number above zero, set on its own; unset, `maxConnections` is 16, which a party of more than sixteen machines must raise. [Admission](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node.md#network-options) says what they govern.
+
+| Count | Variable |
+|---|---|
+| `maxConnections` | `CADRE_MAX_CONNECTIONS` |
+| `inboundConnectionThreshold` | `CADRE_INBOUND_CONNECTION_THRESHOLD` |
+| `maxIncomingPendingConnections` | `CADRE_MAX_INCOMING_PENDING_CONNECTIONS` |
 
 ### Strand change notifications
 

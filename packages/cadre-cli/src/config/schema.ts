@@ -235,6 +235,21 @@ const portMap: Checker<Record<number, number>> = (value, keyPath, ctx) => {
   return ctx.problems.length === before ? out : undefined;
 };
 
+/**
+ * The three admission counts, each optional and each independent of the others — a file that
+ * raises `maxConnections` alone leaves the other two at Optimystic's defaults.
+ *
+ * `positiveInteger` is exactly what db-p2p's `assertConnectionCount` enforces where the libp2p
+ * node is built, so a bad value is reported here, naming the key and the file, instead of by a
+ * node that throws partway through starting. The table is typed against cadre-core's
+ * `ConnectionCounts`, so a count db-p2p adds or drops stops compiling here.
+ */
+const connectionCounts = objectOf<NonNullable<Block<'network'>['connectionCounts']>>({
+  maxConnections: positiveInteger,
+  inboundConnectionThreshold: positiveInteger,
+  maxIncomingPendingConnections: positiveInteger,
+});
+
 const network = refine(
   objectOf<Block<'network'>>({
     listenAddrs: arrayOf(stringValue),
@@ -251,6 +266,7 @@ const network = refine(
     unauthorizedRelayReservationCap: nonNegativeInteger,
     cohortQueryTimeoutMs: finiteNumber,
     linkRoundTripMs: finiteNumber,
+    connectionCounts,
   }),
   networkCrossFields,
 );
