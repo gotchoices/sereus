@@ -6,6 +6,7 @@
  * A notice carries the app's name, a fixed line and a link that opens the app; never who wrote,
  * what they wrote, or which strand. Whatever service the person names can read it.
  */
+import { noticeTarget, type NoticeTarget } from './address.js';
 import { notifierFail, notifierOk, type NotifierResult } from './result.js';
 
 /** A notification service, by id: the ones below, or one a later release adds. */
@@ -70,8 +71,11 @@ export function notifierProvider(id: NotifierProviderId): NotifierProvider | und
 /**
  * A registration's settings: the service and one string holding everything it needs, in the
  * style of Apprise URLs, so services can be added without changing what is stored:
- * - ntfy: `ntfys://[token@]host/topic` (`ntfy://` for a plain-http server);
- * - webhook: `jsons://host/path?query` (`json://` for plain http), the JSON POST target.
+ * - ntfy: `ntfys://[token@]host/topic`;
+ * - webhook: `jsons://host/path?query`, the JSON POST target.
+ *
+ * Only these `https` forms are sent to: plain http (`ntfy://`, `json://`) is refused, so a
+ * party member cannot point a machine at a service on its own network (`./address.ts`).
  *
  * The string holds secrets (a topic is one): never log it, and show it only through `describe`.
  */
@@ -81,7 +85,7 @@ export interface NotifierSettings {
 }
 
 type Parsed =
-	| { provider: 'ntfy'; secure: boolean; host: string; topic: string; token?: string }
+	| { provider: 'ntfy'; host: string; topic: string; token?: string }
 	| { provider: 'webhook'; url: string };
 
 /** The settings as their parts, or why they cannot be used. */
@@ -91,19 +95,40 @@ export function parseNotifierConfig(settings: NotifierSettings): NotifierResult<
 	if (!m) return notifierFail('invalid-notifier', 'Notifier settings are not readable', { reason: 'unreadable' });
 	const [, scheme, rest] = m as unknown as [string, string, string];
 	if (provider === 'ntfy') {
-		if (scheme !== 'ntfys' && scheme !== 'ntfy') return notifierFail('invalid-notifier', 'Not ntfy settings', { reason: 'unreadable' });
+		if (scheme === 'ntfy') return notPlainHttp();
+		if (scheme !== 'ntfys') return notifierFail('invalid-notifier', 'Not ntfy settings', { reason: 'unreadable' });
 		const at = rest.lastIndexOf('@');
 		const token = at >= 0 ? decodeURIComponent(rest.slice(0, at)) : undefined;
 		const [host, ...path] = (at >= 0 ? rest.slice(at + 1) : rest).split('/');
 		const topic = path.join('/');
 		if (!host || !/^[A-Za-z0-9_-]{1,64}$/.test(topic)) return notifierFail('invalid-notifier', 'ntfy settings name no usable topic', { reason: 'unreadable' });
-		return notifierOk({ provider: 'ntfy', secure: scheme === 'ntfys', host, topic, ...(token ? { token } : {}) });
+		return notifierOk({ provider: 'ntfy', host, topic, ...(token ? { token } : {}) });
 	}
 	if (provider === 'webhook') {
-		if (scheme !== 'jsons' && scheme !== 'json') return notifierFail('invalid-notifier', 'Not web address settings', { reason: 'unreadable' });
-		return notifierOk({ provider: 'webhook', url: `${scheme === 'jsons' ? 'https' : 'http'}://${rest}` });
+		if (scheme === 'json') return notPlainHttp();
+		if (scheme !== 'jsons') return notifierFail('invalid-notifier', 'Not web address settings', { reason: 'unreadable' });
+		return notifierOk({ provider: 'webhook', url: `https://${rest}` });
 	}
 	return notifierFail('invalid-notifier', `No notification service '${provider}'`, { reason: 'unknown-provider' });
+}
+
+function notPlainHttp<T>(): NotifierResult<T> {
+	return notifierFail('invalid-notifier', 'The notification service must be reached over https', { reason: 'not-https' });
+}
+
+/** The address a notice for these settings is sent to. */
+function noticeUrl(v: Parsed): string {
+	return v.provider === 'ntfy' ? `https://${v.host}/${v.topic}` : v.url;
+}
+
+/** Where `url` sends a notice, or why it may not be sent there (`./address.ts`). */
+function checkTarget(url: string): NotifierResult<NoticeTarget> {
+	const target = noticeTarget(url);
+	if (target.ok) return notifierOk(target.value);
+	if (target.problem === 'private-address') {
+		return notifierFail('invalid-notifier', 'The notification service must be on the public internet, not a local or private address', { reason: 'private-address' });
+	}
+	return notifierFail('invalid-notifier', target.problem === 'not-https' ? 'The notification service must be reached over https' : 'Not a web address', { reason: target.problem });
 }
 
 /**
@@ -132,21 +157,28 @@ export function notifierSettings(provider: NotifierProviderId, input: Record<str
 	if (!descriptor) return notifierFail('invalid-notifier', `No notification service '${provider}'`, { reason: 'unknown-provider' });
 	if (provider === 'ntfy') {
 		const server = (input.server?.trim() || descriptor.defaultServer!).replace(/\/+$/, '');
-		const m = /^(https?):\/\/([^/\s]+)$/.exec(server);
-		if (!m) return notifierFail('invalid-notifier', 'The server is not a web address', { reason: 'not-https' });
+		const m = /^https:\/\/([^/\s]+)$/.exec(server);
+		if (!m) return notifierFail('invalid-notifier', 'The server must be an https web address', { reason: 'not-https' });
 		const token = input.token?.trim();
 		const topic = input.topic?.trim() || generateTopic();
-		const config = `${m[1] === 'https' ? 'ntfys' : 'ntfy'}://${token ? `${encodeURIComponent(token)}@` : ''}${m[2]}/${topic}`;
-		return notifierOk({ provider, config });
+		return checkedSettings({ provider, config: `ntfys://${token ? `${encodeURIComponent(token)}@` : ''}${m[1]}/${topic}` });
 	}
 	if (provider === 'webhook') {
 		const url = input.url?.trim();
 		if (!url) return notifierFail('invalid-notifier', 'No web address given', { reason: 'missing-field' });
-		const m = /^(https?):\/\/(\S+)$/.exec(url);
-		if (!m) return notifierFail('invalid-notifier', 'Not a web address', { reason: 'not-https' });
-		return notifierOk({ provider, config: `${m[1] === 'https' ? 'jsons' : 'json'}://${m[2]}` });
+		const m = /^https:\/\/(\S+)$/.exec(url);
+		if (!m) return notifierFail('invalid-notifier', 'The web address must start with https://', { reason: 'not-https' });
+		return checkedSettings({ provider, config: `jsons://${m[1]}` });
 	}
 	return notifierFail('invalid-notifier', `No notification service '${provider}'`, { reason: 'unknown-provider' });
+}
+
+/** `settings`, when they parse and name a host a notice may go to. */
+function checkedSettings(settings: NotifierSettings): NotifierResult<NotifierSettings> {
+	const parsed = parseNotifierConfig(settings);
+	if (!parsed.ok) return parsed;
+	const target = checkTarget(noticeUrl(parsed.value));
+	return target.ok ? notifierOk(settings) : target;
 }
 
 /**
@@ -157,10 +189,9 @@ export function notifierSettings(provider: NotifierProviderId, input: Record<str
 export function notifierHandover(settings: NotifierSettings, appName: string): { subscribeLink: string | null; copyText: string } | null {
 	const parsed = parseNotifierConfig(settings);
 	if (!parsed.ok || parsed.value.provider !== 'ntfy') return null;
-	const { host, topic, secure } = parsed.value;
-	const query = `display=${encodeURIComponent(appName)}${secure ? '' : '&secure=false'}`;
+	const { host, topic } = parsed.value;
 	const defaultHost = /^https:\/\/(.+)$/.exec(notifierProvider('ntfy')!.defaultServer!)![1];
-	return { subscribeLink: `ntfy://${host}/${topic}?${query}`, copyText: host === defaultHost ? topic : `${secure ? 'https' : 'http'}://${host}/${topic}` };
+	return { subscribeLink: `ntfy://${host}/${topic}?display=${encodeURIComponent(appName)}`, copyText: host === defaultHost ? topic : `https://${host}/${topic}` };
 }
 
 /** The settings in words, secrets shortened: `ntfy · ntfy.sh · sereus-7k3q…`. */
@@ -169,7 +200,7 @@ export function describeNotifier(settings: NotifierSettings): string {
 	if (!parsed.ok) return settings.provider;
 	const v = parsed.value;
 	if (v.provider === 'ntfy') return `ntfy · ${v.host} · ${v.topic.slice(0, 11)}…`;
-	return `${notifierProvider('webhook')!.name} · ${/^https?:\/\/([^/?#]+)/.exec(v.url)?.[1] ?? '…'}`;
+	return `${notifierProvider('webhook')!.name} · ${/^https:\/\/([^/?#]+)/.exec(v.url)?.[1] ?? '…'}`;
 }
 
 /** What a notice says. Content-free by design: an app name, a fixed line and a link. */
@@ -195,7 +226,7 @@ export function noticeRequest(settings: NotifierSettings, notice: Notice): Notif
 	const v = parsed.value;
 	if (v.provider === 'ntfy') {
 		return notifierOk({
-			url: `${v.secure ? 'https' : 'http'}://${v.host}/${v.topic}`,
+			url: noticeUrl(v),
 			method: 'POST',
 			// ntfy reads these headers; the title must be header-safe: accents are stripped and any
 			// other non-ASCII character dropped.
@@ -209,23 +240,67 @@ export function noticeRequest(settings: NotifierSettings, notice: Notice): Notif
 		});
 	}
 	return notifierOk({
-		url: v.url,
+		url: noticeUrl(v),
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ title: notice.title, message: notice.text, click: notice.link }),
 	});
 }
 
-/** Send one notice straight from this device (a test, before any machine sends for it). */
-export async function sendNotice(settings: NotifierSettings, notice: Notice): Promise<NotifierResult<void>> {
+/** How long one request to a notification service may take. */
+export const NOTICE_SEND_TIMEOUT_MS = 10_000;
+
+export interface SendNoticeOptions {
+	/** Ends the send early (the sender is stopping); combined with {@link NOTICE_SEND_TIMEOUT_MS}. */
+	signal?: AbortSignal;
+	/**
+	 * Judges a host name before anything is sent to it: why not (logged, never shown to a remote
+	 * caller), or undefined to go ahead. A machine that can resolve names refuses one that
+	 * resolves to a private address (`./node`); the scheme and IP literals are judged here
+	 * whatever it does.
+	 */
+	checkHost?(hostname: string, signal: AbortSignal): Promise<string | undefined>;
+}
+
+/**
+ * Send one notice: from this device (a test, before any machine sends for it), or from a machine
+ * of the party. Only to an `https` address on a public host, never following a redirect (which
+ * could lead anywhere), and given up after {@link NOTICE_SEND_TIMEOUT_MS}.
+ */
+export async function sendNotice(settings: NotifierSettings, notice: Notice, options: SendNoticeOptions = {}): Promise<NotifierResult<void>> {
 	const request = noticeRequest(settings, notice);
 	if (!request.ok) return request;
+	const { url, ...init } = request.value;
+	const target = checkTarget(url);
+	if (!target.ok) return target;
+	const deadline = sendDeadline(options.signal);
 	try {
-		const { url, ...init } = request.value;
-		const res = await fetch(url, init);
+		if (options.checkHost && !target.value.literal) {
+			const refused = await options.checkHost(target.value.hostname, deadline.signal);
+			if (refused) return notifierFail('invalid-notifier', `The notification service's address is refused: ${refused}`, { reason: 'private-address' });
+		}
+		const res = await fetch(url, { ...init, redirect: 'error', signal: deadline.signal });
 		if (!res.ok) return notifierFail('notifier-unreachable', `The notification service answered ${res.status}`, { reason: String(res.status), retryable: res.status >= 500 || res.status === 429 });
 		return notifierOk();
 	} catch (cause) {
 		return notifierFail('notifier-unreachable', 'The notification service could not be reached', { reason: 'network', cause });
+	} finally {
+		deadline.done();
 	}
+}
+
+/**
+ * A signal that aborts at {@link NOTICE_SEND_TIMEOUT_MS} or when `outer` does. By hand, not
+ * `AbortSignal.any`/`timeout`, which not every app runtime has.
+ */
+function sendDeadline(outer: AbortSignal | undefined): { signal: AbortSignal; done(): void } {
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(new Error(`No answer within ${NOTICE_SEND_TIMEOUT_MS} ms`)), NOTICE_SEND_TIMEOUT_MS);
+	const onOuter = () => controller.abort(outer?.reason);
+	if (outer?.aborted) onOuter();
+	else outer?.addEventListener('abort', onOuter, { once: true });
+	return {
+		signal: controller.signal,
+		done: () => { clearTimeout(timer); outer?.removeEventListener('abort', onOuter); },
+	};
 }

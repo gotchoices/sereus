@@ -1,5 +1,5 @@
 /**
- * The notifier as a control-database extension (sereus `docs/design/notifier.md`,
+ * The notifier as a control-database extension (sereus `docs/cadre/notifier.md`,
  * `docs/cadre/extensions.md`): the tables a party's devices and its always-on machines share.
  * Stack-free: a device's backend (cadre-client) and the package a cadron loads (`./node`) both
  * build on it.

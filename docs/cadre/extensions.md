@@ -122,7 +122,7 @@ extensions:
   - module: "/opt/sereus/my-extension/index.js"
 ```
 
-Each entry names one `module` and may carry `options`, a mapping the package itself owns. Absent or empty means no packages, which is every machine that has not asked for one. The list is configuration, read fresh on every start: nothing about a package is persisted with it.
+Each entry names one `module` and may carry `options`, a mapping the package itself owns. To cadre-cli, absent or empty means no packages. cadre-host fills an absent list with a default of its own, the notifier, when it writes a node's configuration ([Extension packages](../hosting/cadre-host.md#extension-packages)). The list is configuration, read fresh on every start: nothing about a package is persisted with it.
 
 **Where a module is found.** A relative or absolute `module` resolves against the configuration file's own directory, so a path means what the person reading the file thinks it means rather than depending on which directory the node was started in. A package NAME is left to Node, which resolves it from the location of the program doing the loading — so the package has to be installed where that program can see it, which on a server means beside the cadre-cli it runs.
 

@@ -1,16 +1,16 @@
 # Notifiers: telling a person something has arrived
 
 Built as `@serfab/cadre-notifier` (shared parts and the cadron side) and cadre-client (the app
-side), on the sereus 2.3 extension mechanism.
+side), on the sereus 2.3 extension mechanism ([extensions](extensions.md)).
 
-A party's always-on machines (cadrons) hold its strands while its phones sleep. This design lets
+A party's always-on machines (cadrons) hold its strands while its phones sleep. The notifier lets
 them tell the person, once, that something new has arrived, through a notification service the
 person chose (for example [ntfy](https://ntfy.sh)), with a link that opens the app. It needs no
 push credential: the person owns the address the notice is sent to.
 
-It complements, and does not replace, the two existing channels:
+It complements, and does not replace, the two other channels:
 
-- **Push wake** ([hibernation](../strands/hibernation.md#push-wake), [push network](push-network.md)):
+- **Push wake** ([hibernation](../strands/hibernation.md#push-wake), [push network](../design/push-network.md)):
   a data-only wake of the app through APNs/FCM. It needs the app publisher's credential.
 - **Reminders** (an app feature): a local reminder to look, on a timer, knowing nothing of arrivals.
 
@@ -35,10 +35,10 @@ the app. Each app supplies its own text and link; a link names no strand or pers
 ## Registration: per device, at the person's option
 
 A device registers itself, if and when its user chooses to. The records live in the party's
-`notifier` **extension** (`docs/cadre/extensions.md`; cadre-client `src/notifier-extension.ts`):
-tables in the control database that every machine of the party reads. The first device to turn
-notices on installs the extension, which is the party's consent and needs an owner key. Each row has
-one writer, so nothing conflicts:
+`notifier` **extension** ([extensions](extensions.md); the tables are declared in
+`@serfab/cadre-notifier`'s `extension.ts`): tables in the control database that every machine of
+the party reads. The first device to turn notices on installs the extension, which is the party's
+consent and needs an owner key. Each row has one writer, so nothing conflicts:
 
 | Table | Written by | Columns |
 |---|---|---|
@@ -47,8 +47,10 @@ one writer, so nothing conflicts:
 | `Sent` | each sending machine | `Sender`, `Device`, `SAppId`, `At`, `Ok`, `Error` |
 
 `Config` is the provider's settings as one [Apprise](https://github.com/caronc/apprise)-style string
-(`ntfys://ntfy.sh/<topic>`, `jsons://host/path` for a webhook). It holds secrets: party-private and
-never logged.
+(`ntfys://[token@]host/<topic>`, `jsons://host/path` for a webhook). It holds secrets (a topic, a
+token, a webhook URL), which are never logged. They are not private to the device: the row
+replicates to every machine of the party, including an always-on node a third party hosts for it,
+which keeps a copy on its disk.
 
 Two registrations with the same `Config` get one notice: the person subscribed one address on two
 devices.
@@ -56,22 +58,41 @@ devices.
 ## Providers
 
 A provider is a small descriptor plus a sending adapter, so services can be added without changing
-the record:
+the record. Two are built:
 
-- **Sending (on the cadron):** one HTTPS request built from the notice (title, text, link), per
-  provider: ntfy `POST {server}/{topic}` with `Title` and `Click` headers; Pushover
-  `POST api.pushover.net/1/messages.json` (`token`, `user`, `url`); Gotify `POST {server}/message`
-  (`X-Gotify-Key`, click URL in `extras`); a generic webhook POSTs JSON. A provider without a link
-  field gets the link in the text.
-- **Setup (in cadre-client):** what the user must supply, and how the secret is made:
-  - *Topic-style* (ntfy, self-hosted ntfy): the app generates the secret (a random topic of about
-    128 bits) and hands it to the service's app: on Android by a subscribe link
-    (`ntfy://<host>/<topic>?display=<app name>`), elsewhere by copying it.
-  - *Account-style* (Pushover, Gotify, Telegram, Echobell, Pocket Alert, a webhook): the service
-    makes the secret; the user copies in what it gives (a user key, a server URL and token, a
-    webhook URL).
+- **ntfy** is *topic-style*: the app generates the secret (a random topic of about 128 bits) on
+  ntfy.sh or the person's own https server, and hands it to the ntfy app: on Android by a subscribe
+  link (`ntfy://<host>/<topic>?display=<app name>`), elsewhere by copying it. A notice is
+  `POST https://{server}/{topic}` with `Title` and `Click` headers, and a bearer token when the
+  server needs one.
+- **A web address** (webhook) is *account-style*: the service makes the secret and the person
+  pastes the URL it gives. A notice is a JSON `POST` of `title`, `message` and `click`.
 
-ntfy and the generic webhook come first; each further provider is a descriptor and an adapter.
+Each is one HTTPS request built from the notice. A further provider (Pushover, Gotify and the like)
+is a descriptor and an adapter; one without a link field would carry the link in the text.
+
+## Where a notice may go
+
+Any member of the party can name the address a cadron sends to, in a `Registration` row or a test
+request, and the cadron sends from inside its own network. An address on that network would let a
+member use the cadron against it: cadre-host's management API listens on plain-http loopback with
+no login ([No login](../hosting/cadre-host.md#no-login)), and a LAN or a cloud metadata service
+answers the same way. So a notice goes only where any machine on the internet could send it:
+
+- **https only.** `ntfy://` and `json://` (plain http) are refused when settings are made and again
+  when a notice is sent.
+- **No private host.** `localhost`, `*.localhost`, and an IP literal that is loopback, private
+  (10/8, 172.16/12, 192.168/16), link-local, CGNAT (100.64/10), unique-local (fc00::/7),
+  unspecified, or one of these inside an IPv4-mapped, -compatible or NAT64 IPv6 address are
+  refused. This check is platform-neutral, so a device applies it too.
+- **Resolved names are checked on the cadron.** Before sending, the cadron resolves the host name
+  and refuses it if any address it resolves to is in those ranges.
+- **No redirects.** A redirect could lead anywhere, so it fails the send.
+- **Ten seconds.** A send that has not finished by then fails, and a stopping package ends the sends
+  it has under way.
+- **A remote test learns only "sent" or "not accepted".** The status, error text or refusal reason
+  would tell the asking member what answers at an address the cadron can reach; the cadron logs
+  them instead.
 
 ## When a notice is sent
 
@@ -120,29 +141,50 @@ accepted, since the extension database has no atomic claim (below).
 
 - **`@serfab/cadre-notifier`**, what both sides share and the cadron's side:
   - the shared entry point, which loads nothing of the stack: the services, their settings and
-    sending (`service.ts`); the extension's tables (`extension.ts`); the protocol (`protocol.ts`);
+    sending (`service.ts`); where a notice may go (`address.ts`); the extension's tables
+    (`extension.ts`); the protocol (`protocol.ts`);
   - `@serfab/cadre-notifier/node`, the package a cadron loads: the rule (`plan.ts`), presence held
-    in memory, and the runner that sends.
+    in memory, name resolution for the address check, and the runner that sends.
 - **cadre-client**, the app's side, depending on cadre-notifier's shared entry and re-exporting it:
   the per-device model (`notifier-model.ts`), its backend over the extension and the protocol
   (`sereus/notifier-backend.ts`), and the caller's half of an extension protocol
   (`sereus/extension-call.ts`). An app turns it on by passing `notice` and `notifierSAppId` to
-  `createCadreClient`.
+  `createCadreClient` ([the cadre client](cadre-client.md#notices)).
 - **cadre-core:** nothing notifier-specific; the 2.3 extension mechanism and node packages.
 - **cadre-host:** depends on cadre-notifier and loads it on every node by default
   (`"extensions": []` in `host.config.json` turns it off). **cadre-cli** on its own: name it in
   `extensions` (`{ "module": "@serfab/cadre-notifier/node" }`). The machine needs outbound HTTPS.
 - **The app:** its title, text and link; routing the link when opened; the settings screen.
 
-## What the 2.3 extension mechanism does not give us yet
+## Limits and accepted tradeoffs
 
+- **https to a public host only.** A self-hosted ntfy on a LAN, or any plain-http service, cannot
+  be used: sending there is what would let a party member reach the cadron's own network. Revisit
+  if a machine's operator can name hosts it trusts, outside the party's reach.
+- **A name is checked when resolved, not when connected.** `fetch` resolves the name again, so a
+  name whose records change in between (DNS rebinding) can still land on a private address. Pinning
+  the request to the checked address needs a lower-level HTTP client than `fetch`. Revisit if
+  notices move off `fetch`.
+- **Every party machine can read every device's service secret.** `Config` replicates with the
+  rest of the extension, to a third-party host's disk too, and anyone holding a topic can read and
+  send to it. Revisit when the control database can hold a value only some machines decrypt.
+- **`Registration.Device` is not checked against the writer.** Any machine of the party can write
+  or delete another device's row; the extension's trust boundary is the party
+  ([the trust boundary](extensions.md#the-trust-boundary)).
+- **An idle default costs a control read a minute.** cadre-host loads the package on every node, and
+  until the party installs the extension the host re-checks it every
+  `EXTENSION_ACTIVATION_RETRY_MS` (60 s). `"extensions": []` removes it.
+- **A test asks every connected cadron,** so the service may receive one test notice per cadron.
+  (ticket `debt-notifier-follow-ups`)
+- **Smaller costs and races** (presence written every 2 minutes, a second install on retry, a slow
+  send sent twice from one machine, the model's timers never disposed) are listed in ticket
+  `debt-notifier-follow-ups`.
 - **No writer identity on an arrival.** Without it, "not your own write" is approximated by
   presence, and an arrival while the person is in the app on another device tells nobody.
 - **No atomic claim.** The extension database has no conditional write, so "exactly one sender"
   is a staggered delay plus a re-read, and partitioned machines can both send.
-- **No client-side call to a package's protocol.** `extensionProtocolId` is exported, but the
-  caller's half is not; cadre-client has its own (`sereus/extension-call.ts`), which may belong in
-  cadre-core.
+- **No client-side call to a package's protocol in cadre-core.** `extensionProtocolId` is
+  exported, but the caller's half is not; cadre-client has its own (`sereus/extension-call.ts`).
 - **No connect/disconnect events in a package's context.** A cadron that saw a device's connection
   close could take it as having left, which would cover a phone killed before it could say so.
 - **Provider-hosted nodes cannot load packages,** so a person whose only always-on machine is a
@@ -157,7 +199,8 @@ accepted, since the extension database has no atomic claim (below).
   a publisher credential, and a separate step.
 - **Content in notices.** A per-registration opt-in for richer text (who wrote) could come later; it is
   off by design.
-- **Choosing a service for the person.** Nothing ships with a default endpoint.
+- **Choosing a service for the person.** ntfy.sh is only the default server once the person picks
+  ntfy; nothing is sent until they set a service up.
 
 ## Open questions
 

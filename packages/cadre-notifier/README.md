@@ -1,8 +1,8 @@
 # @serfab/cadre-notifier
 
-Notices that something arrived, for the people of a Sereus cadre: a person's always-on machines (cadrons) tell their devices, through a notification service the person chose ([ntfy](https://ntfy.sh), or any web address that takes a JSON POST), that there is something new. A notice carries the app's name, a fixed line and a link that opens the app, never who wrote, what, or where.
+Notices that something arrived, for the people of a Sereus cadre: a person's always-on machines (cadrons) tell their devices, through a notification service the person chose ([ntfy](https://ntfy.sh), or any https web address that takes a JSON POST), that there is something new. A notice carries the app's name, a fixed line and a link that opens the app, never who wrote, what, or where.
 
-The design is in [`docs/design/notifier.md`](../../docs/design/notifier.md).
+The model is in [Notifiers](https://github.com/gotchoices/sereus/blob/master/docs/cadre/notifier.md).
 
 ## Two entry points
 
@@ -26,6 +26,6 @@ Apps don't use this package directly: cadre-client's notifier model re-exports t
       options: { graceMs: 8000, debounceMs: 2000 }   # optional
   ```
 
-It does nothing for a cadre until one of its owner devices turns notices on, which installs the `notifier` extension. It needs outbound HTTPS to the notification services.
+It does nothing for a cadre until one of its owner devices turns notices on, which installs the `notifier` extension. It needs outbound HTTPS to the notification services, and sends only to https addresses on public hosts ([Where a notice may go](https://github.com/gotchoices/sereus/blob/master/docs/cadre/notifier.md#where-a-notice-may-go)).
 
 The package logs its decisions under `DEBUG=sereus:cadre:node-extension-host` (who was told, who was skipped and why) and its failures as warnings.

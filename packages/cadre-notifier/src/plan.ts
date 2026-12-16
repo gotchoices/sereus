@@ -1,5 +1,5 @@
 /**
- * Which registrations a cadron notifies for an arrival (sereus `docs/design/notifier.md` → "When a
+ * Which registrations a cadron notifies for an arrival (sereus `docs/cadre/notifier.md` → "When a
  * notice is sent"). Pure: the package (`./node/index.ts`) reads the tables and what devices told
  * it directly, and hands both in.
  */

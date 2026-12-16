@@ -1,5 +1,5 @@
 /**
- * Notifiers, the app's side: the model a settings screen reads (sereus `docs/design/notifier.md`).
+ * Notifiers, the app's side: the model a settings screen reads (sereus `docs/cadre/notifier.md`).
  * The services, settings and notices themselves are `@serfab/cadre-notifier`'s, shared with the
  * cadrons that send; this package re-exports them, so an app needs only cadre-client.
  *

@@ -61,15 +61,23 @@ export interface NotifierModelOptions {
 	/** Presence marks are written at most this often while present (ms). */
 	presenceEveryMs?: number;
 	onChange?: () => void;
+	/** Where failures that change nothing on screen are reported. Default `console`. */
+	log?: { warn(...args: unknown[]): void };
 }
 
 export function createNotifierModel(opts: NotifierModelOptions): NotifierModel {
+	const log = opts.log ?? console;
 	let cached: State | null = null;
 	let memory = '';
 	const slot: NotifierSlot = opts.slot ?? { load: async () => memory || undefined, save: async (t) => { memory = t; } };
 	const read = async (): Promise<State> => {
 		if (cached) return cached;
-		try { cached = JSON.parse((await slot.load()) ?? '{}') as State; } catch { cached = {}; }
+		try {
+			cached = JSON.parse((await slot.load()) ?? '{}') as State;
+		} catch (err) {
+			log.warn('[notifier] saved state unreadable, starting afresh:', err);
+			cached = {};
+		}
 		return cached;
 	};
 	const write = async (change: (s: State) => void): Promise<void> => {
@@ -92,7 +100,7 @@ export function createNotifierModel(opts: NotifierModelOptions): NotifierModel {
 		const now = Date.now();
 		if (now - lastMark < presenceEveryMs) return;
 		lastMark = now;
-		void backend.seen(now, presentSince !== null).catch(() => {});
+		void backend.seen(now, presentSince !== null).catch((err: unknown) => log.warn('[notifier] presence not marked:', err));
 	};
 	let ticker: unknown = null;
 	const tick = (): void => {
@@ -128,7 +136,7 @@ export function createNotifierModel(opts: NotifierModelOptions): NotifierModel {
 			const unknown = { lastSentAt: null, lastFailure: null };
 			let timer: unknown;
 			const delivery = await Promise.race([
-				backend.delivery().catch(() => unknown),
+				backend.delivery().catch((err: unknown) => { log.warn('[notifier] delivery not read:', err); return unknown; }),
 				new Promise<typeof unknown>((resolve) => { timer = setTimeout(() => resolve(unknown), DELIVERY_MS); }),
 			]).finally(() => clearTimeout(timer));
 			let machineAwake: boolean | null = null;
@@ -138,7 +146,9 @@ export function createNotifierModel(opts: NotifierModelOptions): NotifierModel {
 					machineAwake = machines.some((m) => !m.thisDevice && m.alwaysOn !== false
 						&& ['connected', 'recent'].includes(cadronPresence(m)));
 				}
-			} catch { /* unknown */ }
+			} catch (err) {
+				log.warn('[notifier] machine list not read:', err);
+			}
 			const lastFailure = delivery.lastFailure && (!delivery.lastSentAt || delivery.lastFailure.at > delivery.lastSentAt)
 				? delivery.lastFailure : null;
 			return cadreOk({

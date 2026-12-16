@@ -8,11 +8,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CadreNode } from '@serfab/cadre-core';
 import { decodeNotifierRequest, encodeNotifierMessage, type NotifierRequest, type NotifierReply } from '@serfab/cadre-notifier';
 import { createExtensionNotifierBackend } from '../../src/sereus/notifier-backend.js';
+import { createNotifierModel } from '../../src/notifier-model.js';
 
 const notice = { title: 'Sereus Chat', text: 'New messages', link: 'https://sereus.org/chat/open' };
 
-/** A node whose control connections are `peers`; each peer answers with `answer` (or refuses the protocol). */
-function fakeNode(answer: (peer: string, request: NotifierRequest) => NotifierReply | 'no-protocol') {
+/**
+ * A node whose control connections are `peers`; each peer answers with `answer` (or refuses the
+ * protocol). Opening the extension fails with `openError`, by default "not installed".
+ */
+function fakeNode(answer: (peer: string, request: NotifierRequest) => NotifierReply | 'no-protocol', openError?: Error) {
 	const peers: string[] = [];
 	const heard: Array<{ peer: string; request: NotifierRequest }> = [];
 	const control = {
@@ -40,7 +44,7 @@ function fakeNode(answer: (peer: string, request: NotifierRequest) => NotifierRe
 	const node = {
 		peerId: { toString: () => 'phone' },
 		getControlNode: () => control,
-		openExtension: async () => { throw notInstalled; },
+		openExtension: async () => { throw openError ?? notInstalled; },
 	} as unknown as CadreNode;
 	return { node, peers, heard };
 }
@@ -111,5 +115,16 @@ describe('the notifier backend, to cadrons', () => {
 		none.peers.push('plain');
 		const alone = createExtensionNotifierBackend({ node: () => none.node, sAppId: 'chat', notice, log: { warn: () => undefined } });
 		expect(await alone.test!(settings, notice)).toBeNull();
+	});
+
+	it('turning notices off fails when the registration could not be removed, unless nothing was ever installed', async () => {
+		const quiet = { warn: () => undefined };
+		const model = (openError?: Error) => createNotifierModel({
+			notice,
+			log: quiet,
+			backend: createExtensionNotifierBackend({ node: () => fakeNode(() => 'no-protocol', openError).node, sAppId: 'chat', notice, log: quiet }),
+		});
+		expect((await model().clear()).ok, 'not installed: nothing registered').toBe(true);
+		expect(await model(new Error('control read failed')).clear()).toMatchObject({ ok: false, error: { kind: 'unavailable' } });
 	});
 });

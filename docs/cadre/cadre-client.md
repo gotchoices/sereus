@@ -167,6 +167,15 @@ it was not needed), so a screen can offer them. `rebootstrap` re-encodes the sam
 the list the person chose; the token and its terms do not change, so a link already handed out
 keeps working with the addresses it had.
 
+## Notices
+
+`CadreClient.notifier` is this device's side of [the notifier](notifier.md): the services, setting
+one up and testing it, registering, and the person's presence (`present`). `changes.notifier`
+reports a change. Two `createCadreClient` options turn it on: `notice`, the app's name, fixed line
+and `https` link; and `notifierSAppId`, the app's sApp id. With `notifierSAppId` the registration
+goes into the party's `notifier` extension, where cadrons send for it; without, it stays on this
+device and only a test is ever sent.
+
 ## What re-reads a store
 
 `cadreStore` re-reads on every change that has an event: this node starting or stopping, a cadron

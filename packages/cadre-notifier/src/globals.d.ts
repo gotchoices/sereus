@@ -25,9 +25,34 @@ declare class TextDecoder {
 /** Random bytes (a link request's nonce). React Native gets it from `react-native-get-random-values`. */
 declare const crypto: { getRandomValues<T extends Uint8Array>(array: T): T };
 
-/** HTTP, for a notice sent straight to a notification service (`notifier.ts`). */
-declare function fetch(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<{
+/** HTTP, for a notice sent to a notification service (`service.ts`). */
+declare function fetch(url: string, init?: {
+	method?: string;
+	headers?: Record<string, string>;
+	body?: string;
+	redirect?: 'error' | 'follow' | 'manual';
+	signal?: AbortSignal;
+}): Promise<{
 	ok: boolean;
 	status: number;
 	text(): Promise<string>;
 }>;
+
+/** Ending a send that takes too long, or whose sender is stopping (`service.ts`). */
+declare interface AbortSignal {
+	readonly aborted: boolean;
+	readonly reason: unknown;
+	addEventListener(type: 'abort', listener: () => void, options?: { once?: boolean }): void;
+	removeEventListener(type: 'abort', listener: () => void): void;
+}
+declare class AbortController {
+	readonly signal: AbortSignal;
+	abort(reason?: unknown): void;
+}
+
+/** Reading a notice's address the way `fetch` will (`address.ts`). */
+declare class URL {
+	constructor(url: string, base?: string);
+	readonly protocol: string;
+	readonly hostname: string;
+}

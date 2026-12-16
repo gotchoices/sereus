@@ -16,7 +16,7 @@ import { isIP } from 'node:net';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { destinationPeerIdOf } from '@serfab/cadre-core';
+import { describeThrown, destinationPeerIdOf } from '@serfab/cadre-core';
 // The host-wide extension list IS a cadre-cli `extensions` list — it is written into each
 // child's generated `cadre.json` unchanged — so the entry type is the CLI's own rather than a
 // copy that could drift from the key it fills. `CliConfig` is here for the same reason: the
@@ -277,10 +277,20 @@ export interface HostConfigFile {
  * location, which in some installs is not where this dependency was put.
  */
 export function defaultExtensions(): ExtensionConfig[] {
+  defaults ??= resolveDefaultExtensions();
+  return defaults.map((entry) => ({ ...entry }));
+}
+
+/** Resolved once per process: where a dependency was installed does not change while it runs. */
+let defaults: ExtensionConfig[] | undefined;
+
+function resolveDefaultExtensions(): ExtensionConfig[] {
   try {
     return [{ module: fileURLToPath(import.meta.resolve('@serfab/cadre-notifier/node')) }];
-  } catch {
-    // Not installed (a build without it): run nodes without it rather than failing every spawn.
+  } catch (error) {
+    // A build without the notifier: run nodes with no default package rather than failing every
+    // spawn, and say so once, since notices then never go out from this machine.
+    console.warn(`[cadre-host] the default notifier package could not be found; hosted nodes run without it: ${describeThrown(error)}`);
     return [];
   }
 }

@@ -121,11 +121,19 @@ export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOpt
 	/** The latest presence this device reported, and the cadrons that have heard it. */
 	let presence: { present: boolean; heard: Set<string> } | null = null;
 	/**
+	 * The one pending retry. Each new telling replaces it (`chain` names the latest), so a burst
+	 * of reconnects or presence changes leaves one schedule of at most `PRESENCE_RETRY_MS` asks,
+	 * not one per event.
+	 */
+	let retry: unknown = null;
+	let chain = 0;
+	/**
 	 * Tell the connected cadrons that have not heard it. When one did not answer, or none is
 	 * connected yet, ask again after `PRESENCE_RETRY_MS`: a device back in the app speaks while its
 	 * node is still resuming, over connections that are gone or not yet made.
 	 */
-	const tellPresence = (attempt = 0): void => {
+	const tellPresence = (attempt = 0, id = ++chain): void => {
+		if (retry !== null) { clearTimeout(retry); retry = null; }
 		const current = presence;
 		if (!current) return;
 		void tellCadrons({ kind: 'presence', sAppId: opts.sAppId, present: current.present }, PRESENCE_CALL_MS, current.heard)
@@ -137,8 +145,10 @@ export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOpt
 					else if ('error' in a) missed = true;
 				}
 				const wait = PRESENCE_RETRY_MS[attempt];
-				if (missed && wait !== undefined && presence === current) setTimeout(() => { if (presence === current) tellPresence(attempt + 1); }, wait);
-			});
+				if (!missed || wait === undefined || id !== chain || presence !== current) return;
+				retry = setTimeout(() => { retry = null; tellPresence(attempt + 1, id); }, wait);
+			})
+			.catch((err: unknown) => log.warn('[notifier] presence not sent:', describeThrown(err)));
 	};
 
 	const run = async <T>(work: () => Promise<T>): Promise<CadreResult<T>> => {
@@ -163,7 +173,12 @@ export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOpt
 		}),
 		unregister: () => run(async () => {
 			let h: ExtensionHandle;
-			try { h = await handle(false); } catch { return; } // never installed: nothing registered
+			try {
+				h = await handle(false);
+			} catch (err) {
+				if (notInstalled(err)) return; // never installed: nothing registered
+				throw err;
+			}
 			await h.database.exec('delete from notifier.Registration where Device = ? and SAppId = ?', [deviceId(requireNode()), opts.sAppId]);
 		}),
 		async seen(at, present) {
@@ -171,7 +186,13 @@ export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOpt
 			presence = { present, heard: new Set() };
 			tellPresence();
 			let h: ExtensionHandle;
-			try { h = await handle(false); } catch { return; } // not installed: nobody to tell
+			try {
+				h = await handle(false);
+			} catch (err) {
+				// Not installed: nobody to tell. Anything else: the mark is written next time.
+				if (!notInstalled(err)) log.warn('[notifier] presence not recorded:', describeThrown(err));
+				return;
+			}
 			try {
 				await h.database.exec(
 					'insert or replace into notifier.Seen (Device, SAppId, At, Present) values (?, ?, ?, ?)',
@@ -206,12 +227,18 @@ export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOpt
 					lastSentAt: okAt || null,
 					lastFailure: failed ? { at: Number(failed.At), message: failed.Error ?? 'not sent' } : null,
 				};
-			} catch {
+			} catch (err) {
+				if (!notInstalled(err)) log.warn('[notifier] delivery not read:', describeThrown(err));
 				return { lastSentAt: null, lastFailure: null };
 			}
 		},
 	};
 
+}
+
+/** The party has not installed the notifier extension (`explain`'s `not-installed`). */
+function notInstalled(err: unknown): boolean {
+	return err instanceof CadreFailure && err.cadreError.reason === 'not-installed';
 }
 
 /** An extension refusal in the client's terms. */

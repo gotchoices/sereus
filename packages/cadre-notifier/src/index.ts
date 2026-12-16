@@ -1,6 +1,6 @@
 /**
  * `@serfab/cadre-notifier`: notices that something arrived, sent by a person's always-on machines
- * (cadrons) through a notification service the person chose (sereus `docs/design/notifier.md`).
+ * (cadrons) through a notification service the person chose (sereus `docs/cadre/notifier.md`).
  *
  * This entry point is what both sides share, and loads nothing of the stack: the services and
  * their settings, the notice and how it is sent, the extension's tables, and the protocol between

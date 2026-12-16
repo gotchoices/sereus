@@ -1,35 +1,46 @@
 /**
  * The notifier package an always-on machine loads, over a real Quereus database with the
- * extension's schema applied and a local HTTP server standing in for the notification service.
+ * extension's schema applied, and `fetch` and name lookup stood in for: the package sends only to
+ * public https hosts, so a local server cannot stand in for the notification service.
  * The node's context is a stand-in: what the package does with a real party's control network is
  * the extension mechanism's own concern (cadre-core `node-extension-fixture.spec.ts`).
  *
  * What it protects: one notice per arrival burst, none while a device is in the app, a device told
  * once until it has been back, and every send (or failure) recorded where the devices read it.
  */
-import { afterEach, describe, expect, it } from 'vitest';
-import { createServer, type IncomingMessage, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Database } from '@quereus/quereus';
 import type { NodeExtensionContext, NodeExtensionStrandActivity } from '@serfab/cadre-core';
 import { decodeNotifierReply, encodeNotifierMessage, NOTIFIER_EXTENSION, NOTIFIER_PROTOCOL, type NotifierRequest, type SentRow } from '../src/index.js';
 import * as pkg from '../src/node/index.js';
 
-interface Received { path: string; headers: IncomingMessage['headers']; body: string }
+// Every name resolves to a public documentation address (TEST-NET-3).
+vi.mock('node:dns/promises', () => ({ lookup: async () => [{ address: '203.0.113.7', family: 4 }] }));
+
+interface Received { path: string; headers: Record<string, string>; body: string }
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => { for (const c of cleanups.splice(0).reverse()) await c(); });
 
-async function service(status = 200): Promise<{ base: string; received: Received[] }> {
-	const received: Received[] = [];
-	const server: Server = createServer((req, res) => {
-		let body = '';
-		req.on('data', (c) => { body += c; });
-		req.on('end', () => { received.push({ path: req.url ?? '', headers: req.headers, body }); res.statusCode = status; res.end('{}'); });
+/** The stand-in services, by host; `fetch` answers for them. */
+const services = new Map<string, { status: number; received: Received[] }>();
+beforeEach(() => {
+	services.clear();
+	vi.stubGlobal('fetch', async (url: string, init: { headers?: Record<string, string>; body?: string }) => {
+		const u = new URL(url);
+		const svc = services.get(u.host);
+		if (!svc) throw new Error(`no service at ${u.host}`);
+		svc.received.push({ path: u.pathname, headers: Object.fromEntries(Object.entries(init.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v])), body: init.body ?? '' });
+		return new Response('{}', { status: svc.status });
 	});
-	await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-	cleanups.push(() => new Promise<void>((r) => server.close(() => r())));
-	return { base: `127.0.0.1:${(server.address() as AddressInfo).port}`, received };
+	cleanups.push(() => { vi.unstubAllGlobals(); });
+});
+
+function service(status = 200): { base: string; received: Received[] } {
+	const base = `svc${services.size + 1}.example.com`;
+	const received: Received[] = [];
+	services.set(base, { status, received });
+	return { base, received };
 }
 
 async function extensionDb(): Promise<Database> {
@@ -48,7 +59,7 @@ function context(db: Database, options: Record<string, number> = {}): { ctx: Nod
 	const local = new Map<string, string>();
 	const abort = new AbortController();
 	const logs: string[] = [];
-	cleanups.push(() => { abort.abort(); pkg.stop(); });
+	cleanups.push(() => { abort.abort(); });
 	const ctx = {
 		extensionId: 'notifier',
 		partyId: 'party',
@@ -97,10 +108,10 @@ async function sent(db: Database, count = 1): Promise<SentRow[]> {
 
 describe('the notifier package', () => {
 	it('sends one notice for a burst, then none until the device has been back', async () => {
-		const { base, received } = await service();
+		const { base, received } = service();
 		const db = await extensionDb();
 		const { ctx, arrive } = context(db);
-		await register(db, 'phone', `ntfy://${base}/sereus-topic`, Date.now() - 60_000);
+		await register(db, 'phone', `ntfys://${base}/sereus-topic`, Date.now() - 60_000);
 		await seen(db, 'phone', Date.now() - 60_000, false);
 		await pkg.start(ctx);
 
@@ -129,10 +140,10 @@ describe('the notifier package', () => {
 	});
 
 	it('tells nobody while one of the devices is in the app, and ignores other apps', async () => {
-		const { base, received } = await service();
+		const { base, received } = service();
 		const db = await extensionDb();
 		const { ctx, arrive } = context(db);
-		await register(db, 'phone', `ntfy://${base}/a`, Date.now() - 60_000);
+		await register(db, 'phone', `ntfys://${base}/a`, Date.now() - 60_000);
 		await seen(db, 'tablet', Date.now() - 60_000, true);
 		await pkg.start(ctx);
 		arrive({});
@@ -142,11 +153,11 @@ describe('the notifier package', () => {
 	});
 
 	it("tells a device once its presence goes stale, when its 'left' mark never arrived", async () => {
-		const { base, received } = await service();
+		const { base, received } = service();
 		const db = await extensionDb();
 		// RECHECK_SLACK_MS (5 s) is added to the stale time.
 		const { ctx, arrive } = context(db, { presentTtlMs: 1_000 });
-		await register(db, 'phone', `ntfy://${base}/a`, Date.now() - 60_000);
+		await register(db, 'phone', `ntfys://${base}/a`, Date.now() - 60_000);
 		await seen(db, 'phone', Date.now() - 500, true);
 		await pkg.start(ctx);
 		arrive({ at: new Date(Date.now() + 20_000) });
@@ -157,10 +168,10 @@ describe('the notifier package', () => {
 	}, 15_000);
 
 	it('a device that says it left is told at once, though its durable mark still says present', async () => {
-		const { base, received } = await service();
+		const { base, received } = service();
 		const db = await extensionDb();
 		const { ctx, arrive, call } = context(db);
-		await register(db, 'phone', `ntfy://${base}/a`, Date.now() - 60_000);
+		await register(db, 'phone', `ntfys://${base}/a`, Date.now() - 60_000);
 		await seen(db, 'phone', Date.now() - 60_000, true);
 		await pkg.start(ctx);
 		expect(await call({ kind: 'presence', sAppId: 'chat', present: false }, 'phone')).toEqual({ ok: true, value: undefined });
@@ -170,10 +181,10 @@ describe('the notifier package', () => {
 	});
 
 	it('a device that says it is in the app is not told', async () => {
-		const { base, received } = await service();
+		const { base, received } = service();
 		const db = await extensionDb();
 		const { ctx, arrive, call } = context(db);
-		await register(db, 'phone', `ntfy://${base}/a`, Date.now() - 60_000);
+		await register(db, 'phone', `ntfys://${base}/a`, Date.now() - 60_000);
 		await seen(db, 'phone', Date.now() - 60_000, false);
 		await pkg.start(ctx);
 		await call({ kind: 'presence', sAppId: 'chat', present: true }, 'tablet');
@@ -183,24 +194,24 @@ describe('the notifier package', () => {
 	});
 
 	it('sends a test notice for a device, and says when the service refused it', async () => {
-		const ok = await service();
-		const refusing = await service(500);
+		const ok = service();
+		const refusing = service(500);
 		const db = await extensionDb();
 		const { ctx, call } = context(db);
 		await pkg.start(ctx);
 		const notice = { title: 'Sereus Chat', text: 'Test: New messages', link: 'https://sereus.org/chat/open' };
-		expect(await call({ kind: 'test', settings: { provider: 'ntfy', config: `ntfy://${ok.base}/t` }, notice }, 'phone')).toEqual({ ok: true, value: undefined });
+		expect(await call({ kind: 'test', settings: { provider: 'ntfy', config: `ntfys://${ok.base}/t` }, notice }, 'phone')).toEqual({ ok: true, value: undefined });
 		expect(ok.received[0]!.body).toBe('Test: New messages');
-		const refused = await call({ kind: 'test', settings: { provider: 'ntfy', config: `ntfy://${refusing.base}/t` }, notice }, 'phone');
-		expect(refused).toMatchObject({ ok: false, error: { kind: 'notifier-unreachable', reason: '500' } });
+		const refused = await call({ kind: 'test', settings: { provider: 'ntfy', config: `ntfys://${refusing.base}/t` }, notice }, 'phone');
+		expect(refused, 'the caller learns nothing of what answered').toMatchObject({ ok: false, error: { kind: 'notifier-unreachable', reason: 'not-accepted' } });
 		expect(await sent(db, 0), 'a test is not a notice').toEqual([]);
 	});
 
 	it('records a failed send where the device reads it, and tries again on the next arrival', async () => {
-		const { base, received } = await service(500);
+		const { base, received } = service(500);
 		const db = await extensionDb();
 		const { ctx, arrive, logs } = context(db);
-		await register(db, 'phone', `ntfy://${base}/a`, Date.now() - 60_000);
+		await register(db, 'phone', `ntfys://${base}/a`, Date.now() - 60_000);
 		await pkg.start(ctx);
 		arrive({});
 		await settle();

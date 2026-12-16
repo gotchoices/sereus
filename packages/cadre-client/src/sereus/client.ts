@@ -468,6 +468,7 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 		...(notifierBackend ? { backend: notifierBackend } : {}),
 		machines: async () => { const st = await cadre.status(); return st.ok ? st.value.machines : null; },
 		onChange: () => { for (const l of [...notifierListeners]) l(); },
+		log,
 	});
 
 	return {

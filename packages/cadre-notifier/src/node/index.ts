@@ -50,7 +50,9 @@ import {
 } from '../extension.js';
 import { NOTIFIER_PRESENT_TTL_MS, planNotices } from '../plan.js';
 import { decodeNotifierRequest, encodeNotifierMessage, NOTIFIER_PROTOCOL } from '../protocol.js';
-import { sendNotice } from '../service.js';
+import { sendNotice, type NotifierSettings, type Notice } from '../service.js';
+import { notifierFail, type NotifierError, type NotifierResult } from '../result.js';
+import { privateResolution } from './resolve.js';
 
 export { planNotices, NOTIFIER_PRESENT_TTL_MS, NOTIFIER_OWN_WRITE_MS, type NotifierPlan, type NotifierSkip } from '../plan.js';
 
@@ -80,32 +82,21 @@ function spread(text: string, range: number): number {
 /** How long after a presence goes stale an arrival it held back is planned again. */
 const RECHECK_SLACK_MS = 5_000;
 
-/** One run of the package against one context; `stop` ends it. */
-interface Run { stop(): void }
-let current: Run | null = null;
-
-export async function start(context: NodeExtensionContext): Promise<void> {
-	current?.stop();
-	current = await run(context);
-}
-
-export function stop(): void {
-	current?.stop();
-	current = null;
-}
-
-async function run(ctx: NodeExtensionContext): Promise<Run> {
+/**
+ * One run per context. Everything a run holds lives in this call and ends when `ctx.signal`
+ * aborts, so one module object can serve several nodes (cadre-host runs many in a process) and
+ * start → stop → start needs nothing of the module (sereus `docs/cadre/extensions.md` → "A module
+ * is started, stopped and started again"). No `stop` export: the signal is the stop.
+ */
+export async function start(ctx: NodeExtensionContext): Promise<void> {
 	const options = readOptions(ctx.options);
-	let sender = await ctx.local.get('sender');
-	if (!sender) {
-		// Names this machine in the `Sent` rows; not a secret, just distinct from the party's other machines.
-		sender = `s${[...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
-		await ctx.local.set('sender', sender);
-	}
-	const me = sender;
+	const me = await senderId(ctx);
+	if (ctx.signal.aborted) return;
 	const db = ctx.database;
 	const timers = new Set<ReturnType<typeof setTimeout>>();
 	let stopped = false;
+	/** Send to a public host only, as resolved here, ending with the run. */
+	const send = (settings: NotifierSettings, notice: Notice) => sendNotice(settings, notice, { signal: ctx.signal, checkHost: privateResolution });
 
 	const sleep = (ms: number) => new Promise<void>((resolve) => {
 		const t = setTimeout(() => { timers.delete(t); resolve(); }, ms);
@@ -157,11 +148,12 @@ async function run(ctx: NodeExtensionContext): Promise<Run> {
 				return;
 			}
 			const { settings, notice } = registrationNotice(reg);
-			const result = await sendNotice(settings, notice);
+			const result = await send(settings, notice);
+			if (stopped) return;
 			const when = Date.now();
 			const error = result.ok ? null : result.error.message;
 			if (result.ok) ctx.log('notice sent to %s (%s)', reg.Device.slice(-8), reg.SAppId);
-			else ctx.warn('notice to %s failed: %s', reg.Device.slice(-8), error);
+			else ctx.warn('notice to %s failed: %s', reg.Device.slice(-8), failureDetail(result.error));
 			// Recorded for every registration with this address: they were all told by this one notice.
 			const sharing = again.registrations.filter((r) => r.Config === reg.Config && r.SAppId === reg.SAppId);
 			for (const r of sharing) {
@@ -193,22 +185,6 @@ async function run(ctx: NodeExtensionContext): Promise<Run> {
 	};
 	const off = ctx.onStrandActivity(onArrival);
 
-	await ctx.registerProtocol(NOTIFIER_PROTOCOL, async (bytes, from) => {
-		const request = decodeNotifierRequest(bytes);
-		if (!request) {
-			return encodeNotifierMessage({ ok: false, error: { kind: 'invalid-notifier', retryable: false, message: 'Not a request this machine knows', reason: 'unknown-request' } });
-		}
-		if (request.kind === 'presence') {
-			reported.set(`${from.peerId}\u0000${request.sAppId}`, { Device: from.peerId, SAppId: request.sAppId, At: Date.now(), Present: request.present ? 1 : 0 });
-			ctx.log('%s %s (%s)', from.peerId.slice(-8), request.present ? 'is in the app' : 'left the app', request.sAppId);
-			return encodeNotifierMessage({ ok: true, value: undefined });
-		}
-		const result = await sendNotice(request.settings, request.notice);
-		ctx.log('test notice for %s: %s', from.peerId.slice(-8), result.ok ? 'sent' : result.error.message);
-		return encodeNotifierMessage(result);
-	});
-	ctx.log('notifier running (sender %s)', me);
-
 	const stopRun = () => {
 		if (stopped) return;
 		stopped = true;
@@ -220,5 +196,45 @@ async function run(ctx: NodeExtensionContext): Promise<Run> {
 		reported.clear();
 	};
 	ctx.signal.addEventListener('abort', stopRun, { once: true });
-	return { stop: stopRun };
+
+	await ctx.registerProtocol(NOTIFIER_PROTOCOL, async (bytes, from) => {
+		const request = decodeNotifierRequest(bytes);
+		if (!request) {
+			return encodeNotifierMessage({ ok: false, error: { kind: 'invalid-notifier', retryable: false, message: 'Not a request this machine knows', reason: 'unknown-request' } });
+		}
+		if (request.kind === 'presence') {
+			reported.set(`${from.peerId}\u0000${request.sAppId}`, { Device: from.peerId, SAppId: request.sAppId, At: Date.now(), Present: request.present ? 1 : 0 });
+			ctx.log('%s %s (%s)', from.peerId.slice(-8), request.present ? 'is in the app' : 'left the app', request.sAppId);
+			return encodeNotifierMessage({ ok: true, value: undefined });
+		}
+		const result = await send(request.settings, request.notice);
+		if (result.ok) ctx.log('test notice for %s: sent', from.peerId.slice(-8));
+		else ctx.warn('test notice for %s not sent: %s', from.peerId.slice(-8), failureDetail(result.error));
+		return encodeNotifierMessage(remoteTestReply(result));
+	});
+	if (!stopped) ctx.log('notifier running (sender %s)', me);
+}
+
+/** This machine's name in the `Sent` rows; not a secret, just distinct from the party's other machines. */
+async function senderId(ctx: NodeExtensionContext): Promise<string> {
+	const kept = await ctx.local.get('sender');
+	if (kept) return kept;
+	const made = `s${[...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
+	await ctx.local.set('sender', made);
+	return made;
+}
+
+/** A failure for this machine's log: its message, and what was thrown when something was. */
+function failureDetail(error: NotifierError): string {
+	return error.cause === undefined ? error.message : `${error.message} (${describeThrown(error.cause)})`;
+}
+
+/**
+ * A test's outcome as the asking device sees it: sent, or one generic refusal. The status, error
+ * text or refusal reason would tell a party member what answers at an address this machine can
+ * reach and they may not (logged here instead).
+ */
+function remoteTestReply(result: NotifierResult<void>): NotifierResult<void> {
+	if (result.ok) return result;
+	return notifierFail('notifier-unreachable', 'The notification service did not accept the notice', { reason: 'not-accepted', retryable: false });
 }
