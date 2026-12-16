@@ -1,6 +1,6 @@
 import type { ConnectionGater, Libp2p, PeerId, PrivateKey } from '@libp2p/interface';
 import type { CircuitRelayServerInit } from '@libp2p/circuit-relay-v2';
-import type { Libp2pConnectionMonitorInit, Libp2pTransports, NodeStorage, NoiseCryptoInterface } from '@optimystic/db-p2p';
+import type { ConnectionCountField, Libp2pConnectionLimits, Libp2pConnectionMonitorInit, Libp2pTransports, NodeStorage, NoiseCryptoInterface } from '@optimystic/db-p2p';
 import type { CollectionChangeListener, ICohortReachability, IKeyNetwork, IPeerNetwork, IRepo } from '@optimystic/db-core';
 import type { PeerJoinBackfillConfig } from './peer-join-backfill.js';
 import type { StrandReactivityConfig } from './strand-reactivity.js';
@@ -261,6 +261,13 @@ export interface StorageConfig {
    */
   allotmentBytes?: number;
 }
+
+/**
+ * The counts in `NodeOptions.connectionManager` that are counts rather than deadlines — cadre
+ * owns the deadlines in that type and derives them from the declared link, so only these are a
+ * host's to state ({@link NetworkConfig.connectionCounts}).
+ */
+export type ConnectionCounts = Pick<Libp2pConnectionLimits, ConnectionCountField>;
 
 /**
  * Network configuration for libp2p
@@ -626,6 +633,37 @@ export interface NetworkConfig {
    * see {@link DEFAULT_CONNECTION_MONITOR} for why.
    */
   connectionMonitor?: Libp2pConnectionMonitorInit;
+  /**
+   * The three counts that decide which inbound connections a node accepts at all, for the
+   * control node and every strand node — as {@link connectionMonitor} is, and for the same
+   * reason: the counts describe the MACHINE, and a machine's control node and its strand nodes
+   * are reached by the same set of other machines.
+   *
+   * Every count is independent and every one is ABSENT unless stated. An unset `maxConnections`
+   * takes Optimystic's own default of 16, chosen for a leaf machine that talks to its cohort and
+   * a relay and nothing else (libp2p's own default is 300 on Node, 100 in a browser build). Past
+   * that count libp2p refuses an inbound connection before any cadre code runs, and closes open
+   * connections to get back under it, so a deployment where machines talk to more than 16 others
+   * has to raise this. The other two bound how fast inbound connections may ARRIVE rather than
+   * how many may stand: `inboundConnectionThreshold` is inbound connections per second from one
+   * remote host (libp2p's default is 5), which is what governs several nodes on one machine
+   * reconnecting together after a relay restart, and `maxIncomingPendingConnections` is how many
+   * inbound connections may be mid-upgrade at once.
+   *
+   * A node that runs the relay server holds at least as many connections as it grants reservation
+   * slots, whatever is stated here: holding a slot needs an open connection to the relay, so a
+   * relay granting more slots than it accepts connections refuses the very machines it has room
+   * for. `resolveNodeConnectionLimits` in `connection-limits.ts` takes the larger of the two and
+   * warns when the floor overrides a stated count.
+   *
+   * Typed from `@optimystic/db-p2p`'s `Libp2pConnectionLimits` so an app does not need a direct
+   * `libp2p` dependency, narrowed to the count fields: cadre owns the three DEADLINES in that
+   * type, which are derived from {@link linkRoundTripMs} (`link-budget.ts`) rather than stated.
+   * NOT re-validated here — db-p2p refuses a count that is not a whole number at or above 1
+   * where the libp2p node is built (inside `CadreNode.start()` for the control network, inside
+   * `CadreNode.addStrand` for a strand), with a message naming the field.
+   */
+  connectionCounts?: ConnectionCounts;
   /**
    * How long ONE cohort peer gets to answer ONE read-path request, in milliseconds, for the
    * control node and every strand node — as {@link connectionMonitor} is, and for the same

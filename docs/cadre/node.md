@@ -196,7 +196,7 @@ One `network` block configures the control node and every strand node, because t
 | Transports and crypto | `transports`, `defaultTransports`, `noiseCrypto` | Omitted: TCP and circuit relay, with WebSocket added when a listen entry names `/ws` and WebRTC when one names `/webrtc`. React Native and browsers must supply `transports`. |
 | WebRTC ICE | `stunUrls` | Comma-separated `stun:` URLs, replacing the ones derived from `relayAddrs` (each Sereus relay answers STUN on port 3478). Read only by a node that has a WebRTC transport. |
 | The link | `linkRoundTripMs`, `cohortQueryTimeoutMs`, `connectionMonitor` | 3500 ms; derived from it (7000 ms); a 30 s ping deadline at a 35 s interval. |
-| Admission | `connectionGater` | Composed with the node's own gates: a deny from either side denies. |
+| Admission | `connectionGater`, `connectionCounts` | Composed with the node's own gates: a deny from either side denies. The counts bound connections held and inbound arrival rate: 16 connections unless stated, or [a relay's slot count](../network/relay.md#what-a-party-run-relay-forwards). |
 | Control cohort | `controlCohort` | Target degree 6; a reconcile pass at least every 120 000 ms. |
 
 `linkRoundTripMs` is a declaration about the link, not a timeout. Every dial and reservation deadline is derived from it, and every machine of a party should declare the same value ([Dial budgets are counted in round trips, not milliseconds](../network/deadlines.md#dial-budgets-are-counted-in-round-trips-not-milliseconds)).
@@ -324,11 +324,11 @@ The table lists every per-machine record, keys and block stores included, for `c
 
 `storage.open` is how a node opens one **scope's** storage — the control database, and each strand it runs. It is an asynchronous function from a scope key to Optimystic's `NodeStorage`, which holds all three stores a node persists to: `blocks` (block revisions and their commit proofs), `kv` (blob records, the owed-blob and under-replication ledgers, the clock's high-water mark, the node's transaction state) and `pieces` (the pieces of blobs this machine holds). Optimystic's `packages/db-p2p/docs/storage.md` §8 says what each part promises and which role reads it.
 
-`blocks` is required whatever the node's role, so one value serves either and changing the role changes one flag; the unused block store on a [client](#a-node-that-holds-no-strand-blocks) costs nothing, because every backend's constructor is lazy. `storage.allotmentBytes` is how much of this machine the operator gave each network the node serves.
+`blocks` is required whatever the node's role, so one value serves either and changing the role changes one flag; the unused block store on a [client](#a-node-that-holds-no-strand-blocks) costs nothing, because every backend's constructor is lazy.
 
 A node with no `storage` block at all keeps all three stores in memory and says in one start-up warning what a restart then loses. cadre-core passes Optimystic no storage option at all in that case rather than an explicit in-memory value, so that warning is not suppressed.
 
-[A node's storage](node-storage.md) is the rest of it: the scope keys, when `open` is called, who closes the handles, the read cache cadre-core leases over `blocks`, each platform's one-call opener, and what the allotment does and does not bound.
+[A node's storage](node-storage.md) is the rest of it: the scope keys, when `open` is called, who closes the handles, the read cache over `blocks`, each platform's opener, and what the allotment does and does not bound.
 
 ## The edge node
 

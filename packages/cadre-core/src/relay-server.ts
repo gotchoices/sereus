@@ -93,6 +93,34 @@ export function resolveRelayServer(network: NetworkConfig | undefined, roles: No
   };
 }
 
+/**
+ * Connections a node running this relay server must be willing to hold, or `undefined` when it
+ * runs none.
+ *
+ * A machine that cannot accept incoming connections reserves a slot on the relay, and HOLDING
+ * that slot needs an open connection to the relay — so a relay needs a slot and a connection per
+ * machine it serves. Sized separately they drift, and a relay with free slots and no connections
+ * left refuses the 17th machine before any relay code runs: it never reserves, never earns a
+ * circuit address, and the rest of the party cannot reach it, while the relay still reports room
+ * (gotchoices/sereus#83). So the connection count is DERIVED from the slot count rather than
+ * stated beside it, and read off the RESOLVED reservations, so an embedder who raises
+ * `maxReservations` through `network.relayServerInit` cannot leave the connection count behind.
+ *
+ * The floor is the slot count itself, with no allowance added for the node's own outbound dials.
+ * libp2p's `maxConnections` counts those too, but a node's dials to its owner and to backbone
+ * members are bounded by no setting, so any allowance here would be a number nobody measured.
+ * {@link PARTY_RELAY_MAX_RESERVATIONS} is already sized with headroom over a realistic party, so
+ * in practice the slot count carries the node's own dials as well.
+ *
+ * NOTE: a relay-running node's own outbound dials share this budget. If a party ever fills its
+ * reservation store, the node's own cohort dials compete with reservers — raise
+ * `relayServerInit.reservations.maxReservations`, or state `network.connectionCounts.maxConnections`
+ * above it.
+ */
+export function relayConnectionFloor(relayServer: ResolvedRelayServer): number | undefined {
+  return relayServer.enabled ? relayServer.init.reservations.maxReservations : undefined;
+}
+
 /** `obj` without its `undefined`-valued keys, so spreading it never erases a default. */
 function definedEntries<T extends object>(obj: T | undefined): Partial<T> {
   return Object.fromEntries(Object.entries(obj ?? {}).filter(([, value]) => value !== undefined)) as Partial<T>;

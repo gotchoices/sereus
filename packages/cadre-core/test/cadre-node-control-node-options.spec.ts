@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, vi } from 'vitest';
 import type { createLibp2pNode, IRawStorage, NodeStorage } from '@optimystic/db-p2p';
 import { CachedRawStorage, defaultCachePool, memoryNodeStorage, noisePureJsCrypto } from '@optimystic/db-p2p';
 import type { ConnectionGater } from '@libp2p/interface';
@@ -575,6 +575,55 @@ describe('CadreNode control-network node options', () => {
       const options = await controlOptions(new CadreNode(createConfig({ network: { connectionMonitor } })));
 
       expect(options.connectionMonitor).toBe(connectionMonitor);
+    });
+
+    /**
+     * The counts that decide which inbound connections a node accepts at all. Unstated they
+     * must be ABSENT rather than `undefined`, so Optimystic's own default (16) applies; and a
+     * node running the relay server must hold at least as many connections as it grants
+     * reservation slots, because holding a slot needs an open connection to the relay — sized
+     * apart, the 17th machine was refused before any relay code ran while the relay still
+     * reported free slots (#83). The floor is asserted against `maxReservations` read out of
+     * the SAME options object, so neither number can drift from the other.
+     */
+    it('states no count by default, forwards the ones set, and floors a relay-running node at its slot count', async () => {
+      const bare = await controlOptions(new CadreNode(createConfig({ nodeClass: 'device' })));
+      expect(Object.keys(bare.connectionManager ?? {}).sort()).toEqual(['addressDialTimeout', 'dialTimeout']);
+
+      const stated = await controlOptions(new CadreNode(createConfig({
+        nodeClass: 'device',
+        network: { connectionCounts: { maxConnections: 64, inboundConnectionThreshold: 20 } }
+      })));
+      expect(stated.connectionManager?.maxConnections).toBe(64);
+      expect(stated.connectionManager?.inboundConnectionThreshold).toBe(20);
+      expect(stated.connectionManager).not.toHaveProperty('maxIncomingPendingConnections');
+
+      const relaying = await controlOptions(new CadreNode(createConfig({ nodeClass: 'server' })));
+      const slots = relaying.relayServerInit?.reservations?.maxReservations;
+      expect(relaying.connectionManager?.maxConnections).toBe(slots);
+      // Both undefined would satisfy the line above; the floor only means anything if the slot
+      // count is a real number above the 16 an unstated count would have taken.
+      expect(slots).toBeGreaterThan(16);
+
+      // A raised slot count carries the connection count with it, and an operator's smaller
+      // stated count loses to the floor — with a warning, because a node that quietly ignores
+      // the number in its configuration is the harder failure to diagnose.
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const raised = await controlOptions(new CadreNode(createConfig({
+          nodeClass: 'server',
+          network: {
+            connectionCounts: { maxConnections: 32 },
+            relayServerInit: { reservations: { maxReservations: 200 } }
+          }
+        })));
+
+        expect(raised.connectionManager?.maxConnections).toBe(200);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('32'));
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('200'));
+      } finally {
+        warn.mockRestore();
+      }
     });
 
     it('omits transports, noiseCrypto and listenAddrs (and still resolves relay) when network is entirely absent', async () => {

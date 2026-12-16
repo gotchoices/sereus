@@ -175,7 +175,8 @@ import {
   withoutWebrtcAddrs,
   type PeerDialBudget
 } from './peer-dial.js';
-import { ADMISSION_DECISION_TIMEOUT_MS, declaredCohortReadDeadlineMs, optimysticDialLimits, peerJoinPushBudget, relayReservationBudgetMs, relayedDialBudgetMs, relayedRequestBudgetMs, resolveLinkRoundTripMs, webrtcUpgradeDialBudgetMs } from './link-budget.js';
+import { ADMISSION_DECISION_TIMEOUT_MS, declaredCohortReadDeadlineMs, peerJoinPushBudget, relayReservationBudgetMs, relayedDialBudgetMs, relayedRequestBudgetMs, resolveLinkRoundTripMs, webrtcUpgradeDialBudgetMs } from './link-budget.js';
+import { resolveNodeConnectionLimits } from './connection-limits.js';
 import { EnrollmentService } from './enrollment.js';
 import { HibernationManager, type HibernationCallbacks } from './hibernation-manager.js';
 import { secretTag } from './secret-tag.js';
@@ -3140,9 +3141,12 @@ export class CadreNode implements SAppIdLookup {
       // link sereus supports (`link-budget.ts`).
       linkRoundTripMs: resolveLinkRoundTripMs(network?.linkRoundTripMs),
       // The three limits on opening a connection (libp2p's per-address and whole-dial limits,
-      // and Optimystic's request dial): Optimystic's derivation from the same link plus the
-      // relay's and the called machine's admission decisions, which run on this dial's clock.
-      ...optimysticDialLimits(network?.linkRoundTripMs),
+      // and Optimystic's request dial) — Optimystic's derivation from the same link plus the
+      // relay's and the called machine's admission decisions, which run on this dial's clock —
+      // and the counts that decide which inbound connections this node accepts at all, which no
+      // link derives: the host's `network.connectionCounts`, raised to this node's own relay
+      // reservation-slot count when it runs the relay server (`connection-limits.ts`).
+      ...resolveNodeConnectionLimits(network, this.relayServer),
       // `{ wsPort }` when a listen entry names WebSocket, otherwise `{}` — and always
       // `{}` when `network.transports` is set, since the embedder owns transport policy
       // then. Spread NEXT to `transports` because the two answer the same question, and a

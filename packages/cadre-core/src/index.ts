@@ -1,6 +1,12 @@
 // Core types
 export * from './types.js';
 
+// The connection counts `NetworkConfig.connectionCounts` holds, named so a program checking a
+// config file against that field's shape does not depend on db-p2p — or on libp2p, which is
+// where the counts ultimately go. A count added upstream widens the field rather than being
+// silently dropped.
+export type { ConnectionCountField } from '@optimystic/db-p2p';
+
 // What kind of machine a node runs on, and the stored form of "is this machine always on"
 // the replicated `CadrePeer.Profile` column still holds
 export {

@@ -82,7 +82,8 @@ import { superviseRelayReservation, type RelayReservationSupervisor } from './re
 import { strandRedialTimings, superviseStrandPeerRedial, type StrandPeerRedial } from './strand-peer-redial.js';
 import { groupAddrsByPeerId } from './peer-addr-book.js';
 import { isCohortUnreachableRead, isNoCoordinatorResolved } from './control-read-retry.js';
-import { declaredCohortReadDeadlineMs, optimysticDialLimits, peerJoinPushBudget, recordArrivalHoldMs, relayReservationBudgetMs, resolveLinkRoundTripMs, webrtcUpgradeDialBudgetMs } from './link-budget.js';
+import { declaredCohortReadDeadlineMs, peerJoinPushBudget, recordArrivalHoldMs, relayReservationBudgetMs, resolveLinkRoundTripMs, webrtcUpgradeDialBudgetMs } from './link-budget.js';
+import { resolveNodeConnectionLimits } from './connection-limits.js';
 import { describeThrown } from './describe-thrown.js';
 
 const log = debug('sereus:cadre:strand-manager');
@@ -1621,8 +1622,10 @@ export class StrandInstanceManager {
         // derives that listener's limit from this (`link-budget.ts`).
         linkRoundTripMs: resolveLinkRoundTripMs(config.network?.linkRoundTripMs),
         // The same dial limits as the control node: a strand node dials the same machines,
-        // through the same relays and gates.
-        ...optimysticDialLimits(config.network?.linkRoundTripMs),
+        // through the same relays and gates. The same admission counts too, from the same
+        // `network.connectionCounts` — but raised against THIS node's own relay server, which
+        // resolves separately from the control node's (`connection-limits.ts`).
+        ...resolveNodeConnectionLimits(config.network, relayServer),
         // Listen entries plus the WebSocket transport switch they imply — a strand node
         // announces nothing the operator configured (`strand-network-config.ts`), and
         // spreads AFTER `transports` above because the switch is a no-op whenever a
