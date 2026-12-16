@@ -28,7 +28,7 @@ import { Command } from 'commander';
 import { Installer } from '../installer/index.js';
 import { packageVersion } from '../package-version.js';
 import { clearRuntimeRecord, writeRuntimeRecord } from '../runtime-record.js';
-import { readHostConfig, updateHostConfig } from '../installer/config.js';
+import { hostNetworkSettings, readHostConfig, updateHostConfig } from '../installer/config.js';
 import {
   configPath as resolveConfigPath,
   defaultHostJs,
@@ -324,6 +324,9 @@ program
         // node's next spawn with no cadre-host restart. A node whose record names its own list
         // uses that instead; the orchestrator is only asked when it does not.
         extensionsResolver: () => readHostConfig(cfgPath).extensions ?? [],
+        // The machine's own network settings — its connection counts — re-read per spawn for the
+        // same reason, and written into the child's config rather than its environment.
+        hostNetworkResolver: () => hostNetworkSettings(readHostConfig(cfgPath)),
       });
       await orchestrator.init();
 

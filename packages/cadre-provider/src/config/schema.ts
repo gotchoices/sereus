@@ -28,6 +28,7 @@ import {
   numberWhere,
   objectOf,
   oneOf,
+  positiveInteger,
   positiveNumber,
   recordOf,
   refine,
@@ -38,6 +39,7 @@ import {
 import type {
   ApnsCredentials,
   AuthConfig,
+  ConnectionCounts,
   DockerConfig,
   FcmCredentials,
   LoggingConfig,
@@ -314,6 +316,21 @@ const provider = objectOf<Block<'provider'>>(
   { required: ['id', 'name', 'publicUrl'] },
 );
 
+/**
+ * The three connection counts, each optional and independent — a config raising
+ * `maxConnections` alone leaves the other two at their defaults.
+ *
+ * `positiveInteger` is what cadre-cli's own validator holds the same keys to, so a figure this
+ * provider accepts is one the container's node will accept: a count libp2p refuses fails the
+ * node partway through starting, in a container whose operator is not watching. Typed against
+ * the mirror in `types.ts`, so a count added there needs a checker here or this stops compiling.
+ */
+const connectionCounts = objectOf<ConnectionCounts>({
+  maxConnections: positiveInteger,
+  inboundConnectionThreshold: positiveInteger,
+  maxIncomingPendingConnections: positiveInteger,
+});
+
 const docker = objectOf<Block<'docker'>>({
   socketPath: nonEmptyString,
   network: dockerNetwork,
@@ -337,6 +354,7 @@ const docker = objectOf<Block<'docker'>>({
         : value,
   ),
   publicHost,
+  connectionCounts,
 });
 
 const billing = objectOf<Block<'billing'>>({

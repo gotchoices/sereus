@@ -132,6 +132,10 @@ A child takes its configuration only from its own `cadre.json` and the variables
 
 Among those per-child variables are the ports the child binds and where it is reachable from outside: its listen addresses, its shared strand port, and the hosts plus port map every node inside it vouches for itself with ([What each node is told it is reachable at](cadre-host-nat.md#what-each-node-is-told-it-is-reachable-at)). The reach is the only one a manager can replace on a running child; the rest are read once, at start.
 
+An admin also states what the machine can carry: `connectionCounts` in `host.config.json` sets how many other machines each node stays connected to and how fast inbound connections may arrive at it ([Network options](../cadre/node.md#network-options)). It is host-wide rather than per node, because the figures describe the machine and every node on it draws on the same capacity.
+
+The counts reach a child as `network.connectionCounts` in the `cadre.json` the orchestrator writes rather than as a variable, so an admin reading that file can see them, and they are read at every spawn, as the extension list below is. A count the admin left out is written nowhere and the node takes its own default for it; the default for connections held is 16, which several nodes reconnecting together can exhaust.
+
 ### Ports
 
 Every node holds four ports from the orchestrator's range (10000–20000): health, metrics, libp2p TCP and libp2p WebSocket. The libp2p ports listen on all IPv4 interfaces. The NAT layer maps only the TCP and WebSocket ports; the WebSocket port is the one a phone dials.

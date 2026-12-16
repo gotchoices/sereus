@@ -443,6 +443,7 @@ export class DockerOrchestrator implements RecoverableOrchestrator {
           strandWsPort,
           declaredHost: this.declaredHostFor(),
           hostPorts: ports,
+          connectionCounts: this.config.connectionCounts,
         }),
         ExposedPorts: exposedPortsFor(strandWsPort),
         HostConfig: {

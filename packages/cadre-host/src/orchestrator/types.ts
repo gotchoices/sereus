@@ -6,6 +6,7 @@ import type { ChildProcess } from 'node:child_process';
 import type { NodeClass, PublicReach, PushCredentials } from '@serfab/cadre-core';
 import type { ExtensionConfig } from '@serfab/cadre-cli';
 import type { OrchestratorCreateRequest } from '@serfab/cadre-provider';
+import type { HostNetworkSettings } from '../installer/config.js';
 
 /**
  * What `HostProcessOrchestrator.createContainer` takes: the shared create request plus how
@@ -104,6 +105,23 @@ export interface HostProcessConfig {
    * packages, because one malformed host config must not take every hosted node offline.
    */
   extensionsResolver?: () => readonly ExtensionConfig[];
+  /**
+   * The host-wide `network` settings to write into a spawned node's `cadre.json`
+   * (`config.network`) — what the operator of this MACHINE states about it, which today is the
+   * connection counts every node on it shares ({@link HostNetworkSettings}). Called fresh on
+   * EVERY spawn, so an admin's edit of `host.config.json` applies at a node's next spawn with no
+   * cadre-host restart, and returning `{}` writes no `network` key at all.
+   *
+   * Synchronous, and fail-soft, for the reasons {@link extensionsResolver} is: the spawn paths
+   * allocate ports inside a window that must contain no `await`, and one malformed host config
+   * must not take every hosted node offline. The node then starts on the defaults, which is
+   * what it did before the admin stated anything.
+   *
+   * A resolver of the whole block rather than one per setting, so the next machine-wide network
+   * setting is a key in `host.config.json` plus a line in `hostNetworkSettings`, with nothing to
+   * add here or in the orchestrator.
+   */
+  hostNetworkResolver?: () => HostNetworkSettings;
 }
 
 /**

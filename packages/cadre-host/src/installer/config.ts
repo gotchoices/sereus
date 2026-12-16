@@ -18,8 +18,9 @@ import { dirname } from 'node:path';
 import { destinationPeerIdOf } from '@serfab/cadre-core';
 // The host-wide extension list IS a cadre-cli `extensions` list — it is written into each
 // child's generated `cadre.json` unchanged — so the entry type is the CLI's own rather than a
-// copy that could drift from the key it fills.
-import type { ExtensionConfig } from '@serfab/cadre-cli';
+// copy that could drift from the key it fills. `CliConfig` is here for the same reason: the
+// host-wide network settings below are keys of the child's own `network` block.
+import type { CliConfig, ExtensionConfig } from '@serfab/cadre-cli';
 
 export interface UpdatesConfig {
   /** When true, the daily-check timer auto-applies updates. Default false. */
@@ -152,6 +153,74 @@ function extensionEntryProblem(entry: unknown, at: string): string | undefined {
   return undefined;
 }
 
+/**
+ * The keys of a child's `network` block that the operator of THIS MACHINE owns, each written
+ * into every hosted node's generated `cadre.json` unchanged.
+ *
+ * Listed key by key rather than taken as the whole of cadre-cli's `network` block, because
+ * most of that block is not the admin's to state: the orchestrator sets the reach keys (listen
+ * addresses, public hosts, the port map, the shared strand port) per child from the ports it
+ * allocated, and a key stated in both places would be overridden with no word to the admin.
+ * A setting that describes the MACHINE rather than one node — and so is the admin's — joins
+ * this list, {@link hostNetworkSettings} and the `host.config.json` key it is read from.
+ */
+export type HostNetworkSettings = Pick<NonNullable<CliConfig['network']>, 'connectionCounts'>;
+
+/** The connection counts an admin may state, as the child's own `network` block spells them. */
+export type ConnectionCountSettings = NonNullable<HostNetworkSettings['connectionCounts']>;
+
+/**
+ * The counts one `connectionCounts` block may carry, as a total map over the key it fills
+ * rather than a hand list — the same discipline as {@link EXTENSION_ENTRY_KEYS}, and for the
+ * same reason: a count Optimystic adds has to be answered here, and a compile error is the only
+ * thing that asks.
+ */
+const CONNECTION_COUNT_KEYS: Record<keyof Required<ConnectionCountSettings>, true> = {
+  maxConnections: true,
+  inboundConnectionThreshold: true,
+  maxIncomingPendingConnections: true,
+};
+
+/**
+ * Why a `connectionCounts` value is unacceptable, naming the count; undefined when it is fine.
+ *
+ * Every count is optional and independent — a file raising `maxConnections` alone leaves the
+ * other two at Optimystic's defaults. A value is held to what cadre-cli's own validator accepts
+ * (a whole number of at least 1, within the safe-integer range), so a figure this host writes
+ * into a child's config is one that child will accept: a count db-p2p refuses fails the node
+ * partway through starting, with no admin anywhere near it.
+ */
+function connectionCountsProblem(value: unknown): string | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return '"connectionCounts" must be an object';
+  const o = value as Record<string, unknown>;
+  for (const key of Object.keys(o)) {
+    if (!Object.hasOwn(CONNECTION_COUNT_KEYS, key)) return `Unknown setting "connectionCounts.${key}"`;
+  }
+  for (const [key, count] of Object.entries(o)) {
+    if (!Number.isSafeInteger(count) || (count as number) < 1) {
+      return `"connectionCounts.${key}" must be a whole number of 1 or more`;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The host-wide `network` keys to write into a spawned node's config, read from the admin's
+ * file. The one place each such setting is mapped from its `host.config.json` key to the child's
+ * — {@link HostProcessConfig.hostNetworkResolver} calls this per spawn and writes whatever it
+ * returns, so a second setting needs nothing of the orchestrator.
+ *
+ * A key the admin left unset is left out rather than written as an empty object: a generated
+ * config naming a key it does not need invites whoever reads it to think something is
+ * configured.
+ */
+export function hostNetworkSettings(cfg: HostConfigFile): HostNetworkSettings {
+  const counts = cfg.connectionCounts;
+  return {
+    ...(counts && Object.keys(counts).length > 0 ? { connectionCounts: counts } : {}),
+  };
+}
+
 export interface HostConfigFile {
   version: 3;
   /** A stable per-install id, for log correlation. */
@@ -183,6 +252,17 @@ export interface HostConfigFile {
    * applies at a node's next spawn (docs/hosting/cadre-host.md → "Extension packages").
    */
   extensions?: ExtensionConfig[];
+  /**
+   * How many other machines each hosted node stays connected to, and how fast inbound
+   * connections may arrive at it (docs/cadre/node.md → "Network options" for what each count
+   * bounds). Host-wide rather than per node: the figures describe what THIS
+   * MACHINE can carry and every node on it shares that, so a per-node override would be a
+   * second place to state one capacity. Absent, or a count left out, ⇒ Optimystic's own default
+   * — 16 connections, which several nodes reconnecting together on one machine can exhaust.
+   * Read on every spawn, so an edit applies at a node's next spawn
+   * (docs/hosting/cadre-host.md → "Child configuration").
+   */
+  connectionCounts?: ConnectionCountSettings;
 }
 
 const CURRENT_VERSION = 3;
@@ -235,6 +315,8 @@ export function readHostConfig(filePath: string): HostConfigFile {
   if (claimAddressesProblem) throw new Error(`host.config.json at ${filePath}: ${claimAddressesProblem}`);
   const extensionsProblem = obj.extensions === undefined ? undefined : extensionSettingsProblem(obj.extensions);
   if (extensionsProblem) throw new Error(`host.config.json at ${filePath}: ${extensionsProblem}`);
+  const countsProblem = obj.connectionCounts === undefined ? undefined : connectionCountsProblem(obj.connectionCounts);
+  if (countsProblem) throw new Error(`host.config.json at ${filePath}: ${countsProblem}`);
   return obj;
 }
 

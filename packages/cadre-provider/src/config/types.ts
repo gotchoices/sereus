@@ -2,6 +2,28 @@
  * Configuration types for the Cadre Provider service.
  */
 
+/**
+ * How many other machines a container's node stays connected to, and how fast inbound
+ * connections may arrive at it — the counts libp2p enforces before any cadre code runs.
+ *
+ * Mirrors `@serfab/cadre-core`'s `ConnectionCounts`, the shape the node reads from the three
+ * `CADRE_*` variables these become, and re-declared here for the reason the push credentials
+ * are (see the note above them): the provider does not pull cadre-core's runtime graph to set
+ * an environment variable. Keep in sync — a count cadre-core gains is one the provider refuses
+ * in its own config until this mirror and `config/schema.ts`'s table gain it, which fails safe.
+ *
+ * What each count bounds, and what libp2p does once one is reached, is in
+ * docs/cadre/node.md → "Network options".
+ */
+export interface ConnectionCounts {
+  /** Connections this node holds at once. Unset ⇒ Optimystic's default of 16. */
+  maxConnections?: number;
+  /** Inbound connections per second from one remote host. Unset ⇒ libp2p's default of 5. */
+  inboundConnectionThreshold?: number;
+  /** Inbound connections that may be mid-upgrade at once. */
+  maxIncomingPendingConnections?: number;
+}
+
 /** Docker orchestrator configuration */
 export interface DockerConfig {
   /** Docker socket path (default: /var/run/docker.sock) */
@@ -34,6 +56,17 @@ export interface DockerConfig {
    * only their in-container addresses, and join by invitation only.
    */
   publicHost?: string;
+  /**
+   * The connection counts every container this provider creates is given. Provider-wide rather
+   * than part of a provision request: the figures describe what THIS MACHINE can carry, which is
+   * not a tenant's to state, and every container on it shares that capacity. A request-level
+   * field can be added later if a tenant ever needs one.
+   *
+   * Absent, or a count left out, ⇒ the node takes the default for it. Fixed at create, like
+   * everything else in a container's environment: a changed value reaches only containers
+   * created afterwards.
+   */
+  connectionCounts?: ConnectionCounts;
 }
 
 /** API server configuration */

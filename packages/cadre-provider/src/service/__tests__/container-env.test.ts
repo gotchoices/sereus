@@ -38,6 +38,27 @@ describe('buildNodeEnv', () => {
   });
 });
 
+describe('buildNodeEnv connection counts', () => {
+  it('sets a variable for each count stated and none for a count left out', () => {
+    const all = buildNodeEnv({
+      request: base,
+      connectionCounts: { maxConnections: 64, inboundConnectionThreshold: 20, maxIncomingPendingConnections: 30 },
+    });
+
+    expect(all).toContain('CADRE_MAX_CONNECTIONS=64');
+    expect(all).toContain('CADRE_INBOUND_CONNECTION_THRESHOLD=20');
+    expect(all).toContain('CADRE_MAX_INCOMING_PENDING_CONNECTIONS=30');
+
+    // A count the provider did not state is set by NO variable: the node takes its own default,
+    // where a variable naming nothing would fail its start.
+    const one = buildNodeEnv({ request: base, connectionCounts: { maxConnections: 64 } });
+
+    expect(one).toContain('CADRE_MAX_CONNECTIONS=64');
+    expect(one.some(e => e.startsWith('CADRE_INBOUND_CONNECTION_THRESHOLD='))).toBe(false);
+    expect(one.some(e => e.startsWith('CADRE_MAX_INCOMING_PENDING_CONNECTIONS='))).toBe(false);
+  });
+});
+
 describe('buildNodeEnv join', () => {
   it('a claim emits CADRE_CLAIM_SECRET and the placeholder party', () => {
     const env = buildNodeEnv({
@@ -135,6 +156,16 @@ describe('buildNodeEnv matches what DockerOrchestrator actually sends', () => {
 
     expect(env).toContain('CADRE_STORAGE_ALLOTMENT=4096');
     expect(env).toEqual(buildNodeEnv({ request: base, resources: config.defaultResources, strandWsPort }));
+  });
+
+  it('carries docker.connectionCounts into the container it creates', async () => {
+    // The field is optional on the spec, so a create path that forgot to pass it would compile
+    // and type-check while leaving every container on the provider's own defaults.
+    const config: DockerConfig = { ...dockerConfig, connectionCounts: { maxConnections: 64 } };
+
+    const { env } = await captureOrchestratorCreate(base, config);
+
+    expect(env).toContain('CADRE_MAX_CONNECTIONS=64');
   });
 
   it('lets the request resources override the config default', async () => {

@@ -16,6 +16,7 @@
  */
 
 import { isIP } from 'node:net';
+import type { ConnectionCounts } from '../config/types.js';
 import type { ContainerResources } from '../types.js';
 import type { OrchestratorCreateRequest } from './orchestrator.js';
 
@@ -111,6 +112,12 @@ export interface NodeEnvSpec {
    * host's, so the map is the identity.
    */
   hostPorts?: PublishedHostPorts;
+  /**
+   * How many other machines the container's node stays connected to, and how fast inbound
+   * connections may arrive — `docker.connectionCounts`, the same figures for every container on
+   * the machine. Absent, or a count left out: the node takes the default for it.
+   */
+  connectionCounts?: ConnectionCounts;
 }
 
 /**
@@ -146,6 +153,30 @@ function publicPortsEnv(spec: NodeEnvSpec, ports: NodeEnvPorts): string {
   const map: Record<number, number> = { [ports.p2p]: hostPorts.p2p, [ports.ws]: hostPorts.ws };
   if (strandWsPort !== undefined) map[strandWsPort] = strandWsPort;
   return `CADRE_PUBLIC_PORTS=${JSON.stringify(map)}`;
+}
+
+/**
+ * The variable each connection count is set with. A total map over {@link ConnectionCounts}, so
+ * a count the mirror gains has to be given a variable here or this stops compiling — cadre-cli
+ * reads one plain variable per count rather than a JSON block, so there is nothing to encode.
+ */
+const CONNECTION_COUNT_ENV: Record<keyof Required<ConnectionCounts>, string> = {
+  maxConnections: 'CADRE_MAX_CONNECTIONS',
+  inboundConnectionThreshold: 'CADRE_INBOUND_CONNECTION_THRESHOLD',
+  maxIncomingPendingConnections: 'CADRE_MAX_INCOMING_PENDING_CONNECTIONS',
+};
+
+/**
+ * One entry per count the provider was configured with. A count left out is set by no variable
+ * at all, rather than by an empty one: the node then takes its own default, where a variable
+ * naming nothing would fail its start.
+ */
+function connectionCountEnv(counts: ConnectionCounts | undefined): string[] {
+  if (!counts) return [];
+  return Object.entries(CONNECTION_COUNT_ENV)
+    .map(([key, name]) => [name, counts[key as keyof ConnectionCounts]] as const)
+    .filter(([, count]) => count !== undefined)
+    .map(([name, count]) => `${name}=${count}`);
 }
 
 /** `KEY=value` entries, empty ones already dropped — Docker `Env` order preserved. */
@@ -185,6 +216,9 @@ export function buildNodeEnv(spec: NodeEnvSpec): string[] {
     declaredHost ? `CADRE_PUBLIC_HOSTS=${declaredHost}` : '',
     publicPortsEnv(spec, ports),
     request.strandFilter ? `CADRE_STRAND_FILTER=${request.strandFilter}` : '',
+    // The machine's connection capacity, which every container on it shares. One variable per
+    // count, each absent when the provider's config does not state it.
+    ...connectionCountEnv(spec.connectionCounts),
     // The tenant's quota reaches the container's node as its storage ALLOTMENT, which bounds each
     // network that node serves rather than the container's total; the Docker volume's size is what
     // enforces the quota (docs/hosting/provider.md).

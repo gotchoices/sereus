@@ -1,10 +1,12 @@
 /**
- * HostProcessOrchestrator extension-package injection tests.
+ * What the HOST-WIDE settings put into a spawned node's `cadre.json`: its extension packages
+ * and the machine's own network settings.
  *
- * The orchestrator writes `config.extensions` into a spawned node's `cadre.json` from two
- * inputs — the node's own list on its spawn request, else the host-wide list its resolver
- * answers — and that choice is the one place a mistake would silently run the wrong packages
- * on a node. Uses a fake CLI entrypoint that just writes its startup token, as the push
+ * The orchestrator writes `config.extensions` from two inputs — the node's own list on its spawn
+ * request, else the host-wide list its resolver answers — and that choice is the one place a
+ * mistake would silently run the wrong packages on a node. `config.network` comes from the one
+ * resolver, and what is pinned there is the decision to write no key at all when the admin
+ * stated nothing. Uses a fake CLI entrypoint that just writes its startup token, as the push
  * injection tests do.
  */
 
@@ -14,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { ExtensionConfig } from '@serfab/cadre-cli';
+import type { HostNetworkSettings } from '../installer/config.js';
 import { HostProcessOrchestrator } from '../orchestrator/host-process-orchestrator.js';
 import { removeAllNodes } from './orchestrator-teardown.js';
 
@@ -52,7 +55,11 @@ afterEach(async () => {
   }
 });
 
-function makeOrchestrator(rootDir: string, extensionsResolver?: () => readonly ExtensionConfig[]): HostProcessOrchestrator {
+function makeOrchestrator(
+  rootDir: string,
+  extensionsResolver?: () => readonly ExtensionConfig[],
+  hostNetworkResolver?: () => HostNetworkSettings,
+): HostProcessOrchestrator {
   mkdirSync(rootDir, { recursive: true });
   const orch = new HostProcessOrchestrator({
     rootDir,
@@ -60,6 +67,7 @@ function makeOrchestrator(rootDir: string, extensionsResolver?: () => readonly E
     stopTimeoutMs: 1500,
     spawn: { entrypoint: scriptPath },
     ...(extensionsResolver ? { extensionsResolver } : {}),
+    ...(hostNetworkResolver ? { hostNetworkResolver } : {}),
   });
   orchestrators.push(orch);
   return orch;
@@ -119,5 +127,32 @@ describe('HostProcessOrchestrator extension packages', () => {
     const created = await orch.createContainer(NODE);
     expect(orch.getNode(created.dockerId)?.status).toBe('running');
     expect(readChildConfig(rootDir)).not.toHaveProperty('extensions');
+  });
+});
+
+describe('HostProcessOrchestrator host-wide network settings', () => {
+  it('writes the counts the admin stated, and no network key when the admin stated none', async () => {
+    const rootDir = join(tmpRoot, 'd');
+    let settings: HostNetworkSettings = { connectionCounts: { maxConnections: 64 } };
+    const orch = makeOrchestrator(rootDir, undefined, () => settings);
+    await orch.init();
+
+    await orch.createContainer({ ...NODE, containerId: 'counted' });
+    expect(readChildConfig(rootDir, 'counted').network).toEqual({ connectionCounts: { maxConnections: 64 } });
+
+    // Nothing stated: the generated config names no key it does not need, so a reader of it is
+    // not told something is configured when the node is running on Optimystic's defaults.
+    settings = {};
+    await orch.createContainer({ ...NODE, containerId: 'nothing-set' });
+    expect(readChildConfig(rootDir, 'nothing-set')).not.toHaveProperty('network');
+  });
+
+  it('spawns on the network defaults (and does not fail the spawn) when the resolver throws', async () => {
+    const rootDir = join(tmpRoot, 'e');
+    const orch = makeOrchestrator(rootDir, undefined, () => { throw new Error('malformed host.config.json'); });
+    await orch.init();
+    const created = await orch.createContainer(NODE);
+    expect(orch.getNode(created.dockerId)?.status).toBe('running');
+    expect(readChildConfig(rootDir)).not.toHaveProperty('network');
   });
 });

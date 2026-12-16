@@ -352,8 +352,25 @@ Print which push platforms are configured, the APNs bundle id and host, and the 
 | `updates.manifestUrl` | unset | Another update manifest URL |
 | `claimAddresses` | `{ "lan": "auto" }` | [Addresses in the claim code](#choose-the-addresses-in-the-claim-code) |
 | `extensions` | unset | [Extension packages](#extension-packages) the nodes load |
+| `connectionCounts` | unset | [Connection counts](#connection-counts) every node on this machine shares |
 
 The file also holds `push`, the settings of `cadre-host push` that are not secret (APNs bundle id and host, timing), and a record of the install. Network mode, UPnP, forwarded ports and DDNS are kept in `nat.json` and set with `cadre-host nat` or the Connectivity page; the `upnpEnabled` value in `host.config.json` records the install-time answer and is not read afterwards.
+
+### Connection counts
+
+How many other machines a node on this host stays connected to, and how fast inbound connections may arrive at it, are this machine's capacity, so one setting covers every node it runs:
+
+```json
+"connectionCounts": {
+  "maxConnections": 64,
+  "inboundConnectionThreshold": 20,
+  "maxIncomingPendingConnections": 30
+}
+```
+
+Each count is optional and each is a whole number of 1 or more. A count you leave out keeps its default, and the default for connections held is 16 — low enough that several nodes on this machine reconnecting together after a relay restart can turn each other away. What each count bounds is in [Network options](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node.md#network-options).
+
+There is no page and no command for this one: edit `host.config.json`, and like the extension list below it applies the next time a node starts.
 
 ### Extension packages
 

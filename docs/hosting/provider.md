@@ -97,6 +97,12 @@ Alongside the host, the container is told which of its ports that host is reacha
 
 The provider never has to update a running container with either value. Docker fixes a container's published ports when it creates it and they do not change while it lives, so a container's reach is settled at create; a changed `docker.publicHost` reaches existing containers only when they are recreated.
 
+### The connection counts a container is given
+
+`docker.connectionCounts` sets how many other machines a container's node stays connected to and how fast inbound connections may arrive at it ([Network options](../cadre/node.md#network-options)). The three counts reach the container as `CADRE_MAX_CONNECTIONS`, `CADRE_INBOUND_CONNECTION_THRESHOLD` and `CADRE_MAX_INCOMING_PENDING_CONNECTIONS`, one variable each, and a count the provider does not state is set by no variable at all, leaving the node on its own default.
+
+The setting is provider-wide, not part of a provision request: the figures describe what the machine can carry, which is not a tenant's to state, and every container on it shares that capacity. Like everything else in a container's environment it is fixed at create, so a changed value reaches only containers created afterwards.
+
 ## Renting a node from an app
 
 cadre-core's `provider/` module (`packages/cadre-core/src/provider/`, exported from the package root) is the app's side: the provider descriptor, sign-in, a typed HTTP client, and `rentNode` / `finishRental`. It loads on Node, React Native and in the browser. cadre-core persists nothing about a rental; the app records which container belongs to which cadre.

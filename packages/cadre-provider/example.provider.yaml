@@ -71,6 +71,15 @@ docker:
   # accepts join.kind "claim" as well as "invitation".
   # publicHost: provider.example.com
 
+  # How many other machines each container's node stays connected to, and how fast
+  # inbound connections may arrive at it. Every container gets the same figures: they
+  # describe what this machine can carry. Each count is optional; one left out keeps
+  # its default, which for connections held is 16.
+  # connectionCounts:
+  #   maxConnections: 64
+  #   inboundConnectionThreshold: 20
+  #   maxIncomingPendingConnections: 30
+
 # Billing Configuration
 billing:
   enabled: false

@@ -39,6 +39,7 @@ import type { NodeClass, PublicReach, PushCredentials } from '@serfab/cadre-core
 // The child's `cadre.json` is typed against the CLI's own config schema, so a key the CLI stops
 // accepting (or starts requiring) is a compile error here rather than a child that fails to start.
 import { strandFilterConfigFromText, type CliConfig, type ExtensionConfig } from '@serfab/cadre-cli';
+import type { HostNetworkSettings } from '../installer/config.js';
 import {
   PublicReachRequestError,
   encodeDockerId,
@@ -210,6 +211,8 @@ export class HostProcessOrchestrator implements Orchestrator {
   private readonly publicReach?: HostProcessConfig['publicReach'];
   /** The host-wide extension packages, asked at every spawn (see HostProcessConfig). */
   private readonly extensionsResolver?: HostProcessConfig['extensionsResolver'];
+  /** The machine's own `network` settings, asked at every spawn (see HostProcessConfig). */
+  private readonly hostNetworkResolver?: HostProcessConfig['hostNetworkResolver'];
   /** State-change listeners — invoked when a handle's alive state changes. */
   private readonly stateListeners = new Set<NodeStateListener>();
 
@@ -236,6 +239,7 @@ export class HostProcessOrchestrator implements Orchestrator {
     this.pushResolver = cfg.pushResolver;
     this.publicReach = cfg.publicReach;
     this.extensionsResolver = cfg.extensionsResolver;
+    this.hostNetworkResolver = cfg.hostNetworkResolver;
     log('HostProcessOrchestrator rootDir=%s cli=%s', this.rootDir, this.cliEntrypoint);
   }
 
@@ -1087,6 +1091,12 @@ export class HostProcessOrchestrator implements Orchestrator {
     // Omitted rather than written as `[]`: a generated config that names a key it does not need
     // invites whoever reads it to think something is configured.
     if (extensions.length > 0) cfg.extensions = [...extensions];
+    // What the admin stated about the MACHINE — its connection capacity today — which every node
+    // on it shares. Written into the file rather than passed as `CADRE_*` variables so that it is
+    // visible to an admin reading a child's config, and so the environment scrub needs no further
+    // exceptions. Left out entirely when nothing is set, by the rule the extension list follows.
+    const network = this.resolveHostNetwork();
+    if (Object.keys(network).length > 0) cfg.network = network;
     return cfg;
   }
 
@@ -1104,6 +1114,22 @@ export class HostProcessOrchestrator implements Orchestrator {
     } catch (err) {
       log('extensions resolver failed; spawning node without extension packages: %s', (err as Error).message);
       return [];
+    }
+  }
+
+  /**
+   * The machine's own `network` settings for the spawn in progress, read through
+   * {@link HostProcessConfig.hostNetworkResolver}. Fail-soft in the same way
+   * {@link resolveExtensions} is: the throw is logged and the node spawns on the network
+   * defaults rather than one malformed host config taking every hosted node offline.
+   */
+  private resolveHostNetwork(): HostNetworkSettings {
+    if (!this.hostNetworkResolver) return {};
+    try {
+      return this.hostNetworkResolver();
+    } catch (err) {
+      log('host network resolver failed; spawning node on the network defaults: %s', (err as Error).message);
+      return {};
     }
   }
 

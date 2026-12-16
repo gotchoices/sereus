@@ -90,6 +90,8 @@ export type {
   UninstallOptions,
   InstallerOptions,
   HostConfigFile,
+  HostNetworkSettings,
+  ConnectionCountSettings,
   PushSettings,
   WizardAnswers,
   WizardDefaults,

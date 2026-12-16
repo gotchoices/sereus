@@ -44,6 +44,7 @@ export {
   type OAuthClientConfig,
   type ProviderIdentityConfig,
   type DockerConfig,
+  type ConnectionCounts,
   type BillingConfig,
   type StorageConfig,
   type LoggingConfig,

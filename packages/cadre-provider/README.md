@@ -165,6 +165,7 @@ A block with no children (`server:` on its own line) counts as absent. Values un
 | `docker.defaultResources.storageQuotaBytes` | 10 GB | Passed to the node as its storage quota. |
 | `docker.portRange.start`, `.end` | `10000`, `20000` | Host ports for containers, five each, so the default range holds 2,000 containers. |
 | `docker.publicHost` | unset | DNS name or IP address at which the port range is reachable from outside ([Phones dial containers at the public host](#phones-dial-containers-at-the-public-host)). |
+| `docker.connectionCounts` | unset | How many machines a container's node stays connected to, and how fast inbound connections may arrive ([Connection counts](#connection-counts)). |
 | `billing.enabled` | `false` | Turns on the quota check and the billing tick ([Billing](#billing)). |
 | `billing.defaultPlanId` | `starter` | Plan of a billing record created without one. |
 | `billing.usageCollectionIntervalSec` | `60` | Seconds between billing ticks. |
@@ -207,7 +208,7 @@ Each variable overrides one setting. A boolean variable accepts `true`, `false`,
 | `PROVIDER_STORAGE_PATH` | `storage.path` |
 | `PROVIDER_LOG_LEVEL` | `logging.level` |
 
-API key hashes, OAuth clients and push credentials have no variable; they are set in the file.
+API key hashes, OAuth clients, push credentials and the connection counts have no variable; they are set in the file.
 
 ### Push credentials
 
@@ -579,6 +580,12 @@ A phone has no TCP transport and listens on nothing, so it reaches a container o
 Each container also publishes a fifth port, taken from the same range: the one WebSocket port every strand the node serves answers on. It is published at its own number — the host port equals the port inside the container — and the number is recorded on the container as the label `sereus.strand-ws-port`, which is how a restarted provider knows which of the five bindings it is. With `docker.publicHost` set, the container is also given that host with no port on it, which each of its strand nodes expands against that port. Why one port serves every strand, and what a provider without a public host leaves unreachable, are in [What a container is told about where it is](https://github.com/gotchoices/sereus/blob/master/docs/hosting/provider.md#what-a-container-is-told-about-where-it-is).
 
 A container created while the port range is full publishes the four fixed ports only; it runs, but nothing outside the Docker network can reach the strands it serves. Run `cadre-provider` with `DEBUG=cadre:provider:docker` to see that logged.
+
+### Connection counts
+
+`docker.connectionCounts` holds `maxConnections`, `inboundConnectionThreshold` and `maxIncomingPendingConnections`, each optional and each a whole number of 1 or more. They reach a container as `CADRE_MAX_CONNECTIONS`, `CADRE_INBOUND_CONNECTION_THRESHOLD` and `CADRE_MAX_INCOMING_PENDING_CONNECTIONS`; a count you leave out is set by no variable and the node keeps its default, which for connections held is 16. What each one bounds is in [Network options](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node.md#network-options).
+
+The setting describes what this machine can carry, so it is the provider's, not a tenant's: every container gets the same figures, and a create request cannot ask for others. Like the rest of a container's environment it is fixed at create, so a change reaches only containers created afterwards.
 
 ### Per-tenant durable state
 
