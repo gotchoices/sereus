@@ -1,16 +1,16 @@
 import { BlockList } from 'node:net';
 import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os';
 import debug from 'debug';
-import { upnpNat, type Gateway, type UPnPNAT } from '@achingbrain/nat-port-mapper';
+import { Client, type UpnpInfo } from '@runonflux/nat-upnp';
 
 import { NatError } from './types.js';
 
 const log = debug('cadre:host:nat-port-mapper');
 
 /**
- * Default lease TTL: 1 hour. `@achingbrain/nat-port-mapper` takes the TTL in
- * milliseconds and floors the lease it asks the router for at 3600 s, so a
- * shorter value here would still lease an hour.
+ * Default lease TTL: 1 hour. A router that keeps only permanent mappings (UPnP
+ * error 725) is asked again with no lease by the client library, so its mappings
+ * last until they are deleted or the router restarts.
  */
 export const DEFAULT_LEASE_TTL_MS = 60 * 60 * 1000;
 
@@ -107,53 +107,74 @@ export function pickLanAddress(
 }
 
 /**
- * UPnP port mapper over `@achingbrain/nat-port-mapper` v4: `upnpNat()` hands
- * out a client that discovers gateways; mapping, unmapping and the external IP
- * live on the discovered `Gateway`.
+ * UPnP port mapper over `@runonflux/nat-upnp`.
  *
- * The library's auto-refresh stays off: cadre-host renews leases itself so it
- * can report lease expiry and per-mapping failures.
+ * It searches for `InternetGatewayDevice:1`. A gateway answers a search for its
+ * device type at its own version or any lower one, so that one search finds
+ * UPnP 1.0 and 2.0 routers alike, and mappings go through whichever of
+ * `WANIPConnection:2`, `WANIPConnection:1` or `WANPPPConnection:1` the router
+ * offers. (`@achingbrain/nat-port-mapper`, used before, searched for version 2
+ * only, so a 1.0 router never answered.)
+ *
+ * Each `discover()` starts a fresh client, so the router is found anew; the
+ * client keeps it (`cacheGateway`) for the map, unmap and external-IP calls that
+ * follow, and searches again only when the router stops answering.
  */
 export class UpnpPortMapper implements PortMapper {
-  private readonly client: UPnPNAT;
-  private gateway: Gateway | null = null;
+  private readonly description: string;
+  private client: Client | null = null;
   private lanAddress: string | null = null;
+  /** External port granted per internal port and protocol, so `unmap` deletes what `map` made. */
+  private readonly granted = new Map<string, number>();
 
   constructor(opts: { description?: string } = {}) {
-    this.client = upnpNat({
-      description: opts.description ?? 'sereus-cadre-host',
-      autoRefresh: false,
-    });
+    this.description = opts.description ?? 'sereus-cadre-host';
   }
 
   async discover(): Promise<GatewayInfo | null> {
-    const gateway = await this.findIpv4Gateway();
-    if (!gateway) return null;
-    const lanAddress = pickLanAddress(gateway.host);
+    this.client?.close();
+    this.client = null;
+    this.lanAddress = null;
+    const client = new Client({ timeout: GATEWAY_DISCOVERY_TIMEOUT_MS, cacheGateway: true });
+    const info = await this.findGateway(client);
+    if (!info) {
+      client.close();
+      return null;
+    }
+    const routerHost = new URL(info.gateway.description).hostname;
+    const lanAddress = pickLanAddress(routerHost);
     if (!lanAddress) {
+      client.close();
       throw new NatError(
         'router_unreachable',
-        `found a UPnP router at ${gateway.host} but no local IPv4 interface shares its subnet`,
+        `found a UPnP router at ${routerHost} but no local IPv4 interface shares its subnet`,
       );
     }
-    this.gateway = gateway;
+    this.client = client;
     this.lanAddress = lanAddress;
-    log('discovered gateway %s (%s), mapping from %s', gateway.id, gateway.host, lanAddress);
-    return { lanAddress, routerHost: gateway.host };
+    log('discovered gateway %s (%s), mapping from %s', info.gateway.description, info.gateway.ssdpServer ?? 'unknown server', lanAddress);
+    return { lanAddress, routerHost };
   }
 
+  /**
+   * Maps the internal port to the same external port with `AddPortMapping`. A port
+   * another client already holds is refused (UPnP error 718) rather than moved, so
+   * on success the external port is the internal one.
+   */
   async map(req: PortMapRequest): Promise<PortMapResult> {
-    const { gateway, lanAddress } = this.requireGateway();
+    const { client, lanAddress } = this.requireGateway();
     const op = deadline(GATEWAY_OPERATION_TIMEOUT_MS);
     try {
-      const mapping = await gateway.map(req.internalPort, lanAddress, {
-        externalPort: req.internalPort,
+      await client.createMapping({
+        public: req.internalPort,
+        private: { port: req.internalPort, host: lanAddress },
         protocol: req.protocol,
-        ttl: req.ttlMs,
-        autoRefresh: false,
+        description: this.description,
+        ttl: Math.ceil(req.ttlMs / 1000),
         signal: op.signal,
       });
-      return { externalPort: mapping.externalPort, leaseExpiresAt: new Date(Date.now() + req.ttlMs) };
+      this.granted.set(grantKey(req.internalPort, req.protocol), req.internalPort);
+      return { externalPort: req.internalPort, leaseExpiresAt: new Date(Date.now() + req.ttlMs) };
     } catch (err) {
       throw new NatError(
         'mapping_failed',
@@ -164,19 +185,16 @@ export class UpnpPortMapper implements PortMapper {
     }
   }
 
-  // NOTE: the library tracks the mappings this process made and `unmap` only sends a
-  // delete for those, so after a host restart a port mapped by the previous process is
-  // left to expire with its lease rather than deleted. It also names the INTERNAL port
-  // as the external one in that delete, so a mapping the router granted on another
-  // external port is not deleted either; it, too, expires with its lease (1 h). And it
-  // appends one tracked entry per successful `map` of a port, so after N renewals an
-  // unmap sends N deletes (the first is the one that counts); they all run under the
-  // one 10 s bound, which caps the cost of a process that has renewed for days.
-  async unmap(internalPort: number, _protocol: 'tcp' | 'udp'): Promise<void> {
-    if (!this.gateway) return;
+  // NOTE: a port mapped by a previous host process is deleted too, since the delete
+  // names the external port rather than a mapping this process tracked; one the router
+  // no longer holds is a no-op (UPnP error 714, reported by the library as success).
+  async unmap(internalPort: number, protocol: 'tcp' | 'udp'): Promise<void> {
+    if (!this.client) return;
+    const key = grantKey(internalPort, protocol);
     const op = deadline(GATEWAY_OPERATION_TIMEOUT_MS);
     try {
-      await this.gateway.unmap(internalPort, { signal: op.signal });
+      await this.client.removeMapping({ public: this.granted.get(key) ?? internalPort, protocol, signal: op.signal });
+      this.granted.delete(key);
     } catch (err) {
       log('unmap(%d) failed: %s', internalPort, (err as Error).message);
     } finally {
@@ -185,10 +203,10 @@ export class UpnpPortMapper implements PortMapper {
   }
 
   async externalIp(): Promise<string | null> {
-    if (!this.gateway) return null;
+    if (!this.client) return null;
     const op = deadline(GATEWAY_OPERATION_TIMEOUT_MS);
     try {
-      return await this.gateway.externalIp({ signal: op.signal });
+      return await this.client.getPublicIp({ signal: op.signal });
     } catch (err) {
       log('externalIp() failed: %s', (err as Error).message);
       return null;
@@ -198,44 +216,39 @@ export class UpnpPortMapper implements PortMapper {
   }
 
   /**
-   * Forget the gateway. Deliberately not `gateway.stop()`: that deletes every
-   * mapping this process made, and hosted children keep running across a host
-   * restart, so their mappings must outlive this process.
+   * Forget the gateway. Closing the client deletes no mapping: hosted children keep
+   * running across a host restart, so their mappings must outlive this process.
    */
   async stop(): Promise<void> {
-    this.gateway = null;
+    this.client?.close();
+    this.client = null;
     this.lanAddress = null;
   }
 
-  private requireGateway(): { gateway: Gateway; lanAddress: string } {
-    if (!this.gateway || !this.lanAddress) {
+  private requireGateway(): { client: Client; lanAddress: string } {
+    if (!this.client || !this.lanAddress) {
       throw new NatError('router_unreachable', 'no UPnP gateway discovered');
     }
-    return { gateway: this.gateway, lanAddress: this.lanAddress };
+    return { client: this.client, lanAddress: this.lanAddress };
   }
 
   /**
-   * First IPv4 gateway to answer the SSDP search, or null when none did within
-   * the timeout.
-   *
-   * NOTE: the library searches for `InternetGatewayDevice:2` only (its
-   * `upnp/discovery.js`), and a router that implements only version 1 does not
-   * answer a version-2 search, so such a router reads as "not found". There is
-   * no library option for it; if it shows up on real hosts, the fix is a fork or
-   * another library.
+   * The router that answers the SSDP search, or null when none did within the
+   * discovery timeout.
    */
-  private async findIpv4Gateway(): Promise<Gateway | null> {
-    const search = deadline(GATEWAY_DISCOVERY_TIMEOUT_MS);
+  private async findGateway(client: Client): Promise<UpnpInfo | null> {
+    const search = deadline(GATEWAY_DISCOVERY_TIMEOUT_MS + 1_000);
     try {
-      for await (const gateway of this.client.findGateways({ signal: search.signal })) {
-        if (gateway.family === 'IPv4') return gateway;
-      }
-      return null;
+      return await client.getGateway({ signal: search.signal });
     } catch (err) {
-      if (search.signal.aborted) return null;
+      if (search.signal.aborted || /timed out while searching/.test((err as Error).message)) return null;
       throw new NatError('router_unreachable', `UPnP discovery failed: ${(err as Error).message}`);
     } finally {
       search.done();
     }
   }
+}
+
+function grantKey(internalPort: number, protocol: 'tcp' | 'udp'): string {
+  return `${protocol}:${internalPort}`;
 }
