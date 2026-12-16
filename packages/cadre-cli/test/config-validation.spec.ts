@@ -138,6 +138,26 @@ describe('config file validation', () => {
   });
 
   /**
+   * The same unchecked dotted strings as the roles above, two levels deep — the only
+   * `ENV_MAPPINGS` paths that are — so the block they write has to be created on the way. A
+   * file with no `network` key is the shape a provider container runs: it configures its node
+   * through the environment alone.
+   */
+  it('takes each connection count from its variable, creating the block the file never named', async () => {
+    const configPath = writeConfig(VALID);
+
+    await expect(loadValidatedConfig(configPath, {
+      CADRE_MAX_CONNECTIONS: '64',
+      CADRE_INBOUND_CONNECTION_THRESHOLD: '20',
+      CADRE_MAX_INCOMING_PENDING_CONNECTIONS: '32',
+    })).resolves.toMatchObject({
+      network: {
+        connectionCounts: { maxConnections: 64, inboundConnectionThreshold: 20, maxIncomingPendingConnections: 32 },
+      },
+    });
+  });
+
+  /**
    * `network.publicPorts` is the one field here whose KEY carries meaning — the port this
    * machine bound — so both halves of an entry are checked, and the empty map has to survive
    * as a value rather than being dropped as unset: absent means every bound port is reachable
