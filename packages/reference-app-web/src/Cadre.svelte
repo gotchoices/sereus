@@ -1,6 +1,7 @@
 <script lang="ts">
 	import JoinCadre from './JoinCadre.svelte';
 	import AddDevice from './AddDevice.svelte';
+	import AddNode from './AddNode.svelte';
 	import Machines from './Machines.svelte';
 	import OwnerKeys from './OwnerKeys.svelte';
 	import { nodeState, start } from './lib/store.svelte.js';
@@ -49,6 +50,7 @@
 
 	<JoinCadre />
 	<AddDevice />
+	<AddNode />
 	<Machines />
 	<OwnerKeys />
 </section>

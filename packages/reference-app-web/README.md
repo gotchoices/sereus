@@ -10,14 +10,14 @@ The reusable part, for a developer embedding a node in their own page, is docume
 - A tab that founds a cadre on its own, seats its own owner key, and runs an open chat strand whose schema is signed. cadre-core verifies the signature when the strand starts.
 - Strand formation between two parties: one creates a formation invitation bound to a closed strand, the other redeems it.
 - Reachability through a circuit relay, with an upgrade to WebRTC.
-- The cadre-management screens: adding a device, listing and removing machines, owner keys and owner grants, joining another cadre.
+- The cadre-management screens: adding a device, adding an always-on node by its code, listing and removing machines, owner keys and owner grants, joining another cadre.
 - Offline mode for the chat strand.
 - A diagnostics page over the node, libp2p, storage and the control database's authorization rules.
 
 ## Prerequisites
 
 - The repository installed and built: `yarn install` then `yarn build` at the root. The root `package.json` links `@optimystic/*` and `@quereus/quereus` to the sibling checkouts `../optimystic` and `../quereus`, which must be present and built.
-- A Chromium-based browser. Firefox and Safari are untested.
+- A Chromium-based browser. WebKit on iOS has been run by hand (founding a cadre, claiming a node, a reload, and the identity two days later); Firefox and desktop Safari are untested.
 - For the Playwright suite: `yarn workspace @serfab/reference-app-web test:e2e:install`, once, to install Chromium.
 
 ## Run
