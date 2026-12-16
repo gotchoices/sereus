@@ -24,12 +24,11 @@
  *
  * 1. The phone founds a CLOSED strand, publishes a formation invitation bound to it, and makes
  *    one app write.
- * 2. It waits until a commit of the strand is held by another machine (`strand:commit-held`, or
- *    a commit reported `heldElsewhere`) — the inference an app used to show as "ready to hand
- *    out", kept here because measuring it wrong in both directions is what this file is for.
- *    An app no longer reads it: cadre-core's `readInvitationReadiness` probes the machines the
- *    invitation names, and `@serfab/cadre-client`'s `invitationReadinessStore` reports that.
- *    `INVITER_LINGER_MS` keeps the phone on longer, for comparison.
+ * 2. It waits until `whenInvitationAnswerable` says the always-on machine can answer the
+ *    invitation — the signal an app reads (`@serfab/cadre-client`'s `invitationReadinessStore`).
+ *    Beside it, as a baseline, it times the inference an app used to show: a commit of the strand
+ *    held by another machine (`strand:commit-held`, or a commit reported `heldElsewhere`), which
+ *    this file measured wrong in both directions. `INVITER_LINGER_MS` keeps the phone on longer.
  * 3. The phone stops, as an app goes to the background.
  * 4. The joiner redeems the invitation (retrying a retryable refusal for
  *    {@link FORMATION_PATIENCE_MS}, as an app does), launches the strand, and must become
@@ -39,9 +38,8 @@
  *
  * ── Arms ──
  *
- * Loopback; a 150 ms link; and a 20 ms per-frame cap with the event loop 70% busy, where "ready to
- * hand out" fires while the always-on machine's copy is still syncing with no database (the join
- * still completes, by its retries). `WS_SEND_DELAY_MS` / `WS_SEND_DELAY_MODE` pin the link for a
+ * Loopback; a 150 ms link; and a 20 ms per-frame cap with the event loop 70% busy, where the
+ * baseline fires while the always-on machine's copy is still syncing with no database. `WS_SEND_DELAY_MS` / `WS_SEND_DELAY_MODE` pin the link for a
  * sweep, as for every scenario using the shim; `READY_MS` pins the wait for "ready to hand out"
  * over each arm's own budget ({@link READY_MS_DEFAULT}).
  *
@@ -190,24 +188,26 @@ async function runClosedJoinThroughAlwaysOn(arm: Arm): Promise<void> {
 		log(`founded, invited and wrote after ${since(t0)}; the invitation names the always-on machine's ${alwaysOn.getMultiaddrs().length} address(es)`);
 
 		// ── 2. "Ready to hand out" ──
-		// NOTE: this is deliberately the OLD commit-durability inference, which is what the arms
-		// below measure wrong; nothing here exercises `readInvitationReadiness`, so the probe an app
-		// now reads has no end-to-end measurement. If this scenario is ever retimed, take both on the
-		// same run — the inference as the baseline and `whenInvitationAnswerable` as the signal under
-		// test — rather than swapping one for the other and losing the comparison.
-		try {
-			await waitUntil(() => held.has(strandId), {
-				timeoutMs: readyMs, intervalMs: 100, description: 'a commit of the strand held by another machine',
-			});
-		} catch (err) {
+		// Both signals on the same run: the phone goes when `whenInvitationAnswerable` (what an app
+		// now reads) says the always-on machine can answer; the old commit-held inference is timed
+		// beside it as the baseline, and does not hold the phone back.
+		const named = { ...invitation, bootstrap: alwaysOn.getMultiaddrs().map(String) };
+		const copyState = () => {
 			const copy = alwaysOn.getStrands().get(strandId);
-			log(`never ready to hand out: the always-on machine has ${alwaysOn.getDiscoveredStrands().has(strandId) ? 'discovered' : 'not discovered'} the strand; `
-				+ `its copy: ${copy?.status ?? 'not running'}, database ${!!copy?.database}, peers ${copy?.connectedPeers ?? '-'}`);
+			return `${copy?.status ?? 'not running'}, database ${!!copy?.database}`;
+		};
+		let heldAt: string | undefined;
+		void waitUntil(() => held.has(strandId), { timeoutMs: readyMs, intervalMs: 100, description: 'a commit held elsewhere' })
+			.then(() => { heldAt = since(t0); log(`baseline: a commit held elsewhere after ${heldAt}; the always-on machine's copy: ${copyState()}`); }, () => {});
+		try {
+			await phone.whenInvitationAnswerable(named, { budgetMs: readyMs });
+		} catch (err) {
+			log(`never answerable: the always-on machine has ${alwaysOn.getDiscoveredStrands().has(strandId) ? 'discovered' : 'not discovered'} the strand; `
+				+ `its copy: ${copyState()}; ${describeThrown(err)}`);
 			throw err;
 		}
-		const instance = alwaysOn.getStrands().get(strandId);
-		log(`ready to hand out after ${since(t0)}; the always-on machine's copy: ${instance?.status ?? 'not running'}, `
-			+ `database ${!!instance?.database}`);
+		log(`ready to hand out (answerable) after ${since(t0)}; the always-on machine's copy: ${copyState()}; `
+			+ `baseline ${heldAt === undefined ? 'not yet held' : `held at ${heldAt}`}`);
 		if (INVITER_LINGER_MS > 0) {
 			log(`the phone stays on ${INVITER_LINGER_MS} ms more`);
 			await sleep(INVITER_LINGER_MS);
