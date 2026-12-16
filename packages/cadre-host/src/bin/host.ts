@@ -28,7 +28,7 @@ import { Command } from 'commander';
 import { Installer } from '../installer/index.js';
 import { packageVersion } from '../package-version.js';
 import { clearRuntimeRecord, writeRuntimeRecord } from '../runtime-record.js';
-import { hostNetworkSettings, readHostConfig, updateHostConfig } from '../installer/config.js';
+import { defaultExtensions, hostNetworkSettings, readHostConfig, updateHostConfig } from '../installer/config.js';
 import {
   configPath as resolveConfigPath,
   defaultHostJs,
@@ -322,8 +322,9 @@ program
         // The host-wide extension packages, re-read per spawn like the push settings above, so
         // an edit of host.config.json (by hand or through PUT /api/settings) applies at each
         // node's next spawn with no cadre-host restart. A node whose record names its own list
-        // uses that instead; the orchestrator is only asked when it does not.
-        extensionsResolver: () => readHostConfig(cfgPath).extensions ?? [],
+        // uses that instead; the orchestrator is only asked when it does not. No list at all
+        // means the defaults (the notifier).
+        extensionsResolver: () => readHostConfig(cfgPath).extensions ?? defaultExtensions(),
         // The machine's own network settings — its connection counts — re-read per spawn for the
         // same reason, and written into the child's config rather than its environment.
         // NOTE: each resolver here parses host.config.json on its own, so one spawn reads the

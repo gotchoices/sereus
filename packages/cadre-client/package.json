@@ -51,6 +51,7 @@
 	},
 	"dependencies": {
 		"@multiformats/multiaddr": "^13.0.3",
+		"@serfab/cadre-notifier": "workspace:^",
 		"uint8arrays": "^6.1.1"
 	},
 	"peerDependencies": {

@@ -13,3 +13,5 @@ export * from './invitation-text.js';
 export * from './store.js';
 export * from './loader.js';
 export * from './stores.js';
+export * from './notifier.js';
+export * from './notifier-model.js';

@@ -65,6 +65,7 @@
     "@runonflux/nat-upnp": "^3.1.1",
     "@serfab/cadre-cli": "workspace:^",
     "@serfab/cadre-core": "workspace:^",
+    "@serfab/cadre-notifier": "workspace:^",
     "@serfab/cadre-provider": "workspace:^",
     "commander": "^14.0.2",
     "debug": "^4.4.3",

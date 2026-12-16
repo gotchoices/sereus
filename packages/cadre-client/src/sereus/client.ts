@@ -34,6 +34,9 @@ import {
 import { classifyClaimFailure, readNodeCode } from './node-code.js';
 import type { CadreHost } from './host.js';
 import { createInvitations } from './invitations.js';
+import { createNotifierModel } from '../notifier-model.js';
+import { createExtensionNotifierBackend } from './notifier-backend.js';
+import type { Notice, NotifierModel, NotifierView } from '../notifier.js';
 
 export interface CadreClientOptions {
 	/**
@@ -57,15 +60,30 @@ export interface CadreClientOptions {
 	removeTimeoutMs?: number;
 	/** Where the client reports (claims by peer id only; never a code). Default `console`. */
 	log?: { info(...args: unknown[]): void; warn(...args: unknown[]): void };
+	/**
+	 * The app's notice (`notifier`): its name, a fixed content-free line, and an `https` link that
+	 * opens it. Default: a generic Sereus notice.
+	 */
+	notice?: Notice;
+	/**
+	 * The app's sApp id. Given, this device's notifier registration goes into the party's `notifier`
+	 * extension, where the party's always-on machines running `@serfab/cadre-notifier/node`
+	 * send the notices; absent, it stays on this device and only a test is ever sent.
+	 */
+	notifierSAppId?: string;
 }
 
-export interface CadreClient extends CadreView, ReachabilityView, InvitationsView {
+export interface CadreClient extends CadreView, ReachabilityView, InvitationsView, NotifierView {
 	cadre: CadreModel;
 	reachability: ReachabilityModel;
 	relays: RelaysModel;
 	/** What an invitation names, whether it is ready to hand out, and what it says in words. */
 	invitations: InvitationsModel;
+	/** Being told when something arrives, through a notification service of the person's (per device). */
+	notifier: NotifierModel;
 	changes: {
+		/** This device's notifier registration, a test, or an offer changed. */
+		notifier(onChange: () => void): () => void;
 		/** Cadron preferences changed, or an invitation's readiness did (a probe answered differently). */
 		invitations(onChange: () => void): () => void;
 		/**
@@ -434,12 +452,35 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 		};
 	};
 
+	const notifierListeners = new Set<() => void>();
+	const notice = opts.notice ?? { title: 'Sereus', text: 'Something new has arrived', link: 'https://sereus.org/' };
+	const notifierBackend = opts.notifierSAppId
+		? createExtensionNotifierBackend({ node: () => host.node.node, sAppId: opts.notifierSAppId, notice, log })
+		: null;
+	// A device back in the app reconnects after saying so: say it again to the cadrons that connect.
+	if (notifierBackend) {
+		onPeers(() => notifierBackend.resendPresence());
+		host.node.on('control:connected', () => notifierBackend.resendPresence());
+	}
+	const notifier = createNotifierModel({
+		...(host.notifierState ? { slot: host.notifierState } : {}),
+		notice,
+		...(notifierBackend ? { backend: notifierBackend } : {}),
+		machines: async () => { const st = await cadre.status(); return st.ok ? st.value.machines : null; },
+		onChange: () => { for (const l of [...notifierListeners]) l(); },
+	});
+
 	return {
 		cadre,
 		reachability,
 		relays,
 		invitations,
+		notifier,
 		changes: {
+			notifier(onChange) {
+				notifierListeners.add(onChange);
+				return () => { notifierListeners.delete(onChange); };
+			},
 			cadre: onChange => {
 				const offControl = onControl(onChange);
 				const offPeers = onPeers(onChange); // `connected` in the machine list

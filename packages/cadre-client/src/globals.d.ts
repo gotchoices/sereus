@@ -24,3 +24,21 @@ declare class TextDecoder {
 
 /** Random bytes (a link request's nonce). React Native gets it from `react-native-get-random-values`. */
 declare const crypto: { getRandomValues<T extends Uint8Array>(array: T): T };
+
+/** HTTP, for a notice sent straight to a notification service (`notifier.ts`). */
+declare function fetch(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<{
+	ok: boolean;
+	status: number;
+	text(): Promise<string>;
+}>;
+
+/** Cancelling a dial or a call that takes too long (`sereus/extension-call.ts`). */
+declare interface AbortSignal {
+	readonly aborted: boolean;
+	addEventListener(type: 'abort', listener: () => void, options?: { once?: boolean }): void;
+	removeEventListener(type: 'abort', listener: () => void): void;
+}
+declare class AbortController {
+	readonly signal: AbortSignal;
+	abort(reason?: unknown): void;
+}
