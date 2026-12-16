@@ -26,10 +26,14 @@
 
 	const securePage = typeof location !== 'undefined' && location.protocol === 'https:';
 
-	/** Whether a page on HTTPS could dial at least one address in the code. */
+	/**
+	 * Whether a page on HTTPS could dial at least one address in the code: a `wss` one, or
+	 * `webrtc-direct`, which needs no certificate authority. A relayed address counts only when
+	 * the relay itself is reached at `wss`, which the same pattern finds in its prefix.
+	 */
 	function dialableFromHere(payload: NodeClaimPayload): boolean {
 		if (!securePage) return true;
-		return payload.multiaddrs.some((a) => /\/(wss|tls\/ws)(\/|$)/.test(a) || a.includes('/p2p-circuit') || a.includes('/webrtc'));
+		return payload.multiaddrs.some((a) => /\/(wss|tls\/ws)(\/|$)/.test(a) || a.includes('/webrtc-direct'));
 	}
 
 	function words(e: unknown): string {
@@ -51,12 +55,13 @@
 		let payload: NodeClaimPayload;
 		try {
 			payload = decodeNodeClaimPayload(code.trim());
-		} catch {
-			problem = 'That is not a node code. A node code starts with sereus-join:1.';
+		} catch (e) {
+			// The decoder's messages name the part that is wrong and never echo the claim secret.
+			problem = `That is not a node code: ${words(e)}`;
 			return;
 		}
 		if (!dialableFromHere(payload)) {
-			problem = 'This code carries only plain ws:// addresses, which a page served over HTTPS cannot dial. Ask the node\'s operator for a code with a wss:// address.';
+			problem = 'This code carries no wss:// address, and a page served over HTTPS can dial no other kind. Ask the node\'s operator for a code with a wss:// address.';
 			return;
 		}
 		busy = true;
