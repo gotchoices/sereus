@@ -19,6 +19,7 @@
 import type { CircuitRelayServerInit, ServerReservationStoreInit } from '@libp2p/circuit-relay-v2';
 import type { NetworkConfig } from './types.js';
 import type { NodeRoles } from './node-roles.js';
+import { definedEntries } from './defined-entries.js';
 
 /**
  * Default size of a party-run relay's reservation store, raised from libp2p's 15.
@@ -112,16 +113,13 @@ export function resolveRelayServer(network: NetworkConfig | undefined, roles: No
  * {@link PARTY_RELAY_MAX_RESERVATIONS} is already sized with headroom over a realistic party, so
  * in practice the slot count carries the node's own dials as well.
  *
- * NOTE: a relay-running node's own outbound dials share this budget. If a party ever fills its
- * reservation store, the node's own cohort dials compete with reservers — raise
- * `relayServerInit.reservations.maxReservations`, or state `network.connectionCounts.maxConnections`
- * above it.
+ * NOTE: more than the reservers share this budget. `maxConnections` counts the node's own
+ * outbound dials, and it counts the connection of every peer that DIALS THROUGH the relay as
+ * well, because a circuit dial opens a connection to the relay itself — on a strand node those
+ * dialers are peers from other parties. If a party ever fills its reservation store, both compete
+ * with reservers for the count: raise `relayServerInit.reservations.maxReservations`, or state
+ * `network.connectionCounts.maxConnections` above it.
  */
 export function relayConnectionFloor(relayServer: ResolvedRelayServer): number | undefined {
   return relayServer.enabled ? relayServer.init.reservations.maxReservations : undefined;
-}
-
-/** `obj` without its `undefined`-valued keys, so spreading it never erases a default. */
-function definedEntries<T extends object>(obj: T | undefined): Partial<T> {
-  return Object.fromEntries(Object.entries(obj ?? {}).filter(([, value]) => value !== undefined)) as Partial<T>;
 }

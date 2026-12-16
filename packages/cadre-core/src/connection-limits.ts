@@ -14,8 +14,9 @@
  * no business importing.
  */
 
-import type { Libp2pConnectionLimits } from '@optimystic/db-p2p';
+import { DEFAULT_MAX_CONNECTIONS, type Libp2pConnectionLimits } from '@optimystic/db-p2p';
 import type { ConnectionCounts, NetworkConfig } from './types.js';
+import { definedEntries } from './defined-entries.js';
 import { optimysticDialLimits, type OptimysticDialLimits } from './link-budget.js';
 import { relayConnectionFloor, type ResolvedRelayServer } from './relay-server.js';
 
@@ -34,11 +35,12 @@ export interface NodeConnectionLimits {
  * `network.connectionCounts`, except that a node running the relay server takes at least
  * {@link relayConnectionFloor} connections ({@link NetworkConfig.connectionCounts} for why).
  *
- * A count the host left unset on a node that runs no relay server is ABSENT from the result, not
- * present as `undefined`: Optimystic's own default applies to an absent one, and an explicit
- * `undefined` would read to the next person as a stated value. No count is re-validated here —
- * db-p2p's `assertConnectionCount` refuses anything that is not a whole number at or above 1
- * where the node is built, naming the field.
+ * A count the host left unset is ABSENT from the result, not present as `undefined`: Optimystic's
+ * own default applies to an absent one, and an explicit `undefined` would read to the next person
+ * as a stated value. That is also how a relay-running node whose slot count is BELOW that default
+ * is left at the default rather than lowered to its slots ({@link resolveMaxConnections}). No
+ * count is re-validated here — db-p2p's `assertConnectionCount` refuses anything that is not a
+ * whole number at or above 1 where the node is built, naming the field.
  */
 export function resolveNodeConnectionLimits(
   network: NetworkConfig | undefined,
@@ -47,23 +49,26 @@ export function resolveNodeConnectionLimits(
   const { connectionManager, rpcDeadlines } = optimysticDialLimits(network?.linkRoundTripMs);
   const stated = network?.connectionCounts;
   return {
-    connectionManager: { ...connectionManager, ...definedCounts(stated), ...resolveMaxConnections(stated, relayServer) },
+    connectionManager: { ...connectionManager, ...definedEntries(stated), ...resolveMaxConnections(stated, relayServer) },
     rpcDeadlines
   };
 }
 
-/** `connectionCounts` without its `undefined`-valued keys, so an unset count stays absent. */
-function definedCounts(stated: ConnectionCounts | undefined): Partial<ConnectionCounts> {
-  return Object.fromEntries(Object.entries(stated ?? {}).filter(([, count]) => count !== undefined));
-}
-
 /**
- * `{ maxConnections }` when this node runs a relay server, or `{}` so whatever
- * {@link definedCounts} produced stands. Spread AFTER it, because the floor overrides a stated
- * count that is below it.
+ * `{ maxConnections }` when this node's relay server needs a higher count than the node would
+ * otherwise run at, or `{}` so whatever the stated counts gave stands. Spread AFTER them, because
+ * the floor overrides a stated count below it.
  *
- * A `NaN` survives `Math.max` unchanged and is still refused downstream by db-p2p's
- * `assertConnectionCount`, so nothing here needs to guard against one.
+ * The floor is weighed against the count the node would really run at — a stated one, or
+ * {@link DEFAULT_MAX_CONNECTIONS} when the host stated none — and not against zero: a SMALL
+ * reservation store must not pull a node UNDER the default it would have had with no relay server
+ * at all. An embedder who shrinks `maxReservations` to 8 — which `docs/network/relay.md` →
+ * "Limits and accepted tradeoffs" contemplates, and which the warning below suggests — would
+ * otherwise silently get 8 connections instead of 16.
+ *
+ * Written as `!(floor > baseline)` rather than `floor <= baseline` so that a stated `NaN` takes
+ * this branch and survives into the result, where db-p2p's `assertConnectionCount` refuses it
+ * naming the field; a `>` test against a `NaN` baseline would otherwise replace it with the floor.
  */
 function resolveMaxConnections(
   stated: ConnectionCounts | undefined,
@@ -73,7 +78,10 @@ function resolveMaxConnections(
   if (floor === undefined) {
     return {};
   }
-  if (stated?.maxConnections !== undefined && stated.maxConnections < floor) {
+  if (!(floor > (stated?.maxConnections ?? DEFAULT_MAX_CONNECTIONS))) {
+    return {};
+  }
+  if (stated?.maxConnections !== undefined) {
     // An operator who states a count below the floor is running a node that does not do what
     // their configuration says, and silently replacing their number is not what cadre does
     // elsewhere (`warnIfAnnounceAddrsDiscardRelay` in `cadre-node.ts` warns in the same shape).
@@ -84,5 +92,5 @@ function resolveMaxConnections(
       'has room for. Raise the count, or lower network.relayServerInit.reservations.maxReservations.'
     );
   }
-  return { maxConnections: Math.max(stated?.maxConnections ?? 0, floor) };
+  return { maxConnections: floor };
 }

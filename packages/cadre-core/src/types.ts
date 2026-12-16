@@ -653,8 +653,9 @@ export interface NetworkConfig {
    * A node that runs the relay server holds at least as many connections as it grants reservation
    * slots, whatever is stated here: holding a slot needs an open connection to the relay, so a
    * relay granting more slots than it accepts connections refuses the very machines it has room
-   * for. `resolveNodeConnectionLimits` in `connection-limits.ts` takes the larger of the two and
-   * warns when the floor overrides a stated count.
+   * for. `resolveNodeConnectionLimits` in `connection-limits.ts` raises the count to the slot
+   * count when the slots are the larger number, and warns when that overrides a stated count; a
+   * store SMALLER than the default lowers nothing.
    *
    * Typed from `@optimystic/db-p2p`'s `Libp2pConnectionLimits` so an app does not need a direct
    * `libp2p` dependency, narrowed to the count fields: cadre owns the three DEADLINES in that

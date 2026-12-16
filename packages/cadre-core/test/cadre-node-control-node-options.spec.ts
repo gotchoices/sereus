@@ -624,6 +624,16 @@ describe('CadreNode control-network node options', () => {
       } finally {
         warn.mockRestore();
       }
+
+      // The floor only ever raises. A store smaller than Optimystic's own default would
+      // otherwise state that smaller number and leave the node holding fewer connections than
+      // one running no relay server at all.
+      const fewSlots = await controlOptions(new CadreNode(createConfig({
+        nodeClass: 'server',
+        network: { relayServerInit: { reservations: { maxReservations: 8 } } }
+      })));
+      expect(fewSlots.relayServerInit?.reservations?.maxReservations).toBe(8);
+      expect(fewSlots.connectionManager).not.toHaveProperty('maxConnections');
     });
 
     it('omits transports, noiseCrypto and listenAddrs (and still resolves relay) when network is entirely absent', async () => {
