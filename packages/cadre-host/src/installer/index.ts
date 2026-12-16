@@ -40,7 +40,7 @@ import {
 } from './wizard.js';
 
 export type { ConnectionCountSettings, HostConfigFile, HostNetworkSettings, PushSettings } from './config.js';
-export { readHostConfig, updateHostConfig, writeHostConfig } from './config.js';
+export { hostNetworkSettings, readHostConfig, updateHostConfig, writeHostConfig } from './config.js';
 export type { WizardAnswers, WizardDefaults } from './wizard.js';
 export type { ServiceHost, ServiceHostContext, ServiceHostStatus } from './service-host/index.js';
 

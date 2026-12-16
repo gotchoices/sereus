@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { readHostConfig, updateHostConfig, writeHostConfig, type HostConfigFile } from '../config.js';
+import { hostNetworkSettings, readHostConfig, updateHostConfig, writeHostConfig, type HostConfigFile } from '../config.js';
 
 describe('host.config.json round-trip', () => {
   let tmp: string;
@@ -105,5 +105,37 @@ describe('host.config.json round-trip', () => {
     const patch = { version: 1 } as unknown as Partial<Omit<HostConfigFile, 'version'>>;
     expect(updateHostConfig(path, patch).version).toBe(3);
     expect(readHostConfig(path).version).toBe(3);
+  });
+
+  // `hostNetworkSettings` is the one place a `host.config.json` key becomes a key of a hosted
+  // node's own `network` block, and `bin/host.ts` is its only caller, so nothing else covers
+  // what an admin's file turns into.
+  it('turns the stated connection counts into a child network block, and nothing into nothing', () => {
+    const path = join(tmp, 'host.config.json');
+    writeHostConfig(path, makeCfg({ connectionCounts: { maxConnections: 64 } }));
+    expect(hostNetworkSettings(readHostConfig(path))).toEqual({ connectionCounts: { maxConnections: 64 } });
+
+    // An empty block is the admin stating nothing, not a block to write: a generated config that
+    // names `network` tells its reader something is configured.
+    writeHostConfig(path, makeCfg({ connectionCounts: {} }));
+    expect(hostNetworkSettings(readHostConfig(path))).toEqual({});
+    expect(hostNetworkSettings(makeCfg())).toEqual({});
+  });
+
+  // The admin's file is the only way in — `PUT /api/settings` refuses the key — so this checker
+  // is what stands between a bad count and a node that dies partway through starting.
+  it('refuses a connection count that is not a whole number of 1 or more, naming it and the file', () => {
+    const path = join(tmp, 'host.config.json');
+    const bad: [unknown, RegExp][] = [
+      [{ maxConnections: 0 }, /host\.config\.json at .*: "connectionCounts\.maxConnections" must be a whole number of 1 or more/],
+      [{ maxConnections: '64' }, /"connectionCounts\.maxConnections" must be a whole number/],
+      [{ inboundConnectionThreshold: 2.5 }, /"connectionCounts\.inboundConnectionThreshold" must be a whole number/],
+      [{ maxConnection: 64 }, /Unknown setting "connectionCounts\.maxConnection"/],
+      [[], /"connectionCounts" must be an object/],
+    ];
+    for (const [counts, message] of bad) {
+      writeFileSync(path, JSON.stringify({ ...makeCfg(), connectionCounts: counts }));
+      expect(() => readHostConfig(path)).toThrow(message);
+    }
   });
 });

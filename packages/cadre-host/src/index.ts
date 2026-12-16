@@ -83,7 +83,7 @@ export {
 } from './runtime-record.js';
 export type { HostRuntimeRecord } from './runtime-record.js';
 
-export { Installer, readHostConfig, updateHostConfig, writeHostConfig } from './installer/index.js';
+export { Installer, hostNetworkSettings, readHostConfig, updateHostConfig, writeHostConfig } from './installer/index.js';
 export type {
   InstallOptions,
   InstallResult,

@@ -326,6 +326,10 @@ program
         extensionsResolver: () => readHostConfig(cfgPath).extensions ?? [],
         // The machine's own network settings — its connection counts — re-read per spawn for the
         // same reason, and written into the child's config rather than its environment.
+        // NOTE: each resolver here parses host.config.json on its own, so one spawn reads the
+        // file up to three times. Independent reads are what keeps one resolver's failure from
+        // costing the others; if a fourth joins them, or spawns ever become frequent, read the
+        // file once per spawn and hand the same parse to each.
         hostNetworkResolver: () => hostNetworkSettings(readHostConfig(cfgPath)),
       });
       await orchestrator.init();

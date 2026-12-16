@@ -66,7 +66,7 @@ The stream sends a comment line every 15 seconds so that proxies do not close an
 | `claimAddresses` | Replaced whole and validated; used by the next claim code |
 | `extensions` | Replaced whole and validated; read at each hosted node's next spawn, and nothing is restarted to apply it |
 
-Every other key, `uiPort` and `dataDir` included, is changed by editing the file and restarting. The file format is version 3 (`src/installer/config.ts`), and a file of another version is refused on read.
+Every other key is changed by editing the file. `uiPort` and `dataDir` take effect at the next cadre-host restart; `push` and `connectionCounts` are read fresh on every hosted-node spawn, so an edit of either applies at a node's next spawn with nothing restarted. The file format is version 3 (`src/installer/config.ts`), and a file of another version is refused on read.
 
 ## Limits and accepted tradeoffs
 

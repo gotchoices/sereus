@@ -197,7 +197,7 @@ function connectionCountsProblem(value: unknown): string | undefined {
     if (!Object.hasOwn(CONNECTION_COUNT_KEYS, key)) return `Unknown setting "connectionCounts.${key}"`;
   }
   for (const [key, count] of Object.entries(o)) {
-    if (!Number.isSafeInteger(count) || (count as number) < 1) {
+    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 1) {
       return `"connectionCounts.${key}" must be a whole number of 1 or more`;
     }
   }
