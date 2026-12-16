@@ -39,9 +39,9 @@
  * ── Arms ──
  *
  * Loopback; a 150 ms link; and a 20 ms per-frame cap with the event loop 70% busy, where the
- * baseline fires while the always-on machine's copy is still syncing with no database. `WS_SEND_DELAY_MS` / `WS_SEND_DELAY_MODE` pin the link for a
- * sweep, as for every scenario using the shim; `READY_MS` pins the wait for "ready to hand out"
- * over each arm's own budget ({@link READY_MS_DEFAULT}).
+ * baseline fires while the always-on machine's copy is still syncing with no database.
+ * `WS_SEND_DELAY_MS` / `WS_SEND_DELAY_MODE` pin the link for a sweep, as for every scenario using
+ * the shim; `READY_MS` pins the wait for "ready to hand out" over each arm's own budget ({@link READY_MS_DEFAULT}).
  *
  * The 150 ms arm is what measured the five-minute discovery wait this scenario was written for:
  * the always-on machine heard no table change for the newly founded `Strand` row and did not start
@@ -198,7 +198,8 @@ async function runClosedJoinThroughAlwaysOn(arm: Arm): Promise<void> {
 		};
 		let heldAt: string | undefined;
 		void waitUntil(() => held.has(strandId), { timeoutMs: readyMs, intervalMs: 100, description: 'a commit held elsewhere' })
-			.then(() => { heldAt = since(t0); log(`baseline: a commit held elsewhere after ${heldAt}; the always-on machine's copy: ${copyState()}`); }, () => {});
+			.then(() => { heldAt = since(t0); log(`baseline: a commit held elsewhere after ${heldAt}; the always-on machine's copy: ${copyState()}`); },
+				(err: unknown) => { log(`baseline: no commit held elsewhere within ${readyMs} ms: ${describeThrown(err)}`); });
 		try {
 			await phone.whenInvitationAnswerable(named, { budgetMs: readyMs });
 		} catch (err) {
