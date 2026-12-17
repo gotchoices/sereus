@@ -1,7 +1,7 @@
 description: When someone adds a machine to their network, by scanning it or by handing it a setup code, tell the app when that machine has actually received the network's settings, even if it applies the setup code hours later and the app restarted in between.
 prereq: invitation-reported-as-an-action
 architecture: docs/cadre/action-progress.md
-files: packages/cadre-core/src/cadre-node.ts (`claimNode`, `catchUpClaimedNode`, `pushControlDatabaseToClaimedNode`, `addDrone`, `addPhoneWithRelay`, machine removal paths, `identifiedControlPeers`), packages/cadre-core/src/seed-bootstrap.ts (`addDrone`, `addPhoneWithRelay`), packages/cadre-core/src/peer-join-backfill.ts (`forceCatchUpPeer`, `scheduleConnectedPeers`, `PeerJoinBackfillResult`, the per-peer run outcome), packages/cadre-core/src/types.ts (`ClaimNodeResult`, `DroneInitResult`), packages/cadre-cli/src/server/admin-server.ts, docs/cadre/membership.md, docs/cadre/action-progress.md
+files: packages/cadre-core/src/cadre-node.ts (`claimNode`, `catchUpClaimedNode`, `pushControlDatabaseToClaimedNode`, `addDrone`, `addPhoneWithRelay`, machine removal paths, `identifiedControlPeers`), packages/cadre-core/src/seed-bootstrap.ts (`addDrone`, `addPhoneWithRelay`), packages/cadre-core/src/peer-join-backfill.ts (`forceCatchUpPeer`, `scheduleConnectedPeers`, `PeerJoinBackfillResult`, the per-peer run outcome), packages/cadre-core/src/types.ts (`ClaimNodeResult`, `DroneInitResult`), packages/cadre-cli/src/server/admin-server.ts, packages/cadre-client/src/sereus/client.ts (`claimNode`, the add-machine flow), docs/cadre/membership.md, docs/cadre/action-progress.md
 ----
 
 # Adding a machine, reported as an action
@@ -36,6 +36,8 @@ It reaches `held` on either signal:
 `claimNode`'s own wait stays: a claim is an interactive flow, and its 60 s result is still useful. It feeds the action: a successful wait reaches `held`, and a timed-out wait leaves gaps from its `incomplete`. The action then keeps going through the two signals above.
 
 `ClaimNodeResult` gains `actionId`. `DroneInitResult` gains `actionId`.
+
+**cadre-client:** `client.claimNode` returns `CadreResult<{ actionId; holdsControlDatabase }>` instead of void, and its add-machine (seed) flow returns the `actionId`. An app then shows the machine's progress with `actionProgressStore`.
 
 ## Edge cases & interactions
 

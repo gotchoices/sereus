@@ -1,7 +1,7 @@
 description: Make "this invitation is ready to hand out" one more stored action, remembered across restarts, and stop calling a machine ready when it could read everything a guest needs but could not save the guest's acceptance.
 prereq: strand-founding-reported-as-an-action
 architecture: docs/cadre/action-progress.md
-files: packages/cadre-core/src/cadre-node.ts (`publishFormationInvite`, `foundStrand`'s `formationInvite`, `readInvitationReadiness`, `whenInvitationAnswerable`, `localFormationReadiness`, `armFormationHold`), packages/cadre-core/src/formation-readiness-protocol.ts (`decideFormationReadiness`, `FormationReadinessReads`, `awaitFormationReadiness`, `nextFormationReadyPoll`, `InvitationNotAnswerableError`), packages/cadre-core/src/formation-hold.ts, packages/cadre-core/src/control-database.ts (`createEmptyCollections`: the genesis collections), packages/cadre-core/src/peer-join-backfill.ts (`readOffer`: local `getMetadata`), packages/cadre-core/src/types.ts (`FormationReadinessGap`), packages/cadre-core/test/formation-readiness-protocol.spec.ts, docs/strands/formation.md, docs/cadre/action-progress.md, docs/api.md
+files: packages/cadre-core/src/cadre-node.ts (`publishFormationInvite`, `foundStrand`'s `formationInvite`, `readInvitationReadiness`, `whenInvitationAnswerable`, `localFormationReadiness`, `armFormationHold`), packages/cadre-core/src/formation-readiness-protocol.ts (`decideFormationReadiness`, `FormationReadinessReads`, `awaitFormationReadiness`, `nextFormationReadyPoll`, `InvitationNotAnswerableError`), packages/cadre-core/src/formation-hold.ts, packages/cadre-core/src/control-database.ts (`createEmptyCollections`: the genesis collections), packages/cadre-core/src/peer-join-backfill.ts (`readOffer`: local `getMetadata`), packages/cadre-core/src/types.ts (`FormationReadinessGap`), packages/cadre-core/test/formation-readiness-protocol.spec.ts, docs/strands/formation.md, docs/cadre/action-progress.md, docs/api.md, packages/cadre-client/src/sereus/invitations.ts, packages/cadre-client/src/model.ts, docs/cadre/cadre-client.md
 ----
 
 # Invitations, reported as actions
@@ -58,6 +58,19 @@ Add a seventh gap, `control-database`: this machine does not hold, in its own ra
 - **Integration:** the inviter publishes an invitation, the always-on machine answers, and the action reaches `answerable`. Then restart the inviter with the always-on machine up: the record reads `finished` at once from the store, with no probe needed. Then a second invitation published while the always-on machine is down: it stays unfinished across the inviter's restart and reaches `answerable` when the machine returns, through the resumed ladder.
 - **Delete** tests that only exercised `whenInvitationAnswerable`'s own ladder.
 
+## cadre-client
+
+Move the cadre-client invitation readiness helper onto the action. Delete the per-token probe cache in `packages/cadre-client/src/sereus/invitations.ts`, because the tracker now probes and stores the answer. `readiness(token)` maps the action found by `invitationActionId`, keeping the `InvitationReadiness` shape chat uses:
+
+| action | `InvitationReadiness.state` |
+|---|---|
+| `reached === 'answerable'` | `ready` |
+| outcome `expired`, reason `spent` | `spent` |
+| gap `no-other-machine` | `no-cadron` |
+| otherwise | `waiting`, `missing` = the gap names, deduplicated |
+
+The "any answer but `waiting` is final for the session" rule goes away. `invitationReadinessStore` keeps working, and chat depends on it. An invitation published by another machine of the cadre has no action here: `readiness` reads `waiting` with no gaps, and the doc says so. Rewrite the client's readiness tests as one case per table row. Rewrite `docs/cadre/cadre-client.md` → "### Ready to hand out" as a link plus the table, and fix its "five things" to seven.
+
 ## Docs
 
 `docs/strands/formation.md` is at its cap. Shrink "### Whether a named machine can answer yet" to the gap table (with the new row) plus a link to `docs/cadre/action-progress.md` → "## Invitations". Put the ladder, persistence and outcomes in that new section. Update the `docs/api.md` readiness bullets, and remove `whenInvitationAnswerable` and `InvitationNotAnswerableError` there. Fix the source comments citing "Whether a named machine can answer yet" (cadre-node.ts, types.ts, the spec) to point where the moved text now lives.
@@ -68,4 +81,5 @@ Add a seventh gap, `control-database`: this machine does not hold, in its own ra
 - Tracker-driven probe ladder with reset triggers and a concurrency limit; outcomes.
 - Remove `whenInvitationAnswerable`, `awaitFormationReadiness` and `InvitationNotAnswerableError`; update callers in cadre-core, the integration tests and the reference apps.
 - The `control-database` gap: the genesis id set, `holdsControlGenesis`, walk position, hold.
+- The cadre-client readiness helper over the action.
 - Specs, integration, docs, citations; lint, build, tests.

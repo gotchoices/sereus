@@ -24,6 +24,8 @@ Kinds, ids and targets. Ids are deterministic so that re-running an action reach
 | `machine-added` | `machine-added:<peerId>` | `held` (meaning: the new machine holds the control database) |
 | `control-writes` | `control-writes` (one standing record) | `held` |
 
+`extension-writes-reported-as-actions` adds a fifth kind, `extension-writes:<extensionId>`, and makes `control-writes` count extension writes too.
+
 `control-writes` is one standing record for every write this device made to the control database. It is `held` when no such write still awaits a holder. One record, not one per write, because apps write settings often (chat's read position); per-write marks come from the per-commit events in `control-commit-durability-and-attribution`.
 
 Strand commits made by an app are **not** actions. They are high-volume, the per-commit `strand:commit-durability` / `strand:commit-held` events already cover them, and the offline queue already stores queued ones. Say so in the doc's "Limits and accepted tradeoffs".
