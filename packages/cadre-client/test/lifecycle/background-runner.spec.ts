@@ -85,8 +85,8 @@ describe('createBackgroundRunner', () => {
 		app = new FakeAppState();
 	});
 
-	it('active → background hibernates once and enters background-connected', async () => {
-		const runner = createBackgroundRunner({ getNode: () => asNode(node), appState: app });
+	it('active → background hibernates once and enters background-connected (no grace)', async () => {
+		const runner = createBackgroundRunner({ getNode: () => asNode(node), appState: app, hibernateDelayMs: 0 });
 		runner.start();
 
 		app.fire('background');
@@ -304,5 +304,87 @@ describe('createBackgroundRunner', () => {
 		app.fire('active');
 		await flush();
 		expect(seen.length).toBe(lenBefore);
+	});
+});
+
+describe('createBackgroundRunner: the hibernate grace period', () => {
+	const DELAY = 30_000;
+	let node: MockNode;
+	let app: FakeAppState;
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		node = new MockNode();
+		app = new FakeAppState();
+		return () => vi.useRealTimers();
+	});
+
+	const runner = () => {
+		const r = createBackgroundRunner({ getNode: () => asNode(node), appState: app, hibernateDelayMs: DELAY });
+		r.start();
+		return r;
+	};
+
+	it('a return within the delay cancels the hibernate', async () => {
+		const r = runner();
+		app.fire('background');
+		await flush();
+		expect(r.state).toBe('background-connected');
+		await vi.advanceTimersByTimeAsync(DELAY / 2);
+		app.fire('active');
+		await vi.advanceTimersByTimeAsync(DELAY * 2);
+		expect(node.hibernateAllCount).toBe(0);
+		expect(r.state).toBe('foreground');
+	});
+
+	it('hibernates once when the delay passes in the background', async () => {
+		runner();
+		app.fire('background');
+		await vi.advanceTimersByTimeAsync(DELAY - 1);
+		expect(node.hibernateAllCount).toBe(0);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(node.hibernateAllCount).toBe(1);
+	});
+
+	it('background, active, background: one hibernate, timed from the second background', async () => {
+		runner();
+		app.fire('background');
+		await vi.advanceTimersByTimeAsync(10_000);
+		app.fire('active');
+		app.fire('background');
+		await vi.advanceTimersByTimeAsync(DELAY - 1);
+		expect(node.hibernateAllCount).toBe(0);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(node.hibernateAllCount).toBe(1);
+	});
+
+	it('stop() during the delay: no hibernate', async () => {
+		const r = runner();
+		app.fire('background');
+		r.stop();
+		await vi.advanceTimersByTimeAsync(DELAY * 2);
+		expect(node.hibernateAllCount).toBe(0);
+	});
+
+	it('a timer that fires late (the app was suspended) checks again, so a return cancels it', async () => {
+		runner();
+		app.fire('background');
+		// Suspended: the clock moves on while no timer runs, then the overdue timer fires first.
+		vi.setSystemTime(Date.now() + DELAY + 60_000);
+		await vi.advanceTimersByTimeAsync(DELAY);
+		expect(node.hibernateAllCount).toBe(0);
+		app.fire('active');
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(node.hibernateAllCount).toBe(0);
+	});
+
+	it('a late timer still hibernates if the app stays in the background', async () => {
+		runner();
+		app.fire('background');
+		vi.setSystemTime(Date.now() + DELAY + 60_000);
+		await vi.advanceTimersByTimeAsync(DELAY);
+		expect(node.hibernateAllCount).toBe(0);
+		await vi.advanceTimersByTimeAsync(2_000);
+		expect(node.hibernateAllCount).toBe(1);
 	});
 });

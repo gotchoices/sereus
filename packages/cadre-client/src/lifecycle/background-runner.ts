@@ -18,6 +18,11 @@
  *   FOREGROUND ──background──► BACKGROUND_CONNECTED ──control:disconnected──►
  *   BACKGROUND_HIBERNATING ──active──► (resume) ──► FOREGROUND
  *
+ * The strands are hibernated `hibernateDelayMs` after the app goes to the background,
+ * not at once: most trips away (a link into the app, the camera, a picker, the share
+ * sheet) last seconds, and a return within the delay cancels the hibernate, so no
+ * strand is torn down and rebuilt.
+ *
  * BACKGROUND_CONNECTED is **best-effort**: iOS suspends sockets within seconds
  * regardless of `hibernateAll`, Android (with the future foreground service) can
  * hold it longer. We never assume the connection survived — the drop to
@@ -96,9 +101,23 @@ export interface BackgroundRunnerDeps {
 	 * before clearing `resuming` and surfacing a degraded state. Default 15s.
 	 */
 	settleTimeoutMs?: number;
+	/**
+	 * How long after the app goes to the background its strands are hibernated. A return
+	 * within it cancels the hibernate. `0` hibernates at once. Default 30 s.
+	 */
+	hibernateDelayMs?: number;
 }
 
 const DEFAULT_SETTLE_TIMEOUT_MS = 15_000;
+const DEFAULT_HIBERNATE_DELAY_MS = 30_000;
+/**
+ * A hibernate timer firing this far past its time ran late: the app was suspended (iOS,
+ * or Android's freezer) and is likely being woken by its return, whose `active` event may
+ * not have arrived yet. The hibernate is then checked again after
+ * {@link HIBERNATE_RECHECK_MS} rather than run, so a return never hibernates every strand.
+ */
+const HIBERNATE_LATE_MS = 5_000;
+const HIBERNATE_RECHECK_MS = 2_000;
 
 // ── Implementation ──────────────────────────────────────────────────────────────
 
@@ -114,6 +133,7 @@ const DEFAULT_SETTLE_TIMEOUT_MS = 15_000;
  */
 export function createBackgroundRunner(deps: BackgroundRunnerDeps): BackgroundRunner {
 	const settleTimeoutMs = deps.settleTimeoutMs ?? DEFAULT_SETTLE_TIMEOUT_MS;
+	const hibernateDelayMs = deps.hibernateDelayMs ?? DEFAULT_HIBERNATE_DELAY_MS;
 
 	let state: RunnerState = 'foreground';
 	let resuming = false;
@@ -124,6 +144,8 @@ export function createBackgroundRunner(deps: BackgroundRunnerDeps): BackgroundRu
 	let subscription: AppStateSubscription | null = null;
 	let listenedNode: CadreNode | null = null;
 	const pendingTimers = new Set<ReturnType<typeof setTimeout>>();
+	/** The pending hibernate, cancelled by a return to the foreground. */
+	let hibernateTimer: ReturnType<typeof setTimeout> | null = null;
 	// In-flight `awaitControlConnected` teardowns, so `stop()` can abort a settle
 	// mid-flight (removing its `control:connected` listener + timer) instead of
 	// orphaning them — `clearTimeout` alone would leave the listener attached.
@@ -231,16 +253,33 @@ export function createBackgroundRunner(deps: BackgroundRunnerDeps): BackgroundRu
 
 	// ── transition handlers ────────────────────────────────────────────────────────
 
-	// active → background: quiesce non-realtime strands and move to
-	// BACKGROUND_CONNECTED. We do NOT stop the node — the control connection and
-	// realtime strands stay up for as long as the OS permits. A superseding
-	// foreground event (flap) bumps the epoch and owns state after our await.
-	async function handleBackground(): Promise<void> {
-		const myEpoch = ++epoch;
-		setResuming(false); // cancel any in-flight resume settle
-		setDegraded(false);
-		setState('background-connected');
+	function cancelHibernate(): void {
+		if (hibernateTimer === null) return;
+		clearTimeout(hibernateTimer);
+		pendingTimers.delete(hibernateTimer);
+		hibernateTimer = null;
+	}
 
+	/** Hibernate after `delayMs`, unless a newer transition (a return) supersedes `myEpoch`. */
+	function scheduleHibernate(myEpoch: number, delayMs: number): void {
+		cancelHibernate();
+		const due = Date.now() + delayMs;
+		const timer = setTimeout(() => {
+			pendingTimers.delete(timer);
+			hibernateTimer = null;
+			if (!active || epoch !== myEpoch) return;
+			if (Date.now() - due > HIBERNATE_LATE_MS) {
+				scheduleHibernate(myEpoch, HIBERNATE_RECHECK_MS);
+				return;
+			}
+			void hibernateNow();
+		}, delayMs);
+		pendingTimers.add(timer);
+		hibernateTimer = timer;
+	}
+
+	async function hibernateNow(): Promise<void> {
+		// The node as it is now: it may have stopped or been replaced since the app left.
 		const node = deps.getNode();
 		if (!node || !node.running) return; // node null/stopped → no-op safely
 		try {
@@ -250,7 +289,23 @@ export function createBackgroundRunner(deps: BackgroundRunnerDeps): BackgroundRu
 		}
 		// No post-await state write: if a foreground flap superseded us
 		// (epoch changed), that handler now owns the state.
-		void myEpoch;
+	}
+
+	// active → background: move to BACKGROUND_CONNECTED and quiesce non-realtime
+	// strands after `hibernateDelayMs`. We do NOT stop the node — the control
+	// connection and realtime strands stay up for as long as the OS permits. A
+	// superseding foreground event (flap) bumps the epoch and cancels the hibernate.
+	async function handleBackground(): Promise<void> {
+		const myEpoch = ++epoch;
+		setResuming(false); // cancel any in-flight resume settle
+		setDegraded(false);
+		setState('background-connected');
+		if (hibernateDelayMs > 0) {
+			scheduleHibernate(myEpoch, hibernateDelayMs);
+			return;
+		}
+		cancelHibernate();
+		await hibernateNow();
 	}
 
 	// background → active: full resume. Ensure the node is running (cold-start via
@@ -259,6 +314,7 @@ export function createBackgroundRunner(deps: BackgroundRunnerDeps): BackgroundRu
 	// cleanly rather than racing a hibernate.
 	async function handleForeground(): Promise<void> {
 		const myEpoch = ++epoch;
+		cancelHibernate(); // back within the delay: nothing was torn down
 		setDegraded(false);
 		setResuming(true);
 
@@ -335,6 +391,7 @@ export function createBackgroundRunner(deps: BackgroundRunnerDeps): BackgroundRu
 		pendingSettles.clear();
 		for (const timer of pendingTimers) clearTimeout(timer);
 		pendingTimers.clear();
+		hibernateTimer = null;
 		setResuming(false);
 		setDegraded(false);
 	}

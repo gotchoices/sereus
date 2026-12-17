@@ -275,7 +275,7 @@ runner.onStateChange(() => render(runner.state, runner.resuming, runner.degraded
 runner.start();   // once the node is running; runner.stop() on logout
 ```
 
-- **On `background`** it hibernates the node's strands and leaves the control connection up for as long as the OS allows. `state` becomes `background-connected`, then `background-hibernating` when the control network disconnects.
+- **On `background`** it hibernates the node's strands after `hibernateDelayMs` (default 30 s; `0` at once) and leaves the control connection up for as long as the OS allows. A return within the delay cancels the hibernate, so a short trip away (a link into the app, the camera, a picker) rebuilds nothing. `state` becomes `background-connected`, then `background-hibernating` when the control network disconnects.
 - **On `active`** it starts the node again if the OS killed it, then waits up to `settleTimeoutMs` (default 15 s) for the control network to reconnect. `resuming` is `true` meanwhile, and `degraded` is `true` if the wait ran out.
 - **`inactive`** does nothing, and a later transition wins over an earlier one still in progress.
 
