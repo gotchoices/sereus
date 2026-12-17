@@ -31,6 +31,12 @@ export interface NotifierStatus {
 	 * `false` (none, or none heard from lately), or null while unknown.
 	 */
 	machineAwake: boolean | null;
+	/**
+	 * The last change made here (notices turned on, changed or off) is still on its way to the
+	 * person's other machines: until it arrives they act on the previous setting. False when it has
+	 * arrived, or the backend cannot tell.
+	 */
+	saving: boolean;
 }
 
 /**

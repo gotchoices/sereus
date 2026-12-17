@@ -181,6 +181,11 @@ export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOpt
 			}
 			await h.database.exec('delete from notifier.Registration where Device = ? and SAppId = ?', [deviceId(requireNode()), opts.sAppId]);
 		}),
+		async whenSaved() {
+			// Only a handle this backend already opened: nothing written here, nothing to wait for.
+			const h = opened?.handle;
+			if (h) await h.offline.whenDrained();
+		},
 		async seen(at, present) {
 			// The message first: it is what reaches a cadron before a phone is suspended.
 			presence = { present, heard: new Set() };
