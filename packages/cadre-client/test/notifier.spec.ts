@@ -82,3 +82,41 @@ describe('createNotifierModel', () => {
 		expect(refused.ok ? null : refused.error).toMatchObject({ kind: 'notifier-unreachable', reason: '403', retryable: false });
 	});
 });
+
+describe('createNotifierModel: a change on its way to the other machines', () => {
+	it('says saving from save or clear until the backend says it arrived; only the latest change clears it', async () => {
+		const arrivals: Array<() => void> = [];
+		let changes = 0;
+		const model = createNotifierModel({
+			notice,
+			backend: {
+				register: async () => ({ ok: true, value: undefined }),
+				unregister: async () => ({ ok: true, value: undefined }),
+				seen: async () => undefined,
+				delivery: async () => ({ lastSentAt: null, lastFailure: null }),
+				whenSaved: () => new Promise<void>((resolve) => { arrivals.push(resolve); }),
+			},
+			onChange: () => { changes++; },
+		});
+		const settings: NotifierSettings = { provider: 'ntfy', config: 'ntfys://ntfy.sh/sereus-abc' };
+		const saving = async () => value(await model.status()).saving;
+
+		expect(await saving()).toBe(false);
+		await model.save(settings);
+		expect(await saving()).toBe(true);
+		await model.clear();
+		arrivals[0]!();
+		await new Promise((r) => setTimeout(r, 0));
+		expect(await saving(), 'the first arrival is not the latest change').toBe(true);
+		arrivals[1]!();
+		await new Promise((r) => setTimeout(r, 0));
+		expect(await saving()).toBe(false);
+		expect(changes).toBeGreaterThanOrEqual(3);
+	});
+
+	it('never says saving for a backend that keeps nothing elsewhere', async () => {
+		const model = createNotifierModel({ notice });
+		await model.save({ provider: 'ntfy', config: 'ntfys://ntfy.sh/sereus-abc' });
+		expect(value(await model.status()).saving).toBe(false);
+	});
+});

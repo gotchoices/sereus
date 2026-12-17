@@ -31,6 +31,12 @@ export interface NotifierBackend {
 	test?(settings: NotifierSettings, notice: Notice): Promise<CadreResult<void> | null>;
 	/** What the senders last did for this device, when the backend knows. */
 	delivery(): Promise<{ lastSentAt: number | null; lastFailure: { at: number; message: string } | null }>;
+	/**
+	 * Resolves once this device's writes to where registrations live have reached the person's
+	 * other machines (an extension's write queue has drained). Absent when the backend keeps
+	 * nothing elsewhere.
+	 */
+	whenSaved?(): Promise<void>;
 }
 
 /** A device-local value: one small text. */
@@ -109,6 +115,26 @@ export function createNotifierModel(opts: NotifierModelOptions): NotifierModel {
 		ticker = setTimeout(tick, presenceEveryMs);
 	};
 
+	/**
+	 * A change is on its way to the person's other machines: set by save and clear, cleared when the
+	 * backend says it arrived. A later change restarts it; only the latest one clears it.
+	 */
+	let saving = false;
+	let savingRound = 0;
+	const followSaving = (): void => {
+		if (!backend.whenSaved) return;
+		const round = ++savingRound;
+		saving = true;
+		opts.onChange?.();
+		void backend.whenSaved()
+			.catch((err: unknown) => log.warn('[notifier] could not follow the change to the other machines:', err))
+			.finally(() => {
+				if (round !== savingRound) return;
+				saving = false;
+				opts.onChange?.();
+			});
+	};
+
 	return {
 		providers: () => NOTIFIER_PROVIDERS,
 		prepare: (provider, input) => notifierSettings(provider, input),
@@ -122,11 +148,13 @@ export function createNotifierModel(opts: NotifierModelOptions): NotifierModel {
 		async save(settings) {
 			const done = await backend.register(settings);
 			if (done.ok && opts.backend) await write((s) => { s.settings = settings; });
+			if (done.ok) followSaving();
 			return done;
 		},
 		async clear() {
 			const done = await backend.unregister();
 			if (done.ok && opts.backend) await write((s) => { delete s.settings; });
+			if (done.ok) followSaving();
 			return done;
 		},
 		async status(): Promise<CadreResult<NotifierStatus>> {
@@ -158,6 +186,7 @@ export function createNotifierModel(opts: NotifierModelOptions): NotifierModel {
 				lastSentAt: delivery.lastSentAt,
 				lastFailure,
 				machineAwake,
+				saving,
 			});
 		},
 		present(present) {

@@ -171,6 +171,11 @@ accepted, since the extension database has no atomic claim (below).
 - **`Registration.Device` is not checked against the writer.** Any machine of the party can write
   or delete another device's row; the extension's trust boundary is the party
   ([the trust boundary](extensions.md#the-trust-boundary)).
+- **A change takes effect when it reaches the cadrons.** Turning notices on, changing the service
+  or turning them off is a queued write to the extension, and each cadron acts on the setting it
+  holds until the change arrives (on a slow phone, minutes): one more notice can come after
+  turning off. The model's `status().saving` is true from the change until the device's queue
+  has drained, so an app can say so (a clock beside the setting) rather than hide it.
 - **An idle default costs a control read a minute.** cadre-host loads the package on every node, and
   until the party installs the extension the host re-checks it every
   `EXTENSION_ACTIVATION_RETRY_MS` (60 s). `"extensions": []` removes it.
