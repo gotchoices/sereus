@@ -205,6 +205,11 @@ export async function start(ctx: NodeExtensionContext): Promise<void> {
 		if (request.kind === 'presence') {
 			reported.set(`${from.peerId}\u0000${request.sAppId}`, { Device: from.peerId, SAppId: request.sAppId, At: Date.now(), Present: request.present ? 1 : 0 });
 			ctx.log('%s %s (%s)', from.peerId.slice(-8), request.present ? 'is in the app' : 'left the app', request.sAppId);
+			// The device is reachable now, so a read refreshes this machine's view of the tables.
+			// Once the device is away the extension's gate closes, and a read is served from that
+			// view without a refresh: a registration the device wrote is seen only if a read
+			// refreshed after it landed (sereus#95). Not awaited: the reply does not wait on it.
+			void read().catch((err) => ctx.log('refreshing on presence failed: %s', describeThrown(err)));
 			return encodeNotifierMessage({ ok: true, value: undefined });
 		}
 		const result = await send(request.settings, request.notice);
