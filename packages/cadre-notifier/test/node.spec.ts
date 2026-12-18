@@ -167,6 +167,18 @@ describe('the notifier package', () => {
 		expect(received).toHaveLength(1);
 	}, 15_000);
 
+	it('a presence message reads the tables, so the view is refreshed while the device is reachable', async () => {
+		const db = await extensionDb();
+		const { ctx, call } = context(db);
+		await pkg.start(ctx);
+		const reads: string[] = [];
+		const evalSql = db.eval.bind(db);
+		db.eval = ((sql: string, ...rest: unknown[]) => { reads.push(sql); return (evalSql as (...a: unknown[]) => unknown)(sql, ...rest); }) as typeof db.eval;
+		await call({ kind: 'presence', sAppId: 'chat', present: true }, 'phone');
+		await settle(50);
+		expect(reads.some((sql) => /from notifier\.Registration/.test(sql))).toBe(true);
+	});
+
 	it('a device that says it left is told at once, though its durable mark still says present', async () => {
 		const { base, received } = service();
 		const db = await extensionDb();

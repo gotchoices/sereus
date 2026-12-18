@@ -179,6 +179,13 @@ accepted, since the extension database has no atomic claim (below).
 - **Smaller costs and races** (presence written every 2 minutes, a second install on retry, a slow
   send sent twice from one machine, the model's timers never disposed) are listed in ticket
   `debt-notifier-follow-ups`.
+- **A cadron reads its own view while the device is away.** An extension's database is always in
+  offline mode, and its gate is closed while any party machine is out of reach, so a read then is
+  served from this machine's view without a refresh. A registration the device wrote is seen only
+  once a read has refreshed after it landed: the package reads on every presence message, which
+  arrives only while the device is reachable. A cadron that starts, or restarts, while the device
+  is away, and has not refreshed since the registration, sends nothing until the device is back
+  (sereus#95).
 - **No writer identity on an arrival.** Without it, "not your own write" is approximated by
   presence, and an arrival while the person is in the app on another device tells nobody.
 - **No atomic claim.** The extension database has no conditional write, so "exactly one sender"
