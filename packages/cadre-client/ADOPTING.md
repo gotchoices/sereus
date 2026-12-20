@@ -124,6 +124,7 @@ const host: CadreHost = {
 | A seed for a node not created yet | `cadre.createSeed()` (authorizes nothing) | |
 | Remove a cadron | `cadre.planRemoval(peerId)` for the confirmation, then `cadre.removeMachine(peerId)` | `client.changes.removed(peerId => …)` |
 | Back up the owner key (behind a confirmed, private reveal) | `cadre.exportOwnerKey()` | |
+| Show one cadron in full (a detail view, loaded when opened) | `cadre.detail(peerId)`: its addresses and their reach, how it came in, live connections, what it announced (software, whether it relays), the strands it serves | re-read on `client.changes.cadre` while open |
 | Relays | `client.relays.get()` / `set(addrs)` | |
 | Whether anybody can reach this device | `client.reachability.get()` | `reachabilityStore(client)` |
 | Preferred cadrons, their names, addresses per invitation | `client.invitations.preferences()` / `setPreferences(changes)` | re-read on `client.changes.invitations` |

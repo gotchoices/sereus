@@ -412,3 +412,80 @@ describe('whether an invitation is ready to hand out', () => {
 		expect(asks.filter(t => t === 'slow')).toEqual(['slow', 'slow']);
 	});
 });
+
+describe('one cadron in detail', () => {
+	const ownerKey = 'OWNERKEYownerkeyOWNERKEY';
+	const homeAddr = '/dns4/home.example/tcp/4002/ws/p2p/server';
+	const relayedAddr = '/dns4/relay.example/tcp/443/wss/p2p/R/p2p-circuit/p2p/server';
+	const opened = 1_700_000_000_000;
+
+	function detailHost(opts: { vouchUsage?: string | null; identified?: boolean; strandsHang?: boolean } = {}) {
+		const control = Object.assign(new EventTarget(), {
+			peerStore: {
+				get: async () => {
+					if (opts.identified === false) throw new Error('not found');
+					return {
+						metadata: new Map([['AgentVersion', new TextEncoder().encode('cadre-host/2.5.0')]]),
+						protocols: ['/sereus/control/1.0.0', '/libp2p/circuit/relay/0.2.0/hop'],
+					};
+				},
+			},
+		});
+		const strandPeers: Record<string, Array<{ peerId: string; role: 'client' | null }>> = {
+			s1: [{ peerId: 'server', role: null }, { peerId: 'self', role: null }],
+			s2: [{ peerId: 'server', role: 'client' }],
+			s3: [{ peerId: 'self', role: null }],
+		};
+		return fakeHost({
+			machines: [{ ...server, vouchedBy: ownerKey } as Machine],
+			connectedTo: ['server'],
+			control,
+			extra: {
+				listMembers: () => Promise.resolve([{ peerId: 'server', multiaddr: `${homeAddr},${relayedAddr}`, vouchOwner: ownerKey, vouchUsage: opts.vouchUsage ?? null }]),
+				getOwnerSigner: () => ({ publicKey: ownerKey }),
+				getConnectionPaths: () => ({ paths: [
+					{ peerId: 'server', remoteAddr: homeAddr, kind: 'direct', transport: 'websocket', direction: 'outbound', openedAtMs: opened },
+					{ peerId: 'other', remoteAddr: '/ip4/1.2.3.4/tcp/1', kind: 'direct', transport: 'tcp', direction: 'inbound', openedAtMs: null },
+				] }),
+				getControlDatabase: () => ({
+					queryStrands: () => Promise.resolve([{ Id: 's1' }, { Id: 's2' }, { Id: 's3' }]),
+					queryStrandPeers: (id: string) => (opts.strandsHang ? new Promise(() => {}) : Promise.resolve(strandPeers[id] ?? [])),
+				}),
+			},
+		});
+	}
+
+	it('gathers its addresses, admission, connection, identity and strands', async () => {
+		const result = await createCadreClient(detailHost()).cadre.detail!('server');
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		const d = result.value;
+		expect(d.machine.peerId).toBe('server');
+		expect(d.addresses).toEqual([
+			{ address: homeAddr, reach: 'anywhere', relayed: false },
+			{ address: relayedAddr, reach: 'anywhere', relayed: true },
+		]);
+		expect(d.admission).toEqual({ kind: 'owner', ownerFingerprint: 'OWNERKEY', byThisDevice: true });
+		expect(d.connections).toEqual([{ address: homeAddr, path: 'direct', transport: 'websocket', direction: 'outbound', since: opened }]);
+		expect(d.identity).toEqual({ agent: 'cadre-host/2.5.0', relays: true, protocols: ['/libp2p/circuit/relay/0.2.0/hop', '/sereus/control/1.0.0'] });
+		expect(d.strands).toEqual({ serves: ['s1'], reads: ['s2'], total: 3 });
+	});
+
+	it('says a cadron came in by invitation', async () => {
+		const result = await createCadreClient(detailHost({ vouchUsage: 'usage-1' })).cadre.detail!('server');
+		expect(result.ok && result.value.admission).toEqual({ kind: 'invitation', issuerFingerprint: 'OWNERKEY' });
+	});
+
+	it('leaves out what it cannot learn in time, rather than failing', async () => {
+		const result = await createCadreClient(detailHost({ identified: false, strandsHang: true }), { controlReadMs: 30 }).cadre.detail!('server');
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.value.identity).toBeNull();
+		expect(result.value.strands).toBeNull();
+	});
+
+	it('fails not-found for a peer id no cadron has', async () => {
+		const result = await createCadreClient(detailHost()).cadre.detail!('nobody');
+		expect(result.ok ? null : result.error.kind).toBe('not-found');
+	});
+});

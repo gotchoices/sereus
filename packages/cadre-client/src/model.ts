@@ -153,7 +153,74 @@ export interface CadreModel {
 	 * the cadre: only behind an explicit, confirmed action, and never logged.
 	 */
 	exportOwnerKey(): Promise<CadreResult<string>>;
+	/**
+	 * Everything this device knows about one cadron, for a detail view opened on demand: more
+	 * reads than `status()` (one per strand of the party), so not for a list. Optional, so an
+	 * implementation without it (a mock, an older client) still satisfies the model; a screen
+	 * falls back to the summary. Fails `not-found` when no cadron has that peer id.
+	 */
+	detail?(peerId: string): Promise<CadreResult<CadronDetail>>;
 }
+
+/** One address a cadron published, judged for where it can be reached from. */
+export type CadronAddress = {
+	address: string;
+	/** `anywhere`: a public IP or a DNS name (a relayed address is judged by its relay); `home-network` otherwise. */
+	reach: NodeReach;
+	/** Through a relay (`/p2p-circuit`). */
+	relayed: boolean;
+};
+
+/** One open connection from this device to the cadron. */
+export type CadronConnection = {
+	/** The address the connection uses. */
+	address: string;
+	/** `direct`, or `relayed` through a circuit relay. */
+	path: 'direct' | 'relayed';
+	/** As cadre-core classifies it: `websocket`, `webrtc`, `webrtc-direct`, `circuit-relay`, `tcp` or `unknown`. */
+	transport: string;
+	/** `outbound`: this device dialed it. */
+	direction: 'inbound' | 'outbound';
+	/** When it opened (epoch ms), when libp2p records it. */
+	since: number | null;
+};
+
+/** What a cadron said about itself when this device identified it (libp2p identify). */
+export type CadronIdentity = {
+	/** Its software, as it reports it: free text, not a version to compare. */
+	agent: string | null;
+	/** It offers a circuit relay, so other machines can reach the party through it. */
+	relays: boolean;
+	/** Every protocol it announced, for whoever needs the detail. */
+	protocols: string[];
+};
+
+/** How a cadron came into the cadre. */
+export type CadronAdmission =
+	/** An owner key vouched for it (a claim, or an owner adding it by address). */
+	| { kind: 'owner'; ownerFingerprint: string; /** It is the owner key this device signs with. */ byThisDevice: boolean }
+	/** It redeemed a cadre invitation; `issuerFingerprint` is the owner key that issued it. */
+	| { kind: 'invitation'; issuerFingerprint: string | null };
+
+/** Everything this device knows about one cadron (`CadreModel.detail`). */
+export type CadronDetail = {
+	/** The summary `status()` gives: name, presence, trust, preference. */
+	machine: CadreMachine;
+	/** Its published addresses, judged; empty when this device has seen none. */
+	addresses: CadronAddress[];
+	/** How it came into the cadre; null when its record does not say, and for this device. */
+	admission: CadronAdmission | null;
+	/** Open connections from this device to it now; empty when not connected. */
+	connections: CadronConnection[];
+	/** What it said about itself when identified; null when this device holds no connection to ask over. */
+	identity: CadronIdentity | null;
+	/**
+	 * The party's strands it takes part in: `serves` (it stores the strand's data) and `reads` (it
+	 * takes part without storing any), out of `total` strands the party holds. Null when the reads
+	 * did not finish in time.
+	 */
+	strands: { serves: string[]; reads: string[]; total: number } | null;
+};
 
 /**
  * Who answers an invitation from this device:

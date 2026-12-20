@@ -64,6 +64,7 @@ await client.cadre.createSeed();              // for a node not created yet; aut
 
 const plan = await client.cadre.planRemoval(peerId);     // invitations it closes, closed strands re-keyed
 await client.cadre.removeMachine(peerId);                // the complete removal; `removal-refused` for self / no owner key
+const detail = await client.cadre.detail?.(peerId);       // one cadron in full, on demand: addresses, admission, connections, identity, strands
 client.changes.removed(peerId => forgetSavedAddresses(peerId)); // here, or found gone on a re-read
 
 const inbox = nodeCodeInbox();                // hold a code that arrives before the screen can show it

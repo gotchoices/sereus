@@ -21,9 +21,10 @@
  * and open ports (a server, a rented node) is the case this is for.
  */
 import { MachineRemovalRefusedError, readOwnerPrivateKey, type CadreNode, type ClaimNodeResult } from '@serfab/cadre-core';
+import { toString as uint8ArrayToString } from 'uint8arrays';
 import type {
-	CadreMachine, CadreModel, CadreStatus, CadreView, InvitationsModel, InvitationsView, Reachability, ReachabilityModel, ReachabilityView,
-	ReachedVia, RelaysModel,
+	CadreMachine, CadreModel, CadreStatus, CadreView, CadronAdmission, CadronDetail, CadronIdentity, InvitationsModel, InvitationsView,
+	Reachability, ReachabilityModel, ReachabilityView, ReachedVia, RelaysModel,
 } from '../model.js';
 import { ownerFingerprint } from '../model.js';
 import { addressComponents, nodeReach } from '../address.js';
@@ -37,6 +38,9 @@ import { createInvitations } from './invitations.js';
 import { createNotifierModel } from '../notifier-model.js';
 import { createExtensionNotifierBackend } from './notifier-backend.js';
 import type { Notice, NotifierModel, NotifierView } from '../notifier.js';
+
+/** The protocol a node offering a circuit relay announces (`@libp2p/circuit-relay-v2`'s hop). */
+const RELAY_HOP_PROTOCOL = '/libp2p/circuit/relay/0.2.0/hop';
 
 export interface CadreClientOptions {
 	/**
@@ -394,6 +398,70 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 				: host.ownerKeyStore ? await readOwnerPrivateKey(host.ownerKeyStore) : undefined;
 			if (!key) throw new CadreFailure('not-supported', 'This device holds no owner key to export.');
 			return key;
+		}),
+
+		detail: peerId => cadreAttempt(async (): Promise<CadronDetail> => {
+			const node = requireNode();
+			// The summary first: the same record the list shows, so the two never disagree.
+			const status = await cadre.status();
+			if (!status.ok) throw new CadreFailure(status.error.kind, status.error.message, { reason: status.error.reason, cause: status.error.cause });
+			const machine = status.value.machines.find(m => m.peerId === peerId);
+			if (!machine) throw new CadreFailure('not-found', 'No cadron of this cadre has that id.');
+			const self = machine.thisDevice;
+
+			const addresses = (self ? node.getMultiaddrs().map(a => a.toString()) : machine.addresses)
+				.map(address => ({ address, reach: nodeReach([address]), relayed: address.includes('/p2p-circuit') }));
+
+			// How it came in: the owner key that vouched it, or the invitation it redeemed.
+			let admission: CadronAdmission | null = null;
+			if (!self) {
+				const [members, records] = await Promise.all([
+					withTimeout(node.listMembers(), controlReadMs, 'listMembers').catch(() => []),
+					withTimeout(node.listMachines(), controlReadMs, 'listMachines').catch(() => []),
+				]);
+				const row = members.find(m => m.peerId === peerId);
+				const voucher = records.find(r => r.peerId === peerId)?.vouchedBy ?? row?.vouchOwner ?? null;
+				if (row?.vouchUsage) admission = { kind: 'invitation', issuerFingerprint: voucher ? ownerFingerprint(voucher) : null };
+				else if (voucher) {
+					admission = { kind: 'owner', ownerFingerprint: ownerFingerprint(voucher), byThisDevice: voucher === node.getOwnerSigner()?.publicKey };
+				}
+			}
+
+			const connections = self ? [] : node.getConnectionPaths().paths
+				.filter(p => p.peerId === peerId)
+				.map(p => ({ address: p.remoteAddr, path: p.kind, transport: p.transport, direction: p.direction, since: p.openedAtMs }));
+
+			// What it said about itself, from libp2p identify over a live control connection.
+			let identity: CadronIdentity | null = null;
+			const control = node.getControlNode();
+			const connection = self ? undefined : control?.getConnections().find(c => c.remotePeer.toString() === peerId);
+			if (control && connection) {
+				try {
+					const peer = await withTimeout(control.peerStore.get(connection.remotePeer), controlReadMs, 'peerStore.get');
+					const agent = peer.metadata.get('AgentVersion');
+					const protocols = [...peer.protocols].sort();
+					identity = { agent: agent ? uint8ArrayToString(agent) : null, relays: protocols.includes(RELAY_HOP_PROTOCOL), protocols };
+				} catch { /* not identified yet: no identity */ }
+			}
+
+			// The party's strands it takes part in: one read per strand, so only here, on demand.
+			let strands: CadronDetail['strands'] = null;
+			const db = node.getControlDatabase();
+			if (db) {
+				try {
+					const rows = await withTimeout(db.queryStrands(), controlReadMs, 'queryStrands');
+					const peers = await withTimeout(Promise.all(rows.map(r => db.queryStrandPeers(r.Id))), controlReadMs * 2, 'queryStrandPeers');
+					const serves: string[] = [];
+					const reads: string[] = [];
+					peers.forEach((list, i) => {
+						const entry = list.find(p => p.peerId === peerId);
+						if (entry) (entry.role === 'client' ? reads : serves).push(rows[i]!.Id);
+					});
+					strands = { serves, reads, total: rows.length };
+				} catch { strands = null; }
+			}
+
+			return { machine, addresses, admission, connections, identity, strands };
 		}),
 	};
 
