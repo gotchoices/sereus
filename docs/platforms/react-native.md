@@ -60,7 +60,7 @@ Each patch except the timer wrapper tests for the API and does nothing where the
 
 | API | Required by | Notes |
 |---|---|---|
-| `crypto.getRandomValues` | `@noble/hashes`, `@noble/curves`, `@libp2p/crypto` | From `react-native-get-random-values`. There is no `Math.random` fallback: without the native module the import fails. |
+| `crypto.getRandomValues` | `@noble/hashes`, `@noble/curves`, `@libp2p/crypto` | From `react-native-get-random-values`. The kit adds no `Math.random` fallback: without the native module the first call throws. |
 | `crypto.subtle.digest` | multiformats' browser SHA-2, which hashes every Optimystic block | SHA-256 and SHA-512 over `@noble/hashes`; replaced by a native hash when quick-crypto loads ([Native crypto](#native-crypto)). |
 | `TextDecoder` | `uint8arrays`, at module scope (libp2p, multiformats, yamux) | UTF-8 only; another encoding throws `RangeError`. Expo SDK 52 and later provide one, so this arm runs on bare React Native. |
 | `structuredClone` | `@optimystic/db-core` | Copies plain data, typed arrays, `Date`, `RegExp`, `Map` and `Set` directly. A graph holding anything else goes whole to `@ungap/structured-clone`, which is several times slower. |
@@ -170,7 +170,7 @@ The kit does not stub `path`, `fs` or `http2`. cadre-core keeps the code that ne
 
 The resolver applies three rules in this order. The comments in `packages/cadre-rn/metro/index.cjs` have the full reasoning.
 
-**1. The kit's peer dependencies resolve from the app.** An import of `react-native`, of any module in the kit's `peerDependencies`, or of a subpath of one resolves as if a file in `projectRoot` imported it, whoever the importer is. Otherwise a monorepo bundles a copy hoisted to the repository root beside the app's. Native code is linked only for the app's own dependencies, so a second copy is JavaScript that does not match the native side: two copies of `react-native-webrtc` each number their peer connections from zero.
+**1. The kit's peer dependencies resolve from the app.** An import of `react-native`, of any module in the kit's `peerDependencies`, or of a subpath of one resolves as if a file in `projectRoot` imported it, whoever the importer is. Otherwise a monorepo bundles a copy hoisted to the repository root beside the app's, and an app on a newer `react-native-webrtc` than `@libp2p/webrtc` depends on bundles both. Native code is linked only for the app's own dependencies, so a second copy is JavaScript that does not match the native side: two copies of `react-native-webrtc` each number their peer connections from zero.
 
 **2. `@babel/runtime/*` resolves to the CommonJS helper in the app's copy.** Metro's Babel output calls `require()` on these helpers and expects the function itself. An app whose condition list puts `import` ahead of `require` otherwise gets the ESM wrapper, and the bundle fails at startup with `_interopRequireDefault is not a function`. The app's copy is the one [the version requirement](#babel-helpers-must-be-7292-or-newer) applies to.
 
@@ -347,6 +347,7 @@ After upgrading `@babel/runtime` or changing `metro.config.js`, restart Metro wi
 
 - **A phone that other parties must dial needs a dedicated relay.** It cannot listen. It can hold its reservation on its party's own always-on node when that node's address is given as `relayAddrs`, but then only the party's own machines can reach it: a party-run relay closes another party's connection through it, and nothing supplies the node's address automatically ([Relaying for other parties](../network/relay.md#relaying-for-other-parties); ticket `feat-phone-relays-through-its-own-always-on-node`).
 - **The phone cannot dial `/webrtc-direct` addresses.** The kit's WebRTC support is the relayed-connection upgrade only (ticket `rn-webrtc-direct-dial`).
+- **`react-native-webrtc` above 124 and `react-native-get-random-values` 2.x have not been run on a device.** The kit accepts them for apps on a newer React Native, because the JavaScript of 155 and 2.1 still provides what it uses. Moving the reference app to them would settle it.
 - **iOS App Transport Security is unverified.** The plugin changes nothing on iOS, and whether ATS applies to React Native's WebSocket has not been established. An iPhone release build dialing a public `/dns4/…/ws` address would settle it; if ATS refuses the dial, the plugin needs an ATS exception.
 - **Surviving a power cut has not been checked on a phone.** The synced write path is tested in Node over another LevelDB binding; neither this project nor Optimystic has run `@optimystic/rn-leveldb` on a device or cut a phone's power. What the syncs cost on phone storage is not measured either. Founding a party alone and storing a blob make the most of them: one or more for each commit, and one for each 256 KiB piece.
 - **Native Noise crypto has not been measured on a device.** Whether each mode stops the connection drops that pure-JavaScript crypto causes is not known, and `full` has had less use than `symmetric` (ticket `rn-native-noise-crypto-device-run`).

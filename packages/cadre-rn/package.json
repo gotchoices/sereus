@@ -102,11 +102,11 @@
     "@craftzdog/react-native-buffer": "^6.1.2",
     "@serfab/cadre-core": "workspace:^",
     "react-native": ">=0.79.0",
-    "react-native-get-random-values": "^1.11.0",
+    "react-native-get-random-values": "^1.11.0 || ^2.0.0",
     "react-native-nitro-modules": ">=0.31.2",
     "react-native-quick-base64": ">=3.0.0",
     "react-native-quick-crypto": "^1.1.7",
-    "react-native-webrtc": "^124.0.6"
+    "react-native-webrtc": ">=124.0.6"
   },
   "peerDependenciesMeta": {
     "@craftzdog/react-native-buffer": {

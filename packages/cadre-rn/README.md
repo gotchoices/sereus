@@ -18,8 +18,8 @@ React Native links native code only for an app's own direct dependencies, so the
 
 | Subpath | The app installs |
 |---|---|
-| `/polyfills` | `react-native-get-random-values` (`^1.11.0`) |
-| `/polyfills/webrtc` | `react-native-webrtc` (`^124.0.6`), and `@libp2p/webrtc` for the transport |
+| `/polyfills` | `react-native-get-random-values` (`^1.11.0`, or `^2.0.0` on React Native 0.81 or newer). The reference app runs 1.x; 2.x is accepted but untested by us. |
+| `/polyfills/webrtc` | `react-native-webrtc` (`>=124.0.6`), and `@libp2p/webrtc` for the transport. The reference app runs `react-native-webrtc` 124; newer versions are accepted but untested by us. |
 | `/polyfills/native-crypto`, `/noise-crypto` | `react-native-quick-crypto` (`^1.1.7`), `react-native-nitro-modules` (`>=0.31.2`), `react-native-quick-base64` (`>=3.0.0`) |
 | `/phone-node` | `@serfab/cadre-core`, `@optimystic/rn-leveldb` (`^3.12.0`), and a secure-store module (`expo-secure-store`, or the bare app's own) |
 | `/lifecycle`, `/node-local`, `/key-store` | `@serfab/cadre-core` (and `@serfab/cadre-client` for `/lifecycle`); the secure-store module for the last two |
@@ -29,6 +29,8 @@ React Native links native code only for an app's own direct dependencies, so the
 | `/metro`, the config plugin | Nothing |
 
 `@craftzdog/react-native-buffer`, which `/noise-crypto` imports, is installed by quick-crypto; under a package manager that does not hoist (pnpm's default layout), list it in the app too. The kit's other dependencies, the default transports (`@libp2p/websockets`, `@libp2p/circuit-relay-v2`) and `@optimystic/db-p2p-storage-rn` among them, are ordinary dependencies the app does not list.
+
+`@libp2p/webrtc` 6.x, the version cadre-core uses, depends on `react-native-webrtc` `^124.0.6` itself, so an app on a newer one gets a second copy under `node_modules`. No override is needed: [`withCadreMetro`](#metro) resolves every import of it to the app's copy, so the bundle holds one. An app that does not use `withCadreMetro` must force one version through its package manager (`resolutions` or `overrides`).
 
 ## First run
 

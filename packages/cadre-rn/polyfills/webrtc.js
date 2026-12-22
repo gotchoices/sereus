@@ -7,8 +7,8 @@
 // why), and those read the WebRTC engine off the GLOBAL surface:
 // `get-rtcpeerconnection.browser.js` calls a bare `new RTCPeerConnection(…)`.
 // react-native-webrtc's `registerGlobals()` installs exactly that native surface
-// (RTCPeerConnection / RTCSessionDescription / RTCIceCandidate / RTCDataChannel /
-// …) onto `global`. Its `webrtc/index.js`, used by the relayed-connection upgrade,
+// (RTCPeerConnection / RTCSessionDescription / RTCIceCandidate / …) onto `global`.
+// @libp2p/webrtc's `webrtc/index.js`, used by the relayed-connection upgrade,
 // resolves to the `react-native` variant instead, which imports the same classes from
 // react-native-webrtc directly (both checked in the reference app's Android export,
 // 2026-09-26). So this module and @libp2p/webrtc must resolve one copy of
