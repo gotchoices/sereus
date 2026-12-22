@@ -191,7 +191,8 @@ What a screen has to allow for:
 - **Not known is not saved.** Before the node first starts there are no records, an extension never opened on this device has none, and an uninstalled extension's has ended. The saved mark is false for all three. The unfinished list is empty for all three, so it means nothing until the node has run.
 - **A refused write needs its own message.** A write that an extension's queue gave up is a `write-failed` gap on that extension's record and on `control-writes`. Neither reads saved again until the app has told the person and called `handle.offline.acknowledge(transactionId)`.
 - **`pursuing` belongs to one record.** Whether a feature's settings are being worked on now is in its extension's own record. `control-writes` can be `pursuing` for other blocks while that extension's queue waits for a machine.
-- **A cadre of one machine never reads saved.** The gap is `no-other-machine`, so the screen offers to add a cadron instead of showing a wait.
+- **A store is current only while something is subscribed to it.** For a single check, such as one before closing, read `client.actions` instead: `writesHeld(client.actions.forSubject('control-writes', 'control'))`.
+- **A cadre of one machine does not read saved** once this device has written anything. The gap is `no-other-machine`, so the screen offers to add a cadron instead of showing a wait.
 - **The node writes for itself too.** Its address record and the notifier's presence mark, each renewed every few minutes, can turn the cadre-wide mark and the unfinished list for a moment. A screen showing either waits a few seconds before it reacts.
 
 ## What re-reads a store

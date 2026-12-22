@@ -79,6 +79,7 @@ export interface NotifierModelOptions {
 export function createNotifierModel(opts: NotifierModelOptions): NotifierModel {
 	const log = opts.log ?? console;
 	let state: State = {};
+	/** The read of the slot; null before it, and after one that failed, so that the next use tries again. */
 	let loading: Promise<void> | null = null;
 	let memory = '';
 	const slot: NotifierSlot = opts.slot ?? { load: async () => memory || undefined, save: async (t) => { memory = t; } };
@@ -86,7 +87,8 @@ export function createNotifierModel(opts: NotifierModelOptions): NotifierModel {
 		try {
 			state = JSON.parse((await slot.load()) ?? '{}') as State;
 		} catch (err) {
-			log.warn('[notifier] saved state unreadable, starting afresh:', err);
+			log.warn('[notifier] saved state unreadable, going on without it:', err);
+			loading = null; // the first read is as the client is built, when a phone may still be locked
 		}
 	};
 	const read = async (): Promise<State> => {
@@ -98,6 +100,7 @@ export function createNotifierModel(opts: NotifierModelOptions): NotifierModel {
 		const s = { ...state };
 		change(s);
 		state = s;
+		loading ??= Promise.resolve(); // newer than what the slot holds: not to be read over
 		await slot.save(JSON.stringify(s));
 		opts.onChange?.();
 	};

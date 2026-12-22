@@ -36,6 +36,22 @@ describe('createNotifierModel', () => {
 		expect(value(await model.status()).enabled).toBe(false);
 	});
 
+	it('reads the saved state again when it could not be read as the client was built', async () => {
+		const settings: NotifierSettings = { provider: 'ntfy', config: 'ntfys://ntfy.sh/sereus-test' };
+		let locked = true;
+		const model = createNotifierModel({
+			notice, log: { warn: () => undefined },
+			slot: {
+				load: async () => { if (locked) throw new Error('the phone is locked'); return JSON.stringify({ settings }); },
+				save: async () => undefined,
+			},
+			writes: writable<ActionProgress | undefined>(undefined),
+		});
+		await Promise.resolve(); // the first read, for a change an earlier run left on its way
+		locked = false;
+		expect(value(await model.status()).enabled).toBe(true);
+	});
+
 	it('each offer is made once, and not once notices are set up', async () => {
 		const model = createNotifierModel({ notice });
 		expect(await model.shouldOffer('machine-added')).toBe(true);

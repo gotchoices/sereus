@@ -18,6 +18,7 @@
 
 export interface Readable<T> {
 	subscribe(run: (value: T) => void): () => void;
+	/** The value as last known: kept current only while something is subscribed. */
 	get(): T;
 }
 
