@@ -178,4 +178,4 @@ Two things for whoever does the cut. The payment is the first on this file made 
 
 ## All three at the limit (2026-12-22, `public-reach-names-a-tls-front`)
 
-`docs/network/strand-addressing.md`, `docs/cadre/node.md` and `packages/cadre-cli/README.md` each measure exactly **6,000** words by the gate's own count. That ticket added a sentence or a paragraph to each and paid for it by shortening text around it, so the next addition to any of the three needs an equal cut or the split.
+`docs/network/strand-addressing.md`, `docs/cadre/node.md` and `packages/cadre-cli/README.md` each measure **6,000** words by the gate's own count, or within two of it. That ticket added a sentence or a paragraph to each and paid for it by shortening text around it, so the next addition to any of the three needs an equal cut or the split.

@@ -95,10 +95,11 @@ import type { NetworkConfig } from './types.js';
  * That reach — `network.publicHosts` and `network.publicPorts` together — is the one
  * announce-shaped setting a strand node DOES inherit, and the rule that makes it inheritable
  * is that the hosts name no port: they say where this machine is reached, leaving each node
- * to supply the port it bound itself (`public-address.ts`). It is deliberately NOT a field
- * here, because it is not fixed per build: a manager can replace it while a strand runs, so
- * each vouch reads it off the node that owns it. The two config fields that name a port stay
- * dropped, since that port is the control node's.
+ * to supply the port it bound itself (`public-address.ts`). A TLS front does name a port, the
+ * proxy's, and is inherited because `publicPorts` lists it under the bound port it passes
+ * connections on to. The reach is deliberately NOT a field here, because it is not fixed per
+ * build: a manager can replace it while a strand runs, so each vouch reads it off the node that
+ * owns it. The two announce fields stay dropped, since the port they name is the control node's.
  */
 export interface StrandNodeAddrs {
   /**

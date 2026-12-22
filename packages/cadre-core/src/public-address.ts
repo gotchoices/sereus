@@ -539,10 +539,10 @@ const confirmedDeclared = new WeakMap<object, readonly string[]>();
  *
  * NOTE: a declared host adds one advertised address per reachable port-and-transport, and a TLS
  * front one more on a WebSocket port, so the count is (hosts × reachable suffixes) + fronts —
- * a handful in every configuration seen so far, and libp2p's own cap on observed addresses does not apply to a confirmed one. A formation
- * discloses at most sixteen strand addresses, relayed ones first, so a machine declaring many
- * hosts would start crowding the direct addresses out of that disclosure. If an operator ever
- * needs more than a handful, cap the expansion here.
+ * a handful in every configuration seen so far, and libp2p's own cap on observed addresses does
+ * not apply to a confirmed one. A formation discloses at most sixteen strand addresses, relayed
+ * ones first, so a machine declaring many hosts would start crowding the direct addresses out of
+ * that disclosure. If an operator ever needs more than a handful, cap the expansion here.
  */
 export function vouchPublicAddrs(node: Libp2p | null | undefined, reach: PublicReach, label: string): PublicVouch {
   const none: PublicVouch = { transport: [], observed: [] };
