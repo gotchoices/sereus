@@ -29,6 +29,7 @@ npx eas build --profile development --platform android
 - Yarn 4 workspace resolution on EAS — the `eas-build-pre-install` script activates corepack but EAS may need the full monorepo context. If it fails, we may need `EAS_BUILD_MONOREPO_ROOT` or a custom build hook.
 - `react-native-mmkv` native compilation — requires CMake on Android. EAS images include it by default.
 - Portal resolutions in `.yarnrc.yml` for `@optimystic/*` and `@quereus/*` packages — EAS needs to resolve these. If they point to local paths, the build will fail. Check if they resolve to npm versions.
+- `scripts/eas-build-pre-install.sh` removes only `resolutions` whose value starts with `portal:`, and the root `package.json` now links the sibling checkouts with `link:`. Read from the script, not run: as it stands the hook strips nothing, so the install on EAS would look for `../optimystic` and `../quereus`, which are not there. (Noticed by `adopt-optimystic-1-35-0`.)
 
 ### Phase 2: Install and Verify
 

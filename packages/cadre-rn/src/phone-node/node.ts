@@ -1,13 +1,13 @@
 /**
  * `createPhoneNode` — `@serfab/cadre-core/edge-node`'s `createEdgeNode` over the phone's secure
- * store and rn-leveldb: identity, owner key, joined-strand and strand-move records in the secure
- * store through `SecureStoreKeyStore`, the trusted-owner anchor there too in a slot of its own
- * (`anchorSlotKey`), and a LevelDB database per storage scope plus one for the node-local
+ * store and `@optimystic/rn-leveldb`: identity, owner key, joined-strand and strand-move records in
+ * the secure store through `SecureStoreKeyStore`, the trusted-owner anchor there too in a slot of
+ * its own (`anchorSlotKey`), and a LevelDB database per storage scope plus one for the node-local
  * records. Everything else (the transitions, owner genesis, the saved start, joining another
  * cadre, dissolving the one left, acting on a removal) is the edge node's.
  *
- * Nothing native is imported here. The app passes in its secure store, `rn-leveldb`'s two
- * constructors and its transports, so a Node test runs this code over fakes.
+ * Nothing native is imported here. The app passes in its secure store, `@optimystic/rn-leveldb`'s
+ * two constructors and its transports, so a Node test runs this code over fakes.
  */
 
 import {
@@ -37,7 +37,7 @@ export interface PhoneNodePlatform extends Omit<EdgeNodePlatform, 'keyStore' | '
 	 * `requireAuthentication` off, since background owner writes sign with no user present.
 	 */
 	secureStoreOptions?: SecureStoreKeyStoreOptions;
-	/** `rn-leveldb`'s two constructors, through which every database is opened, and its `destroyDB`. */
+	/** `@optimystic/rn-leveldb`'s two constructors, through which every database is opened, and its `destroyDB`. */
 	leveldb: LevelDBNative;
 	/**
 	 * How many bytes of this device every node over this storage may use, each network separately

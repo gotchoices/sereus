@@ -50,7 +50,7 @@
 		}
 	},
 	"devDependencies": {
-		"@quereus/quereus": "^6.3.0",
+		"@quereus/quereus": "^6.4.0",
 		"@serfab/cadre-core": "workspace:^",
 		"@types/node": "^25.0.10",
 		"rimraf": "^6.1.2",

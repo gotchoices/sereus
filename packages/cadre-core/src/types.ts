@@ -226,7 +226,7 @@ export interface StorageConfig {
    * ```
    *
    * For React Native, `levelDbNodeStorage` from `@optimystic/db-p2p-storage-rn` over an
-   * open LevelDB handle (see `openOptimysticRNDb` over `rn-leveldb`):
+   * open LevelDB handle (see `openOptimysticRNDb` over `@optimystic/rn-leveldb`):
    * ```typescript
    * import { levelDbNodeStorage } from '@optimystic/db-p2p-storage-rn';
    * storage: { open: async (scope) => levelDbNodeStorage(await openDb(`sereus-${scope}`)) }

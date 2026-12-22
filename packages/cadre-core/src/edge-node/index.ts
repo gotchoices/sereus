@@ -2,8 +2,8 @@
  * `@serfab/cadre-core/edge-node` — build and run an edge device's cadre node the prescribed way:
  * `createEdgeNode(platform)` over the app's key store and storage. A subpath rather than the root
  * export, so cadre-host and the CLI never load it; the React Native kit's `createPhoneNode`
- * (`@serfab/cadre-rn/phone-node`) is this over the secure store and rn-leveldb, and the browser
- * and NativeScript reference apps run it over IndexedDB and SQLite.
+ * (`@serfab/cadre-rn/phone-node`) is this over the secure store and `@optimystic/rn-leveldb`, and
+ * the browser and NativeScript reference apps run it over IndexedDB and SQLite.
  */
 export {
 	createEdgeNode,

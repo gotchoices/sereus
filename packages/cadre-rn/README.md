@@ -21,7 +21,7 @@ React Native links native code only for an app's own direct dependencies, so the
 | `/polyfills` | `react-native-get-random-values` (`^1.11.0`) |
 | `/polyfills/webrtc` | `react-native-webrtc` (`^124.0.6`), and `@libp2p/webrtc` for the transport |
 | `/polyfills/native-crypto`, `/noise-crypto` | `react-native-quick-crypto` (`^1.1.7`), `react-native-nitro-modules` (`>=0.31.2`), `react-native-quick-base64` (`>=3.0.0`) |
-| `/phone-node` | `@serfab/cadre-core`, `rn-leveldb`, and a secure-store module (`expo-secure-store`, or the bare app's own) |
+| `/phone-node` | `@serfab/cadre-core`, `@optimystic/rn-leveldb` (`^3.12.0`), and a secure-store module (`expo-secure-store`, or the bare app's own) |
 | `/lifecycle`, `/node-local`, `/key-store` | `@serfab/cadre-core` (and `@serfab/cadre-client` for `/lifecycle`); the secure-store module for the last two |
 | `/app-link` (deprecated: re-exports `@serfab/cadre-client/app-link`) | `@serfab/cadre-client`, and the config plugin's `appLinks` option |
 | `/provider` | `@serfab/cadre-core`, and `expo-web-browser` or the bare app's own in-app browser |
@@ -58,7 +58,7 @@ module.exports = withCadreMetro(getDefaultConfig(__dirname), { projectRoot: __di
 ```ts
 // phone.ts
 import * as SecureStore from 'expo-secure-store';           // or an adapter over the app's own secure store
-import { LevelDB, LevelDBWriteBatch } from 'rn-leveldb';
+import { LevelDB, LevelDBWriteBatch } from '@optimystic/rn-leveldb';
 import { createPhoneNode } from '@serfab/cadre-rn/phone-node';
 import { buildNoiseCrypto, DEFAULT_NOISE_CRYPTO_MODE } from '@serfab/cadre-rn/noise-crypto';
 
@@ -75,6 +75,8 @@ const saved = await phone.loadSavedStart();
 if (saved?.autoStart) await phone.start(saved.options);
 else await phone.start({ partyId: newPartyId, bootstrapAddrs: [], relayAddrs: [] });   // first launch: the app mints a party id, such as a UUID
 ```
+
+**Pass `@optimystic/rn-leveldb`, never the older `rn-leveldb`.** They are one binding under two names, and the kit accepts either's constructors. Only the renamed package, from 3.12, can wait for a write to reach the disk. `rn-leveldb` 3.11 ignores that request without an error, so storage would report that it survives a power cut (`'power-loss'` durability) when it does not, and nothing can detect it at run time. Remove `rn-leveldb` from the app when you add the renamed package: both build the same native module.
 
 After a native rebuild, a first launch ends with `phone.status.state` at `running` and `phone.status.owner` at `enrolled`: the app founded a one-node cadre and holds its owner key. A development build also prints the table `[cadre-rn] polyfill audit` to the device log, with no `MISSING` row. `packages/reference-app-rn/src/cadre-phone.ts` in the repository is a complete example.
 
@@ -100,7 +102,7 @@ After a native rebuild, a first launch ends with `phone.status.state` at `runnin
 
 ## Phone node
 
-`createPhoneNode` is `@serfab/cadre-core/edge-node`'s `createEdgeNode` over the secure store and rn-leveldb ([The edge node](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node.md#the-edge-node)). `PhoneNode`, `PhoneNodeOptions`, `PhoneNodeStatus` and the other names in this section are the edge node's types under the kit's names.
+`createPhoneNode` is `@serfab/cadre-core/edge-node`'s `createEdgeNode` over the secure store and `@optimystic/rn-leveldb` ([The edge node](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node.md#the-edge-node)). `PhoneNode`, `PhoneNodeOptions`, `PhoneNodeStatus` and the other names in this section are the edge node's types under the kit's names.
 
 Call `createPhoneNode` once, at module scope. A second call over the same storage prefix throws while the first node is starting, joining or running. Register event handlers with `phone.on` before the first start: strands joined from another party arrive through `strand:discovered` after every start.
 
@@ -112,7 +114,7 @@ Passed to `createPhoneNode` and fixed for the app's lifetime. `PhoneNodePlatform
 |---|---|---|
 | `secureStore` | required | `expo-secure-store`, or an adapter with the same three methods (see [Key store and node-local records](#key-store-and-node-local-records)). |
 | `secureStoreOptions` | none | One options object for the identity, the owner key and the anchor. Use `{ keychainAccessible: AFTER_FIRST_UNLOCK }` and no `requireAuthentication`. |
-| `leveldb` | required | rn-leveldb's two constructors and its `destroyDB`, as under [First run](#first-run). |
+| `leveldb` | required | `@optimystic/rn-leveldb`'s two constructors and its `destroyDB`, as under [First run](#first-run). |
 | `storageAllotmentBytes` | 2 GiB (`DEFAULT_DEVICE_STORAGE_ALLOTMENT_BYTES`) | How many bytes of the device each network the node serves may use. LevelDB reports no free space, so the figure is declared rather than measured ([The storage allotment](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node-storage.md#the-storage-allotment)). |
 | `names` | `DEFAULT_PHONE_NODE_NAMES` | Database prefix, node-local database name and record keys. Renaming one orphans installed phones' records. |
 | `transports` | WebSockets and circuit relay | A function of the relay addresses. An app with WebRTC adds `webRTC({ rtcConfiguration: { iceServers: resolveStunServers(relayAddrs) } })`. |

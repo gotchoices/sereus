@@ -136,7 +136,7 @@ A journal is an Optimystic `IKVStore`. Each queued transaction is saved in it be
 
 On every platform in this repository the journal is **the strand scope's own key-value store** — the `kv` of the one `NodeStorage` the platform opened for that scope — and never a second store over the same handle, which would not see the first's unflushed writes:
 
-- **Phone:** the `kv` of the strand's rn-leveldb database (`sereus-<strandId>`), beside the blocks its transactions refer to.
+- **Phone:** the `kv` of the strand's `@optimystic/rn-leveldb` database (`sereus-<strandId>`), beside the blocks its transactions refer to.
 - **Browser:** the `kv` object store of the strand's IndexedDB database (`sereus-strand-<strandId>`). The plugin's browser connect (`connectToStrandBrowser`) journals there too when it defaulted the storage there and the caller gave no `journal`.
 - **NativeScript:** the `kv` table of the strand's SQLite database (`sereus-<strandId>`).
 - **Node embedder:** its own store, for example the `kv` of a `fileNodeStorage` (`@optimystic/db-p2p-storage-fs`) over the strand's directory. The plugin's Node connect passes on only what it is given.

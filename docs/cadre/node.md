@@ -378,7 +378,7 @@ The other members are optional: `transports` (default WebSocket and circuit rela
 
 ### Who runs it
 
-The React Native kit's `createPhoneNode` (`@serfab/cadre-rn/phone-node`) is the edge node over `expo-secure-store` and `rn-leveldb`. The browser reference app runs it over IndexedDB (`web-edge-platform.ts`) and the NativeScript reference app over SQLite (`ns-edge-platform.ts`).
+The React Native kit's `createPhoneNode` (`@serfab/cadre-rn/phone-node`) is the edge node over `expo-secure-store` and `@optimystic/rn-leveldb`. The browser reference app runs it over IndexedDB (`web-edge-platform.ts`) and the NativeScript reference app over SQLite (`ns-edge-platform.ts`).
 
 ## Limits and accepted tradeoffs
 

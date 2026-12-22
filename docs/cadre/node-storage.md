@@ -49,7 +49,7 @@ Each storage package opens all three stores in one call, named for its backend s
 |---|---|---|
 | `@optimystic/db-p2p` | `memoryNodeStorage()` | Any. Nothing persists; for tests, and for an embedder that means it |
 | `@optimystic/db-p2p-storage-fs` | `fileNodeStorage(basePath)` | Node.js, over one directory |
-| `@optimystic/db-p2p-storage-rn` | `levelDbNodeStorage(db)` | React Native, over one open `rn-leveldb` handle |
+| `@optimystic/db-p2p-storage-rn` | `levelDbNodeStorage(db)` | React Native, over one open `@optimystic/rn-leveldb` handle |
 | `@optimystic/db-p2p-storage-ns` | `sqliteNodeStorage(db)` | NativeScript, over one open SQLite database |
 | `@optimystic/db-p2p-storage-web` | `indexedDbNodeStorage(db)` | Browser, over one open IndexedDB handle |
 

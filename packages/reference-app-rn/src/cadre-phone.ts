@@ -5,7 +5,7 @@
  * LevelDB storage per scope, owner genesis, single-flight start, a stop that closes
  * every database, the saved start for unattended starts, and the switch to another
  * party's cadre by machine invitation or owner grant. This module supplies what
- * is this app's: `expo-secure-store`, rn-leveldb, the WebRTC transport, native Noise,
+ * is this app's: `expo-secure-store`, `@optimystic/rn-leveldb`, the WebRTC transport, native Noise,
  * the demo's unsigned schema policy, and the storage names its devices already hold.
  * The functions below keep the module's earlier surface, so `use-cadre.ts` and the
  * push-wake path call it as before.
@@ -50,7 +50,7 @@ import { circuitRelayTransport } from '@libp2p/circuit-relay-v2';
 import { webRTC } from '@libp2p/webrtc';
 import Constants from 'expo-constants';
 import * as SecureStore from 'expo-secure-store';
-import { LevelDB, LevelDBWriteBatch } from 'rn-leveldb';
+import { LevelDB, LevelDBWriteBatch } from '@optimystic/rn-leveldb';
 import {
   createPhoneNode,
   webrtcListenAddrs,

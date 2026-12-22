@@ -1,15 +1,17 @@
 /**
- * An in-memory, synchronous stand-in for rn-leveldb's native `LevelDB` and
+ * An in-memory, synchronous stand-in for `@optimystic/rn-leveldb`'s native `LevelDB` and
  * `LevelDBWriteBatch`, shaped to the interfaces `@optimystic/db-p2p-storage-rn`'s
- * rn-leveldb adapter consumes (`rn-opener.ts`). A Node test can then run the phone's
+ * `@optimystic/rn-leveldb` adapter consumes (`rn-opener.ts`). A Node test can then run the phone's
  * real storage adapter — its key conversion, range positioning and batch commits —
  * with only the native module replaced.
  *
  * What the adapter relies on, matched here: `getBuf` returns `null` for a missing
  * key; keys order by unsigned byte comparison; an iterator reads the snapshot taken
  * when it was created; `seek` lands on the first key ≥ the target; a batch applies
- * its operations in order when written. Databases are named, like rn-leveldb's
- * files: opening a name again returns the data written under it.
+ * its operations in order when written; and a name opened again returns the data written
+ * under it, as the binding's files do. A write's `sync` option is accepted and means nothing,
+ * since there is no disk: a test over this fake cannot tell the binding from the older
+ * `rn-leveldb`, which ignores the option on a real one.
  *
  * Not a `*.spec.ts` file, so the vitest glob never runs it as a suite.
  */
@@ -27,7 +29,7 @@ type BatchOp =
 	| { type: 'put'; key: Uint8Array; value: Uint8Array }
 	| { type: 'delete'; key: Uint8Array };
 
-/** An owned copy of a native-call argument (rn-leveldb accepts both forms). */
+/** An owned copy of a native-call argument (`@optimystic/rn-leveldb` accepts both forms). */
 function toBytes(input: ArrayBuffer | string): Uint8Array {
 	return typeof input === 'string' ? new TextEncoder().encode(input) : new Uint8Array(input.slice(0));
 }
@@ -75,7 +77,7 @@ export class FakeWriteBatch implements RNLevelDBWriteBatchNative {
 	}
 }
 
-/** rn-leveldb's string reads decode UTF-8 in native code and keep a leading byte-order mark. */
+/** `@optimystic/rn-leveldb`'s string reads decode UTF-8 in native code and keep a leading byte-order mark. */
 const utf8 = new TextDecoder('utf-8', { ignoreBOM: true });
 
 class FakeIterator implements RNLevelDBIteratorNative {
@@ -167,7 +169,7 @@ class FakeRNLevelDB implements RNLevelDBNative {
 		return new FakeIterator(this.entries.slice());
 	}
 
-	write(batch: RNLevelDBWriteBatchNative): void {
+	write(batch: RNLevelDBWriteBatchNative, _options?: { sync?: boolean }): void {
 		if (!(batch instanceof FakeWriteBatch)) {
 			throw new Error('fake rn-leveldb can only write a FakeWriteBatch');
 		}
@@ -215,7 +217,7 @@ export function fakeRNLevelDBOpener(): RNLevelDBOpenFn {
 }
 
 /**
- * A fake device that also keeps rn-leveldb's per-name lock: opening a name that is already open,
+ * A fake device that also keeps the binding's per-name lock: opening a name that is already open,
  * and not yet closed, throws as the native module does ("DB is open"). For a test that must show a
  * host closes every database it opened. `openNames` lists the names open now; `destroy` stands in
  * for `LevelDB.destroyDB`, throwing for an open name and otherwise dropping its data, so the next

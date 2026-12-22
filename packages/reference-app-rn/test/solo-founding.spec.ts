@@ -30,7 +30,7 @@ import { FakeWriteBatch, fakeRNLevelDBOpener } from '../../../test-harness/fake-
  *
  * The node is built by the kit's `buildPhoneNodeConfig` and `runOwnerGenesis` — what
  * `cadre-phone.ts` runs — with this app's one override (unsigned schemas allowed). Storage is the
- * phone's real rn-leveldb adapter — `openOptimysticRNDb` into `levelDbNodeStorage`,
+ * phone's real `@optimystic/rn-leveldb` adapter — `openOptimysticRNDb` into `levelDbNodeStorage`,
  * the calls `createPhoneNode` makes — over an in-memory fake of the native module.
  * That is also the adapter's first Node coverage: optimystic's own tests drive
  * `classic-level` instead.
@@ -75,7 +75,7 @@ function phoneConfig(inputs: Omit<Parameters<typeof buildPhoneNodeConfig>[0], 'a
 }
 
 /**
- * The kit's per-scope storage (`sereus-<scope>` over rn-leveldb), with the native constructors
+ * The kit's per-scope storage (`sereus-<scope>` over `@optimystic/rn-leveldb`), with the native constructors
  * swapped for the fake. Memoized per scope as `LevelDBEdgeStorage` is: `levelDbNodeStorage` claims
  * its handle in Optimystic's read-cache pool and refuses a second call over an open one. Nothing
  * closes them — the node closes nothing it was handed, and the fake device dies with the process.
@@ -93,7 +93,7 @@ function phoneStorageOverFakeNative(): (scope: string) => Promise<NodeStorage> {
 	};
 }
 
-describe('solo phone founding (app node config over the rn-leveldb adapter)', () => {
+describe('solo phone founding (app node config over the @optimystic/rn-leveldb adapter)', () => {
 	const partyId = `rn-solo-founding-${uuid()}`;
 	let node: CadreNode | undefined;
 

@@ -7,7 +7,7 @@
  *
  * Nothing platform-specific is imported here. The app passes in its key store, its storage and
  * its transports (`EdgeNodePlatform`), so a Node test runs this code over fakes, and the React
- * Native kit's `createPhoneNode` is this over the secure store and rn-leveldb.
+ * Native kit's `createPhoneNode` is this over the secure store and `@optimystic/rn-leveldb`.
  */
 
 import { CadreNode } from '../cadre-node.js';
@@ -180,7 +180,7 @@ export interface EdgeNode {
 	 * The user's "disconnect": waits for a start in flight, saves `autoStart: false` so nothing
 	 * starts the node unattended, stops it, and closes every store it opened — control, each
 	 * strand, node-local — through `EdgeNodeStorage.close`. A platform that locks a store per
-	 * name (rn-leveldb) would otherwise fail the next start on one left open.
+	 * name (`@optimystic/rn-leveldb`) would otherwise fail the next start on one left open.
 	 */
 	stop(): Promise<void>;
 	/**

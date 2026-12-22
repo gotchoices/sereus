@@ -1,6 +1,6 @@
 /**
  * `@serfab/cadre-rn/phone-node` — build and run a phone's cadre node the prescribed way:
- * `@serfab/cadre-core/edge-node`'s `createEdgeNode` over the secure store and rn-leveldb. See the
+ * `@serfab/cadre-core/edge-node`'s `createEdgeNode` over the secure store and `@optimystic/rn-leveldb`. See the
  * kit README's "Phone node" section; `reference-app-rn/src/cadre-phone.ts` is the worked example.
  *
  * The edge node's names are re-exported under the phone names apps already import (`PhoneNode`,

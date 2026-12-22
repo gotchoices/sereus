@@ -1,6 +1,6 @@
 /**
  * `createPhoneNode` running a real `CadreNode` under Node. Only the two native modules are
- * replaced: the secure store by `FakeSecureStore`, rn-leveldb by the repo's in-memory fake
+ * replaced: the secure store by `FakeSecureStore`, `@optimystic/rn-leveldb` by the repo's in-memory fake
  * in its locking form, which refuses to open a name that is already open, as the native
  * module does. So a database the phone node failed to close fails the next start here too.
  *

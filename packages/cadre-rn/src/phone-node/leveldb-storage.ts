@@ -1,9 +1,9 @@
 /**
- * The phone's `EdgeNodeStorage`: one rn-leveldb database per cadre-core storage scope, named
- * `<storagePrefix><scope>`, holding all of that scope's node storage — its blocks, the node-local
- * records that must survive a restart, its blob pieces and, for a strand, its offline journal; and
- * one more database (`nodeLocalDb`) holding the edge node's node-local records under
- * `nodeLocalKvPrefix`. rn-leveldb holds a lock per name, so one left open fails the next start;
+ * The phone's `EdgeNodeStorage`: one `@optimystic/rn-leveldb` database per cadre-core storage
+ * scope, named `<storagePrefix><scope>`, holding all of that scope's node storage — its blocks, the
+ * node-local records that must survive a restart, its blob pieces and, for a strand, its offline
+ * journal; and one more database (`nodeLocalDb`) holding the edge node's node-local records under
+ * `nodeLocalKvPrefix`. The binding holds a lock per name, so one left open fails the next start;
  * `close` is what the edge node calls on every stop so that cannot happen.
  */
 
@@ -18,13 +18,16 @@ import type { IKVStore, NodeStorage, OpenNodeStorage } from '@optimystic/db-p2p'
 import type { EdgeNodeStorage, NodeLocalKv, RemovableSlot } from '@serfab/cadre-core/edge-node';
 
 /**
- * `rn-leveldb`, as the app passes it:
+ * `@optimystic/rn-leveldb`, as the app passes it:
  * `{ openFn: (n, c, e) => new LevelDB(n, c, e), WriteBatch: LevelDBWriteBatch, destroy: (name) => LevelDB.destroyDB(name) }`.
+ *
+ * The unscoped `rn-leveldb` 3.11 also satisfies this type and must not be passed: it ignores a
+ * request to sync, so the storage would report `'power-loss'` durability it does not have.
  */
 export interface LevelDBNative {
 	openFn: RNLevelDBOpenFn;
 	WriteBatch: RNLevelDBWriteBatchCtor;
-	/** rn-leveldb's `LevelDB.destroyDB(name)`: deletes a closed database; throws when it is open. */
+	/** `@optimystic/rn-leveldb`'s `LevelDB.destroyDB(name)`: deletes a closed database; throws when it is open. */
 	destroy: (name: string) => void;
 }
 
@@ -35,7 +38,7 @@ export interface LevelDBStorageNames {
 	nodeLocalKvPrefix: string;
 }
 
-/** An open rn-leveldb handle, as `openOptimysticRNDb` returns it. */
+/** An open `@optimystic/rn-leveldb` handle, as `openOptimysticRNDb` returns it. */
 type LevelDbHandle = ReturnType<typeof openOptimysticRNDb>;
 
 export class LevelDBEdgeStorage implements EdgeNodeStorage {
@@ -88,7 +91,7 @@ export class LevelDBEdgeStorage implements EdgeNodeStorage {
 		return this.scopeStorage(scope).kv;
 	}
 
-	/** rn-leveldb's `destroyDB` throws on an open database, so this storage's own handle on it closes first. */
+	/** The binding's `destroyDB` throws on an open database, so this storage's own handle on it closes first. */
 	async destroyScope(scope: string): Promise<void> {
 		const name = this.names.storagePrefix + scope;
 		const storage = this.storages.get(scope);

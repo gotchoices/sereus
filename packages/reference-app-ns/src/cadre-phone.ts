@@ -7,7 +7,7 @@
  * view model (`cadre-vm.ts`) drives it; only `solo-smoke.ts`'s `startSolo` starts it otherwise.
  *
  * Mirrors `@serfab/cadre-rn/phone-node`, which is the same edge node over the secure store and
- * rn-leveldb.
+ * `@optimystic/rn-leveldb`.
  */
 
 import type { CadreNode } from '@serfab/cadre-core';

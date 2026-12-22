@@ -16,7 +16,7 @@ The app supplies eight things:
 | Polyfills, loaded first | Side-effect imports at the top of the entry file | [Polyfills](#polyfills) |
 | Bundler settings | One call to `withCadreMetro` in `metro.config.js` | [Metro configuration](#metro-configuration) |
 | Babel helpers | `@babel/runtime` 7.29.2 or newer | [Babel helpers must be 7.29.2 or newer](#babel-helpers-must-be-7292-or-newer) |
-| Storage | A secure store and `rn-leveldb`, passed to `createPhoneNode` | [Where node state is kept](#where-node-state-is-kept) |
+| Storage | A secure store and `@optimystic/rn-leveldb`, passed to `createPhoneNode` | [Where node state is kept](#where-node-state-is-kept) |
 | Cleartext WebSocket on Android | The kit's Expo config plugin, or one manifest attribute | [Release builds need cleartext WebSocket](#release-builds-need-cleartext-websocket) |
 | A relay address | A start option, if the phone is to be invitable | [Reachability: configuring a relay](#reachability-configuring-a-relay) |
 | Lifecycle wiring | The kit's background runner over `AppState` | [Background and foreground](#background-and-foreground) |
@@ -259,7 +259,7 @@ A push wake (FCM or APNs) is the app's own code; the kit has none. [Push wake](.
 
 ## Where node state is kept
 
-A phone node keeps state in two places. The **secure store** is the iOS Keychain or Android Keystore-encrypted preferences, reached through `expo-secure-store` or the app's own adapter. **App-private LevelDB** is `rn-leveldb`: one database per cadre-core storage scope (the control network and each strand) and one more for the node-local records. None of the node-local records is replicated or can be rebuilt from the network.
+A phone node keeps state in two places. The **secure store** is the iOS Keychain or Android Keystore-encrypted preferences, reached through `expo-secure-store` or the app's own adapter. **App-private LevelDB** is `@optimystic/rn-leveldb`: one database per cadre-core storage scope (the control network and each strand) and one more for the node-local records. None of the node-local records is replicated or can be rebuilt from the network.
 
 | Record | Store | Key | One per |
 |---|---|---|---|
@@ -301,6 +301,12 @@ The module comment of `packages/cadre-rn/src/node-local.ts` has the full reasoni
 - **One call per handle.** Opening a scope's storage claims the handle in Optimystic's read-cache pool, so a second open over a handle already open throws rather than handing a node a view that cannot see the other's writes. The kit opens each scope once and hands that value to every caller.
 - **Closed before its handle.** `PhoneNode.stop()` closes each scope's storage — which commits what its stores hold and releases the cache-pool claim — and then the LevelDB handle. `destroyScope` does the same before `destroyDB`, which throws on an open database.
 
+### What a crash or a power cut can lose
+
+A commit that has resolved survives the app's process dying. It survives a power cut or an operating-system crash once LevelDB has synced it to the disk, which storage reports as `'power-loss'` durability. A commit no other machine holds is synced before it resolves. One that other machines also hold may be synced a few seconds later, and Optimystic's [storage guide](https://github.com/gotchoices/optimystic/blob/main/packages/db-p2p/docs/storage.md#how-long-a-write-may-wait-for-its-sync) defines how long.
+
+This depends on the app passing `@optimystic/rn-leveldb` 3.12 or newer. The same binding's older package, `rn-leveldb`, ignores the request to sync, so storage would report `'power-loss'` without providing it.
+
 ### The storage allotment
 
 LevelDB reports no free space, so the kit declares how much of the device a node may use: `storageAllotmentBytes`, 2 GiB by default (`DEFAULT_DEVICE_STORAGE_ALLOTMENT_BYTES`). An app that knows the device will give it more or less passes its own. The figure bounds **each** network the node serves rather than the device, and it is what the node measures itself against as it fills ([The storage allotment](../cadre/node-storage.md#the-storage-allotment)); without it a phone node could not tell how full it is at all.
@@ -326,7 +332,7 @@ On Android the reinstalled app generates a new identity and holds no owner key. 
 
 `PhoneNodeNames` sets the LevelDB database prefix, the node-local database name and the keys inside it. Renaming one orphans every installed phone's records, so an app that sets its own names should pin them in a test.
 
-`rn-leveldb` holds a lock per database name, so a database left open fails the next start. `PhoneNode.stop()` closes every database the node opened; an app that opens its own handles must close them the same way.
+`@optimystic/rn-leveldb` holds a lock per database name, so a database left open fails the next start. `PhoneNode.stop()` closes every database the node opened; an app that opens its own handles must close them the same way.
 
 ## When a native rebuild is needed
 
@@ -342,6 +348,7 @@ After upgrading `@babel/runtime` or changing `metro.config.js`, restart Metro wi
 - **A phone that other parties must dial needs a dedicated relay.** It cannot listen. It can hold its reservation on its party's own always-on node when that node's address is given as `relayAddrs`, but then only the party's own machines can reach it: a party-run relay closes another party's connection through it, and nothing supplies the node's address automatically ([Relaying for other parties](../network/relay.md#relaying-for-other-parties); ticket `feat-phone-relays-through-its-own-always-on-node`).
 - **The phone cannot dial `/webrtc-direct` addresses.** The kit's WebRTC support is the relayed-connection upgrade only (ticket `rn-webrtc-direct-dial`).
 - **iOS App Transport Security is unverified.** The plugin changes nothing on iOS, and whether ATS applies to React Native's WebSocket has not been established. An iPhone release build dialing a public `/dns4/…/ws` address would settle it; if ATS refuses the dial, the plugin needs an ATS exception.
+- **Surviving a power cut has not been checked on a phone.** The synced write path is tested in Node over another LevelDB binding; neither this project nor Optimystic has run `@optimystic/rn-leveldb` on a device or cut a phone's power. What the syncs cost on phone storage is not measured either. Founding a party alone and storing a blob make the most of them: one or more for each commit, and one for each 256 KiB piece.
 - **Native Noise crypto has not been measured on a device.** Whether each mode stops the connection drops that pure-JavaScript crypto causes is not known, and `full` has had less use than `symmetric` (ticket `rn-native-noise-crypto-device-run`).
 - **`crypto.subtle` has no AES-GCM.** Nothing installs `encrypt`, `decrypt` or `deriveKey`, so `@libp2p/keychain` throws `TypeError` when used. The node does not use it.
 - **`AbortSignal.any` can retain listeners.** A combination none of whose inputs ever aborts keeps its listeners on those inputs, because Hermes offers no weak reference to the combined signal. The only caller in the dependency graph always pairs its signal with a timeout.
