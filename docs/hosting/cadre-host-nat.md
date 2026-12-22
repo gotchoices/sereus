@@ -105,9 +105,11 @@ A host is named only beside a port it reaches, and a port has an outside number 
 
 ### Ports reached through a TLS front
 
-A browser on an HTTPS page can dial only `wss`. cadre-host does not terminate TLS and holds no certificates. An operator who runs a TLS reverse proxy in front of a node declares, per node and per port, the DNS name and outside port the proxy answers on: one declaration for the node's control WebSocket port, one for its strand port. Each is recorded in `nat.json` beside the manual forwards.
+A browser on an HTTPS page can dial only `wss`. cadre-host does not terminate TLS and holds no certificates. An operator who runs a TLS reverse proxy in front of a node declares, per node and per port, the DNS name and outside port the proxy answers on: one declaration for the node's control WebSocket port, one for its strand port. Each is recorded in `nat.json` beside the manual forwards, and like them is kept when the node respawns and deleted when it is removed.
 
 The two may name the same name and port when the proxy routes by path, because the control connection uses the path `/` and each strand node its own `/<peer id>`. For the same reason two nodes may share a strand declaration but never a control one: every node's control connection uses `/`, so a proxy could not tell them apart, and the second is refused.
+
+Sharing a strand declaration between nodes is allowed but costs upkeep. The proxy needs a rule saying which node each peer id belongs to, and a node has another peer id for every strand it joins. A name or port per node needs one rule and no changes later.
 
 A declaration is part of the node's public reach, so it reaches a running node without a restart, exactly as a forward does. The control node announces `/dns4/<name>/tcp/<port>/tls/ws`, and each strand node the same followed by its `/http-path/<peer id>`. The declaration is **added** to the port's existing routes: the plain `/ws` address from UPnP or a manual forward stays, because phones and other native nodes use it and need no proxy. The claim code carries the declared address like any other public one, so `claimAddresses.addrs` is no longer needed for a host with several nodes.
 

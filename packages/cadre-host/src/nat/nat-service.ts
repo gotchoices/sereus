@@ -132,7 +132,7 @@ export function noPublicReach(): PublicReach {
  * one promise tail every pass is serialized on.
  *
  * NOTE: this file holds the settings/DDNS glue and the status assembly together
- * (about 800 lines; the mapping table lives in `nat-mapping-table.ts` and the
+ * (about 900 lines; the mapping table lives in `nat-mapping-table.ts` and the
  * correction of a running node in `reach-watch.ts` for that reason).
  */
 export class NatService {

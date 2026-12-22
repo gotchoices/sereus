@@ -31,7 +31,8 @@ export interface ReachWatchOptions {
  * the bookkeeping that keeps one pass from repeating the last one's work.
  *
  * A reach is replaceable on a running child (`PUT /public-reach`), so a changed router
- * mapping, forward, dynamic-DNS name or external IP reaches the node without restarting it.
+ * mapping, forward, TLS front, dynamic-DNS name or external IP reaches the node without
+ * restarting it.
  * At most one request per node is in flight. A difference found while one is in flight is
  * picked up when it settles — the re-read raises the watcher change that triggers the next
  * pass — or at the mapping table's 60-second backstop pass. A failed request is logged and

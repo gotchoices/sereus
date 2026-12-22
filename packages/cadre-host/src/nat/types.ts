@@ -102,7 +102,11 @@ export interface PortRoute {
   error: string | null;
 }
 
-/** Per-node verdict. `direct`: reachable at this machine's public address, firewall permitting. */
+/**
+ * Per-node verdict. `direct`: reachable at this machine's public address, firewall permitting.
+ * `manual`: on the operator's word, which is a forward or, when the node's own ports are not
+ * reachable, a TLS front.
+ */
 export type NodeVerdict = 'mapped' | 'manual' | 'direct' | 'unreachable';
 
 /** Reachability of one hosted node, as reported in the status snapshot. */
@@ -115,7 +119,8 @@ export interface NodeReachability {
    * Plain-language reason and remedy when unreachable, e.g. "Router refused
    * the WebSocket port mapping. Forward port 10004 to 192.168.1.20 on your
    * router, then tell cadre-host the external port." For `direct`, the
-   * firewall reminder: which ports to allow.
+   * firewall reminder: which ports to allow. For a node reached only through its TLS
+   * front, the front and then why its own ports are not reachable.
    */
   reason: string | null;
   tcp: PortRoute;
