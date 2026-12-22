@@ -525,18 +525,33 @@ describe('useCadreInternal — BackgroundRunner wiring', () => {
     expect(n1.listenerCount('control:connected')).toBe(0);
   });
 
-  it('background hibernates the node and lands background-connected', async () => {
-    const { sink } = mountCadre();
-    await act(async () => {
-      await sink.current!.start(OPTS);
-      await tick();
-    });
-    const n1 = h.ctl.node!;
+  it('background lands background-connected and hibernates the node once the grace period passes', async () => {
+    vi.useFakeTimers();
+    try {
+      const { sink } = mountCadre();
+      await act(async () => {
+        await sink.current!.start(OPTS);
+        await tick();
+      });
+      const n1 = h.ctl.node!;
 
-    await actFlush(() => h.ctl.appState.fire('background'));
+      await actFlush(() => h.ctl.appState.fire('background'));
+      expect(sink.current!.runnerState).toBe('background-connected');
 
-    expect(n1.hibernateAllCount).toBe(1);
-    expect(sink.current!.runnerState).toBe('background-connected');
+      // The hook keeps the runner's default grace period (30s): nothing is torn down within it.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(29_999);
+      });
+      expect(n1.hibernateAllCount).toBe(0);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(n1.hibernateAllCount).toBe(1);
+      expect(sink.current!.runnerState).toBe('background-connected');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('cold-start re-syncs node + peerId and recreates the runner without leaving resuming stuck', async () => {
