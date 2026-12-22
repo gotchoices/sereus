@@ -184,7 +184,7 @@
 			<div class="card warning">
 				<h3>Behind carrier-grade NAT</h3>
 				<p>Your ISP appears to use carrier-grade NAT (CGNAT), so a port forward on your router will not help. Ask your ISP for a public IP address.</p>
-				<p>A relay would reach nodes behind CGNAT, but cadre-host cannot reserve one for its nodes yet.</p>
+				<p>A relay would reach nodes behind CGNAT, but cadre-host cannot reserve one for its nodes yet. A TLS proxy you run on a machine outside your network can reach them; enter it on each node below.</p>
 				<p class="muted small">The detection can be wrong. If you did forward ports, enter them on each node below.</p>
 			</div>
 		{:else if unreachableCount > 0}
@@ -241,7 +241,7 @@
 			{#if strandInstruction}
 				<p class="small instruction">{strandInstruction}</p>
 			{:else if cgnatDetected}
-				<p class="small">Behind carrier-grade NAT a forward does not reach these ports either; a relay is needed.</p>
+				<p class="small">Behind carrier-grade NAT a forward does not reach these ports either; a relay is needed, or a TLS proxy outside your network.</p>
 			{/if}
 			<p class="muted small">
 				If you forwarded only the ports in use above rather than the range, the setting below still applies:

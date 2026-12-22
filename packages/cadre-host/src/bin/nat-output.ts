@@ -69,8 +69,9 @@ const FIELD_WIDTH = 11;
 
 /**
  * A forward changes where the node is reachable only when it changes the external port or
- * makes a port routable; a TLS proxy, whenever it is declared, changed or cleared. Either way the running node is told, within the NAT layer's
- * 60-second backstop pass and usually at once; nothing restarts.
+ * makes a port routable; a TLS proxy, whenever it is declared, changed or cleared. Either
+ * way the running node is told, within the NAT layer's 60-second backstop pass and usually
+ * at once; nothing restarts.
  */
 const FORWARD_CORRECTION_NOTE =
   'If that changed where the node is reachable, cadre-host tells the running node its new ' +
@@ -131,7 +132,7 @@ function printStrandRange(s: NatStatusLike): void {
   console.log(`    ${'in use'.padEnd(FIELD_WIDTH)}${inUse.length > 0 ? inUse.join(', ') : 'none yet'}`);
   if (s.strandRangeForwarded) return;
   if (s.cgnatDetected) {
-    console.log(`    ${'to forward'.padEnd(FIELD_WIDTH)}nothing: behind carrier-grade NAT a forward does not reach these ports; a relay is needed`);
+    console.log(`    ${'to forward'.padEnd(FIELD_WIDTH)}nothing: behind carrier-grade NAT a forward does not reach these ports; a relay is needed, or a TLS proxy outside your network`);
     return;
   }
   const lan = s.gateway?.lanAddress ?? "this machine's LAN address";

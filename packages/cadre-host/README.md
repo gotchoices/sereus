@@ -157,9 +157,9 @@ Three cases need a setting made by hand:
 
 - **A cloud machine with a private interface address** whose provider forwards a public IP to it (AWS, GCP): `cadre-host nat settings --network public`.
 - **A machine behind a router that also has a public address** on a second network card or a tunnel: `cadre-host nat settings --network lan`.
-- **Carrier-grade NAT.** If your ISP shares one public address among customers, neither UPnP nor a port forward works, and the status says so. cadre-host cannot make such a node reachable from outside your network by itself; a [TLS proxy](#reach-a-node-from-a-web-page-over-https) on a machine outside it can.
+- **Carrier-grade NAT.** If your ISP shares one public address among customers, neither UPnP nor a port forward works, and the status says so. cadre-host cannot make such a node reachable from outside your network by itself; a [TLS proxy](#reach-a-node-from-a-web-page-over-https) on a machine outside it, joined to this one by a VPN or tunnel, can.
 
-The verdicts above cover the two ports a phone dials. **Joining a strand shared by another party uses one more port per node:** every strand a node serves answers behind one shared WebSocket port, which cadre-host takes from 21000–21255 — one port per node, whatever strands come and go. cadre-host maps it over UPnP with the other two; where UPnP is not available, forward the range once ([Forward the strand port range](#forward-the-strand-port-range)). Behind carrier-grade NAT it cannot be opened at all and such a strand stays stuck syncing — see [What each network mode makes joinable](https://github.com/gotchoices/sereus/blob/master/docs/hosting/cadre-host-nat.md#what-each-network-mode-makes-joinable).
+The verdicts above cover the two ports a phone dials. **Joining a strand shared by another party uses one more port per node:** every strand a node serves answers behind one shared WebSocket port, which cadre-host takes from 21000–21255 — one port per node, whatever strands come and go. cadre-host maps it over UPnP with the other two; where UPnP is not available, forward the range once ([Forward the strand port range](#forward-the-strand-port-range)). Behind carrier-grade NAT the router cannot open it, and without a TLS proxy outside that network such a strand stays stuck syncing — see [What each network mode makes joinable](https://github.com/gotchoices/sereus/blob/master/docs/hosting/cadre-host-nat.md#what-each-network-mode-makes-joinable).
 
 ### Forward ports by hand
 
@@ -203,7 +203,7 @@ A browser refuses a plain `ws://` connection from a page served over HTTPS, so s
    }
    ```
 
-   Caddy obtains the certificate itself, provided the name's DNS record points at it and ports 80 and 443 reach it.
+   Caddy obtains the certificate itself, provided the name's DNS record points at it and ports 80 and 443 reach it. On another machine, replace `127.0.0.1` with an address at which it reaches this one, over the LAN, a VPN or a tunnel.
 3. Tell cadre-host the name and port, the same for both flags:
 
    ```bash

@@ -148,7 +148,7 @@ function describeCause(cause: FailureCause, entries: PortEntry[], input: NodeVer
   const forwardHint = `Forward ${entries.length === 1 ? 'port' : 'ports'} ${listPorts(entries)} to ${lan} on your router, then tell cadre-host the external ${entries.length === 1 ? 'port' : 'ports'}.`;
   switch (cause) {
     case 'cgnat':
-      return `This host is behind carrier-grade NAT, so the ${joinNames(names)} cannot be reached from outside through your router, and neither UPnP nor a port forward on your router will help; a relay is needed.`;
+      return `This host is behind carrier-grade NAT, so the ${joinNames(names)} cannot be reached from outside through your router, and neither UPnP nor a port forward on your router will help; a relay is needed, or a TLS proxy outside your network.`;
     case 'refused': {
       const errors = entries.map(({ route }) => route.error).filter((e): e is string => !!e);
       return `Router refused the ${joinNames(names)} mapping (${errors.join('; ')}). ${forwardHint}`;
@@ -217,7 +217,7 @@ function unconfirmedStrand(assignedPort: number, route: PortRoute | null): strin
 /** What to do about an unreachable strand port, by the one cause that outranks the others. */
 function strandRemedy(input: NodeVerdictInput): string {
   if (input.cgnatDetected) {
-    return 'Behind carrier-grade NAT neither UPnP nor a port forward on your router reaches it; a relay is needed.';
+    return 'Behind carrier-grade NAT neither UPnP nor a port forward on your router reaches it; a relay is needed, or a TLS proxy outside your network.';
   }
   const lan = input.lanAddress ?? "this machine's LAN address";
   const forward = `On your router, forward TCP ${rangeText(input)} to ${lan}, then tell cadre-host the range is forwarded.`;

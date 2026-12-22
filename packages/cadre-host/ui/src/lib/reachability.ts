@@ -12,7 +12,8 @@ export const PORT_KIND_LABEL: Record<PortKind, string> = { tcp: 'TCP', ws: 'WebS
 
 export const VERDICT_LABEL: Record<NodeVerdict, string> = {
 	mapped: 'reachable (UPnP)',
-	manual: 'reachable (forwarded by hand)',
+	// Also a node reached only through its TLS proxy, so it does not say "forwarded".
+	manual: 'reachable (set up by hand)',
 	direct: 'reachable (public IP)',
 	unreachable: 'not reachable from outside',
 };

@@ -34,7 +34,7 @@ An address becomes advertisable by being confirmed with libp2p's address manager
 
 Together they are the machine's **public reach**, replaced on a running node rather than by restarting it; addresses the new reach no longer produces are withdrawn, so a port that moved stops being advertised at its old number.
 
-A machine behind ordinary NAT needs a forwarded port its strand nodes are actually on, which is what `network.strandWsPort` makes possible: one forward or UPnP mapping, and every strand node answers behind it ([Where the port comes from](#where-the-port-comes-from)). Where none can be had — carrier-grade NAT above all — the route is a relay reservation per strand node (`feat-cadre-host-children-reserve-on-a-relay`); [What each network mode makes joinable](../hosting/cadre-host-nat.md#what-each-network-mode-makes-joinable) lists the deployments this leaves short.
+A machine behind ordinary NAT needs a forwarded port its strand nodes are actually on, which is what `network.strandWsPort` makes possible: one forward or UPnP mapping, and every strand node answers behind it ([Where the port comes from](#where-the-port-comes-from)). Where none can be had (carrier-grade NAT above all), it takes a relay reservation per strand node (`feat-cadre-host-children-reserve-on-a-relay`) or an outside TLS front; [What each network mode makes joinable](../hosting/cadre-host-nat.md#what-each-network-mode-makes-joinable) lists the deployments this leaves short.
 
 ## Strand-address resolution
 

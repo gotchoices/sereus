@@ -853,7 +853,6 @@ function setOrCleared<T>(flag: string, value: T | undefined, clear: boolean | un
   return cleared ? null : value;
 }
 
-/** Commander parser for an external port. */
 const ddns = nat
   .command('ddns')
   .description('Configure dynamic DNS');

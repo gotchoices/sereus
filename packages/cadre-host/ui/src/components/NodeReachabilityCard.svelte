@@ -53,8 +53,9 @@
 	const instruction = $derived(forwardInstruction(node, connectivity));
 	const cgnatBlocked = $derived(connectivity.cgnatDetected && node.verdict === 'unreachable');
 	const hasManual = $derived(storedTcp !== '' || storedWs !== '');
-	const storedWsTls = $derived(node.wsTls ?? '');
-	const storedStrandTls = $derived(node.strandTls ?? '');
+	// Blank for a field that is not shown, so Clear is offered only when this form can clear something.
+	const storedWsTls = $derived((node.ws && node.wsTls) ?? '');
+	const storedStrandTls = $derived(node.strandWsPortAssigned === null ? '' : (node.strandTls ?? ''));
 	const hasTls = $derived(storedWsTls !== '' || storedStrandTls !== '');
 
 	// Each form's fields follow the stored values (saved from another tab or the CLI) until edited.
@@ -81,11 +82,16 @@
 			forwardForm.error = 'Enter each port as a whole number from 1 to 65535, or leave it blank.';
 			return;
 		}
-		void submit(forwardForm, { tcp, ws }, 'Saved the forwarded ports');
+		void submit(forwardForm, forwardPatch(tcp, ws), 'Saved the forwarded ports');
 	}
 
 	function clearForwards(): void {
-		void submit(forwardForm, { tcp: null, ws: null }, 'Cleared the forwarded ports');
+		void submit(forwardForm, forwardPatch(null, null), 'Cleared the forwarded ports');
+	}
+
+	/** A field not shown is left out, here and in `tlsPatch`, so a stored value is never cleared unseen. */
+	function forwardPatch(tcp: number | null, ws: number | null): ManualForwardPatch {
+		return { tcp, ...(node.ws && { ws }) };
 	}
 
 	function saveTls(event: SubmitEvent): void {
@@ -97,7 +103,7 @@
 		void submit(tlsForm, tlsPatch('', ''), 'Cleared the TLS proxy');
 	}
 
-	/** Blank clears; anything else goes as typed for the server to judge. A field not shown is left out, so it is never cleared unseen. */
+	/** Blank clears; anything else goes as typed for the server to judge. */
 	function tlsPatch(ws: string, strand: string): ManualForwardPatch {
 		return {
 			...(node.ws && { wsTls: ws.trim() || null }),
