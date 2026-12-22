@@ -70,6 +70,7 @@ A write is a transaction that the nodes holding the affected blocks approve and 
 
 ## Glossary
 
+- **Action**: one thing an app asked its node to do, such as founding a strand, with a stored record of how far it has got. See [Action progress](cadre/action-progress.md).
 - **Address record**: a node's dialable addresses, public key and always-on declaration, signed with its identity key and stored in its own `CadrePeer` row. The party's other nodes find the node from it. See [The node's address record](cadre/node.md#the-nodes-address-record).
 - **Always on**: a machine's declaration that it stays running and reachable. A node whose `alwaysOn` node role is on publishes it in its address record, and the party's other machines dial the machines that declare it first. See [Node classes](cadre/node.md#node-classes).
 - **Anchor** (trusted-owner anchor): the owner keys a machine trusts out of band, stored on that machine and never replicated. The machine verifies replicated control rows against it. See [The trusted-owner anchor](cadre/control-security.md#the-trusted-owner-anchor).
@@ -103,6 +104,7 @@ A write is a transaction that the nodes holding the affected blocks approve and 
 - **Manager**: a member of a closed strand that may issue invitations and admit or remove members. See [Who may administer a closed strand](strands/membership.md#who-may-administer-a-closed-strand).
 - **Member**: a party seated in a closed strand's membership tables. For a cadre, a **member machine** is a node with a live `CadrePeer` row that carries an owner's signature or a redeemed cadre invitation. See [Closed-strand membership](strands/membership.md).
 - **Membership key** (party key): one party's signing key for one closed strand, stored as a `StrandPartyKey` row. It seats the party's member rows and never leaves the party. See [Closed-strand member key handling](strands/keys.md#closed-strand-member-key-handling).
+- **Milestone**: a point an action reaches: `local`, then `held` by another machine of the party's cadre, then for an invitation `answerable` without this device. See [Milestones](cadre/action-progress.md#milestones).
 - **Node** (cadre node): one running instance of `@serfab/cadre-core`. See [The cadre node](cadre/node.md).
 - **Node class**: what kind of machine a node runs on. `device` is a phone, a laptop or a browser running an app; `server` is an always-on node. The class only presets the node roles. See [Node classes](cadre/node.md#node-classes).
 - **Node role**: one of five decisions that together settle what a node does, each settable on its own: whether the machine is always on, its overlay resource tier (FRET's `edge` or `core`), whether it carries other subscribers' change notifications, whether it holds the data of the strands it runs, and whether it keeps the blobs its cohorts make it responsible for. The node class is the preset that supplies the roles a deployment does not set. See [Node classes](cadre/node.md#node-classes).

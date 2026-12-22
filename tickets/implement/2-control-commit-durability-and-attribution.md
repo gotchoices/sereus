@@ -62,3 +62,9 @@ Add "## Settings writes" to `docs/cadre/action-progress.md`, covering the per-co
 - Subscribe the block-durability event on the control `storageRepo`; add the transient transaction-to-blocks map for `onCommitFullyHeld`.
 - Events and types; exports.
 - Spec; docs; lint, build, tests.
+
+## Notes from `action-progress-model-and-store`
+
+- `awaitBlocks` already implies `local`, so a commit needs either `reach(id, 'local')` (held elsewhere) or `awaitBlocks`, not both. On `control-writes`, `reach(id, 'local')` leaves it `held` unless an earlier write still waits.
+- For a report that names no blocks, `setAwaiting` with `blocks-unheld` and `count: 0` is not enough on `control-writes`: the tracker replaces that gap while other blocks are awaited and drops it when they settle, so the record would read `held`. Raise `StoredAction.untracedBlocks` instead, which exists to keep it off `held`.
+- `setAwaiting` takes no reason yet; `blocks-unnamed` needs one.

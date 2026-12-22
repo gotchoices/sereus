@@ -3,8 +3,9 @@
  * **node-local** records: the trusted-owner anchor (`PersistentTrustedOwnerStore`),
  * the cold-start bootstrap-peer store (`PersistentBootstrapPeerStore`), the
  * enrolled-machine count (`PersistentEnrolledMachineStore`), the strand network
- * state (`PersistentStrandNetworkStateStore`) and the strand listen ports
- * (`PersistentStrandListenPortStore`), all from `@serfab/cadre-core` — and the
+ * state (`PersistentStrandNetworkStateStore`), the strand listen ports
+ * (`PersistentStrandListenPortStore`) and the action progress records
+ * (`PersistentActionProgressStore`), all from `@serfab/cadre-core` — and the
  * key each record is filed under, plus the key of the kit's own provider-rental record
  * ({@link rentalsKvKey}). The app chooses the databases and opens the
  * stores; `createPhoneNode` (`./phone-node`) does both for an app that uses it.
@@ -54,6 +55,9 @@
  * normally empty on a phone, which binds no direct listener; the record is opened
  * so every platform's node-local table has the same shape.
  *
+ * **Action progress → the same app-private LevelDB**, its own key. Not trust-bearing, and one
+ * action can await thousands of blocks, far past the secure store's value limit.
+ *
  * Use a LevelDB database of its own for these records, not a strand's, so clearing
  * it cannot disturb replicated strand data.
  *
@@ -75,6 +79,7 @@ import {
 } from './key-store.js';
 
 export {
+	actionProgressKvKey,
 	bootstrapPeersKvKey,
 	enrolledMachinesKvKey,
 	kvStoreSlot,

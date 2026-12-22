@@ -175,7 +175,7 @@ cadre-core writes no files of its own. Everything durable goes through an object
 
 - **Blocks, blob records, blob pieces and the node's own ledgers** of the control database and of each strand go to the storage `storage.open` returns for that scope.
 - **Secrets** go to `keyStore`: the node's identity key, the owner key, and the record of strands joined from other parties.
-- **Node-local state** goes to the stores named in the config (`trustedOwners`, `bootstrapPeers`, `enrolledMachines`, `strandNetworkState`). Each defaults to memory. The file-backed versions are Node.js subpath imports such as `@serfab/cadre-core/trusted-owner-store-file`.
+- **Node-local state** goes to the stores named in the config (`trustedOwners`, `bootstrapPeers`, `enrolledMachines`, `strandNetworkState`, `strandListenPorts`, `actionProgress`). Each defaults to memory. The file-backed versions are Node.js subpath imports such as `@serfab/cadre-core/trusted-owner-store-file`.
 
 A node that keeps these in memory forgets which owner keys it trusts and which machines to dial when the process exits. See [Node-local state](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node.md#node-local-state).
 
@@ -197,6 +197,7 @@ The [cadre-core API guide](https://github.com/gotchoices/sereus/blob/master/docs
 | Keep the party's own private tables | `installExtension`, `openExtension`, `uninstallExtension`, `listExtensions` | [Extensions](https://github.com/gotchoices/sereus/blob/master/docs/api.md#extensions) |
 | Stop or leave a strand | `stopStrand`, `unpublishStrand`, `forgetJoinedStrand` | [Stopping and leaving](https://github.com/gotchoices/sereus/blob/master/docs/api.md#stopping-and-leaving) |
 | Administer a closed strand | `revokeMember`, `addMemberByManager`, `leaveStrand` | [Membership of closed strands](https://github.com/gotchoices/sereus/blob/master/docs/api.md#membership-of-closed-strands) |
+| Show how far something has got | `actionProgress`, `listActionProgress`, `whenActionReaches`, the `action:progress` event | [Action progress](https://github.com/gotchoices/sereus/blob/master/docs/api.md#action-progress) |
 | Approve joins from outside the party | `enrollValidationKey`, `signFormationApproval` | [Formation approval hook](https://github.com/gotchoices/sereus/blob/master/docs/formation-approval-hook.md) |
 | React to changes and failures | `node.on(...)`, the error classes | [Events](https://github.com/gotchoices/sereus/blob/master/docs/api.md#events), [Errors](https://github.com/gotchoices/sereus/blob/master/docs/api.md#errors) |
 
@@ -210,7 +211,7 @@ A `blobref` column holds a reference to a value kept outside the row. `instance.
 | --- | --- |
 | `@serfab/cadre-core` | Everything that runs on every platform |
 | `@serfab/cadre-core/edge-node` | `createEdgeNode`, for phones and browsers |
-| `@serfab/cadre-core/key-store-file`, `/trusted-owner-store-file`, `/bootstrap-peer-store-file`, `/enrolled-machine-store-file`, `/strand-network-state-file` | File-backed stores, Node.js only |
+| `@serfab/cadre-core/key-store-file`, `/trusted-owner-store-file`, `/bootstrap-peer-store-file`, `/enrolled-machine-store-file`, `/strand-network-state-file`, `/strand-listen-port-store-file`, `/action-progress-store-file` | File-backed stores, Node.js only |
 | `@serfab/cadre-core/push-node` | FCM and APNs senders, Node.js only |
 | `@serfab/cadre-core/node-default-transports`, `/primary-lan-address` | Node.js transport list and LAN address probe |
 

@@ -19,6 +19,7 @@ import { KeyStoreJoinedStrandStore } from '../joined-strand-store.js';
 import type { CadreNode } from '../cadre-node.js';
 import type { KeyStore } from '../key-store.js';
 import {
+	actionProgressKvKey,
 	bootstrapPeersKvKey,
 	enrolledMachinesKvKey,
 	extensionMoveKvKey,
@@ -252,7 +253,7 @@ export async function finishRemovalAtStart(storage: PartyStorage): Promise<Remov
 async function finishRemoving(storage: PartyStorage, partyId: string): Promise<void> {
 	await storage.destroyScope(controlStorageScope(partyId));
 	for (const key of [bootstrapPeersKvKey(partyId), enrolledMachinesKvKey(partyId), strandNetworkKvKey(partyId),
-		strandListenPortsKvKey(partyId), extensionMoveKvKey(partyId)]) {
+		strandListenPortsKvKey(partyId), actionProgressKvKey(partyId), extensionMoveKvKey(partyId)]) {
 		await storage.nodeLocal.delete(key);
 	}
 	await storage.trustedOwnerSlot(partyId).remove();

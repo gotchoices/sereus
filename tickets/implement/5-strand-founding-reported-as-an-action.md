@@ -66,3 +66,7 @@ Add "## Founding a strand" to `docs/cadre/action-progress.md`: what is covered, 
 - Strand commit settlement by own-machine cohort confirmation; strand `storageRepo` subscription while unfinished.
 - `actionId` on the result types; abandon on removal.
 - Integration scenario plus the coverage-map entry; docs; lint, build, tests.
+
+## Note from `action-progress-model-and-store`
+
+An action whose target is `held` finishes when the last block it awaits is held. The founding control blocks can settle before the strand's blocks are snapshotted, which would finish the action early. Keep it open until the snapshot is taken, for example with a stored field saying the snapshot is still due.

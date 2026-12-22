@@ -238,6 +238,26 @@ export {
   type StrandListenPortStore,
   type StrandListenPorts
 } from './strand-listen-port-store.js';
+// How far each thing an app asked for has got, and the node-local store its records are kept in
+// (docs/cadre/action-progress.md). Same cross-platform split as the stores above; Node-only file
+// backend behind '@serfab/cadre-core/action-progress-store-file'.
+export {
+  actionId,
+  ActionNotReachedError,
+  type ActionGap,
+  type ActionKind,
+  type ActionMilestone,
+  type ActionOutcome,
+  type ActionProgress,
+  type ActionProgressFilter
+} from './action-progress.js';
+export {
+  MemoryActionProgressStore,
+  PersistentActionProgressStore,
+  type ActionProgressStore,
+  type AwaitedBlock,
+  type StoredAction
+} from './action-progress-store.js';
 // The direct listen ports a node's running strand nodes have bound, which `cadre-cli` surfaces
 // on `/status` and `/metrics`.
 export type { StrandPortReport } from './strand-listen-ports.js';

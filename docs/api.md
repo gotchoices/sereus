@@ -72,7 +72,7 @@ There are four ways to add a machine, and [Which side dials](cadre/membership.md
 
 **By claim.** A node started with a `claim` block in its config belongs to nobody and waits, and its host shows a claim payload, usually as a QR code. On the owner's machine, `claimNode({ peerId, multiaddrs, secret })` takes the waiting node into this cadre; `decodeNodeClaimPayload(text)` (function) produces its argument from the payload. A refused or undelivered claim writes nothing, and the same owner may repeat a claim. On the waiting node, `isAwaitingClaim()` is true until an owner claims it. See [Claiming a node](cadre/membership.md#claiming-a-node).
 
-The call waits, for up to a minute, for the claimed node to take this machine's control database, and its result says whether the node did and why not. The node is a cadre member either way, but until it holds that database it can neither write to the cadre nor admit anyone ([Reconnecting after the restart](cadre/membership.md#reconnecting-after-the-restart)).
+The call waits up to a minute for the claimed node to take this machine's control database, and its result says whether it did and why not ([Reconnecting after the restart](cadre/membership.md#reconnecting-after-the-restart)).
 
 **By seed.** The owner vouches for a peer id it already knows and hands the machine a signed seed. `addDrone({ dronePeerId, droneMultiaddrs })` does the owner's side and returns `seed` and `encodedSeed`; `authorizePeer` and `createSeed` are its two steps. The new machine passes the text to `decodeSeed` and `applySeed`, or the owner sends the seed with `deliverSeed`. A machine that is neither an owner nor started with `claim` accepts a delivered seed only after `enableSeedListener()`, and only under its [seed trust policy](cadre/control-security.md#seed-trust-policies). See [The seed](cadre/membership.md#the-seed) and [Seed delivery protocol](cadre/membership.md#seed-delivery-protocol).
 
@@ -94,7 +94,15 @@ The node connects to the party's other machines itself ([Cohort auto-connect](ca
 
 - `hasReachableControlSibling()`: Whether a control write made now would reach another machine. With none, the write commits here and is sent again when a machine becomes reachable ([Writes made while alone](cadre/control-convergence.md#writes-made-while-alone)).
 - `reserveRelays(addrs, opts?)`, `getRelayReservationState()`: For a node that learns its relay at run time: request a reservation, which the node renews whenever it is lost, and read its state. `reserveRelays` never throws. See [Reservations are requested explicitly](network/relay.md#reservations-are-requested-explicitly).
-- `setPublicReach(reach)`, `getPublicReach()`: For a manager that learns at run time where its machine is reachable from outside — the declared hosts (`network.publicHosts`) and which of this machine's bound ports they reach, under which outside number (`network.publicPorts`). `setPublicReach` validates the value, returns it, and applies it at once to the control node and every running strand node; addresses the new value no longer produces are withdrawn. It throws on a malformed value, leaving the value in force untouched, and may be called before `start()` or while stopped, in which case the next start uses it. See [A node's own public address](network/strand-addressing.md#a-nodes-own-public-address).
+- `setPublicReach(reach)`, `getPublicReach()`: For a manager that learns at run time where its machine is reachable from outside. Applies to the control node and every running strand node at once; called while stopped, to the next start. Throws on a malformed value, leaving the value in force untouched. See [A node's own public address](network/strand-addressing.md#a-nodes-own-public-address).
+
+### Action progress
+
+How far a thing the app asked for has got, remembered across restarts. See [Action progress](cadre/action-progress.md), whose [limits](cadre/action-progress.md#limits-and-accepted-tradeoffs) say which actions are recorded.
+
+- `actionProgress(id)`, `listActionProgress(filter?)`: One record, or those matching `kind` and `unfinished`. Synchronous.
+- `whenActionReaches(id, milestone, { budgetMs })`: Resolves once the action is at or past the milestone.
+- `dismissAction(id)`: Forgets an ended action early, or abandons one still going.
 
 ### Extensions
 
@@ -295,8 +303,8 @@ A formation invitation may carry a `validationUrl`: an HTTP endpoint run by an a
 | Event | Fires when |
 | --- | --- |
 | `strand:revoked` | This node learned that its party is no longer a member of a closed strand. Not guaranteed to arrive. Nothing is stopped. |
-| `strand:refusing-party-machine` | This node is refusing a machine its own party names for the strand, because it holds no record that the machine belongs (`verdict: 'unclaimed'`) or holds one saying its key has left (`'revoked'`). Say "still settling", not "offline". |
-| `strand:admission-stalled` | Another machine of a closed strand turned this node's admission proof down, or never answered it, until the retries for that machine ran out. Points the opposite way to the row above: somebody is not admitting this node. Nothing is stopped and the offers go on. |
+| `strand:refusing-party-machine` | This node is refusing a machine its own party names for the strand ([What a refusal reports](strands/admission.md#what-a-refusal-reports)). Say "still settling", not "offline". |
+| `strand:admission-stalled` | The opposite direction: another machine of a closed strand kept turning down this node's admission proof, or never answered it. Nothing is stopped and the offers go on. |
 | `strand:rejoin-blocked` | The node holds a membership invitation it cannot redeem, usually because its party was removed. A manager admits the party with `addMemberByManager`. |
 | `strand:party-key-rotated` | On the machine that replaced the party's key in a closed strand, once the replacement is recorded. |
 | `strand:party-key-rotation-blocked` | A key replacement cannot finish here because the party is not a manager of the strand. |
@@ -308,6 +316,7 @@ A formation invitation may carry a `validationUrl`: an HTTP endpoint run by an a
 | `control:connected` | `start()` brought the control node and database up. It does not mean another machine is connected. |
 | `control:disconnected` | The node stopped, or a start failed after `control:connected`. |
 | `control:write-abandoned` | The node gave up retrying a control write ([Control-write retry](cadre/control-replication.md#control-write-retry)). A foreground caller also gets the error. |
+| `action:progress` | An action's record changed and the change is saved ([Action progress](cadre/action-progress.md#what-the-api-promises)). |
 | `pendingJoin:changed` | This machine's view of a `requestJoin` request changed. Owner machines only. |
 | `seed:received` | A seed arrived over the seed protocol. |
 | `seed:applied` | A delivered seed was verified, recorded and acknowledged. |
@@ -349,5 +358,6 @@ The table lists the errors an app's own calls throw. Described elsewhere: the pr
 | `OwnerSigningDeclinedError` | Any owner call | The user declined the signer's prompt, or it timed out. |
 | `OwnerKeySlotOccupiedError`, `OwnerKeyExportError` | `createOwnerKey`, owner-key import and export | The owner slot already holds a key; or the text is not an owner key, needs a passphrase, or the passphrase is wrong (`code`). |
 | `KeyStoreAccessError` | A `KeyStore` backend | The key store refused a read, for example a cancelled unlock prompt. It does not mean the key is absent. |
+| `ActionNotReachedError` | `whenActionReaches` | The budget ran out, the action ended short of the milestone, or the node stopped. `progress` holds the gaps that remained. |
 | `ClaimRefusedError`, `PeerUnreachableError` | `claimNode`, `deliverSeed` | The waiting node refused the claim; or no connection formed from any address given, and nothing was sent. |
 | `ControlStoreIncompatibleError`, `RelayReservationFailedError`, `UnbindableListenAddressError` | `start()` | This build must not migrate the stored control database; a relay in `network.relayAddrs` gave no reservation while `network.requireRelay` is not `false`; or a listen address needs a transport the node lacks. |

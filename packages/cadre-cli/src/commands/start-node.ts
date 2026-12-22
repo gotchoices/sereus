@@ -10,6 +10,7 @@
 import debug from 'debug';
 import {
   CadreNode,
+  type ActionProgressStore,
   type BootstrapPeerStore,
   type CadreNodeConfig,
   type CadreRemoval,
@@ -29,6 +30,7 @@ import { FileBootstrapPeerStore } from '@serfab/cadre-core/bootstrap-peer-store-
 import { FileEnrolledMachineStore } from '@serfab/cadre-core/enrolled-machine-store-file';
 import { FileStrandNetworkStateStore } from '@serfab/cadre-core/strand-network-state-file';
 import { FileStrandListenPortStore } from '@serfab/cadre-core/strand-listen-port-store-file';
+import { FileActionProgressStore } from '@serfab/cadre-core/action-progress-store-file';
 import type { ResolvedConfig } from '../config/index.js';
 import type { NodeStorageHandle } from './node-session.js';
 import { resolveNodeNetwork } from './node-network.js';
@@ -59,10 +61,11 @@ interface NodeStores {
   enrolledMachineStore: EnrolledMachineStore;
   strandNetworkStateStore: StrandNetworkStateStore;
   strandListenPortStore: StrandListenPortStore;
+  actionProgressStore: ActionProgressStore;
 }
 
 /**
- * Open the five node-local stores for `partyId` in `nodeStateDir`, each file-backed so what it
+ * Open the six node-local stores for `partyId` in `nodeStateDir`, each file-backed so what it
  * holds survives a restart: the trusted-owner anchor (so anchored trust is not re-supplied),
  * the cold-start dial targets (a seed pushed at RUNTIME — the seed protocol, or cadre-host's
  * donation flow posting to `/seed` — gets no `--seed` argument on the next start, so its
@@ -70,12 +73,13 @@ interface NodeStores {
  * yardstick is declared at bring-up, before the database holding the membership rows exists;
  * an absent or unreadable file is a cold start, never a failed launch), and each strand node's
  * saved network state (the FRET routing table it re-imports, so a cross-party strand re-meshes
- * without a fresh invitation; dial hints only, verified at import), and the direct listen ports
+ * without a fresh invitation; dial hints only, verified at import), the direct listen ports
  * each strand node bound (a strand node cannot inherit this machine's configured port, so it
  * binds an operating-system-assigned one; asking for the same one again is what keeps the
- * addresses other parties hold for it pointing at it after a restart).
+ * addresses other parties hold for it pointing at it after a restart), and how far each action this
+ * node was asked for has got.
  *
- * All five are keyed on the party, which is why a claimed node opens them under the party on
+ * All six are keyed on the party, which is why a claimed node opens them under the party on
  * record and not the config's placeholder (`claim-record.ts`).
  */
 async function openNodeStores(nodeStateDir: string, partyId: string): Promise<NodeStores> {
@@ -85,6 +89,7 @@ async function openNodeStores(nodeStateDir: string, partyId: string): Promise<No
     enrolledMachineStore: await FileEnrolledMachineStore.open(nodeStateDir, partyId),
     strandNetworkStateStore: await FileStrandNetworkStateStore.open(nodeStateDir, partyId),
     strandListenPortStore: await FileStrandListenPortStore.open(nodeStateDir, partyId),
+    actionProgressStore: await FileActionProgressStore.open(nodeStateDir, partyId),
   };
 }
 
@@ -111,6 +116,7 @@ async function buildNodeConfig(
     enrolledMachines: { store: stores.enrolledMachineStore },
     strandNetworkState: { store: stores.strandNetworkStateStore },
     strandListenPorts: { store: stores.strandListenPortStore },
+    actionProgress: { store: stores.actionProgressStore },
     controlNetwork: { ...config.controlNetwork, partyId },
     nodeClass: config.nodeClass,
     roles: config.roles,

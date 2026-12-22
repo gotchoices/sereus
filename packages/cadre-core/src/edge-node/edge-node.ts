@@ -21,6 +21,7 @@ import { PersistentBootstrapPeerStore } from '../bootstrap-peer-store.js';
 import { PersistentEnrolledMachineStore } from '../enrolled-machine-store.js';
 import { PersistentStrandNetworkStateStore } from '../strand-network-state.js';
 import { PersistentStrandListenPortStore } from '../strand-listen-port-store.js';
+import { PersistentActionProgressStore } from '../action-progress-store.js';
 import { PersistentTrustedOwnerStore } from '../trusted-owner-store.js';
 import { readStrandHoldings, type StrandMoveReport } from '../strand-move.js';
 import type { DurableSlot } from '../node-local-snapshot.js';
@@ -60,6 +61,7 @@ import {
 import { joinCadre, type JoinRuntime } from './edge-join.js';
 import type { JoinCredential } from './join-credential.js';
 import {
+	actionProgressKvKey,
 	bootstrapPeersKvKey,
 	enrolledMachinesKvKey,
 	kvStoreSlot,
@@ -939,6 +941,7 @@ class EdgeNodeRuntime implements EdgeNode, JoinRuntime, OwnerGrantRuntime {
 			enrolledMachineStore: await PersistentEnrolledMachineStore.open(this.nodeLocalSlot(enrolledMachinesKvKey(partyId)), partyId),
 			strandNetworkStateStore: await PersistentStrandNetworkStateStore.open(this.nodeLocalSlot(strandNetworkKvKey(partyId)), partyId),
 			strandListenPortStore: await PersistentStrandListenPortStore.open(this.nodeLocalSlot(strandListenPortsKvKey(partyId)), partyId),
+			actionProgressStore: await PersistentActionProgressStore.open(this.nodeLocalSlot(actionProgressKvKey(partyId)), partyId),
 		});
 		return platform.configure ? platform.configure(config) : config;
 	}

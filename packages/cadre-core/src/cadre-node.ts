@@ -108,6 +108,13 @@ import { MemoryBootstrapPeerStore, type BootstrapPeerStore } from './bootstrap-p
 import { MemoryStrandNetworkStateStore, type StrandNetworkStateStore } from './strand-network-state.js';
 import { MemoryStrandListenPortStore, type StrandListenPortStore } from './strand-listen-port-store.js';
 import type { StrandPortReport } from './strand-listen-ports.js';
+import {
+  ActionProgressTracker,
+  type ActionMilestone,
+  type ActionProgress,
+  type ActionProgressFilter
+} from './action-progress.js';
+import { MemoryActionProgressStore, type ActionProgressStore } from './action-progress-store.js';
 import { MemoryEnrolledMachineStore, type EnrolledMachineStore } from './enrolled-machine-store.js';
 import {
   JoinedStrandSession,
@@ -1164,6 +1171,20 @@ export class CadreNode implements SAppIdLookup {
   private strandListenPortStore: StrandListenPortStore | null = null;
 
   /**
+   * Node-local action progress records (docs/cadre/action-progress.md). Constructed (or adopted from
+   * `config.actionProgress.store`) by {@link initializeActionProgress}, and like the stores above
+   * kept across a stop()→start() of this instance.
+   */
+  private actionProgressStore: ActionProgressStore | null = null;
+
+  /**
+   * What moves those records along: one per {@link start}, over {@link actionProgressStore}.
+   * {@link cleanup} closes it, which ends every wait, and leaves it here so the records stay
+   * readable while the node is stopped.
+   */
+  private actionTracker: ActionProgressTracker | null = null;
+
+  /**
    * PENDING strand membership invitations learned at formation, keyed by strandId — the
    * single-use `Strand.Invite` credential a closed-strand formation result carried back
    * ({@link FormStrandResult.membershipInvite}), waiting for this node's strand bring-up
@@ -1761,6 +1782,9 @@ export class CadreNode implements SAppIdLookup {
       // The port each strand node rebinds, read on every strand build beside that state.
       // Same placement, same reason.
       this.initializeStrandListenPortStore();
+
+      // Before anything that commits or connects, both of which feed it.
+      this.initializeActionProgress();
 
       // Read the party's enrolled-machine count out of its node-local record and
       // capture it for buildControlNodeOptions below. This MUST precede
@@ -2511,6 +2535,26 @@ export class CadreNode implements SAppIdLookup {
       );
     }
     this.strandListenPortStore = store;
+  }
+
+  /**
+   * Construct (or adopt) the action progress store and this start's {@link actionTracker} over it.
+   * A store scoped to a different party is a configuration error, fail closed: this node would
+   * report another party's actions as its own.
+   */
+  private initializeActionProgress(): void {
+    const partyId = this.config.controlNetwork.partyId;
+    const store = this.actionProgressStore
+      ?? this.config.actionProgress?.store
+      ?? new MemoryActionProgressStore(partyId);
+    if (store.partyId !== partyId) {
+      throw new Error(
+        `CadreNodeConfig: actionProgress.store is scoped to party ${store.partyId}, ` +
+        `but this node serves party ${partyId} — refusing to report another party's actions`
+      );
+    }
+    this.actionProgressStore = store;
+    this.actionTracker = new ActionProgressTracker(store, (progress) => this.emit('action:progress', progress));
   }
 
   /**
@@ -6689,6 +6733,9 @@ export class CadreNode implements SAppIdLookup {
     // start reports the previous attempt's `reserved`.
     this.relayReserveAddrs = [];
     this.relayReserveError = null;
+
+    // An app waiting on an action hears now that this node will not get it there.
+    this.actionTracker?.close();
 
     // Resolve + clear any in-flight wake windows first, so an in-flight check-in
     // or serviceWake unblocks and tears down cleanly rather than firing a stale
@@ -13752,6 +13799,52 @@ export class CadreNode implements SAppIdLookup {
     options: { budgetMs: number }
   ): Promise<FormationReadinessReport> {
     return await awaitFormationReadiness(() => this.readInvitationReadiness(invitation), options);
+  }
+
+  /**
+   * How far the action `id` has got (docs/cadre/action-progress.md), or undefined when this node has
+   * no record of it: it never began here, or it ended and its record was dropped. Answers from memory, and
+   * still answers after {@link stop}; undefined before the first {@link start}.
+   */
+  actionProgress(id: string): ActionProgress | undefined {
+    return this.actionTracker?.get(id);
+  }
+
+  /** Every action this node has a record of that matches `filter`, in no particular order. */
+  listActionProgress(filter?: ActionProgressFilter): ActionProgress[] {
+    return this.actionTracker?.list(filter) ?? [];
+  }
+
+  /**
+   * Wait until the action `id` is at or past `milestone`, for a flow that then lets the app close.
+   *
+   * Rejects with `ActionNotReachedError`, carrying the record as it stood, once `budgetMs` is out, as
+   * soon as the action ends short of `milestone`, or when this node stops. An `id` this node has no
+   * record of rejects at once with a plain `Error`. There is no default budget: how long a screen
+   * may wait is the app's call.
+   */
+  async whenActionReaches(
+    id: string,
+    milestone: ActionMilestone,
+    options: { budgetMs: number }
+  ): Promise<ActionProgress> {
+    return await this.requireActionTracker('wait on an action').whenReaches(id, milestone, options);
+  }
+
+  /**
+   * Forget an action that has ended, ahead of its retention. One that has not ended becomes
+   * `abandoned` with reason `dismissed`: the node stops following it, and undoes nothing it did.
+   * `control-writes` has no end, so dismissing it does nothing.
+   */
+  dismissAction(id: string): void {
+    this.requireActionTracker('dismiss an action').dismiss(id);
+  }
+
+  private requireActionTracker(purpose: string): ActionProgressTracker {
+    if (!this.actionTracker) {
+      throw new Error(`CadreNode must be started to ${purpose}`);
+    }
+    return this.actionTracker;
   }
 
   /**

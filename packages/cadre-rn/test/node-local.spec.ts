@@ -26,6 +26,7 @@ import {
 	secureStoreSlot,
 	kvStoreSlot,
 	anchorSlotKey,
+	actionProgressKvKey,
 	bootstrapPeersKvKey,
 	enrolledMachinesKvKey,
 	strandListenPortsKvKey,
@@ -130,6 +131,7 @@ describe('key-shape helpers', () => {
 		expect(enrolledMachinesKvKey('p')).toBe('enrolled-machines.p');
 		expect(strandNetworkKvKey('p')).toBe('strand-network.p');
 		expect(strandListenPortsKvKey('p')).toBe('strand-ports.p');
+		expect(actionProgressKvKey('p')).toBe('action-progress.p');
 	});
 
 	it('escapes an arbitrary party id into the SecureStore key charset', () => {

@@ -431,7 +431,7 @@ cadre-core's `rentNode` persists nothing. An app records the container when the 
 
 These two subpaths are for an app that builds its node without `createPhoneNode`, which wires all of this itself.
 
-cadre-core asks its host for a `KeyStore`, and for a `DurableSlot` behind each node-local store: `trustedOwners`, `bootstrapPeers`, `enrolledMachines` and `strandNetworkState`. Left out, each falls back to memory.
+cadre-core asks its host for a `KeyStore`, and for a `DurableSlot` behind each node-local store: `trustedOwners`, `bootstrapPeers`, `enrolledMachines`, `strandNetworkState`, `strandListenPorts` and `actionProgress`. Left out, each falls back to memory.
 
 Both subpaths reach the secure store through `SecureStoreApi`: `getItemAsync`, `setItemAsync` and `deleteItemAsync` over string values. `expo-secure-store` is assignable to it. A bare React Native app passes an adapter that keeps the same contract: `null` for an absent key, a throw for a denied or failed read.
 
@@ -452,7 +452,7 @@ const bootstrapPeerStore = await PersistentBootstrapPeerStore.open(
 - **`SecureStoreKeyStore(secureStore, options?)`** throws cadre-core's `KeyStoreAccessError` for a read the store refuses, and returns `undefined` only for an absent slot.
 - **`secureStoreSlot(secureStore, key, options?)`** is a `DurableSlot` over one secure-store entry, for the trusted-owner anchor. It throws at construction for a gated slot.
 - **`kvStoreSlot(kv, key)`** is a `DurableSlot` over one key of a key-value store, flushed on each save. `nodeLocalKv` in the example is a `LevelDBKVStore` from `@optimystic/db-p2p-storage-rn` over a LevelDB database of the app's own.
-- **Record keys**: `anchorSlotKey`, `bootstrapPeersKvKey`, `enrolledMachinesKvKey`, `strandNetworkKvKey` and `rentalsKvKey`, each a function of the party id.
+- **Record keys**: `anchorSlotKey`, `bootstrapPeersKvKey`, `enrolledMachinesKvKey`, `strandNetworkKvKey`, `strandListenPortsKvKey`, `actionProgressKvKey` and `rentalsKvKey`, each a function of the party id.
 
 A `LevelDBKVStore` holds each write in memory until it is flushed. Keep one per open database for every slot to share, and `close()` it before the database. [Where node state is kept](https://github.com/gotchoices/sereus/blob/master/docs/platforms/react-native.md#where-node-state-is-kept) explains which record goes in which store and why the stores are ungated.
 

@@ -7,7 +7,8 @@
  *  - the cold-start bootstrap-peer store (`bootstrap-peer-store.ts`),
  *  - the strand network state (`strand-network-state.ts`): per strand, the state
  *    Optimystic's db-p2p saved for the strand node, opaque here past a structural
- *    check.
+ *    check,
+ *  - the action progress records (`action-progress-store.ts`).
  *
  * ANOTHER node-local record — the enrolled-machine count
  * (`enrolled-machine-store.ts`) — reuses {@link DurableSlot} but deliberately
@@ -76,7 +77,8 @@ const ENVELOPE_VERSION = 1;
  *  - `'drop-entry'` (the bootstrap-peer store and the strand network state):
  *    the record is a best-effort dial list and nothing in
  *    it is trust-bearing, so one junk entry must not discard a stranded node's
- *    only remaining way back to its party or its strand's peers.
+ *    only remaining way back to its party or its strand's peers. The action progress
+ *    records use it too: each describes one action, and says nothing about the others.
  */
 export type UnusableEntryPolicy = 'discard-all' | 'drop-entry';
 
@@ -109,7 +111,7 @@ export interface NodeLocalSnapshotSpec<E> {
  */
 export class NodeLocalSnapshot<E> {
 	/**
-	 * Serialises persists: every write ({@link put}, {@link remove}) snapshot-writes
+	 * Serialises persists: every write ({@link put}, {@link removeAll}) snapshot-writes
 	 * the full entry set, so chaining writes keeps them ordered and the last landed
 	 * snapshot complete.
 	 */
@@ -187,10 +189,16 @@ export class NodeLocalSnapshot<E> {
 	 * changes nothing, so it writes nothing.
 	 */
 	remove(key: string): Promise<void> {
-		if (!this.entries.delete(key)) {
-			return Promise.resolve();
+		return this.removeAll([key]);
+	}
+
+	/** {@link remove} for several keys, in one write. */
+	removeAll(keys: Iterable<string>): Promise<void> {
+		let removed = false;
+		for (const key of keys) {
+			removed = this.entries.delete(key) || removed;
 		}
-		return this.queuePersist();
+		return removed ? this.queuePersist() : Promise.resolve();
 	}
 
 	/** Chain a full-snapshot write behind every earlier one (see {@link put}). */

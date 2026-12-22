@@ -3,8 +3,8 @@
  * under in the platform's node-local key-value store (`EdgeNodeStorage.nodeLocal`), and the
  * `DurableSlot` over one such key, which the persistent stores (`PersistentBootstrapPeerStore`,
  * `PersistentEnrolledMachineStore`, `PersistentStrandNetworkStateStore`,
- * `PersistentStrandListenPortStore`, and `PersistentTrustedOwnerStore` on a platform with no
- * anchor slot of its own) read through.
+ * `PersistentStrandListenPortStore`, `PersistentActionProgressStore`, and
+ * `PersistentTrustedOwnerStore` on a platform with no anchor slot of its own) read through.
  *
  * Every record key is `<record>.<partyId>`, so a party's records never collide with another's,
  * and an app's own records in the same store stay clear of them by using a dot-free key. The
@@ -63,6 +63,11 @@ export function strandNetworkKvKey(partyId: string): string {
  */
 export function strandListenPortsKvKey(partyId: string): string {
 	return `strand-ports.${partyId}`;
+}
+
+/** Key of a party's action progress records (`PersistentActionProgressStore`). */
+export function actionProgressKvKey(partyId: string): string {
+	return `action-progress.${partyId}`;
 }
 
 /**

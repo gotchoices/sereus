@@ -130,7 +130,7 @@ With it off, the node announces the strand and launches nothing until an app cla
 | [What the node is and does](#node-classes) | `nodeClass`, `roles` | The class is required; each role takes its preset's value |
 | [Identity](#node-key-material-and-the-keystore) | `keyStore`, `identityKeyId`, `privateKey` | A new key each start |
 | [Trust before first sync](control-security.md) | `trustedOwners`, `seedTrustPolicy`, `claim` | Empty in-memory anchor; `anchoredTrustPolicy()`; not [claimable](membership.md#claiming-a-node) |
-| [Node-local stores](#node-local-state) | `bootstrapPeers`, `enrolledMachines`, `strandNetworkState`, `joinedStrands` | In memory, lost on exit |
+| [Node-local stores](#node-local-state) | `bootstrapPeers`, `enrolledMachines`, `strandNetworkState`, `joinedStrands`, `actionProgress` | In memory, lost on exit |
 | [Storage](#storage) | `storage.open`, `storage.allotmentBytes` | In-memory stores per network; no allotment |
 | [Which strands run](#strand-filtering) | `strandFilter`, `hostUnclaimedStrands`, `strandWatchInterval` | `all`; on when always on; 300 000 ms |
 | [Schema policy](../strands/lifecycle.md) | `requireSignedSchemas` | `true`: an unsigned sApp schema is refused |
@@ -154,6 +154,7 @@ import { FileTrustedOwnerStore } from '@serfab/cadre-core/trusted-owner-store-fi
 import { FileBootstrapPeerStore } from '@serfab/cadre-core/bootstrap-peer-store-file';
 import { FileEnrolledMachineStore } from '@serfab/cadre-core/enrolled-machine-store-file';
 import { FileStrandNetworkStateStore } from '@serfab/cadre-core/strand-network-state-file';
+import { FileActionProgressStore } from '@serfab/cadre-core/action-progress-store-file';
 import { nodeDefaultTransports } from '@serfab/cadre-core/node-default-transports';
 import { fileNodeStorage, type OpenNodeStorage } from '@optimystic/db-p2p-storage-fs';
 
@@ -177,6 +178,7 @@ const node = new CadreNode({
 	bootstrapPeers: { store: await FileBootstrapPeerStore.open(stateDir, partyId) },
 	enrolledMachines: { store: await FileEnrolledMachineStore.open(stateDir, partyId) },
 	strandNetworkState: { store: await FileStrandNetworkStateStore.open(stateDir, partyId) },
+	actionProgress: { store: await FileActionProgressStore.open(stateDir, partyId) },
 });
 await node.start();
 ```
@@ -265,12 +267,13 @@ A node keeps a few records for itself that are never replicated and are filed pe
 | Record | Why it must survive a restart | Trust-bearing |
 |---|---|---|
 | Trusted-owner anchor | It is the only record of which owner keys this machine trusts. A node that loses it accepts no seed until it is given owner keys again. | Yes |
-| Cold-start dial targets | The addresses an applied seed named, and those of machines this node added. Nothing else records that a seed was applied until a connection succeeds, so losing them strands a node that was seeded but had not yet connected. | No: addresses only, each bound to its peer id before the dial |
+| Cold-start dial targets | The addresses an applied seed named, and those of machines this node added. Losing them strands a node that was seeded but had not yet connected. | No: addresses only, each bound to its peer id before the dial |
 | Enrolled-machine count | The control node declares its block-repair yardstick when it is built, before the membership rows can be read. | No: a hint, recomputed once the database is up |
 | Strand network state | Each strand node's saved FRET routing table, so a restarted machine can redial a strand's peers ([Saved network state and redial](../network/strand-addressing.md#saved-network-state-and-redial)). | No: FRET verifies each entry on import |
 | Strand listen ports | The port each strand node last bound, so a restart is reachable where other parties already look ([A strand node rebinds the port it last bound](../network/strand-addressing.md#a-strand-node-rebinds-the-port-it-last-bound)). | No: a wrong port costs a failed bind |
+| Action progress | How far each thing an app asked for has got, and what it still waits for ([Action progress](action-progress.md)). | No |
 
-Each record has a store interface, an in-memory default, and a `Persistent…` class that keeps it durably. A node configured with no stores forgets all five when it exits.
+Each record has a store interface, an in-memory default, and a `Persistent…` class that keeps it durably. A node configured with no stores forgets all six when it exits.
 
 ### The DurableSlot seam
 
@@ -278,6 +281,7 @@ The only platform-specific part of a persistent store is a `DurableSlot` (`node-
 
 ```typescript
 import {
+	PersistentActionProgressStore,
 	PersistentBootstrapPeerStore,
 	PersistentEnrolledMachineStore,
 	PersistentStrandListenPortStore,
@@ -290,15 +294,16 @@ const bootstrapPeers = await PersistentBootstrapPeerStore.open(peersSlot, partyI
 const enrolledMachines = await PersistentEnrolledMachineStore.open(countSlot, partyId);
 const strandNetworkState = await PersistentStrandNetworkStateStore.open(networkSlot, partyId);
 const strandListenPorts = await PersistentStrandListenPortStore.open(portsSlot, partyId);
+const actionProgress = await PersistentActionProgressStore.open(actionsSlot, partyId);
 ```
 
-`load` has the same rule as `KeyStore.get`: return `undefined` only for a slot that was never written, and throw when the slot exists but cannot be read. Every write replaces the whole record, so a failed read reported as `undefined` would destroy an intact record on the next save.
+`load` has the same rule as `KeyStore.get`: `undefined` only for a slot never written, a throw for one that cannot be read. Every write replaces the whole record, so a failed read reported as `undefined` would destroy an intact one.
 
 What a store does with a slot it cannot use differs by record:
 
 - **A missing slot, unparsable text, or a record for another party** loads as empty in every store. Holding nothing until the node is seeded again is safer than acting on foreign or damaged state.
 - **A slot that throws on read** fails `open`, except for the enrolled-machine count, which logs it and loads as empty, because a missing repair hint must not stop a node from starting.
-- **One unusable entry** discards the whole trusted-owner anchor, because trusting part of the keys a record claims is a silent security downgrade. The dial targets, the strand network state and the strand listen ports drop the entry and keep the rest, because one damaged entry must not cost a stranded node its remaining routes back to its party.
+- **One unusable entry** discards the whole trusted-owner anchor, because trusting part of the keys a record claims is a silent security downgrade. The other records drop the entry and keep the rest: one damaged entry must not cost a stranded node its remaining routes back to its party.
 
 ### Where each record is kept
 
@@ -309,7 +314,7 @@ The table lists every per-machine record, keys and block stores included, for `c
 | Identity key | File named by `identity.keyFile` | Secure store | `kv` table of the SQLite database `sereus-peer-identity` | `kv` store of the IndexedDB database `sereus-strand-control` |
 | Owner key | `owner.keyFile`, default `owner.key` | Secure store | Same table | Same store |
 | Trusted-owner anchor | `trusted-owners.<party>.json` | Secure store, own slot | Same table | Same store |
-| Dial targets, machine count, strand network state, strand listen ports | `bootstrap-peers`, `enrolled-machines`, `strand-network` and `strand-ports` files beside the anchor | LevelDB database `sereus-node-local` | Same table | Same store |
+| Dial targets, machine count, strand network state, strand listen ports, action progress | `bootstrap-peers`, `enrolled-machines`, `strand-network`, `strand-ports` and `action-progress` files beside the anchor | LevelDB database `sereus-node-local` | Same table | Same store |
 | Joined-strand records | In memory | Secure store | Same table | Same store |
 | Saved start | Not used | `sereus-node-local` | Same table | Same store |
 | A scope's node storage: blocks, the node's own key-value records, blob pieces | Directory `storage.path/<scope>` (`fileNodeStorage`) | LevelDB database `sereus-<scope>` (`levelDbNodeStorage`) | SQLite database `sereus-<scope>` (`sqliteNodeStorage`) | IndexedDB database `sereus-strand-<scope>` (`indexedDbNodeStorage`) |

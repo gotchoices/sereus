@@ -21,6 +21,8 @@ import type { TrustedOwnerStore, TrustSource } from './trusted-owner-store.js';
 import type { BootstrapPeerStore } from './bootstrap-peer-store.js';
 import type { StrandNetworkStateStore } from './strand-network-state.js';
 import type { StrandListenPortStore } from './strand-listen-port-store.js';
+import type { ActionProgress } from './action-progress.js';
+import type { ActionProgressStore } from './action-progress-store.js';
 import type { StrandWsListener } from './strand-shared-ws-port.js';
 import type { EnrolledMachineStore } from './enrolled-machine-store.js';
 import type { JoinedStrandStore } from './joined-strand-store.js';
@@ -1442,6 +1444,25 @@ export interface CadreNodeConfig {
   };
 
   /**
+   * Node-local record of how far each thing an app asked this node to do has got: what
+   * `CadreNode.actionProgress` reads (docs/cadre/action-progress.md). Sibling of
+   * {@link strandNetworkState}: same NON-replicated, per-party, injected-backend shape, and not
+   * trust-bearing.
+   *
+   * Absent ⇒ an in-memory store is created at start(), and a restarted process reports nothing it
+   * was still waiting for. A new platform needs no new store class: supply a `DurableSlot` and
+   * inject `PersistentActionProgressStore.open(slot, partyId)`.
+   */
+  actionProgress?: {
+    /**
+     * Injected store instance — e.g. a `FileActionProgressStore` from the Node-only subpath
+     * `@serfab/cadre-core/action-progress-store-file`. Its `partyId` must match
+     * `controlNetwork.partyId`; start() fails closed on a mismatch.
+     */
+    store?: ActionProgressStore;
+  };
+
+  /**
    * Platform push-delivery for suspended mobile peers. When present, the node's
    * server fan-out can deliver strand-wake data messages over the platform push
    * channel (FCM/APNs). Absent ⇒ no platform push (control-network push-wake only).
@@ -2338,6 +2359,13 @@ export interface CadreNodeEvents {
   'strand:discovered': { strandId: string; strand: StrandRow };
   'control:connected': void;
   'control:disconnected': void;
+  /**
+   * Emitted after each change to an action's progress, once the changed record is saved: what this
+   * reports survives the app closing. The changes of one action arrive in order, each with the
+   * record as that change left it; `CadreNode.actionProgress` reads the latest, which may already be
+   * a later one. A record dropped by its retention or by `dismissAction` emits nothing.
+   */
+  'action:progress': ActionProgress;
   /**
    * Emitted when the control-write retry funnel GAVE UP on a local control write — the
    * classifier declined the failure as non-transient, or every attempt (or the elapsed

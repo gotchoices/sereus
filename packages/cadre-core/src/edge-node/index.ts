@@ -58,6 +58,7 @@ export { isOwnerGrant, type JoinCredential } from './join-credential.js';
 export { type RedeemedOwnerGrant } from './owner-grant.js';
 export { FormerPartyNotEmptyError, StrandMovePendingError, type DissolveFormerPartyOptions } from './dissolve.js';
 export {
+	actionProgressKvKey,
 	bootstrapPeersKvKey,
 	enrolledMachinesKvKey,
 	extensionMoveKvKey,

@@ -22,10 +22,10 @@
  *
  * **Node-local records** are text under the keys cadre-core's `edge-node/node-local.ts` names:
  * `start-options`, `dissolving-party`, and `<record>.<partyId>` for each party's trusted-owner
- * anchor, bootstrap peers, enrolled-machine count and strand network state. Each party's records
- * are filed under its own id because a tab that joins another cadre switches party, and comes
- * back to the one it founded when the join fails; one key per tab would have the joined party's
- * first save overwrite the founded party's records.
+ * anchor, bootstrap peers, enrolled-machine count, strand network state, strand listen ports and
+ * action progress. Each party's records are filed under its own id because a tab that joins
+ * another cadre switches party, and comes back to the one it founded when the join fails; one key
+ * per tab would have the joined party's first save overwrite the founded party's records.
  */
 import { DEFAULT_IDENTITY_KEY_ID, DEFAULT_OWNER_KEY_ID, KeyStoreAccessError, type KeyId, type KeyStore } from '@serfab/cadre-core';
 import type { NodeLocalKv } from '@serfab/cadre-core/edge-node';
