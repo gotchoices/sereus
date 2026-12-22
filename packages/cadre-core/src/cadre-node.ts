@@ -4054,6 +4054,9 @@ export class CadreNode implements SAppIdLookup {
    * A row missing from the read is not enough: a table some block of which is not held here reads
    * as empty while no other machine is reachable, and an ended action does not resume. Every
    * removal files a tombstone, so that has to be there too.
+   *
+   * NOTE: a tombstone outlives a later founding of the same id, so for such a strand an empty read
+   * ends the action wrongly. If apps come to reuse strand ids, compare the tombstone's stamp with the founding's.
    */
   private async endFoundingsOfRemovedStrands(
     controlDatabase: ControlDatabase, founded: readonly string[], rows: readonly StrandRow[]

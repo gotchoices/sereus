@@ -1,6 +1,6 @@
 description: When someone creates a shared workspace, the app can now be told when another of their own machines holds all of it, including the parts the library wrote that the app never saw, so it can say "safe to close" before anyone is invited.
 architecture: docs/cadre/action-progress.md
-files: packages/cadre-core/src/strand-founding-progress.ts, packages/cadre-core/src/action-progress.ts, packages/cadre-core/src/action-progress-store.ts, packages/cadre-core/src/block-holdings-prober.ts, packages/cadre-core/src/commit-durability.ts, packages/cadre-core/src/cadre-node.ts (`foundStrand`, `publishFoundingRow`, `publishFoundingStrand`, `seatFoundingRows`, `attachFoundingRow`, `listBlocksOfRunningFounder`, `endFoundingsOfRemovedStrands`, `startStrand` config), packages/cadre-core/src/control-database.ts (`insertFoundingRows`), packages/cadre-core/src/strand-database.ts (`onFounderBootstrapped`), packages/cadre-core/src/strand-instance-manager.ts (`onFounderBootstrapped`, `onBlocksArrived`), packages/cadre-core/src/types.ts, packages/cadre-core/test/action-progress.spec.ts, packages/cadre-core/test/strand-unpublish.spec.ts, packages/integration-tests/src/scenarios/strand-founding-held.integration.ts, packages/integration-tests/src/harness/node-fixtures.ts, docs/cadre/action-progress.md, docs/api.md, docs/contributing/topology-coverage.md
+files: packages/cadre-core/src/strand-founding-progress.ts, packages/cadre-core/src/action-progress.ts, packages/cadre-core/src/action-progress-store.ts, packages/cadre-core/src/block-holdings-prober.ts, packages/cadre-core/src/commit-durability.ts, packages/cadre-core/src/cadre-node.ts (`foundStrand`, `publishFoundingRow`, `publishFoundingStrand`, `seatFoundingRows`, `attachFoundingRow`, `listBlocksOfRunningFounder`, `endFoundingsOfRemovedStrands`, `startStrand` config), packages/cadre-core/src/control-database.ts (`insertFoundingRows`), packages/cadre-core/src/strand-database.ts (`onFounderBootstrapped`), packages/cadre-core/src/strand-instance-manager.ts (`onFounderBootstrapped`, `onBlocksArrived`), packages/cadre-core/src/types.ts, packages/cadre-core/test/action-progress.spec.ts, packages/cadre-core/test/strand-founding-progress.spec.ts, packages/cadre-core/test/strand-unpublish.spec.ts, packages/integration-tests/src/scenarios/strand-founding-held.integration.ts, packages/integration-tests/src/harness/node-fixtures.ts, docs/cadre/action-progress.md, docs/api.md, docs/contributing/topology-coverage.md
 ----
 
 # Founding a strand, reported as an action
@@ -37,25 +37,40 @@ files: packages/cadre-core/src/strand-founding-progress.ts, packages/cadre-core/
 | --- | --- |
 | `strand-founding-held.integration.ts` (new) | A phone and an always-on machine. When the action reads `held`, the always-on machine's raw store has every block the phone had when `foundStrand` returned. Founded with that machine stopped, the action is still `local` with `blocks-unheld` after the phone restarts, keeps its id, and is `held` once the machine returns. |
 | `action-progress.spec.ts`: "is not held while blocks are still to be named…" (new) | Settling every named block does not finish an action whose blocks are due. The scenario does not reach that order reliably. |
+| `strand-founding-progress.spec.ts` (new, from the review) | A commit on the strand settles its blocks only when one of the party's own machines confirmed it, whether it was reported before or after the listing. Another party's machine, or an own machine that did not confirm, settles nothing. |
 | `strand-unpublish.spec.ts`: "abandons the founding action on a removal, not on a stop…" (new) | `strand-removed` on a removal, nothing on a stop, and a fresh record when the id is founded again. |
 
 The existing `control-commit-durability.spec.ts` is unchanged and covers one more case in passing: it begins `strand-founding` actions for strands that have neither a row nor a tombstone, and they have to stay unfinished. It failed while the removal check looked at the missing row alone.
 
 The harness gained `ControlNodeOpts.actionProgressStore`.
 
-**Runs:** the whole cadre-core suite (2,932 passed, 1 skipped; `control-commit-durability.spec.ts` was put back to its original text after that run and passed twice by itself), `yarn lint`, and the two scenarios `strand-founding-held` and `strand-unpublish-sibling-convergence` on the final code. The new scenario passed 3 times out of 3. Before the last change, which added the tombstone check, these also passed: `yarn typecheck`, the cadre-rn suite, the two reference-app-rn founding specs, and the scenarios `invitation-answerable-right-after-claim`, `strand-activity-wakes-hibernating-member`, `closed-join-through-inviters-always-on`, `strand-offline-waits-for-party-machine`, `strand-late-cadre-join` and `strand-client-node-holds-no-blocks`. cadre-core and integration-tests were type-checked again after it. The rest of the integration suite was not run, and `message-cost-accounting` skips itself unless `MESSAGE_COST_MEASURE=1`.
+## Review findings
 
-## Known gaps
+Read first: the diff of `ticket(implement): strand-founding-reported-as-an-action`, then the tracker, the prober, the control-write counting, the founder bootstrap paths and the party-machine lookup it relies on.
 
-- **No test has another party's machine holding the blocks first.** The rule that only own machines count is checked by reading: `isHeldByOneOf`, and `machinesStoring` for the asking.
-- **No test stops the founder between the control rows and the listing.** By inspection, the next launch lists the blocks through the same hook.
-- **No test tells the settling paths apart.** In the logged run the strand blocks were settled by asking, both times. Settling by a commit's cohort has no test of its own.
-- **A background founding whose `ready` rejects** and the second write without a party key were checked by reading only.
-- **Extra traffic was not measured.** While a founding is unfinished, the party's machines in the strand are asked at growing intervals, and sooner after each arrival announcement.
-- **A listing that finds the storage closed**, because the strand was stopped at that moment, ends the action as `untracked`, though a later launch could have listed the blocks.
+**Fixed in this pass**
 
-## Worth a close look
+- **A strand stopped while its founder bootstrap ran ended its action for good.** The stop closes the store, the listing found none, and the record became `untracked` although the next launch could list the blocks. `StrandInstanceManager` no longer reports the bootstrap of a runtime that has been stopped, so the blocks stay due. No test: the fix was checked by reading. A stop that lands during the listing itself normally makes it throw, which also leaves the blocks due.
+- **Remembered confirmations were kept** in memory for a strand whose action ended as `untracked`. They are now dropped.
+- **"Only the party's own machines count" had no test.** Added `strand-founding-progress.spec.ts`. It fails when the rule is removed from the code.
 
-- `foundStrand` on a strand this machine already runs, with no record or with blocks still due, runs the founder bootstrap again to get the listing (`listBlocksOfRunningFounder`). It relies on that bootstrap writing nothing the second time.
-- A founding resumed with no saved commit counts its control rows as one unnamed block, which is cleared by asking about the whole control database.
-- `foundStrand` called on every app start, after the 7-day retention dropped the record, begins a new record over all the blocks the strand has by then.
+**Tripwires recorded (`NOTE:` at the site)**
+
+- `strand-founding-progress.ts`, `settle`: one read of the machine rows for each held commit while a founding is unfinished.
+- `cadre-node.ts`, `endFoundingsOfRemovedStrands`: a tombstone outlives a later founding of the same strand id, so an empty read of the strand list could end that action wrongly.
+
+**Checked, nothing to change**
+
+- **`held` reached too early:** the blocks-due flag holds through a control commit that is held at once, a restart, and the unnamed-block path. This machine is never among its own "other machines" (`partitionPartyStrandPeers`).
+- **Commit during the listing:** its confirmation is remembered and applied after the listing. A block rewritten since is settled by its later revision.
+- **Refused or lost founding:** the action is withdrawn only when nothing was counted toward it, so a concurrent call that loses cannot drop a stored founding's record for good.
+- **Running the founder bootstrap again to get a listing:** it reads the header and founding rows, and writes only what is missing.
+- **Arrival announcements:** they restart the asking interval only after it has grown, so a stream of them cannot postpone the question.
+- **Founding an id again before a removal by another machine was read:** the old record is continued. That is harmless, because the strand's local data goes only once the removal has been read.
+- **Docs:** `action-progress.md`, `api.md` and `topology-coverage.md` match the code.
+
+**New tickets:** none. No finding was large enough, and no class of defect showed up behind the ones fixed.
+
+**Still not tested:** a founder that stops between the control rows and the listing, a background founding whose `ready` rejects, and the second write without a party key. Extra traffic was not measured.
+
+**Runs on the final code:** the whole cadre-core suite (2,933 passed, 1 skipped), `yarn lint`, the type checks of cadre-core and integration-tests, and the scenarios `strand-founding-held`, `strand-unpublish-sibling-convergence` and `strand-client-node-holds-no-blocks`. The rest of the integration suite was not run.

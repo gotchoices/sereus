@@ -640,7 +640,8 @@ export interface StartStrandConfig {
 
   /**
    * Called after each founder bootstrap that completed on one of the launch's databases
-   * (`StrandDatabaseConfig.onFounderBootstrapped`), and waited for. Must not reject.
+   * (`StrandDatabaseConfig.onFounderBootstrapped`), and waited for. Not called for a runtime that
+   * was stopped meanwhile. Must not reject.
    */
   onFounderBootstrapped?: (strandId: string) => Promise<void>;
 
@@ -2048,7 +2049,12 @@ export class StrandInstanceManager {
       bindFounderPeer: config.membershipReconciliation?.enabled !== false,
       onCommitDurability: config.onCommitDurability,
       onCommitHeld: config.onCommitHeld,
-      onFounderBootstrapped: async () => await config.onFounderBootstrapped?.(strandId),
+      onFounderBootstrapped: async () => {
+        // A stop during the bootstrap has closed the store, which then reads as one that keeps no blocks.
+        if (this.isCurrentRuntime(instance, node)) {
+          await config.onFounderBootstrapped?.(strandId);
+        }
+      },
       offline: this.offlineDatabaseConfig(strandId, config.offline, this.offlineCohortGate(strandId, node)),
       appSchema: config.appSchema,
       ...(partyMachines && { partyMachines: () => partyMachines.machines() }),

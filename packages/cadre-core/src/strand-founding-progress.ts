@@ -71,6 +71,7 @@ export class StrandFoundingProgress {
 			const blocks = storage && await listCommittedBlocks(storage);
 			// A machine that stores none of the strand's blocks lists nothing, which does not say they are held.
 			if (!blocks || blocks.length === 0) {
+				this.early.delete(strandId);
 				tracker.untrack(id, BLOCKS_UNLISTED);
 				return;
 			}
@@ -132,7 +133,12 @@ export class StrandFoundingProgress {
 		}
 	}
 
-	/** Settle what the party's own machines confirmed. A holder of another party does not count, and is left to the asking. */
+	/**
+	 * Settle what the party's own machines confirmed. A holder of another party does not count, and is left to the asking.
+	 *
+	 * NOTE: reads the machine rows once per held commit until the founding ends. If a busy strand that only
+	 * another party's machines hold shows that as load, first drop the answers that name no awaited block.
+	 */
 	private async settle(strandId: string, answers: readonly WriteDurability[]): Promise<void> {
 		try {
 			const own = await this.options.ownMachines(strandId);
