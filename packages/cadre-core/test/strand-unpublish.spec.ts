@@ -6,6 +6,7 @@ import { signSchema } from '../src/schema-verification.js';
 import type { ControlDatabase } from '../src/control-database.js';
 import type { Ed25519KeyPair } from '../src/ed25519-key.js';
 import type { StrandConfig } from '../src/types.js';
+import { memoryStorageProvider } from './control-db-node-helpers.js';
 import { newUnstartedNode, startSelfOwnerNode } from './self-owner-node-helpers.js';
 
 /**
@@ -146,6 +147,28 @@ describe('CadreNode strand unpublish', () => {
     expect(tombstone).toBeDefined();
     expect(tombstone?.RowKey).toBe(strandId);
     expect((await db.queryRevokedStamps('Strand')).has(stampId!)).toBe(true);
+  }, 60_000);
+
+  it('abandons the founding action on a removal, not on a stop, and founding the id again starts it over', async () => {
+    ({ node } = await startSelfOwnerNode('strand-unpublish-', {
+      strandWatchInterval: WATCH_INTERVAL_MS, storage: { open: memoryStorageProvider() },
+    }));
+    const strandId = 'strand-unpub-' + rand();
+    const { sAppConfig } = createStrandConfig(strandId);
+    const alone = { reached: 'local', awaiting: [{ gap: 'no-other-machine' }], pursuing: false };
+
+    const actionId = (await node.foundStrand({ strandId, type: 'o', sAppConfig })).actionId!;
+    await node.stopStrand(strandId);
+    await quietWindow();
+    expect(node.actionProgress(actionId)).toMatchObject(alone);
+    expect(node.actionProgress(actionId)?.outcome).toBeUndefined();
+
+    await node.unpublishStrand(strandId);
+    await vi.waitFor(() => expect(node!.actionProgress(actionId)).toMatchObject({ outcome: 'abandoned', reason: 'strand-removed' }), WAIT_OPTS);
+
+    expect((await node.foundStrand({ strandId, type: 'o', sAppConfig })).actionId).toBe(actionId);
+    expect(node.actionProgress(actionId)).toMatchObject(alone);
+    expect(node.actionProgress(actionId)?.outcome).toBeUndefined();
   }, 60_000);
 
   it('unpublishing a never-published id is a silent no-op (no throw, no tombstone)', async () => {

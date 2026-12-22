@@ -17,6 +17,7 @@ import type { Libp2pTransports } from '@optimystic/db-p2p';
 import { generatePrivateKey, getPublicKey } from '@optimystic/quereus-plugin-crypto';
 import { CadreNode, ed25519PublicKeyB64FromPeerId, signSchema, MemoryEnrolledMachineStore } from '@serfab/cadre-core';
 import type {
+  ActionProgressStore,
   BootstrapPeerStore,
   CadreNodeConfig,
   EnrolledMachineStore,
@@ -286,6 +287,12 @@ export interface ControlNodeOpts {
    */
   joinedStrandStore?: JoinedStrandStore;
   /**
+   * Becomes `actionProgress.store` verbatim: how far each thing an app asked the node to do has
+   * got. Left unset the node gets an in-memory store that dies with it. Same restart rule as
+   * {@link bootstrapPeerStore}: hand BOTH incarnations one instance.
+   */
+  actionProgressStore?: ActionProgressStore;
+  /**
    * Node-local enrolled-machine record this node declares its block-repair
    * yardstick from at bring-up. Build one with {@link enrolledMachineStoreWith}.
    *
@@ -393,6 +400,7 @@ export function controlNodeConfig(opts: ControlNodeOpts): CadreNodeConfig {
     ...(opts.strandNetworkStateStore ? { strandNetworkState: { store: opts.strandNetworkStateStore } } : {}),
     ...(opts.strandListenPortStore ? { strandListenPorts: { store: opts.strandListenPortStore } } : {}),
     ...(opts.joinedStrandStore ? { joinedStrands: { store: opts.joinedStrandStore } } : {}),
+    ...(opts.actionProgressStore ? { actionProgress: { store: opts.actionProgressStore } } : {}),
     ...(opts.push ? { push: opts.push } : {}),
     hibernation: {
       enabled: opts.hibernation ?? false,

@@ -3329,7 +3329,7 @@ export class ControlDatabase {
    * again: a `Strand.Id` conflict is another founder's row, a `StrandPartyKey.Id` conflict a key
    * stored with no strand row ({@link isStrandIdConflict}; see `CadreNode.publishStrand`).
    */
-  async insertFoundingRows(rows: FoundingRows, ownerKey: string, signMessage: ControlSign): Promise<void> {
+  async insertFoundingRows(rows: FoundingRows, ownerKey: string, signMessage: ControlSign, options?: ControlWriteOptions): Promise<void> {
     this.ensureInitialized();
     const { strand, partyKey, formationInvite } = rows;
     log('Inserting founding rows: strand %s (type: %s, party key: %s, invitation: %s)',
@@ -3347,7 +3347,7 @@ export class ControlDatabase {
       for (const insert of inserts) {
         await this.db!.exec(insert.sql, insert.params);
       }
-    }), {}, 'strand-found');
+    }), {}, 'strand-found', options);
     log('Founding rows inserted: strand %s', strand.id);
   }
 

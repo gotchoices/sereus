@@ -17,6 +17,11 @@ export function isHeldElsewhere(overall: WriteDurability | undefined): boolean {
 		&& (overall.torn?.length ?? 0) === 0;
 }
 
+/** Whether the answer says this member holds the write: it is in the cohort, and not among those that did not confirm. */
+export function isConfirmedBy(answer: WriteDurability | undefined, peerId: string): boolean {
+	return answer?.cohortPeerIds?.includes(peerId) === true && answer.unconfirmed?.includes(peerId) !== true;
+}
+
 /**
  * Those of `machines` not confirmed to hold the commit: none once it is {@link isHeldElsewhere}.
  * With no `cohortPeerIds` the answering layer could not name the cohort, so no machine is
@@ -35,10 +40,5 @@ export function machinesAwaited<T>(
 	if (isHeldElsewhere(overall)) {
 		return Object.freeze([]);
 	}
-	const cohort = overall?.cohortPeerIds && new Set(overall.cohortPeerIds);
-	const unconfirmed = new Set(overall?.unconfirmed);
-	return Object.freeze(machines.filter((machine) => {
-		const peerId = peerIdOf(machine);
-		return !cohort?.has(peerId) || unconfirmed.has(peerId);
-	}));
+	return Object.freeze(machines.filter((machine) => !isConfirmedBy(overall, peerIdOf(machine))));
 }

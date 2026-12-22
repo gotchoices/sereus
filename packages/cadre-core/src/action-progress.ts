@@ -25,7 +25,7 @@ export type ActionMilestone = (typeof ACTION_MILESTONES)[number];
 
 /** Why the next milestone is not reached yet. */
 export type ActionGap =
-	/** Blocks no other cadre machine is known to hold. */
+	/** Blocks no other cadre machine is known to hold: at least `count` of them. */
 	| { readonly gap: 'blocks-unheld'; readonly count: number }
 	/** The cadre has no other machine to hold anything. */
 	| { readonly gap: 'no-other-machine' }
@@ -114,7 +114,16 @@ interface ActionChanges {
 	readonly progress?: Partial<Pick<ActionProgress, 'reached' | 'awaiting' | 'pursuing' | 'outcome' | 'reason'>>;
 	readonly awaitedBlocks?: readonly AwaitedBlock[];
 	readonly untracedBlocks?: number;
+	readonly blocksDue?: boolean;
 	readonly queues?: readonly ExtensionQueue[];
+}
+
+/** How {@link ActionProgressTracker.begin} starts an action. */
+export interface BeginOptions {
+	/** Replace a record of the same id that has ended: this subject is a new one. Default: only for a standing record. */
+	readonly startOver?: boolean;
+	/** The action names some of its blocks later, with {@link ActionProgressTracker.awaitLastBlocks}. */
+	readonly blocksDue?: boolean;
 }
 
 /** What an extension's write queue is doing about the transactions it holds. Not stored: a restarted node learns it afresh. */
@@ -187,16 +196,22 @@ export class ActionProgressTracker {
 	 * Start an action, or return its record when it has one, ended or not. A standing record that ended,
 	 * because its extension was uninstalled, starts afresh.
 	 */
-	begin(kind: ActionKind, subject: string, target: ActionMilestone): ActionProgress {
+	begin(
+		kind: ActionKind,
+		subject: string,
+		target: ActionMilestone,
+		{ startOver = isStanding(kind), blocksDue = false }: BeginOptions = {}
+	): ActionProgress {
 		const id = actionId(kind, subject);
 		const existing = this.get(id);
-		if (existing && !(isStanding(kind) && existing.outcome !== undefined)) {
+		if (existing && !(startOver && existing.outcome !== undefined)) {
 			return existing;
 		}
 		const now = Date.now();
 		const action = withRules({
 			progress: { id, kind, subject, startedAt: now, updatedAt: now, target, awaiting: [], pursuing: true },
-			awaitedBlocks: []
+			awaitedBlocks: [],
+			...(blocksDue && { blocksDue })
 		});
 		const progress = frozenProgress(action.progress);
 		void this.save({ ...action, progress }, true);
@@ -222,7 +237,9 @@ export class ActionProgressTracker {
 			return;
 		}
 		const awaiting = rank(milestone) >= rank(progress.target) ? [] : gapsOnceHeld(progress);
-		this.apply(action, { awaitedBlocks: [], untracedBlocks: 0, progress: { reached, awaiting, reason: undefined } });
+		this.apply(action, {
+			awaitedBlocks: [], untracedBlocks: 0, blocksDue: false, progress: { reached, awaiting, reason: undefined }
+		});
 	}
 
 	/** Replace the gaps the caller names. The count of awaited blocks is the tracker's own and is kept ({@link gapsOf}). */
@@ -238,20 +255,37 @@ export class ActionProgressTracker {
 	 * list changes nothing. The blocks are pushed and asked about, so the action counts as pursued
 	 * until {@link setAwaiting} says otherwise, unless the cadre has no other machine.
 	 *
-	 * NOTE: an action whose target is `held` finishes when the last block it awaits is held, so one
-	 * that names its blocks in stages must keep an earlier stage from emptying the set.
+	 * An action whose target is `held` finishes when the last block it awaits is held, so one that
+	 * names its blocks in stages begins with {@link BeginOptions.blocksDue}.
 	 */
 	awaitBlocks(id: string, blocks: readonly AwaitedBlock[]): void {
 		const action = blocks.length > 0 ? this.live(id) : undefined;
-		if (!action) {
-			return;
+		if (action) {
+			this.awaitMore(action, blocks, action.blocksDue);
 		}
+	}
+
+	/** {@link awaitBlocks} for the blocks that were still due ({@link BeginOptions.blocksDue}). */
+	awaitLastBlocks(id: string, blocks: readonly AwaitedBlock[]): void {
+		const action = this.live(id);
+		if (action) {
+			this.awaitMore(action, blocks, false);
+		}
+	}
+
+	/** Whether the action has not ended and has blocks still to name. */
+	blocksDue(id: string): boolean {
+		const action = this.store.get(id);
+		return action?.progress.outcome === undefined && action?.blocksDue === true;
+	}
+
+	private awaitMore(action: StoredAction, blocks: readonly AwaitedBlock[], blocksDue: boolean | undefined): void {
 		const awaitedBlocks = mergeAwaited(action.awaitedBlocks, blocks);
 		if (this.exceedsCaps(action, awaitedBlocks)) {
 			this.loseTrack(action, awaitedBlocks.length);
 			return;
 		}
-		this.apply(action, { awaitedBlocks, progress: this.awaitingHeld(action) });
+		this.apply(action, { awaitedBlocks, blocksDue, progress: this.awaitingHeld(action) });
 	}
 
 	/**
@@ -398,6 +432,19 @@ export class ActionProgressTracker {
 		this.end(id, 'abandoned', reason);
 	}
 
+	/** End an action this node can no longer follow. It may be held; the record does not say so. */
+	untrack(id: string, reason: string): void {
+		this.end(id, 'untracked', reason);
+	}
+
+	/** Forget an action that committed nothing, because what it was begun for was refused. */
+	withdraw(id: string): void {
+		const progress = this.get(id);
+		if (progress && progress.outcome === undefined && progress.reached === undefined) {
+			this.drop([id]);
+		}
+	}
+
 	/** End an action whose time has run out. */
 	expire(id: string, reason: string): void {
 		this.end(id, 'expired', reason);
@@ -495,7 +542,7 @@ export class ActionProgressTracker {
 			log('%s has no end; ignoring %s (%s)', id, outcome, reason);
 			return;
 		}
-		this.apply(action, { awaitedBlocks: [], ...(action.queues && { queues: [] }), progress: { outcome, reason, pursuing: false } });
+		this.apply(action, { awaitedBlocks: [], blocksDue: false, ...(action.queues && { queues: [] }), progress: { outcome, reason, pursuing: false } });
 	}
 
 	/** What a record shows once blocks of its action are committed here and wait for another machine, which is pursued if there is one. */
@@ -511,7 +558,7 @@ export class ActionProgressTracker {
 		return this.hasOtherMachine || namesNoOtherMachine(gaps) ? gaps : [...gaps, { gap: 'no-other-machine' }];
 	}
 
-	/** Leave `action` waiting for `awaitedBlocks` and `untracedBlocks` alone; with neither, it is held. */
+	/** Leave `action` waiting for `awaitedBlocks` and `untracedBlocks` alone; with neither, and none due, it is held. */
 	private settleBlocks(action: StoredAction, awaitedBlocks: readonly AwaitedBlock[], untracedBlocks: number): void {
 		const { progress } = action;
 		if (isStanding(progress.kind)) {
@@ -519,7 +566,7 @@ export class ActionProgressTracker {
 			return;
 		}
 		const reason = untracedBlocks > 0 ? progress.reason : undefined;
-		this.apply(action, awaitedBlocks.length > 0 || untracedBlocks > 0
+		this.apply(action, awaitedBlocks.length > 0 || untracedBlocks > 0 || action.blocksDue
 			? { awaitedBlocks, untracedBlocks, progress: { reason } }
 			: { awaitedBlocks, untracedBlocks, progress: { reached: later(progress.reached, 'held'), awaiting: gapsOnceHeld(progress), reason } });
 	}
@@ -555,8 +602,8 @@ export class ActionProgressTracker {
 			this.apply(action, { awaitedBlocks: [], untracedBlocks, progress: lost });
 			return;
 		}
-		const awaiting = gapsOf({ ...action, awaitedBlocks: [], untracedBlocks });
-		this.apply(action, { awaitedBlocks: [], progress: { ...lost, awaiting, pursuing: false, outcome: 'untracked' } });
+		const awaiting = gapsOf({ ...action, awaitedBlocks: [], untracedBlocks, blocksDue: false });
+		this.apply(action, { awaitedBlocks: [], blocksDue: false, progress: { ...lost, awaiting, pursuing: false, outcome: 'untracked' } });
 	}
 
 	private exceedsCaps(action: StoredAction, awaitedBlocks: readonly AwaitedBlock[]): boolean {
@@ -787,9 +834,10 @@ function withQueue(queues: readonly ExtensionQueue[] = [], queue: ExtensionQueue
 	return queue.queued.length > 0 || queue.failed > 0 ? [...others, queue] : others;
 }
 
-/** Blocks the action wrote that no other machine is known to hold, followed or not. */
-function unheldCount({ awaitedBlocks, untracedBlocks }: StoredAction): number {
-	return awaitedBlocks.length + (untracedBlocks ?? 0);
+/** Blocks the action wrote that no other machine is known to hold, followed or not. Blocks still due count as one, once anything is committed. */
+function unheldCount({ progress, awaitedBlocks, untracedBlocks, blocksDue }: StoredAction): number {
+	const due = blocksDue && progress.reached !== undefined ? 1 : 0;
+	return awaitedBlocks.length + (untracedBlocks ?? 0) + due;
 }
 
 /** Untraced blocks are always the control database's ({@link ActionProgressTracker.awaitUntraced}). */
@@ -833,6 +881,7 @@ function blockKey({ scope, blockId }: Pick<AwaitedBlock, 'scope' | 'blockId'>): 
 /** {@link mergeAwaited} returns the list it was given when nothing changed, so only two empty lists need more than identity. */
 function sameBlocks(a: StoredAction, b: StoredAction): boolean {
 	return (a.untracedBlocks ?? 0) === (b.untracedBlocks ?? 0)
+		&& !!a.blocksDue === !!b.blocksDue
 		&& (a.awaitedBlocks === b.awaitedBlocks || a.awaitedBlocks.length + b.awaitedBlocks.length === 0);
 }
 

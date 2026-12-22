@@ -100,6 +100,17 @@ export class BlockHoldingsProber {
 		}
 	}
 
+	/**
+	 * Every member of the cohort of some blocks of `scope` holds them now. In a strand that may be other
+	 * parties' machines alone, and the announcement does not say, so the party's own are asked soon.
+	 */
+	blocksArrived(scope: string): void {
+		const ladder = this.ladders.get(scope);
+		if (ladder) {
+			this.startOver(ladder);
+		}
+	}
+
 	private follow(blocks: readonly AwaitedBlock[]): void {
 		this.awaited = blocks;
 		const scopes = new Set([...blocks.map(({ scope }) => scope), ...this.ladders.keys(), this.options.controlScope]);
@@ -215,7 +226,8 @@ export class BlockHoldingsProber {
 		if (round.scope !== controlScope || counted.size === 0 || awaitsNamed || round.machines.size === 0) {
 			return;
 		}
-		const blocks = await this.committedBlocks(controlScope);
+		const storage = this.options.storageOf(controlScope);
+		const blocks = storage && await listCommittedBlocks(storage);
 		if (!blocks) {
 			log('this node has no storage it can list the control database\'s blocks from, so those no commit named cannot be asked about');
 			return;
@@ -264,22 +276,21 @@ export class BlockHoldingsProber {
 		}));
 		return blocks.filter((_, index) => !deleted[index]);
 	}
+}
 
-	/** Every block committed in this device's store of `scope`, or undefined when it cannot be listed. */
-	private async committedBlocks(scope: string): Promise<BlockAtRev[] | undefined> {
-		const storage = this.options.storageOf(scope);
-		if (!storage?.listBlockIds) {
-			return undefined;
-		}
-		const blocks: BlockAtRev[] = [];
-		for await (const blockId of storage.listBlockIds()) {
-			const rev = (await storage.getMetadata(blockId))?.latest?.rev;
-			if (rev !== undefined) {
-				blocks.push({ blockId, rev });
-			}
-		}
-		return blocks;
+/** Every block committed in `storage` at its latest revision, or undefined when it cannot list them. */
+export async function listCommittedBlocks(storage: Pick<IRawStorage, 'getMetadata' | 'listBlockIds'>): Promise<BlockAtRev[] | undefined> {
+	if (!storage.listBlockIds) {
+		return undefined;
 	}
+	const blocks: BlockAtRev[] = [];
+	for await (const blockId of storage.listBlockIds()) {
+		const rev = (await storage.getMetadata(blockId))?.latest?.rev;
+		if (rev !== undefined) {
+			blocks.push({ blockId, rev });
+		}
+	}
+	return blocks;
 }
 
 /** The awaited blocks of `scope`, one entry per block at the highest revision any action awaits, which settles the lower ones too. */

@@ -639,6 +639,19 @@ export interface StartStrandConfig {
   onCommitHeld?: (event: StrandCommitHeld) => void;
 
   /**
+   * Called after each founder bootstrap that completed on one of the launch's databases
+   * (`StrandDatabaseConfig.onFounderBootstrapped`), and waited for. Must not reject.
+   */
+  onFounderBootstrapped?: (strandId: string) => Promise<void>;
+
+  /**
+   * Called each time every member of a block's cohort has come to hold it, for blocks this machine
+   * committed to fewer. Which members those are is not said. Never called on a client, which records
+   * no missing copies.
+   */
+  onBlocksArrived?: (strandId: string) => void;
+
+  /**
    * Called when data this machine did not write lands on this strand — one coalesced report per
    * window of storage change events (`strand-activity-detector.ts`). `CadreNode` wires it to its
    * `strand:activity-detected` event and to the push fan-out, which is how a node given push
@@ -1762,6 +1775,9 @@ export class StrandInstanceManager {
         }));
       }
 
+      // Never unsubscribed: the listener lives on this runtime's node.
+      node.storageRepo?.onBlockDurabilityReached(() => this.launchConfigs.get(strandId)?.onBlocksArrived?.(strandId));
+
       const databaseBuild = await this.buildStrandDatabase(instance, config, node);
       if (!this.isCurrentRuntime(instance, node)) {
         // A stop released this runtime during the database phase (`stopStrand` does not
@@ -2032,6 +2048,7 @@ export class StrandInstanceManager {
       bindFounderPeer: config.membershipReconciliation?.enabled !== false,
       onCommitDurability: config.onCommitDurability,
       onCommitHeld: config.onCommitHeld,
+      onFounderBootstrapped: async () => await config.onFounderBootstrapped?.(strandId),
       offline: this.offlineDatabaseConfig(strandId, config.offline, this.offlineCohortGate(strandId, node)),
       appSchema: config.appSchema,
       ...(partyMachines && { partyMachines: () => partyMachines.machines() }),

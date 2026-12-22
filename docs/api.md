@@ -119,7 +119,7 @@ See [control database extensions](cadre/extensions.md).
 
 ### Founding
 
-- `foundStrand(config)`: Owner call. Publishes the strand's row to the party and starts the strand here as its founder. Safe to repeat after an interruption. Returns the running `instance`, the `strandRow` and `founded`.
+- `foundStrand(config)`: Owner call. Publishes the strand's row to the party and starts the strand here as its founder. Safe to repeat after an interruption. Returns the running `instance`, `strandRow`, `founded` and [`actionId`](cadre/action-progress.md#founding-a-strand).
 - `foundStrand(config, { background: true })`: Resolves once the row is published; `ready` settles when the local start does.
 - `generateStrandMemberKey()` (function): Mints the read secret a closed strand is founded with (`config.memberPrivateKey`).
 - `signSchema(fields, authorPrivateKey)` (function): The sApp author's signature over `schema`, `version` and `schemaVersion`, for `SAppConfig.signature`.

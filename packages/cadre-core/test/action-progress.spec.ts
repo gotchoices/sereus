@@ -51,6 +51,19 @@ describe('ActionProgressTracker', () => {
 		expect(tracker.get(high)).toMatchObject({ reached: 'held', outcome: 'finished' });
 	});
 
+	it('is not held while blocks are still to be named, whatever becomes of those already named', () => {
+		const { tracker } = newTracker();
+		const id = tracker.begin('strand-founding', 's', 'held', { blocksDue: true }).id;
+		tracker.awaitBlocks(id, [block('control-row', 1)]);
+
+		tracker.blocksHeld(SCOPE, [{ blockId: 'control-row', rev: 1 }]);
+		expect(tracker.get(id)).toMatchObject({ reached: 'local', awaiting: [{ gap: 'blocks-unheld', count: 1 }], pursuing: true });
+
+		tracker.awaitLastBlocks(id, [block('header', 1, 's')]);
+		tracker.blocksHeld('s', [{ blockId: 'header', rev: 1 }]);
+		expect(tracker.get(id)).toMatchObject({ reached: 'held', outcome: 'finished', awaiting: [] });
+	});
+
 	it('keeps an action with a milestone past held going, with the gaps that are not about its blocks', () => {
 		const { tracker } = newTracker();
 		const id = tracker.begin('invitation', 'tag', 'answerable').id;

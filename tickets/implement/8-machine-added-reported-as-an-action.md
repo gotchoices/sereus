@@ -84,3 +84,8 @@ Add it to the topology coverage map. No unit test for the listener.
 
 - `BlockHoldingsProber` counts a block as held when any own machine has it, so it cannot say what the new machine holds. Ask that machine directly with `askBlockHoldings(controlNode, peerId, { scope, blocks }, timeoutMs)` from `packages/cadre-core/src/block-holdings-protocol.ts`, at most `MAX_BLOCKS_PER_HOLDINGS_REQUEST` (512) blocks a call. `CadreNode.newBlockHoldingsProber` shows the timeout to use.
 - `unavailable` and `unreachable` say nothing about the blocks. The new machine also refuses the question, which reads as `unreachable`, until it knows this device as a member.
+
+
+## Note from `strand-founding-reported-as-an-action`
+
+- `ActionProgressTracker` can now `untrack` and `withdraw` an action, and `begin` takes `blocksDue` for one that names its blocks later.

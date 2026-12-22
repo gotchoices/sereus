@@ -110,6 +110,7 @@ import { MemoryStrandListenPortStore, type StrandListenPortStore } from './stran
 import type { StrandPortReport } from './strand-listen-ports.js';
 import {
   ActionProgressTracker,
+  actionId,
   type ActionMilestone,
   type ActionProgress,
   type ActionProgressFilter
@@ -118,6 +119,7 @@ import { MemoryActionProgressStore, type ActionProgressStore } from './action-pr
 import type { ControlCommitListeners } from './control-commit-durability.js';
 import { ControlWriteProgress } from './control-write-progress.js';
 import { ExtensionWriteProgress } from './extension-write-progress.js';
+import { StrandFoundingProgress } from './strand-founding-progress.js';
 import { BlockHoldingsService, askBlockHoldings } from './block-holdings-protocol.js';
 import { BlockHoldingsProber, type ScopeMachines } from './block-holdings-prober.js';
 import { MemoryEnrolledMachineStore, type EnrolledMachineStore } from './enrolled-machine-store.js';
@@ -609,7 +611,7 @@ interface FoundingWrite {
 }
 
 /** The publish half of `foundStrand`, handed to its start half. */
-type FoundingPublish = FoundingWrite & Pick<FoundStrandResult, 'founded'>;
+type FoundingPublish = FoundingWrite & Pick<FoundStrandResult, 'founded' | 'actionId'>;
 
 /**
  * Await `work` unless `signal` aborts first: `true` once `work` resolves, `false` when the
@@ -688,6 +690,8 @@ export class CadreNode implements SAppIdLookup {
   private extensions: ExtensionManager | null = null;
   /** Counts what is written through {@link extensions} toward {@link actionTracker}'s records. */
   private extensionWrites: ExtensionWriteProgress | null = null;
+  /** Follows the strands this machine founds in {@link actionTracker}'s records. One per {@link start}, like the tracker. */
+  private strandFoundings: StrandFoundingProgress | null = null;
   /**
    * The subscription that closes an open extension whose `CadreControl.Extension` row the party
    * has tombstoned. `Revocation` is watched beside `Extension` because the tombstone is what a
@@ -1950,6 +1954,11 @@ export class CadreNode implements SAppIdLookup {
         controlWrites,
         () => this.hasReachableControlSibling() ? [] : [...this.authorizedControlPeers]
       );
+      this.strandFoundings = new StrandFoundingProgress({
+        tracker: this.requireActionTracker('follow strand foundings'),
+        storageOf: (strandId) => this.strandManager.openBlockStorage(strandId),
+        ownMachines: async (strandId) => (await this.readPartyStrandPeers(strandId)).live.map(({ strandPeerId }) => strandPeerId),
+      });
       // The extensions seam. The manager is built here — it reads everything it needs through
       // callbacks, so building it opens nothing and costs nothing — and the watch beside it is
       // what makes the party's withdrawal of an extension take effect on this machine: a
@@ -4020,7 +4029,10 @@ export class CadreNode implements SAppIdLookup {
           return [];
         }
         log('Querying strands from control database');
+        // Listed before the read: a founding whose rows are committed during it is not in the answer.
+        const founded = this.strandFoundings?.followed() ?? [];
         const control = await this.controlDatabase.queryStrands();
+        await this.endFoundingsOfRemovedStrands(this.controlDatabase, founded, control);
         return this.joinedStrands ? await this.joinedStrands.withControlRows(control) : control;
       },
       watchChanges: (onChange, options) => {
@@ -4031,6 +4043,35 @@ export class CadreNode implements SAppIdLookup {
       },
       lastReadPartial: () => this.joinedStrands?.lastReadPartial() ?? false
     };
+  }
+
+  /**
+   * Stop following each of the `founded` strands the party has removed, from this machine or
+   * another, also while this one was off. Read off the rows rather than off a strand being stopped
+   * here, because a stop, a hibernation, and a strand this machine's filter turns away all leave
+   * the strand with the party.
+   *
+   * A row missing from the read is not enough: a table some block of which is not held here reads
+   * as empty while no other machine is reachable, and an ended action does not resume. Every
+   * removal files a tombstone, so that has to be there too.
+   */
+  private async endFoundingsOfRemovedStrands(
+    controlDatabase: ControlDatabase, founded: readonly string[], rows: readonly StrandRow[]
+  ): Promise<void> {
+    const present = new Set(rows.map(({ Id }) => Id));
+    const absent = founded.filter((strandId) => !present.has(strandId));
+    if (absent.length === 0) {
+      return;
+    }
+    try {
+      const tombstones = await controlDatabase.queryRevocations();
+      const removed = new Set(tombstones.filter(({ tableName }) => tableName === 'Strand').map(({ rowKey }) => rowKey));
+      for (const strandId of absent.filter((id) => removed.has(id))) {
+        this.strandFoundings?.removed(strandId);
+      }
+    } catch (error) {
+      log('could not read whether the founded strand(s) %o were removed; the next read asks again: %o', absent, error);
+    }
   }
 
   /**
@@ -7872,20 +7913,22 @@ export class CadreNode implements SAppIdLookup {
   ): Promise<string | undefined> {
     const controlDatabase = this.controlDatabase!;
     const strand = { id: desired.Id, type: desired.Type, memberPrivateKey: desired.MemberPrivateKey ?? undefined };
+    // A plain `publishStrand` begins no such action, and the commit then counts toward none.
+    const options = { actionId: actionId('strand-founding', desired.Id) };
     if (desired.Type !== 'c') {
-      await controlDatabase.insertFoundingRows({ strand, formationInvite: invite }, signer.publicKey, sign);
+      await controlDatabase.insertFoundingRows({ strand, formationInvite: invite }, signer.publicKey, sign, options);
       return undefined;
     }
     const partyKey = await generateStrandMemberKey();
     try {
-      await controlDatabase.insertFoundingRows({ strand, partyKey, formationInvite: invite }, signer.publicKey, sign);
+      await controlDatabase.insertFoundingRows({ strand, partyKey, formationInvite: invite }, signer.publicKey, sign, options);
       return partyKey;
     } catch (error) {
       if (!isStrandIdConflict(error, 'StrandPartyKey')) {
         throw error;
       }
       log('publishStrand(%s): this party already holds a key for the id; publishing the row and adopting that key', desired.Id);
-      await controlDatabase.insertFoundingRows({ strand, formationInvite: invite }, signer.publicKey, sign);
+      await controlDatabase.insertFoundingRows({ strand, formationInvite: invite }, signer.publicKey, sign, options);
       return undefined;
     }
   }
@@ -7991,7 +8034,7 @@ export class CadreNode implements SAppIdLookup {
   ): Promise<FoundStrandResult | FoundStrandBackgroundResult> {
     const tTotal = performance.now();
     const published = await this.publishFoundingRow(config);
-    const { strandRow, founded } = published;
+    const { strandRow, founded, actionId } = published;
     const logTotal = () => timing(`[foundStrand:${strandRow.Id}] total: ${Math.round(performance.now() - tTotal)}ms`);
     if (options?.background) {
       const ready = this.attachFoundingRow(published, config);
@@ -8002,11 +8045,11 @@ export class CadreNode implements SAppIdLookup {
           strandRow.Id, error);
       });
       logTotal();
-      return { strandRow, founded, ready };
+      return { strandRow, founded, actionId, ready };
     }
     const instance = await this.attachFoundingRow(published, config);
     logTotal();
-    return { instance, strandRow, founded };
+    return { instance, strandRow, founded, actionId };
   }
 
   /**
@@ -8034,19 +8077,28 @@ export class CadreNode implements SAppIdLookup {
       log('foundStrand(%s): the stored row names a different machine as founder ' +
         '(FounderPeerId is not this node\'s peer id) — attaching as a joiner; ' +
         'the founder bootstrap runs on that machine', trimmed);
+      this.strandFoundings?.withdraw(trimmed);
     }
-    return { strandRow, founded, partyKey };
+    return { strandRow, founded, partyKey, actionId: founded ? this.strandFoundings?.published(trimmed) : undefined };
   }
 
   /** {@link publishFoundingRow} when no row is stored: write the founding rows under this node's owner. */
-  private publishFoundingStrand(
+  private async publishFoundingStrand(
     strandId: string,
     type: 'o' | 'c',
     memberPrivateKey: string | undefined,
     invite: FoundingInvite | undefined
   ): Promise<FoundingWrite> {
     const signer = this.requireOwnerSigner(`publish strand ${strandId}`);
-    return this.writeFoundingRows(this.founderStrandRow(strandId, type, memberPrivateKey, signer), invite, signer);
+    const desired = this.founderStrandRow(strandId, type, memberPrivateKey, signer);
+    // Before the commit, which is counted toward the action as it lands.
+    this.strandFoundings?.begin(strandId);
+    try {
+      return await this.writeFoundingRows(desired, invite, signer);
+    } catch (error) {
+      this.strandFoundings?.withdraw(strandId);
+      throw error;
+    }
   }
 
   /**
@@ -8075,12 +8127,32 @@ export class CadreNode implements SAppIdLookup {
    * A party key the publish half just seated is handed to the launch, which would otherwise
    * read back the row the same founding wrote.
    */
-  private attachFoundingRow(
+  private async attachFoundingRow(
     { strandRow, founded, partyKey }: FoundingPublish,
     { sAppConfig, awaitFirstSync }: FoundStrandConfig
   ): Promise<StrandInstance> {
-    return timedStep('foundStrand', strandRow.Id, 'addStrand',
+    const instance = await timedStep('foundStrand', strandRow.Id, 'addStrand',
       () => this.addStrand({ strandRow, sAppConfig, founder: founded, awaitFirstSync, partyMemberPrivateKey: partyKey }));
+    if (founded) {
+      await this.listBlocksOfRunningFounder(instance);
+    }
+    return instance;
+  }
+
+  /**
+   * Have the blocks of a strand listed for its founding record when this machine was already running
+   * it as its founder: its bootstrap ran before the record began. Running it again writes nothing
+   * and reports it complete. A strand with no live database is listed when it is next built.
+   */
+  private async listBlocksOfRunningFounder({ strandId, database }: StrandInstance): Promise<void> {
+    if (!database || !this.strandFoundings?.blocksDue(strandId)) {
+      return;
+    }
+    try {
+      await this.strandManager.ensureFounderBootstrap(strandId);
+    } catch (error) {
+      log('foundStrand(%s): the strand runs, but its blocks could not be listed for its action; the next launch lists them: %o', strandId, error);
+    }
   }
 
   /**
@@ -8794,8 +8866,13 @@ export class CadreNode implements SAppIdLookup {
       // straight through: the manager already announces only a change, and unlike a publish
       // nothing on this node has to react to a phase — it is a progress report for the app.
       onSyncPhase: (syncingStrandId, phase) => this.emit('strand:syncing', { strandId: syncingStrandId, phase }),
-      onCommitDurability: (commit) => this.emit('strand:commit-durability', commit),
+      onCommitDurability: (commit) => {
+        this.strandFoundings?.committed(commit);
+        this.emit('strand:commit-durability', commit);
+      },
       onCommitHeld: (held) => this.emit('strand:commit-held', held),
+      onFounderBootstrapped: async (foundedStrandId) => await this.strandFoundings?.bootstrapped(foundedStrandId),
+      onBlocksArrived: (arrivedStrandId) => this.blockHoldingsProber?.blocksArrived(arrivedStrandId),
       // Data another machine wrote landing on a strand this node stores. Passed unconditionally:
       // the handler is cheap without push credentials, and the event is for the app either way.
       onActivityDetected: (detected) => this.handleStrandActivityDetected(detected),

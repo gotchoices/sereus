@@ -76,6 +76,11 @@ export interface StrandDatabaseConfig extends StrandCommitListeners {
    */
   bindFounderPeer?: boolean;
   /**
+   * Called after each founder bootstrap that completed, whether it wrote the founding rows or found
+   * them, and waited for: this machine then holds every block of the strand as founded. Must not reject.
+   */
+  onFounderBootstrapped?: () => Promise<void>;
+  /**
    * Turn on the connection's offline queue (docs/strands/writes.md → "Offline mode"). Absent: no queue,
    * and {@link StrandDatabase.offline} is undefined.
    */
@@ -321,6 +326,7 @@ export class StrandDatabase {
       founderPeerId: closed && bindFounderPeer === true ? libp2pNode.peerId.toString() : undefined,
       createEmptyCollections: this.createEmptyCollections!,
     });
+    await this.config.onFounderBootstrapped?.();
   }
 
   /**

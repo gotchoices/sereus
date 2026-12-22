@@ -50,6 +50,12 @@ export interface StoredAction {
 	 */
 	readonly untracedBlocks?: number;
 	/**
+	 * The action also wrote blocks that are still to be listed in `awaitedBlocks`: a founding's strand
+	 * is listed once its database is set up, after the control rows are committed. While true, the
+	 * action is not `held`.
+	 */
+	readonly blocksDue?: boolean;
+	/**
 	 * One entry per extension with something in `queued` or `failed`. On the standing records only. The
 	 * ids are how a restarted node says "not sent yet" before the extension, and with it the queue, is
 	 * open again. Empty once the action has ended.
@@ -103,15 +109,16 @@ const ACTION_PROGRESS_SNAPSHOT: NodeLocalSnapshotSpec<StoredAction> = {
 	unusableEntry: 'drop-entry',
 	acceptEntry: (id, entry) => {
 		if (!isObject(entry)) return undefined;
-		const { progress, awaitedBlocks, untracedBlocks, queues } = entry;
+		const { progress, awaitedBlocks, untracedBlocks, blocksDue, queues } = entry;
 		if (!isProgress(progress) || progress.id !== id) return undefined;
 		// One bad block or queue costs the whole entry: without it the action could read `held` too early.
 		if (!Array.isArray(awaitedBlocks) || !awaitedBlocks.every(isAwaitedBlock)) return undefined;
-		if (!isOptional(untracedBlocks, isNumber) || !isOptional(queues, isQueues)) return undefined;
+		if (!isOptional(untracedBlocks, isNumber) || !isOptional(blocksDue, isBoolean) || !isOptional(queues, isQueues)) return undefined;
 		return {
 			progress: frozenProgress(progress),
 			awaitedBlocks,
 			...(untracedBlocks !== undefined && { untracedBlocks }),
+			...(blocksDue !== undefined && { blocksDue }),
 			...(queues !== undefined && { queues })
 		};
 	}
@@ -182,6 +189,10 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 function isString(value: unknown): value is string {
 	return typeof value === 'string';
+}
+
+function isBoolean(value: unknown): value is boolean {
+	return typeof value === 'boolean';
 }
 
 function isNumber(value: unknown): value is number {

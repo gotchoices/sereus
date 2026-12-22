@@ -1874,6 +1874,13 @@ export interface FoundStrandResult {
    * is the double-`Header` hazard).
    */
   founded: boolean;
+  /**
+   * The founding as an action, for {@link CadreNode.actionProgress} and
+   * {@link CadreNode.whenActionReaches}: `held` once another machine of this party holds the whole
+   * strand (docs/cadre/action-progress.md → "Founding a strand"). The same id on every repeat of the
+   * call. Absent when {@link founded} is false: the machine that founded the strand has the record.
+   */
+  actionId?: string;
 }
 
 /**
@@ -1897,6 +1904,8 @@ export interface FoundStrandBackgroundResult {
   strandRow: StrandRow;
   /** Same as {@link FoundStrandResult.founded}. */
   founded: boolean;
+  /** Same as {@link FoundStrandResult.actionId}. */
+  actionId?: string;
   /**
    * Settles when the local start does. Resolves with the instance `addStrand` returns.
    * Rejects with the start's own error. After a launch failure the strand stays published

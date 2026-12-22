@@ -1,6 +1,6 @@
 # Action progress
 
-An app that says "safe to close" has to know whether the thing its user just did would survive this device going away. The node answers that with one stored record for each thing an app asked it to do, one event, and one way to read a record or wait on it. This document covers what a record says and promises. The code is `action-progress.ts` (the types and the tracker), `action-progress-store.ts`, `control-write-progress.ts`, `extension-write-progress.ts`, `block-holdings-prober.ts` and `block-holdings-protocol.ts` in `packages/cadre-core/src/`.
+An app that says "safe to close" has to know whether the thing its user just did would survive this device going away. The node answers that with one stored record for each thing an app asked it to do, one event, and one way to read a record or wait on it. This document covers what a record says and promises. The code is `action-progress.ts` (the types and the tracker), `action-progress-store.ts`, `control-write-progress.ts`, `extension-write-progress.ts`, `strand-founding-progress.ts`, `block-holdings-prober.ts` and `block-holdings-protocol.ts` in `packages/cadre-core/src/`.
 
 Related: [cadre-core API guide](../api.md#action-progress) · [Node-local state](node.md#node-local-state) · [A commit's durability](../strands/writes.md#a-commits-durability) · [Control database replication](control-replication.md)
 
@@ -98,6 +98,28 @@ An extension acknowledges every write out of a queue on this device, and sends i
 
 **When the party uninstalls the extension**, its record ends as `abandoned` with reason `extension-uninstalled`, and `control-writes` stops waiting for what that record still waited for. This happens on each machine that has a record, whether or not the extension is open there. Installing it again starts the record afresh.
 
+## Founding a strand
+
+`foundStrand` begins `strand-founding:<strand id>` and returns the id as `actionId`. An app sees none of the founding commits, so only the library can say when the whole new strand is on another of the party's machines. The action covers two sets of blocks:
+
+- **The control rows**: the `Strand` row, the party's key to a closed strand, and an invitation published with it. They are counted by their commit, as [settings writes](#settings-writes) are.
+- **Every block of the strand as founded**: its header, the founding member and manager, this machine's binding, the empty collections and the catalog. The node lists them from its own storage when the founder's setup of the strand has finished. An app write that lands before the listing is included. A later one is not part of the founding.
+
+**`local`** is reached when the control rows are committed. From then until the strand's blocks are listed, `blocks-unheld` counts them as one, so the action cannot finish on the control rows alone. If the device stops in between, the next launch of the strand lists them.
+
+**`held` counts only the party's own machines.** Two things settle the strand's blocks:
+
+- a commit on the strand whose cohort includes one of the party's machines, which confirmed it;
+- one of those machines [saying that it holds them](#checking-with-the-other-machines).
+
+Optimystic also announces when a block has reached its whole cohort, but not who is in the cohort, so on a strand that settles nothing. It makes the node ask the party's machines soon instead of at the next interval.
+
+**Calling `foundStrand` again** returns the same action, whether the first call finished or was interrupted. A machine that finds the strand already founded by another machine of the party gets no `actionId`, because the founder has the record.
+
+**When the party removes the strand**, the action ends as `abandoned` with reason `strand-removed`. The node reads that from the strand's row being gone and its removal recorded in `Revocation`, so it also notices a removal made by another machine or while it was off. Stopping or hibernating the strand ends nothing.
+
+**When this device stores no blocks of the strand**, because its `strandCohortMember` role is off or its storage cannot list blocks, the action ends as `untracked` with reason `blocks-unlisted`.
+
 ## Checking with the other machines
 
 Optimystic announces a block's arrival once, so an action can be left waiting for a block that another machine already holds:
@@ -122,7 +144,7 @@ A block that no commit report named has no id to ask about. When no other block 
 
 ## Storage and retention
 
-The records are [node-local state](node.md#node-local-state): kept per party, never replicated, in the store given as `CadreNodeConfig.actionProgress`. They hold no secret and grant nothing. Beside what an app reads, each keeps the list of blocks the action still waits for, by storage scope, block id and revision, which is how a restarted node knows what to ask its other machines about. A standing record also keeps the ids of the extension transactions still queued.
+The records are [node-local state](node.md#node-local-state): kept per party, never replicated, in the store given as `CadreNodeConfig.actionProgress`. They hold no secret and grant nothing. Beside what an app reads, each keeps the list of blocks the action still waits for, by storage scope, block id and revision, which is how a restarted node knows what to ask its other machines about. A founding also keeps whether its strand's blocks are still to be listed, and a standing record the ids of the extension transactions still queued.
 
 - **An action that has not ended is kept** for as long as it takes.
 - **A standing record is kept** for as long as its subject lasts.
@@ -143,7 +165,10 @@ A record dropped by its retention or by `dismissAction` fires no event.
 
 ## Limits and accepted tradeoffs
 
-- **Only the standing records are kept yet.** Each other kind is begun by its own ticket: `strand-founding-reported-as-an-action`, `invitation-reported-as-an-action` and `machine-added-reported-as-an-action`.
+- **Invitations and added machines are not recorded yet** (tickets `invitation-reported-as-an-action` and `machine-added-reported-as-an-action`).
+- **A founding can wait minutes for a machine that is running.** That machine can learn of the new strand as late as its strand watcher's next full read, every 5 minutes by default. Until it launches the strand, the action shows `blocks-unheld` with `pursuing` true.
+- **Only `foundStrand` is recorded as a founding.** An app that calls `publishStrand` and `addStrand` itself gets no action.
+- **A founding repeated after its record was dropped is followed afresh**, with all the blocks the strand has by then. A strand with more than the [block limit](#storage-and-retention) ends as `untracked`.
 - **A strand that none of the party's other machines runs** shows `blocks-unheld` with `pursuing` true, not `no-other-machine`. The node cannot tell a machine that has yet to start the strand from one that never will.
 - **A machine whose build has no `block-holdings` protocol** is named as `machine-unreachable`, though it may be connected.
 - **A node with no storage configured cannot be asked**, and cannot ask about blocks that have no name. An action with reason `blocks-unnamed` stays short of `held` there, although `pursuing` is true.
