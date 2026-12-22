@@ -1,8 +1,9 @@
 import debug from 'debug';
 import { actionId, ENDED_ACTION_RETENTION_MS, type ActionGap, type ActionProgress, type ActionProgressTracker } from './action-progress.js';
+import { batches, listCommittedBlocks, withoutDeleted, type HoldingsStorage } from './block-holdings-prober.js';
 import type { BlockAtRev, BlockHoldingsAnswer } from './block-holdings-protocol.js';
 import { catchUpShortfall, type PeerJoinBackfillResult } from './peer-join-backfill.js';
-import type { CadrePeerRow, CatchUpShortfall, ClaimNodeResult } from './types.js';
+import type { CadrePeerRow, CatchUpShortfall } from './types.js';
 
 const log = debug('sereus:cadre:machine-added-progress');
 
@@ -15,19 +16,16 @@ export const SEED_UNUSED_AFTER_MS = ENDED_ACTION_RETENTION_MS;
 const MACHINE_REMOVED = 'machine-removed';
 const SEED_UNUSED = 'seed-unused';
 
-/** Asked of a block that counts as held at whatever revision the machine has: later ones were committed to a cohort. */
-const ANY_REVISION = 0;
-
 export interface MachineAddedProgressOptions {
 	readonly tracker: ActionProgressTracker;
 	/** Whether the machine is connected to this one as a machine of the cadre. */
 	isConnected(peerId: string): boolean;
 	/** Whether this machine keeps an address it dials the machine at. */
 	hasDialTarget(peerId: string): boolean;
-	/** Whether this machine pushes its control database to the machines that connect. */
+	/** Whether this machine is set up to push its control database to the machines that connect, also while it is still starting. */
 	pushesToPeers(): boolean;
-	/** `ControlGenesisHoldings.blockIds`. */
-	genesisBlockIds(): Promise<readonly string[] | undefined>;
+	/** This machine's own copy of the control database, if it is open. */
+	storage(): HoldingsStorage | undefined;
 	/** `askBlockHoldings` about the control database. Never rejects. */
 	ask(peerId: string, blocks: readonly BlockAtRev[]): Promise<BlockHoldingsAnswer>;
 }
@@ -82,20 +80,19 @@ export class MachineAddedProgress {
 	pushed(peerId: string, run: PeerJoinBackfillResult): void {
 		// Neither kind of block is known to have content the machine lacks, so it is asked rather than taken to hold them.
 		const skipped = run.uncommitted > 0 || run.unmaterialized > 0;
-		this.caughtUp(peerId, catchUpShortfall(run) ?? (skipped ? 'push-incomplete' : undefined));
+		const shortfall = catchUpShortfall(run) ?? (skipped ? 'push-incomplete' : undefined);
+		if (shortfall === undefined) {
+			this.holdsControlDatabase(peerId);
+		} else if (this.isFollowed(peerId)) {
+			this.review(peerId, shortfall);
+		}
 	}
 
-	/** The machine holds this machine's control database, or `incomplete` says why it is not known to. */
-	caughtUp(peerId: string, incomplete: ClaimNodeResult['incomplete']): void {
-		if (!this.isFollowed(peerId)) {
-			return;
-		}
-		if (incomplete === undefined) {
+	private holdsControlDatabase(peerId: string): void {
+		// A push can end while the machine's row is still being written, which may yet be refused.
+		if (this.isFollowed(peerId)) {
 			this.options.tracker.reach(actionOf(peerId), 'held');
-			return;
 		}
-		// One that never came back is what `never-connected` says already.
-		this.review(peerId, incomplete === 'never-reconnected' ? undefined : incomplete);
 	}
 
 	/** The machines followed whose row is stored. List them before reading the rows: one added during the read is not in it. */
@@ -167,19 +164,22 @@ export class MachineAddedProgress {
 		if (!this.options.pushesToPeers()) {
 			return { gap: 'catch-up-incomplete', peerId, cause: 'no-catch-up' };
 		}
-		const before = named?.gap === 'catch-up-incomplete' ? named.cause : 'push-incomplete';
+		// An earlier run of this node may have been set up not to push.
+		const before = named?.gap === 'catch-up-incomplete' && named.cause !== 'no-catch-up' ? named.cause : 'push-incomplete';
 		return { gap: 'catch-up-incomplete', peerId, cause: cause ?? before };
 	}
 
 	/**
-	 * Settle the action if the machine says that it holds the blocks the control database was founded
-	 * with. Those are the ones that may have had a single holder; the rest were committed to a cohort.
+	 * Settle the action if the machine says that it holds every block this machine has of the control
+	 * database. Not only those it was founded with: whatever else this machine wrote while it was the
+	 * party's only one had a single holder too, and a push that broke off may have left any of it out.
 	 * No answer, or a refusal while the machine does not know this one as a member yet, says nothing.
 	 *
 	 * It is asked again whenever {@link machinesChanged} says so, which each reconcile pass does.
 	 *
-	 * NOTE: about a hundred blocks, in one request. If the control schema ever founds enough collections
-	 * to pass `MAX_BLOCKS_PER_HOLDINGS_REQUEST`, ask in batches as `block-holdings-prober.ts` does.
+	 * NOTE: each time reads the metadata of the whole control store, as a catch-up push does. If that is
+	 * ever slow on a phone while a machine stays short of a block, ask at growing intervals as
+	 * `block-holdings-prober.ts` does.
 	 */
 	private async askMachine(peerId: string): Promise<void> {
 		if (!this.isFollowed(peerId) || this.asking.has(peerId) || !this.options.isConnected(peerId)) {
@@ -187,22 +187,36 @@ export class MachineAddedProgress {
 		}
 		this.asking.add(peerId);
 		try {
-			const blockIds = await this.options.genesisBlockIds();
-			if (!blockIds) {
-				log('this machine does not hold the whole start of the control database, so it cannot ask %s about it', peerId);
-				return;
-			}
-			const { held } = await this.options.ask(peerId, blockIds.map((blockId) => ({ blockId, rev: ANY_REVISION })));
-			const has = new Set(held);
-			log('%s holds %d of the %d blocks the control database was founded with', peerId, has.size, blockIds.length);
-			if (blockIds.every((blockId) => has.has(blockId))) {
-				this.caughtUp(peerId, undefined);
+			if (await this.holdsAllOfOurs(peerId)) {
+				this.holdsControlDatabase(peerId);
 			}
 		} catch (error) {
 			log('asking %s whether it holds the control database failed; asking again later: %o', peerId, error);
 		} finally {
 			this.asking.delete(peerId);
 		}
+	}
+
+	private async holdsAllOfOurs(peerId: string): Promise<boolean> {
+		const storage = this.options.storage();
+		const blocks = storage && await listCommittedBlocks(storage);
+		if (!storage || !blocks?.length) {
+			log('this machine can list no blocks of the control database, so it cannot ask %s about them', peerId);
+			return false;
+		}
+		for (const batch of batches(blocks)) {
+			const { status, held } = await this.options.ask(peerId, batch);
+			if (status !== 'answered') {
+				return false;
+			}
+			const has = new Set(held);
+			const missing = await withoutDeleted(storage, batch.filter(({ blockId }) => !has.has(blockId)));
+			if (missing.length > 0) {
+				log('%s lacks at least %d of the %d blocks this machine has of the control database', peerId, missing.length, blocks.length);
+				return false;
+			}
+		}
+		return true;
 	}
 }
 

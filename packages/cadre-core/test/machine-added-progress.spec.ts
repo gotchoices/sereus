@@ -4,11 +4,19 @@ import { ActionProgressTracker, type ActionProgress } from '../src/action-progre
 import { MemoryActionProgressStore } from '../src/action-progress-store.js';
 import { ControlWriteProgress } from '../src/control-write-progress.js';
 import { MachineAddedProgress, SEED_UNUSED_AFTER_MS } from '../src/machine-added-progress.js';
+import type { PeerJoinBackfillResult } from '../src/peer-join-backfill.js';
 
 /** docs/cadre/action-progress.md → "Adding a machine": what the scenario in integration-tests cannot wait for or does not meet. */
 
 const NODE = 'new-machine';
-const GENESIS = ['header', 'log', 'root'];
+/** What this machine has of the control database. */
+const OURS = ['header', 'log', 'root', 'written-while-alone'];
+
+/** A push that found the machine holding everything. */
+const WHOLE_PUSH: PeerJoinBackfillResult = {
+	offered: 0, alreadyHeld: OURS.length, refusedEarlier: 0, accepted: 0, rejected: [], uncommitted: 0, unmaterialized: 0,
+	capped: 0, oversized: [], denied: false, failed: false
+};
 
 describe('MachineAddedProgress', () => {
 	let tracker: ActionProgressTracker;
@@ -27,7 +35,11 @@ describe('MachineAddedProgress', () => {
 			isConnected: () => connected,
 			hasDialTarget: () => false,
 			pushesToPeers: () => true,
-			genesisBlockIds: async () => GENESIS,
+			storage: () => ({
+				getMetadata: async () => ({ latest: { rev: 1, actionId: 'a' }, ranges: [] }),
+				getTransaction: async () => undefined,
+				listBlockIds: async function* () { yield* OURS; }
+			}),
 			ask: async () => ({ status: 'answered', held })
 		});
 	});
@@ -45,7 +57,7 @@ describe('MachineAddedProgress', () => {
 	const read = (id: string): ActionProgress | undefined => tracker.get(id);
 	const unsigned = [{ peerId: NODE, sig: null }];
 
-	it('is only local by a commit another machine holds, and held once the machine itself holds every starting block', async () => {
+	it('is only local by a commit another machine holds, and held once the machine itself holds every block', async () => {
 		const id = additions.begin(NODE, 'claim');
 		const everywhere = { quorum: 'full', confirmed: 2, cohort: 2, blockRevs: { row: 1 } } as const;
 		new ControlWriteProgress(tracker, 'control-scope').committed({
@@ -55,14 +67,14 @@ describe('MachineAddedProgress', () => {
 		expect(read(id)).toMatchObject({ reached: 'local', awaiting: [{ gap: 'never-connected', peerId: NODE }], pursuing: false });
 
 		connected = true;
-		held = GENESIS.slice(1);
+		held = OURS.slice(0, -1);
 		additions.machinesChanged();
 		await vi.advanceTimersByTimeAsync(0);
 		expect(read(id)).toMatchObject({
 			reached: 'local', awaiting: [{ gap: 'catch-up-incomplete', peerId: NODE, cause: 'push-incomplete' }], pursuing: true
 		});
 
-		held = GENESIS;
+		held = OURS;
 		additions.machinesChanged();
 		await vi.advanceTimersByTimeAsync(0);
 		expect(read(id)).toMatchObject({ outcome: 'finished', reached: 'held' });
@@ -90,13 +102,13 @@ describe('MachineAddedProgress', () => {
 
 	it('starts over for a machine that is added again, however its last record ended', () => {
 		const id = add('claim');
-		additions.caughtUp(NODE, undefined);
+		additions.pushed(NODE, WHOLE_PUSH);
 		expect(read(id)?.outcome).toBe('finished');
 
 		add('claim');
 		expect(read(id)).toMatchObject({ reached: 'local', awaiting: [{ gap: 'never-connected' }] });
 		additions.removed(NODE);
-		additions.caughtUp(NODE, undefined);
+		additions.pushed(NODE, WHOLE_PUSH);
 		expect(read(id), 'a push that ends after the removal').toMatchObject({ outcome: 'abandoned', reason: 'machine-removed', reached: 'local' });
 
 		add('seed');

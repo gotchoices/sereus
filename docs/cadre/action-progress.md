@@ -165,7 +165,7 @@ A machine that joins holds nothing at first. Until it holds the control database
 ### What settles it
 
 - **A push from this machine that left nothing out.** This machine pushes its whole control database to each machine that connects ([Catching up a new machine](control-replication.md#catching-up-a-new-machine)). If the new machine took or already had every block, the action finishes.
-- **The new machine saying so.** Another machine of the cadre may have made the push, while this one was off. So the node asks the new machine, over the [same protocol](#checking-with-the-other-machines), whether it holds the blocks the control database was founded with. It asks only about those, because they are the ones that may have had a single holder.
+- **The new machine saying so.** Another machine of the cadre may have made the push, while this one was off. So the node asks the new machine, over the [same protocol](#checking-with-the-other-machines), whether it holds every block of the control database that this machine has. It asks about all of them, because any block this machine wrote while it was the cadre's only one had a single holder.
 
 It asks when the new machine connects, after a push that fell short, and at each pass of the membership refresh while they are connected. An answer that does not come, or a refusal because the new machine does not know this one as a member yet, settles nothing.
 
@@ -230,7 +230,7 @@ A record dropped by its retention or by `dismissAction` fires no event.
 ## Limits and accepted tradeoffs
 
 - **A machine is followed only by the one that added it.** A machine that joins by a cadre invitation or an owner grant has no action, and neither has one admitted by `authorizePeer` alone.
-- **A push covers what this machine holds.** If this machine is not caught up itself, a push that leaves nothing out can still leave the new machine without some of the control database, and its action reads `held`.
+- **`held` covers what this machine has.** If this machine is not caught up itself, neither its push nor its question can show that the new machine lacks the rest, and the action reads `held`.
 - **A machine emptied and added again under the same peer id can read `held` too early.** While this node keeps running, it remembers what it already sent that machine and does not send it again.
 - **A seed applied after its action expired is not followed.** The machine joins as usual. Adding it again starts the action over.
 - **An add that is refused drops the record of an earlier one that had ended**, for example when the owner declines the approval.

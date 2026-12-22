@@ -2655,8 +2655,9 @@ export class CadreNode implements SAppIdLookup {
       tracker: this.requireActionTracker('follow added machines'),
       isConnected: (peerId) => this.identifiedControlPeers.has(peerId),
       hasDialTarget: (peerId) => this.bootstrapPeerStore?.all().has(peerId) ?? false,
-      pushesToPeers: () => this.controlBackfill !== null,
-      genesisBlockIds: async () => await this.controlGenesisHoldings().blockIds(),
+      // Not whether `controlBackfill` exists: it is built later in the start than this is first asked.
+      pushesToPeers: () => this.config.controlBackfill?.enabled !== false && this.openBlockStorage(scope) !== undefined,
+      storage: () => this.openBlockStorage(scope),
       ask: (peerId, blocks) => askBlockHoldings(controlNode, peerId, { scope, blocks }, timeoutMs),
     });
   }
@@ -12434,9 +12435,7 @@ export class CadreNode implements SAppIdLookup {
       log('claimNode: reconcile kick after claiming %s failed: %o', target.peerId, error));
     void this.redialClaimedNode(target.peerId).catch((error) =>
       log('claimNode: redialing %s while it restarts failed: %o', target.peerId, error));
-    const caughtUp = await this.catchUpClaimedNode(target.peerId);
-    this.machineAdditions?.caughtUp(target.peerId, caughtUp.incomplete);
-    return { ...caughtUp, actionId: addedId };
+    return { ...await this.catchUpClaimedNode(target.peerId), actionId: addedId };
   }
 
   /**
@@ -13975,7 +13974,7 @@ export class CadreNode implements SAppIdLookup {
       this.formationReadinessReader ?? this.newFormationReadinessReader();
     return {
       readToken: (value) => reader().readToken(value),
-      holdsControlGenesis: async () => await this.controlGenesisHoldings().holdsAll(),
+      holdsControlGenesis: async () => await (this.controlGenesis ?? this.newControlGenesisHoldings()).holdsAll(),
       resolveStrand: (read) => reader().resolveStrand(read),
       holdsApprovalKey: async () =>
         (await this.requireControlDatabase('read formation readiness').queryValidationKeys()).length > 0,
@@ -14036,15 +14035,12 @@ export class CadreNode implements SAppIdLookup {
   }
 
   /** Throws on a node with no storage of its own: it cannot tell, and its answer to a probe is then `unavailable`. */
-  private controlGenesisHoldings(): ControlGenesisHoldings {
-    if (this.controlGenesis) {
-      return this.controlGenesis;
-    }
+  private newControlGenesisHoldings(): ControlGenesisHoldings {
     const storage = this.openBlockStorage(controlStorageScope(this.config.controlNetwork.partyId));
     if (!storage) {
       throw new Error('This node has no storage configured, so it cannot tell which blocks of the control database it holds');
     }
-    this.controlGenesis = new ControlGenesisHoldings(storage, this.requireControlDatabase('tell which of its blocks this machine holds').genesisCollectionIds());
+    this.controlGenesis = new ControlGenesisHoldings(storage, this.requireControlDatabase('read formation readiness').genesisCollectionIds());
     return this.controlGenesis;
   }
 

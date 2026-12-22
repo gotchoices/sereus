@@ -17,6 +17,9 @@ export const HOLDINGS_ASK_FIRST_MS = 5_000;
 /** The longest wait. A machine that comes online starts the waits over, so this bounds only what nothing signals. */
 export const HOLDINGS_ASK_MAX_MS = 5 * 60 * 1_000;
 
+/** What is read of this machine's own raw storage to say which blocks to ask about. */
+export type HoldingsStorage = Pick<IRawStorage, 'getMetadata' | 'getTransaction' | 'listBlockIds'>;
+
 /** This party's other machines that store a scope, by control peer id. */
 export interface ScopeMachines {
 	readonly ask: readonly string[];
@@ -30,7 +33,7 @@ export interface BlockHoldingsProberOptions {
 	/** The control database's storage scope, which every untraced block belongs to. */
 	readonly controlScope: string;
 	/** This machine's own raw storage for `scope`, if it is open. */
-	storageOf(scope: string): Pick<IRawStorage, 'getMetadata' | 'getTransaction' | 'listBlockIds'> | undefined;
+	storageOf(scope: string): HoldingsStorage | undefined;
 	machinesFor(scope: string): Promise<ScopeMachines>;
 	/** `askBlockHoldings` on the control node. Never rejects. */
 	ask(peerId: string, request: BlockHoldingsRequest): Promise<BlockHoldingsAnswer>;
@@ -243,9 +246,8 @@ export class BlockHoldingsProber {
 	}
 
 	/**
-	 * Ask every machine of the round about `blocks`, and return those none of them holds. A block whose
-	 * latest revision here is its deletion is not among them: no push carries a deletion, so a machine
-	 * that missed the commit may never record it, and there is no content to lose with this device.
+	 * Ask every machine of the round about `blocks`, and return those none of them holds, deleted ones
+	 * aside ({@link withoutDeleted}).
 	 */
 	private async missingFrom(round: Round, blocks: readonly BlockAtRev[]): Promise<BlockAtRev[]> {
 		const held = new Set<string>();
@@ -262,20 +264,25 @@ export class BlockHoldingsProber {
 			answer.held.forEach((blockId) => held.add(blockId));
 		}));
 		const unheld = blocks.filter(({ blockId }) => !held.has(blockId));
-		return round.reached ? await this.withoutDeleted(round.scope, unheld) : unheld;
+		const storage = this.options.storageOf(round.scope);
+		return round.reached && storage ? await withoutDeleted(storage, unheld) : unheld;
 	}
+}
 
-	private async withoutDeleted(scope: string, blocks: BlockAtRev[]): Promise<BlockAtRev[]> {
-		const storage = this.options.storageOf(scope);
-		if (!storage) {
-			return blocks;
-		}
-		const deleted = await Promise.all(blocks.map(async ({ blockId }) => {
-			const latest = (await storage.getMetadata(blockId))?.latest;
-			return latest !== undefined && (await storage.getTransaction(blockId, latest.actionId))?.delete === true;
-		}));
-		return blocks.filter((_, index) => !deleted[index]);
-	}
+/**
+ * `blocks`, which another machine lacks, less those whose latest revision in `storage` is their
+ * deletion: no push carries a deletion, so a machine that missed the commit may never record it, and
+ * there is no content to lose with this device.
+ */
+export async function withoutDeleted(
+	storage: Pick<HoldingsStorage, 'getMetadata' | 'getTransaction'>,
+	blocks: readonly BlockAtRev[]
+): Promise<BlockAtRev[]> {
+	const deleted = await Promise.all(blocks.map(async ({ blockId }) => {
+		const latest = (await storage.getMetadata(blockId))?.latest;
+		return latest !== undefined && (await storage.getTransaction(blockId, latest.actionId))?.delete === true;
+	}));
+	return blocks.filter((_, index) => !deleted[index]);
 }
 
 /** Every block committed in `storage` at its latest revision, or undefined when it cannot list them. */
@@ -305,11 +312,13 @@ function highestRevs(awaited: readonly AwaitedBlock[], scope: string): BlockAtRe
 }
 
 /**
+ * `blocks` in requests of the size a machine answers.
+ *
  * NOTE: at the tracker's limit of 16,384 awaited blocks this is 32 requests to each machine in a
  * round, sent one after another, so one asker never fills a machine's stream cap. If rounds that long
  * are seen, ask a machine only about the blocks it has not already said it holds.
  */
-function* batches(blocks: readonly BlockAtRev[]): Generator<readonly BlockAtRev[]> {
+export function* batches(blocks: readonly BlockAtRev[]): Generator<readonly BlockAtRev[]> {
 	for (let start = 0; start < blocks.length; start += MAX_BLOCKS_PER_HOLDINGS_REQUEST) {
 		yield blocks.slice(start, start + MAX_BLOCKS_PER_HOLDINGS_REQUEST);
 	}

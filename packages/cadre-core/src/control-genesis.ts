@@ -18,28 +18,20 @@ interface CollectionHeader extends IBlock {
  * machine. Until the catch-up push lands on a new machine the founder alone holds them. The machine
  * reads them through the founder all the same, so only its own storage shows that it could not write.
  *
- * Every later block of the control database is committed to a cohort, and is not asked about.
+ * A later block is not looked for, because a machine cannot tell from its own storage that it lacks
+ * one. The founder can have been the only holder of such a block too, if it wrote it while alone.
  */
 export class ControlGenesisHoldings {
 	/** The collections not seen whole here yet. Storage gives up no block, so one seen whole stays so. */
 	private readonly unseen: Set<string>;
 
-	constructor(private readonly storage: GenesisStorage, private readonly collectionIds: readonly string[]) {
+	constructor(private readonly storage: GenesisStorage, collectionIds: Iterable<string>) {
 		this.unseen = new Set(collectionIds);
-	}
-
-	/**
-	 * The ids of those blocks, for asking another machine whether it holds them, or undefined while this
-	 * machine does not hold them all and so cannot name them.
-	 */
-	async blockIds(): Promise<string[] | undefined> {
-		const starts = await Promise.all(this.collectionIds.map((collectionId) => this.startOf(collectionId)));
-		return starts.every((start) => start !== undefined) ? [...new Set(starts.flat())] : undefined;
 	}
 
 	async holdsAll(): Promise<boolean> {
 		await Promise.all([...this.unseen].map(async (collectionId) => {
-			if (await this.startOf(collectionId)) {
+			if (await this.holdsStart(collectionId)) {
 				this.unseen.delete(collectionId);
 			}
 		}));
@@ -47,21 +39,19 @@ export class ControlGenesisHoldings {
 	}
 
 	/**
-	 * The ids of the three blocks, if this machine holds them all. A collection's header is the block of
-	 * the collection's own id.
+	 * A collection's header is the block of the collection's own id.
 	 *
 	 * NOTE: once a tree has grown past one block its root is a later block. That one may be missing on a
 	 * machine of a cadre with more machines than a control block has copies (16), which would then never
 	 * read as holding the start. If a cadre gets that large, ask about the root only while it is a leaf.
 	 */
-	private async startOf(collectionId: string): Promise<string[] | undefined> {
+	private async holdsStart(collectionId: string): Promise<boolean> {
 		const latest = (await this.storage.getMetadata(collectionId))?.latest;
 		const header = latest && await this.storage.getMaterializedBlock(collectionId, latest.actionId) as CollectionHeader | undefined;
 		if (!header?.headId || !header.rootId) {
-			return undefined;
+			return false;
 		}
-		const named = [header.headId, header.rootId];
-		const metadata = await Promise.all(named.map((blockId) => this.storage.getMetadata(blockId)));
-		return metadata.every((block) => block?.latest !== undefined) ? [collectionId, ...named] : undefined;
+		const named = await Promise.all([header.headId, header.rootId].map((blockId) => this.storage.getMetadata(blockId)));
+		return named.every((metadata) => metadata?.latest !== undefined);
 	}
 }
