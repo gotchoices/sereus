@@ -8,11 +8,11 @@ import debug from 'debug';
 import { canonicalJson } from './canonical-json.js';
 import { isControlStorageScope } from './storage-scope.js';
 import { defaultTimeoutScheduler } from './timeout-scheduler.js';
-import type { ActionProgressStore, AwaitedBlock, StoredAction } from './action-progress-store.js';
+import type { ActionProgressStore, AwaitedBlock, ExtensionQueue, StoredAction } from './action-progress-store.js';
 
 const log = debug('sereus:cadre:action-progress');
 
-export const ACTION_KINDS = ['strand-founding', 'invitation', 'machine-added', 'control-writes'] as const;
+export const ACTION_KINDS = ['strand-founding', 'invitation', 'machine-added', 'control-writes', 'extension-writes'] as const;
 export type ActionKind = (typeof ACTION_KINDS)[number];
 
 /**
@@ -29,7 +29,11 @@ export type ActionGap =
 	| { readonly gap: 'blocks-unheld'; readonly count: number }
 	/** The cadre has no other machine to hold anything. */
 	| { readonly gap: 'no-other-machine' }
-	| { readonly gap: 'machine-unreachable'; readonly peerId: string };
+	| { readonly gap: 'machine-unreachable'; readonly peerId: string }
+	/** Transactions saved in the extension's write queue on this device and not yet committed to the cadre's machines. */
+	| { readonly gap: 'queued'; readonly count: number; readonly extensionId: string }
+	/** Transactions the extension's write queue gave up. They will never be held; the app clears each with `offline.acknowledge`. */
+	| { readonly gap: 'write-failed'; readonly count: number; readonly extensionId: string };
 
 export const ACTION_OUTCOMES = ['finished', 'expired', 'abandoned', 'untracked'] as const;
 /** How an action ended. `untracked`: the record could no longer follow it, so it says nothing about `held`. */
@@ -40,13 +44,13 @@ export interface ActionProgress {
 	/** {@link actionId} of the kind and subject, so re-running an action reaches the same record. */
 	readonly id: string;
 	readonly kind: ActionKind;
-	/** The strand id, the invitation's tag, the added machine's peer id, or `'control'`. */
+	/** The strand id, the invitation's tag, the added machine's peer id, the extension id, or `'control'`. */
 	readonly subject: string;
 	readonly startedAt: number;
 	readonly updatedAt: number;
 	/**
 	 * The highest milestone reached; undefined before `local`. Never moves backwards, except on
-	 * `control-writes`, where a new write no other machine holds returns it to `local`.
+	 * `control-writes` and `extension-writes`, where a new write no other machine holds returns it to `local`.
 	 */
 	readonly reached?: ActionMilestone;
 	readonly target: ActionMilestone;
@@ -68,7 +72,7 @@ export interface ActionProgressFilter {
 
 /** The id of the action of `kind` on `subject`. `control-writes` is one record, so its subject is not in its id. */
 export function actionId(kind: ActionKind, subject: string): string {
-	return isStanding(kind) ? kind : `${kind}:${subject}`;
+	return kind === 'control-writes' ? kind : `${kind}:${subject}`;
 }
 
 /**
@@ -110,6 +114,15 @@ interface ActionChanges {
 	readonly progress?: Partial<Pick<ActionProgress, 'reached' | 'awaiting' | 'pursuing' | 'outcome' | 'reason'>>;
 	readonly awaitedBlocks?: readonly AwaitedBlock[];
 	readonly untracedBlocks?: number;
+	readonly queues?: readonly ExtensionQueue[];
+}
+
+/** What an extension's write queue is doing about the transactions it holds. Not stored: a restarted node learns it afresh. */
+export interface QueueActivity {
+	/** It is sending them, or will try again without anything else changing. */
+	readonly sending: boolean;
+	/** Machines whose absence it waits out, by control peer id. */
+	readonly unreachable: readonly string[];
 }
 
 interface Waiter {
@@ -134,14 +147,19 @@ type AwaitedBlocksListener = (blocks: readonly AwaitedBlock[]) => void;
  * app that acts on an event has a record that survives the app closing.
  *
  * NOTE: every change writes the whole record set, which at the cap of 16,384 awaited blocks is a
- * megabyte or two per control write. Fine at the handful of blocks a write awaits today; if a long
- * offline stretch shows up as slow writes, keep the awaited blocks in slots of their own.
+ * megabyte or two per control write, and which carries two copies of the id of every transaction an
+ * extension has queued, with no cap. Fine at the handful of either that a write awaits today; if a long
+ * offline stretch shows up as slow writes, keep the awaited blocks and the ids in slots of their own.
  */
 export class ActionProgressTracker {
 	private readonly waiters = new Set<Waiter>();
 	private readonly awaitedBlocksListeners = new Set<AwaitedBlocksListener>();
 	/** By storage scope, the machines named by the last {@link machinesAsked}. */
 	private readonly unreachable = new Map<string, readonly string[]>();
+	/** The actions whose blocks this run has begun to push and ask about, by id. */
+	private readonly followed = new Set<string>();
+	/** By extension id, from the last {@link queueChanged}. */
+	private readonly queueActivity = new Map<string, QueueActivity>();
 	/** False once {@link setHasOtherMachine} says so; until then the cadre is taken to have one. */
 	private hasOtherMachine = true;
 	private closed = false;
@@ -151,7 +169,7 @@ export class ActionProgressTracker {
 		private readonly onProgress: (progress: ActionProgress) => void
 	) {
 		this.dropExpired();
-		this.clearPursuing();
+		this.forgetActivity();
 	}
 
 	get(id: string): ActionProgress | undefined {
@@ -165,11 +183,14 @@ export class ActionProgressTracker {
 				&& (unfinished === undefined || isUnfinished(progress) === unfinished));
 	}
 
-	/** Start an action, or return its record when it has one, ended or not. */
+	/**
+	 * Start an action, or return its record when it has one, ended or not. A standing record that ended,
+	 * because its extension was uninstalled, starts afresh.
+	 */
 	begin(kind: ActionKind, subject: string, target: ActionMilestone): ActionProgress {
 		const id = actionId(kind, subject);
 		const existing = this.get(id);
-		if (existing) {
+		if (existing && !(isStanding(kind) && existing.outcome !== undefined)) {
 			return existing;
 		}
 		const now = Date.now();
@@ -186,8 +207,8 @@ export class ActionProgressTracker {
 	 * Record a milestone the caller knows is reached. From `held` on, that includes every block the
 	 * action still awaited, so they are dropped. The action finishes at its target.
 	 *
-	 * `reach('control-writes', 'local')` says a write committed with nothing to wait for: the record
-	 * is `held` unless an earlier write still waits.
+	 * `local` on a standing record says a write committed with nothing to wait for: the record is
+	 * `held` unless an earlier write still waits.
 	 */
 	reach(id: string, milestone: ActionMilestone): void {
 		const action = this.live(id);
@@ -279,16 +300,52 @@ export class ActionProgressTracker {
 		for (const id of this.store.all().keys()) {
 			const action = this.store.get(id);
 			if (action && action.progress.outcome === undefined && awaitsBlocksOf(action, scope)) {
+				this.followed.add(id);
 				const others = action.progress.awaiting.filter(({ gap }) => gap !== 'machine-unreachable');
 				const awaiting = [...others, ...this.unreachableFor(action)];
-				this.apply(action, { progress: { awaiting, pursuing: !namesNoOtherMachine(others) } });
+				this.apply(action, { progress: { awaiting, pursuing: !namesNoOtherMachine(others) || this.isSending(action) } });
 			}
 		}
 	}
 
+	/** Each machine whose absence keeps this action's blocks or queued transactions waiting. */
 	private unreachableFor(action: StoredAction): readonly ActionGap[] {
-		const peerIds = new Set([...this.unreachable].flatMap(([scope, ids]) => awaitsBlocksOf(action, scope) ? ids : []));
+		const peerIds = new Set([
+			...[...this.unreachable].flatMap(([scope, ids]) => awaitsBlocksOf(action, scope) ? ids : []),
+			...queuesWaiting(action).flatMap(({ extensionId }) => this.queueActivity.get(extensionId)?.unreachable ?? [])
+		]);
 		return [...peerIds].map((peerId) => ({ gap: 'machine-unreachable', peerId }));
+	}
+
+	/**
+	 * What each of the standing records `ids` counts of one extension's write queue, replacing what it
+	 * counted of that queue before. While a transaction is `queued` or `failed` they are short of `held`,
+	 * whatever their blocks say.
+	 */
+	queueChanged(ids: readonly string[], queue: ExtensionQueue, activity: QueueActivity): void {
+		this.queueActivity.set(queue.extensionId, activity);
+		for (const id of ids) {
+			const action = this.live(id);
+			if (action) {
+				this.settle(action, { ...action, queues: withQueue(action.queues, queue) });
+			}
+		}
+	}
+
+	/** The transactions of `extensionId` that `id` last counted as queued, which after a restart are an earlier run's. */
+	queuedTransactions(id: string, extensionId: string): readonly string[] {
+		return this.store.get(id)?.queues?.find((queue) => queue.extensionId === extensionId)?.queued ?? [];
+	}
+
+	/** Whether a queue this action counts is sending. */
+	private isSending(action: StoredAction): boolean {
+		return queuesWaiting(action).some(({ extensionId }) => this.queueActivity.get(extensionId)?.sending);
+	}
+
+	/** Whether anything is working for a standing record: on its blocks, which takes another machine, or on a queue. */
+	private isPursued(action: StoredAction): boolean {
+		return this.isSending(action)
+			|| (unheldCount(action) > 0 && this.followed.has(action.progress.id) && !namesNoOtherMachine(action.progress.awaiting));
 	}
 
 	/**
@@ -302,7 +359,7 @@ export class ActionProgressTracker {
 			if (action && action.progress.outcome === undefined && unheldCount(action) > 0
 				&& namesNoOtherMachine(action.progress.awaiting) === has) {
 				const others = action.progress.awaiting.filter(({ gap }) => gap !== 'no-other-machine');
-				this.apply(action, { progress: { awaiting: this.withMachineGap(others), pursuing: has } });
+				this.apply(action, { progress: { awaiting: this.withMachineGap(others), pursuing: has || this.isSending(action) } });
 			}
 		}
 	}
@@ -346,10 +403,37 @@ export class ActionProgressTracker {
 		this.end(id, 'expired', reason);
 	}
 
-	/** Forget an ended action; abandon one that has not ended. Does nothing to `control-writes`. */
+	/**
+	 * End the record of an extension the party has uninstalled, and stop `control-writes` waiting for what
+	 * that record still waited for. Blocks nothing can follow stay counted there: they cannot be told from
+	 * the control database's own, and asking about the whole of it settles both.
+	 */
+	extensionUninstalled(extensionId: string): void {
+		const share = this.store.get(actionId('extension-writes', extensionId));
+		if (!share || share.progress.outcome !== undefined) {
+			return;
+		}
+		this.abandon(share.progress.id, 'extension-uninstalled');
+		const total = this.live('control-writes');
+		if (total) {
+			// No other commit writes an extension's blocks, so none of these is awaited for anything else.
+			const blocks = new Set(share.awaitedBlocks.map(blockKey));
+			this.settle(total, {
+				...total,
+				awaitedBlocks: total.awaitedBlocks.filter((block) => !blocks.has(blockKey(block))),
+				queues: withQueue(total.queues, { extensionId, queued: [], failed: 0 })
+			});
+		}
+	}
+
+	/** Forget an ended action; abandon one that has not ended. Does nothing to a standing record that has not. */
 	dismiss(id: string): void {
 		const progress = this.get(id);
 		if (progress && progress.outcome === undefined) {
+			if (isStanding(progress.kind)) {
+				log('%s stands for every write to come; not dismissing it', id);
+				return;
+			}
 			this.abandon(id, 'dismissed');
 		} else {
 			this.drop([id]);
@@ -407,17 +491,19 @@ export class ActionProgressTracker {
 		if (!action) {
 			return;
 		}
-		if (isStanding(action.progress.kind)) {
+		if (action.progress.kind === 'control-writes') {
 			log('%s has no end; ignoring %s (%s)', id, outcome, reason);
 			return;
 		}
-		this.apply(action, { awaitedBlocks: [], progress: { outcome, reason, pursuing: false } });
+		this.apply(action, { awaitedBlocks: [], ...(action.queues && { queues: [] }), progress: { outcome, reason, pursuing: false } });
 	}
 
 	/** What a record shows once blocks of its action are committed here and wait for another machine, which is pursued if there is one. */
-	private awaitingHeld({ progress }: StoredAction): Pick<ActionProgress, 'reached' | 'awaiting' | 'pursuing'> {
-		const awaiting = this.withMachineGap(progress.awaiting);
-		return { reached: later(progress.reached, 'local'), awaiting, pursuing: !namesNoOtherMachine(awaiting) };
+	private awaitingHeld(action: StoredAction): Pick<ActionProgress, 'reached' | 'awaiting' | 'pursuing'> {
+		this.followed.add(action.progress.id);
+		const awaiting = this.withMachineGap(action.progress.awaiting);
+		const pursuing = !namesNoOtherMachine(awaiting) || this.isSending(action);
+		return { reached: later(action.progress.reached, 'local'), awaiting, pursuing };
 	}
 
 	/** `gaps`, naming `no-other-machine` when the cadre has none. */
@@ -428,6 +514,10 @@ export class ActionProgressTracker {
 	/** Leave `action` waiting for `awaitedBlocks` and `untracedBlocks` alone; with neither, it is held. */
 	private settleBlocks(action: StoredAction, awaitedBlocks: readonly AwaitedBlock[], untracedBlocks: number): void {
 		const { progress } = action;
+		if (isStanding(progress.kind)) {
+			this.settle(action, { ...action, awaitedBlocks, untracedBlocks });
+			return;
+		}
 		const reason = untracedBlocks > 0 ? progress.reason : undefined;
 		this.apply(action, awaitedBlocks.length > 0 || untracedBlocks > 0
 			? { awaitedBlocks, untracedBlocks, progress: { reason } }
@@ -435,9 +525,28 @@ export class ActionProgressTracker {
 	}
 
 	/**
+	 * Leave the standing record `current` waiting for what `next` waits for, less or other than before.
+	 * What it shows follows from that alone.
+	 */
+	private settle(current: StoredAction, next: StoredAction): void {
+		const { awaitedBlocks, untracedBlocks, queues } = next;
+		const others = next.progress.awaiting.filter(({ gap }) => gap !== 'machine-unreachable');
+		this.apply(current, {
+			awaitedBlocks,
+			untracedBlocks,
+			queues,
+			progress: {
+				awaiting: [...others, ...this.unreachableFor(next)],
+				pursuing: this.isPursued(next),
+				reason: untracedBlocks ? next.progress.reason : undefined
+			}
+		});
+	}
+
+	/**
 	 * Stop following an action's blocks: it awaits more than the caps allow. It must never read
-	 * `held` on the strength of the few that would be left. `control-writes` has no end, so it keeps
-	 * the number it dropped, which holds it at `local` until {@link untracedHeld} clears it.
+	 * `held` on the strength of the few that would be left. A standing record does not end for it, so it
+	 * keeps the number it dropped, which holds it at `local` until {@link untracedHeld} clears it.
 	 */
 	private loseTrack(action: StoredAction, blocks: number): void {
 		const lost = { ...this.awaitingHeld(action), reason: TOO_MANY_BLOCKS };
@@ -475,7 +584,7 @@ export class ActionProgressTracker {
 		const next = withRules({ ...current, ...changes, progress: { ...current.progress, ...changes.progress } });
 		const changed = !sameProgress(current.progress, next.progress);
 		const blocksChanged = !sameBlocks(current, next);
-		if (!changed && !blocksChanged) {
+		if (!changed && !blocksChanged && sameQueues(current.queues, next.queues)) {
 			return;
 		}
 		const progress = changed ? frozenProgress({ ...next.progress, updatedAt: Date.now() }) : current.progress;
@@ -564,11 +673,17 @@ export class ActionProgressTracker {
 		void this.store.remove(ids).catch((error: unknown) => log('dropping %o failed: %o', ids, error));
 	}
 
-	/** A record from an earlier run says what was working then; nothing is until this run's feeders say so. */
-	private clearPursuing(): void {
+	/**
+	 * A record from an earlier run says what was working then; nothing is until this run's feeders say so.
+	 * A standing record also named the machines that were away then, and nothing may correct that until its
+	 * extension is opened again.
+	 */
+	private forgetActivity(): void {
 		for (const action of this.store.all().values()) {
-			if (action.progress.pursuing) {
-				this.apply(action, { progress: { pursuing: false } });
+			const { kind, awaiting, outcome } = action.progress;
+			if (outcome === undefined) {
+				const named = isStanding(kind) ? awaiting.filter(({ gap }) => gap !== 'machine-unreachable') : awaiting;
+				this.apply(action, { progress: { awaiting: named, pursuing: false } });
 			}
 		}
 	}
@@ -579,9 +694,9 @@ export function frozenProgress(progress: ActionProgress): ActionProgress {
 	return Object.freeze({ ...progress, awaiting: Object.freeze(progress.awaiting.map((gap) => Object.freeze({ ...gap }))) });
 }
 
-/** A record that never ends and whose `reached` follows what it awaits, in both directions. */
+/** A record of every write to come, whose `reached` follows what it awaits in both directions. It has no end of its own. */
 function isStanding(kind: ActionKind): boolean {
-	return kind === 'control-writes';
+	return kind === 'control-writes' || kind === 'extension-writes';
 }
 
 function isUnfinished(progress: ActionProgress): boolean {
@@ -600,9 +715,12 @@ function hasReached({ reached }: ActionProgress, milestone: ActionMilestone): bo
 	return rank(reached) >= rank(milestone);
 }
 
-/** The rules every record keeps, whatever changed it. */
+/** The rules every record keeps, whatever changed it. One that has ended keeps the gaps it had. */
 function withRules(action: StoredAction): StoredAction {
 	const { progress } = action;
+	if (progress.outcome !== undefined) {
+		return action;
+	}
 	const awaiting = gapsOf(action);
 	const standing = isStanding(progress.kind);
 	const reached = standing ? (awaiting.length === 0 ? 'held' : 'local') : progress.reached;
@@ -618,21 +736,55 @@ function withRules(action: StoredAction): StoredAction {
 /**
  * The gaps an action shows. While it awaits blocks their count comes from the blocks themselves,
  * not from a caller's `blocks-unheld`; `no-other-machine` replaces it, since no machine could hold them.
- *
- * A standing record that awaits no block shows no gap that only explains unheld blocks. One named
- * just after the last block settled would otherwise keep it at `local` with nothing left to clear it.
  */
 function gapsOf(action: StoredAction): readonly ActionGap[] {
-	const { progress } = action;
-	const { awaiting } = progress;
+	const { kind, awaiting } = action.progress;
+	if (isStanding(kind)) {
+		return standingGapsOf(action);
+	}
 	const unheld = unheldCount(action);
 	if (unheld === 0) {
-		return isStanding(progress.kind) && gapsOnceHeld(progress).length === 0 ? [] : awaiting;
+		return awaiting;
 	}
 	const named = awaiting.filter(({ gap }) => gap !== 'blocks-unheld');
 	return namesNoOtherMachine(named)
 		? named
 		: [{ gap: 'blocks-unheld', count: unheld }, ...named];
+}
+
+/**
+ * A standing record's gaps follow from what it waits for. One that only explains the waiting goes with
+ * it: named just after the last block settled, it would otherwise keep the record at `local` with
+ * nothing left to clear it.
+ */
+function standingGapsOf(action: StoredAction): readonly ActionGap[] {
+	const { awaiting } = action.progress;
+	const unheld = unheldCount(action);
+	const waiting = unheld > 0 || queuesWaiting(action).length > 0;
+	const blocks: ActionGap = namesNoOtherMachine(awaiting) ? { gap: 'no-other-machine' } : { gap: 'blocks-unheld', count: unheld };
+	return [
+		...(unheld > 0 ? [blocks] : []),
+		...(action.queues ?? []).flatMap(queueGapsOf),
+		...(waiting ? awaiting.filter(({ gap }) => gap === 'machine-unreachable') : [])
+	];
+}
+
+function queueGapsOf({ extensionId, queued, failed }: ExtensionQueue): ActionGap[] {
+	return [
+		...(queued.length > 0 ? [{ gap: 'queued', count: queued.length, extensionId } as const] : []),
+		...(failed > 0 ? [{ gap: 'write-failed', count: failed, extensionId } as const] : [])
+	];
+}
+
+/** The queues with something still to send. */
+function queuesWaiting({ queues }: StoredAction): readonly ExtensionQueue[] {
+	return queues?.filter(({ queued }) => queued.length > 0) ?? [];
+}
+
+/** `queues` with `queue` in place of the entry for its extension, or without one when it is empty. */
+function withQueue(queues: readonly ExtensionQueue[] = [], queue: ExtensionQueue): readonly ExtensionQueue[] {
+	const others = queues.filter(({ extensionId }) => extensionId !== queue.extensionId);
+	return queue.queued.length > 0 || queue.failed > 0 ? [...others, queue] : others;
 }
 
 /** Blocks the action wrote that no other machine is known to hold, followed or not. */
@@ -682,6 +834,10 @@ function blockKey({ scope, blockId }: Pick<AwaitedBlock, 'scope' | 'blockId'>): 
 function sameBlocks(a: StoredAction, b: StoredAction): boolean {
 	return (a.untracedBlocks ?? 0) === (b.untracedBlocks ?? 0)
 		&& (a.awaitedBlocks === b.awaitedBlocks || a.awaitedBlocks.length + b.awaitedBlocks.length === 0);
+}
+
+function sameQueues(a: readonly ExtensionQueue[] = [], b: readonly ExtensionQueue[] = []): boolean {
+	return a === b || canonicalJson(a) === canonicalJson(b);
 }
 
 function sameProgress(a: ActionProgress, b: ActionProgress): boolean {

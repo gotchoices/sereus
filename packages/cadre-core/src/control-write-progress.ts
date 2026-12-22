@@ -20,9 +20,10 @@ interface CommittedBlocks {
 }
 
 /**
- * Counts this node's control commits toward its actions (docs/cadre/action-progress.md → "Settings
- * writes"): each toward the standing `control-writes` record, and toward the action its write was
- * made for, if any. It then settles the blocks as other machines come to hold them.
+ * Counts this node's commits on the control network toward its actions (docs/cadre/action-progress.md
+ * → "Settings writes"): each toward the standing `control-writes` record, and toward the action its
+ * write was made for, if any. It then settles the blocks as other machines come to hold them. An
+ * extension's commits come through here too (`extension-write-progress.ts`).
  *
  * Runs inside the commit. The tracker writes the node-local store and never the control database,
  * so nothing here waits for the write lock the commit holds.
@@ -52,9 +53,16 @@ export class ControlWriteProgress {
 	}
 
 	/** Collections committed outside any transaction ({@link ControlCommitListeners.onCollectionsCreated}). */
-	collectionsCreated(durability: readonly (WriteDurability | undefined)[]): void {
+	collectionsCreated(durability: readonly (WriteDurability | undefined)[], actionId?: string): void {
 		if (durability.length > 0) {
-			this.count(durability);
+			this.count(durability, actionId);
+		}
+	}
+
+	/** At least `count` blocks were committed that no report names or will name. */
+	unreported(count: number, actionId: string): void {
+		for (const id of [actionId, this.standingId]) {
+			this.tracker.awaitUntraced(id, count);
 		}
 	}
 

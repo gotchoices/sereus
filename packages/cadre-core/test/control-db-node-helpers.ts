@@ -24,11 +24,16 @@ import type { PrivateKey } from '@libp2p/interface';
 import { createLibp2pNode, memoryNodeStorage } from '@optimystic/db-p2p';
 import type { NodeStorage, OptimysticNode } from '@optimystic/db-p2p';
 import { fileNodeStorage } from '@optimystic/db-p2p-storage-fs';
+import { ActionProgressTracker } from '../src/action-progress.js';
+import { MemoryActionProgressStore } from '../src/action-progress-store.js';
 import type { CadreNode } from '../src/cadre-node.js';
 import { withTimeout } from '../src/control-stream.js';
+import { ControlWriteProgress } from '../src/control-write-progress.js';
 import { ed25519KeyPairFromLibp2p } from '../src/ed25519-key.js';
+import { ExtensionWriteProgress } from '../src/extension-write-progress.js';
 import type { InMemoryKeyStore } from '../src/key-store.js';
 import { signPeerRecord } from '../src/peer-record.js';
+import { controlStorageScope } from '../src/storage-scope.js';
 import { CONTROL_CLUSTER_POLICY, CONTROL_REPLICATION_BREADTH } from '../src/types.js';
 import type { CadreNodeConfig, NetworkConfig, StorageConfig } from '../src/types.js';
 import type { NodeClass } from '../src/node-class.js';
@@ -225,6 +230,12 @@ export function memoryStorageProvider(): StorageConfig['open'] {
 		}
 		return storage;
 	};
+}
+
+/** `ExtensionManagerDeps.writes` for a spec that reads no action record, over a store that keeps nothing. */
+export function unreadExtensionWrites(partyId: string): ExtensionWriteProgress {
+	const tracker = new ActionProgressTracker(new MemoryActionProgressStore(partyId), () => undefined);
+	return new ExtensionWriteProgress(tracker, new ControlWriteProgress(tracker, controlStorageScope(partyId)), () => []);
 }
 
 /** A known-but-unreachable sibling: the peerId on record and the addrs recorded for it. */

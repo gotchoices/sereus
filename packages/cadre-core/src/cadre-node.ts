@@ -117,6 +117,7 @@ import {
 import { MemoryActionProgressStore, type ActionProgressStore } from './action-progress-store.js';
 import type { ControlCommitListeners } from './control-commit-durability.js';
 import { ControlWriteProgress } from './control-write-progress.js';
+import { ExtensionWriteProgress } from './extension-write-progress.js';
 import { BlockHoldingsService, askBlockHoldings } from './block-holdings-protocol.js';
 import { BlockHoldingsProber, type ScopeMachines } from './block-holdings-prober.js';
 import { MemoryEnrolledMachineStore, type EnrolledMachineStore } from './enrolled-machine-store.js';
@@ -685,6 +686,8 @@ export class CadreNode implements SAppIdLookup {
    * (`control-start-storage-op-budget.spec.ts`).
    */
   private extensions: ExtensionManager | null = null;
+  /** Counts what is written through {@link extensions} toward {@link actionTracker}'s records. */
+  private extensionWrites: ExtensionWriteProgress | null = null;
   /**
    * The subscription that closes an open extension whose `CadreControl.Extension` row the party
    * has tombstoned. `Revocation` is watched beside `Extension` because the tombstone is what a
@@ -1827,7 +1830,9 @@ export class CadreNode implements SAppIdLookup {
       // Before anything else can happen on the node: the quiet period above holds every
       // connection off, so no stream can arrive ahead of the guard.
       this.installControlProtocolGuard(this.controlNode);
-      const controlCommitListeners = this.followControlWrites(this.controlNode);
+      const controlWrites = new ControlWriteProgress(
+        this.requireActionTracker('follow control writes'), controlStorageScope(this.config.controlNetwork.partyId));
+      const controlCommitListeners = this.followControlWrites(this.controlNode, controlWrites);
       // Now the node has bound its ports, so the addresses this machine is reachable at can
       // be derived and published. Done here rather than later in start() so the very first
       // peer this node identifies with is told a usable address.
@@ -1940,6 +1945,11 @@ export class CadreNode implements SAppIdLookup {
         ['CadreControl.StrandPartyKey', 'CadreControl.PendingStrandPartyKey'],
         () => this.onPartyKeyTablesChanged(),
         { label: 'strand-party-key', backstopMs: this.controlReconcileBackstopMs() });
+      this.extensionWrites = new ExtensionWriteProgress(
+        this.requireActionTracker('follow extension writes'),
+        controlWrites,
+        () => this.hasReachableControlSibling() ? [] : [...this.authorizedControlPeers]
+      );
       // The extensions seam. The manager is built here — it reads everything it needs through
       // callbacks, so building it opens nothing and costs nothing — and the watch beside it is
       // what makes the party's withdrawal of an extension take effect on this machine: a
@@ -1956,12 +1966,13 @@ export class CadreNode implements SAppIdLookup {
         cohortReachability: () => (this.controlNode as Libp2pNodeWithRepo | null)?.cohortReachability,
         committedAlone: () => this.committedAlone(),
         onUninstalled: (id) => this.emit('extension:uninstalled', { id }),
+        writes: this.extensionWrites,
       });
       // The backstop is the path the seam does not cover: a tombstone this node's storage takes in
       // without announcing it (`table-change-watch.ts`), which would otherwise leave a disowned
-      // extension writable here until the next restart. It costs nothing while no extension is
-      // open — a run with an empty handle map returns before it reads anything — and shares the
-      // reconcile backstop for the reason the party-key watch above does.
+      // extension writable here until the next restart. It costs nothing on a node that has never
+      // opened an extension — a run with no handle and no action record returns before it reads
+      // anything — and shares the reconcile backstop for the reason the party-key watch above does.
       this.extensionWatch = this.controlDatabase.watchTables(
         ['CadreControl.Extension', 'CadreControl.Revocation'],
         async () => {
@@ -2584,9 +2595,7 @@ export class CadreNode implements SAppIdLookup {
    * Never unsubscribed: the listener lives on this start's node, and the node's own last events
    * before it stops are wanted.
    */
-  private followControlWrites(controlNode: Libp2p): ControlCommitListeners {
-    const progress = new ControlWriteProgress(
-      this.requireActionTracker('follow control writes'), controlStorageScope(this.config.controlNetwork.partyId));
+  private followControlWrites(controlNode: Libp2p, progress: ControlWriteProgress): ControlCommitListeners {
     const storageRepo = (controlNode as Libp2pNodeWithRepo).storageRepo;
     if (storageRepo) {
       storageRepo.onBlockDurabilityReached((event) => progress.blocksReached(event));
@@ -6165,10 +6174,11 @@ export class CadreNode implements SAppIdLookup {
   }
 
   /**
-   * Tell the holdings prober which of the party's machines are online, then
-   * re-evaluate {@link hasReachableControlSibling} and act on its edges: on false→true, drain
-   * the write-while-alone re-replication queue (single-flight; best-effort, a drain failure is
-   * logged, not thrown); on true→false, re-arm, so the next reachable sibling drains again.
+   * Tell the holdings prober which of the party's machines are online, and the extension records
+   * that this may have changed, then re-evaluate {@link hasReachableControlSibling} and act on its
+   * edges: on false→true, drain the write-while-alone re-replication queue (single-flight;
+   * best-effort, a drain failure is logged, not thrown); on true→false, re-arm, so the next
+   * reachable sibling drains again.
    * Called when a peer identifies, when a connection closes, and after every membership refresh,
    * where a sibling that connected before this node authorized it (the production join order)
    * becomes reachable. A device counted in for its admission ({@link admittingDevices}) is not
@@ -6181,6 +6191,7 @@ export class CadreNode implements SAppIdLookup {
     }
     this.blockHoldingsProber?.machinesOnline(
       [...this.identifiedControlPeers].filter((peerId) => this.authorizedControlPeers.has(peerId)));
+    this.extensionWrites?.machinesChanged();
     const reachable = this.hasReachableControlSibling();
     if (reachable === this.controlSiblingReachable) {
       return;
@@ -6980,6 +6991,7 @@ export class CadreNode implements SAppIdLookup {
     if (this.extensions) {
       const extensions = this.extensions;
       this.extensions = null;
+      this.extensionWrites = null;
       await extensions.closeAll().catch((error: unknown) => log('Closing the open extensions failed: %o', error));
     }
 
@@ -13934,7 +13946,8 @@ export class CadreNode implements SAppIdLookup {
   /**
    * Forget an action that has ended, ahead of its retention. One that has not ended becomes
    * `abandoned` with reason `dismissed`: the node stops following it, and undoes nothing it did.
-   * `control-writes` has no end, so dismissing it does nothing.
+   * `control-writes` and the `extension-writes` record of an installed extension have no end, so
+   * dismissing one does nothing.
    */
   dismissAction(id: string): void {
     this.requireActionTracker('dismiss an action').dismiss(id);

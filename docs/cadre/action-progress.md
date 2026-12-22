@@ -1,6 +1,6 @@
 # Action progress
 
-An app that says "safe to close" has to know whether the thing its user just did would survive this device going away. The node answers that with one stored record for each thing an app asked it to do, one event, and one way to read a record or wait on it. This document covers what a record says and promises. The code is `action-progress.ts` (the types and the tracker), `action-progress-store.ts`, `control-write-progress.ts`, `block-holdings-prober.ts` and `block-holdings-protocol.ts` in `packages/cadre-core/src/`.
+An app that says "safe to close" has to know whether the thing its user just did would survive this device going away. The node answers that with one stored record for each thing an app asked it to do, one event, and one way to read a record or wait on it. This document covers what a record says and promises. The code is `action-progress.ts` (the types and the tracker), `action-progress-store.ts`, `control-write-progress.ts`, `extension-write-progress.ts`, `block-holdings-prober.ts` and `block-holdings-protocol.ts` in `packages/cadre-core/src/`.
 
 Related: [cadre-core API guide](../api.md#action-progress) · [Node-local state](node.md#node-local-state) · [A commit's durability](../strands/writes.md#a-commits-durability) · [Control database replication](control-replication.md)
 
@@ -12,7 +12,7 @@ Each action has a **target**: the milestone at which it is complete, fixed by it
 
 ### Milestones
 
-They are reached in this order, and an action never goes back to an earlier one, except [the standing record of control writes](#control-writes-one-standing-record).
+They are reached in this order, and an action never goes back to an earlier one, except [the standing records](#the-standing-records).
 
 | Milestone | Means |
 | --- | --- |
@@ -32,10 +32,14 @@ An action's id is made from its kind and subject (`actionId`), so doing the same
 | `invitation` | `invitation:<tag>`, where the tag is a digest that does not reveal the token | `answerable` |
 | `machine-added` | `machine-added:<peer id>` | `held`: the new machine holds the control database |
 | `control-writes` | `control-writes` | `held` |
+| `extension-writes` | `extension-writes:<extension id>` | `held` |
 
-### Control writes: one standing record
+### The standing records
 
-Every write this device makes to the control database counts toward the one `control-writes` record. It reads `held` when no such write still waits for another machine to hold it, and goes back to `local` at the next write that does. It has no end and so never has an `outcome`. There is one record rather than one per write because apps save settings often. [Settings writes](#settings-writes) says how a commit is counted.
+A **standing record** covers every write of one sort, past and to come. It reads `held` when none of them still waits for another machine to hold it, and goes back to `local` at the next write that does. There is one record rather than one per write because apps save settings often.
+
+- **`control-writes`** counts everything this device writes to the control network: the control database and every extension. An app's "settings saved" reads this one. It has no end and so never has an `outcome`. [Settings writes](#settings-writes) says how a commit is counted.
+- **`extension-writes:<extension id>`** counts what this device writes to one extension, for a mark beside the one feature that keeps its data there. It begins when the extension is first opened on this device and ends when the party uninstalls it ([Extension writes](#extension-writes)).
 
 ### How an action ends
 
@@ -75,6 +79,25 @@ They mean what the [strand commit events](../strands/writes.md#a-commits-durabil
 
 Most of these commits are the node's own, such as its address record, and a control write does not return its transaction id. The events are for logs and diagnosis. An app that asks whether its settings are safe reads `control-writes`.
 
+An extension's commits fire neither event, because the app already has each one, with the same report, from the `committed` status of the extension's queue (`handle.offline.onStatus`).
+
+## Extension writes
+
+An extension acknowledges every write out of a queue on this device, and sends it later ([Writes are always queued](extensions.md#writes-are-always-queued)). So a write can be saved here and have reached nobody, for as long as the party's other machines are out of reach. Such a write counts toward the extension's record and toward `control-writes`, in two stages:
+
+1. **While it is in the queue** both records show `queued`, with the number of transactions and the extension's id. A transaction that has committed only some of its tables is still in the queue.
+2. **Once the queue commits it** the records wait for its blocks, as for any commit on the control network. An extension's blocks are in the control database's storage scope, so [the same announcements and questions](#checking-with-the-other-machines) settle them. The commit is counted before the transaction leaves the queue, so the records never read `held` in between.
+
+**`pursuing`** is true while a queue is sending or will retry by itself, and false while it waits for the party's machines. Then each of those machines is named as `machine-unreachable`. `control-writes` can be `pursuing` while an extension's queue waits, because its other blocks are still being asked about.
+
+**A transaction the queue gave up** shows as `write-failed`. It will never be held, so the records stay at `local`, and `pursuing` is false unless something else is being worked on. The gap goes when the app calls `handle.offline.acknowledge(id)`, which it should do once the user has been told. A transaction the app withdrew with `discard` is not counted, but one that failed because it depended on that transaction is.
+
+**After a restart** the queue's journal is read only when the extension is opened again, which may be much later. The records keep the ids of the queued transactions, and show `queued` from them until then, with `pursuing` false. When the extension opens, the ids it no longer holds are accounted for by what the queue kept of them. For a commit, the queue kept its blocks, and the records wait for those. For a transaction the queue kept nothing of, they wait as for [a block that has no name](#blocks-that-have-no-name).
+
+**The empty collections an install creates** count too, as those of a founded party do.
+
+**When the party uninstalls the extension**, its record ends as `abandoned` with reason `extension-uninstalled`, and `control-writes` stops waiting for what that record still waited for. This happens on each machine that has a record, whether or not the extension is open there. Installing it again starts the record afresh.
+
 ## Checking with the other machines
 
 Optimystic announces a block's arrival once, so an action can be left waiting for a block that another machine already holds:
@@ -99,9 +122,10 @@ A block that no commit report named has no id to ask about. When no other block 
 
 ## Storage and retention
 
-The records are [node-local state](node.md#node-local-state): kept per party, never replicated, in the store given as `CadreNodeConfig.actionProgress`. They hold no secret and grant nothing. Beside what an app reads, each keeps the list of blocks the action still waits for, by storage scope, block id and revision, which is how a restarted node knows what to ask its other machines about.
+The records are [node-local state](node.md#node-local-state): kept per party, never replicated, in the store given as `CadreNodeConfig.actionProgress`. They hold no secret and grant nothing. Beside what an app reads, each keeps the list of blocks the action still waits for, by storage scope, block id and revision, which is how a restarted node knows what to ask its other machines about. A standing record also keeps the ids of the extension transactions still queued.
 
 - **An action that has not ended is kept** for as long as it takes.
+- **A standing record is kept** for as long as its subject lasts.
 - **An ended action is kept for 7 days**, and at most 256 of them, the oldest dropped first. The node applies both limits when it starts and when an action ends, not on a timer.
 - **An unusable record is dropped alone**, because each describes one action and says nothing about the others.
 - **At most 4,096 awaited blocks for one action and 16,384 for all of them.** An action that would pass either limit ends as `untracked` with reason `too-many-blocks`.
@@ -113,20 +137,21 @@ The calls are on `CadreNode`, and the records can be read as soon as `start()` r
 - **`actionProgress(id)` and `listActionProgress(filter?)`** answer from memory. A record is frozen, and replaced when it changes.
 - **`action:progress`** fires after every change to what a record shows, once the change is saved. An app that closes on the event finds the same answer when it starts again. If the save fails, the failure is logged and the event still fires, because the record stands for the session.
 - **`whenActionReaches(id, milestone, { budgetMs })`** resolves at or past the milestone. It rejects with `ActionNotReachedError` when the budget runs out, when the action ends short of the milestone, and when the node stops. The error carries the record as it stood. An id with no record rejects at once.
-- **`dismissAction(id)`** forgets an ended action before its 7 days are out. An action that has not ended becomes `abandoned` with reason `dismissed`. That stops the reporting and undoes nothing.
+- **`dismissAction(id)`** forgets an ended action before its 7 days are out. An action that has not ended becomes `abandoned` with reason `dismissed`. That stops the reporting and undoes nothing. A standing record that has not ended cannot be dismissed.
 
 A record dropped by its retention or by `dismissAction` fires no event.
 
 ## Limits and accepted tradeoffs
 
-- **Only `control-writes` is recorded yet.** Each other kind is begun by its own ticket: `strand-founding-reported-as-an-action`, `invitation-reported-as-an-action` and `machine-added-reported-as-an-action`.
+- **Only the standing records are kept yet.** Each other kind is begun by its own ticket: `strand-founding-reported-as-an-action`, `invitation-reported-as-an-action` and `machine-added-reported-as-an-action`.
 - **A strand that none of the party's other machines runs** shows `blocks-unheld` with `pursuing` true, not `no-other-machine`. The node cannot tell a machine that has yet to start the strand from one that never will.
 - **A machine whose build has no `block-holdings` protocol** is named as `machine-unreachable`, though it may be connected.
 - **A node with no storage configured cannot be asked**, and cannot ask about blocks that have no name. An action with reason `blocks-unnamed` stays short of `held` there, although `pursuing` is true.
 - **A forked write reads as `held`.** When two machines of a cadre take a block to the same revision with different content while apart ([Writes made while alone](control-convergence.md#writes-made-while-alone)), each counts the other as holding its write, although it does not. Optimystic's announcement and the question to the other machines both compare revision numbers only (ticket `bug-a-forked-write-reads-as-held`).
+- **An extension write made just before the device dies can be missed.** Its id is saved in the record a moment after the queue acknowledges it. If the device dies in that moment, the records do not show the write until the extension is opened again. The write itself is safe in the journal.
 - **A removed machine's copies still count.** `held` says another machine took the blocks, not that one has them today, so removing the cadre's only other machine leaves `control-writes` at `held` until the next write.
-- **The control schema's own catalog is not counted.** Its commits are not reported, and every machine of the cadre writes the same catalog from the schema it ships with.
+- **The catalog of the control schema, or of an extension's, is not counted.** Its commits are not reported, and every machine of the cadre writes the same catalog from the schema it ships with.
 - **An app's own commits on a strand are not actions.** There are too many of them for a stored record each. `strand:commit-durability` and `strand:commit-held` cover each commit ([A commit's durability](../strands/writes.md#a-commits-durability)), and the offline queue already stores the ones that have not been sent.
 - **Past the block limits, an action's progress is given up** rather than counted in part, because a partial list would report `held` too early. A device that writes for a long time with no other machine to hold anything can get there.
-- **`control-writes` cannot end, so past the limit it stays at `local`** with reason `too-many-blocks` until the other machines hold [the whole control database](#blocks-that-have-no-name). The count it shows then includes the blocks it no longer follows, and can count a rewritten block twice.
-- **A device that keeps the records in memory** forgets at a restart what it was waiting for. `control-writes` then starts again at `held`, whether or not another machine took the earlier writes, so an app that shows "safe to close" needs a durable store.
+- **A standing record does not end for that, so past the limit it stays at `local`** with reason `too-many-blocks` until the other machines hold [the whole control database](#blocks-that-have-no-name). The count it shows then includes the blocks it no longer follows, and can count a rewritten block twice.
+- **A device that keeps the records in memory** forgets at a restart what it was waiting for. The standing records then start again at `held`, whether or not another machine took the earlier writes, so an app that shows "safe to close" needs a durable store.

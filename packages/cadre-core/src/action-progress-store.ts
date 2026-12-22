@@ -29,6 +29,15 @@ export interface AwaitedBlock {
 	readonly rev: number;
 }
 
+/** What an action counts of one extension's write queue. */
+export interface ExtensionQueue {
+	readonly extensionId: string;
+	/** Ids of the transactions the app was told are saved and the party's machines have not all of yet. */
+	readonly queued: readonly string[];
+	/** How many the queue has given up that the app has not acknowledged. */
+	readonly failed: number;
+}
+
 /** What is kept for one action: what an app reads, and what the tracker needs to carry on after a restart. */
 export interface StoredAction {
 	readonly progress: ActionProgress;
@@ -40,6 +49,12 @@ export interface StoredAction {
 	 * `control-writes` only, there were too many. Above zero, the action is not `held`.
 	 */
 	readonly untracedBlocks?: number;
+	/**
+	 * One entry per extension with something in `queued` or `failed`. On the standing records only. The
+	 * ids are how a restarted node says "not sent yet" before the extension, and with it the queue, is
+	 * open again. Empty once the action has ended.
+	 */
+	readonly queues?: readonly ExtensionQueue[];
 }
 
 export interface ActionProgressStore {
@@ -88,15 +103,16 @@ const ACTION_PROGRESS_SNAPSHOT: NodeLocalSnapshotSpec<StoredAction> = {
 	unusableEntry: 'drop-entry',
 	acceptEntry: (id, entry) => {
 		if (!isObject(entry)) return undefined;
-		const { progress, awaitedBlocks, untracedBlocks } = entry;
+		const { progress, awaitedBlocks, untracedBlocks, queues } = entry;
 		if (!isProgress(progress) || progress.id !== id) return undefined;
-		// One bad block costs the whole entry: without it the action could read `held` too early.
+		// One bad block or queue costs the whole entry: without it the action could read `held` too early.
 		if (!Array.isArray(awaitedBlocks) || !awaitedBlocks.every(isAwaitedBlock)) return undefined;
-		if (!isOptional(untracedBlocks, isNumber)) return undefined;
+		if (!isOptional(untracedBlocks, isNumber) || !isOptional(queues, isQueues)) return undefined;
 		return {
 			progress: frozenProgress(progress),
 			awaitedBlocks,
-			...(untracedBlocks !== undefined && { untracedBlocks })
+			...(untracedBlocks !== undefined && { untracedBlocks }),
+			...(queues !== undefined && { queues })
 		};
 	}
 };
@@ -153,6 +169,11 @@ function isGap(value: unknown): value is ActionGap {
 
 function isAwaitedBlock(value: unknown): value is AwaitedBlock {
 	return isObject(value) && isString(value.scope) && isString(value.blockId) && isNumber(value.rev);
+}
+
+function isQueues(value: unknown): value is readonly ExtensionQueue[] {
+	return Array.isArray(value) && value.every((queue) => isObject(queue)
+		&& isString(queue.extensionId) && Array.isArray(queue.queued) && queue.queued.every(isString) && isNumber(queue.failed));
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

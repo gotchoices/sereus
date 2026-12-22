@@ -17,7 +17,7 @@ import {
 } from '../src/extension-manager.js';
 import { softwareOwnerSigner, type OwnerSigner } from '../src/owner-signer.js';
 import { freshKeyPair } from './control-constraint-helpers.js';
-import { createControlNode, freshPartyId, scopedWithin } from './control-db-node-helpers.js';
+import { createControlNode, freshPartyId, scopedWithin, unreadExtensionWrites } from './control-db-node-helpers.js';
 
 /**
  * `ExtensionManager`: the rules `CadreNode` puts over one party's control database extensions —
@@ -161,6 +161,7 @@ async function startParty(tag: string): Promise<Party> {
 				cohortReachability: () => node.cohortReachability,
 				committedAlone: () => fork.could,
 				onUninstalled: (id) => uninstalled.push(id),
+				writes: unreadExtensionWrites(partyId),
 			});
 			// Registered before the case runs, so a failed assertion still releases every queue and
 			// transaction bridge the manager opened on the party's control node.

@@ -16,7 +16,7 @@ import {
 import { extensionProtocolId } from '../src/node-extension-protocol.js';
 import { softwareOwnerSigner } from '../src/owner-signer.js';
 import { freshKeyPair } from './control-constraint-helpers.js';
-import { createControlNode, freshPartyId, scopedWithin } from './control-db-node-helpers.js';
+import { createControlNode, freshPartyId, scopedWithin, unreadExtensionWrites } from './control-db-node-helpers.js';
 
 /**
  * **What this protects: that a package an operator loaded really runs for the party, over the real
@@ -160,6 +160,7 @@ describe('an extension package loaded into a node', () => {
 			cohortReachability: () => node.cohortReachability,
 			committedAlone: () => false,
 			onUninstalled: () => undefined,
+			writes: unreadExtensionWrites(partyId),
 		});
 		cleanups.push(() => manager.closeAll());
 

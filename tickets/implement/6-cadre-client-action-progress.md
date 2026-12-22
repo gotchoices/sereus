@@ -46,3 +46,9 @@ Add a short "## Showing progress" section to `docs/cadre/cadre-client.md` for th
 - Notifier status over its extension's record.
 - Reference apps: the founding marker.
 - Tests, docs, README; lint, build, tests.
+
+## Note from `extension-writes-reported-as-actions`
+
+- An extension has no `extension-writes:<id>` record until it is first opened on the device, and after an uninstall the record has `outcome: 'abandoned'`. Neither means "saved".
+- A `write-failed` gap stays, on that record and on `control-writes`, until the app calls `handle.offline.acknowledge(transactionId)`. A settings mark built on either record never reads saved again if nothing does, so a failed write needs its own message and that call.
+- `control-writes` can read `pursuing: true` while an extension's queue waits for the party's machines. For one feature's mark, read `pursuing` from the extension's own record.

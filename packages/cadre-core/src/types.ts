@@ -1452,8 +1452,8 @@ export interface CadreNodeConfig {
    * trust-bearing.
    *
    * Absent ⇒ an in-memory store is created at start(), and a restarted process has forgotten what it
-   * was still waiting for: `control-writes` reads `held` again, whatever had not got out. A new
-   * platform needs no new store class: supply a `DurableSlot` and inject
+   * was still waiting for: `control-writes` and each `extension-writes` read `held` again, whatever
+   * had not got out. A new platform needs no new store class: supply a `DurableSlot` and inject
    * `PersistentActionProgressStore.open(slot, partyId)`.
    */
   actionProgress?: {
@@ -2391,7 +2391,7 @@ export interface CadreNodeEvents {
   /**
    * Emitted after every commit on the control database that wrote something, with whether another
    * machine of the cadre already holds it (`heldElsewhere`) and whether `control:commit-held` will
-   * say when it does (`followed`). Synchronous, inside the commit: keep handlers short. Most of
+   * say when it does (`followed`). Not for an extension's commits, which its own queue reports. Synchronous, inside the commit: keep handlers short. Most of
    * these commits are the node's own, and a control write returns no transaction id, so an app
    * that wants to know whether its settings are safe reads the `control-writes` action instead
    * (docs/cadre/action-progress.md → "Settings writes").

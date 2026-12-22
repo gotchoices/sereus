@@ -8,6 +8,7 @@ import { isHeldElsewhere, machinesAwaited } from './commit-durability.js';
  *
  * Nothing keeps these for a later read: a control write's transaction id is not returned to its
  * caller, and a retry runs under a new one. The standing `control-writes` action is what an app reads.
+ * A commit through an extension is not one of these: the app has it from `ExtensionHandle.offline`.
  */
 export interface ControlCommitDurability {
 	readonly transactionId: string;

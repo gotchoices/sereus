@@ -224,7 +224,9 @@ export async function connectToExtension(
 	return {
 		database: db,
 		offline: pluginResult.offline,
-		createEmptyCollections: () => createEmptyCollections(db, pluginResult.txnBridge, [extensionId]),
+		onCommitDurability: listener => pluginResult.onCommitDurability(listener),
+		onCommitFullyHeld: listener => pluginResult.onCommitFullyHeld(listener),
+		createEmptyCollections: onCommitted => createEmptyCollections(db, pluginResult.txnBridge, [extensionId], [], onCommitted),
 		async shutdown() {
 			log('Shutting down extension %s', extensionId);
 			// The queue first, then the transaction bridge, then the collection factory's `dispose` — never

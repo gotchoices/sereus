@@ -112,7 +112,7 @@ See [control database extensions](cadre/extensions.md).
 - `openExtension(def)`: The handle for an extension the party has installed. One handle per id per node, and there is no `close()`: `stop()` closes them all. A machine's FIRST open is refused while the machine is alone; later opens are not.
 - `uninstallExtension(id, options?)`: Owner call. Withdraws the party's consent and closes this node's handle. Refuses while the extension's write queue holds transactions, unless `options.discardQueued`.
 - `listExtensions()`: Every extension the party has installed, in id order.
-- `ExtensionHandle`: `database` (the app reads and writes `<id>.<Table>`), `offline` (the write queue, which can never be left), `signOwner(action, fields)` and `ownerKeys()`. Every commit is acknowledged out of the queue and held while the party's own machines are unreachable.
+- `ExtensionHandle`: `database` (the app reads and writes `<id>.<Table>`), `offline` (the write queue, which can never be left), `signOwner(action, fields)` and `ownerKeys()`. Every commit is [acknowledged out of the queue](cadre/action-progress.md#extension-writes) and held while the party's own machines are unreachable.
 - `buildExtensionApprovalMessage(id, action, partyId, fields)` (function): The bytes `signOwner` signed, for an app verifying a stored approval against `ownerKeys()` — an extension's SQL cannot ([the trust boundary](cadre/extensions.md#the-trust-boundary)).
 
 ## Strands

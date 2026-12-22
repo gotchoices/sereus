@@ -1,6 +1,6 @@
 import type { Database } from '@quereus/quereus';
 import type { Libp2p } from '@libp2p/interface';
-import type { ICohortReachability, IRepo } from '@optimystic/db-core';
+import type { ICohortReachability, IRepo, WriteDurability } from '@optimystic/db-core';
 import type { IKVStore, NodeStorage } from '@optimystic/db-p2p';
 import type { SqlCommitDurabilityListener, CommitFullyHeldListener, OfflineConfig, OfflineMode, SqlBlobService } from '@optimystic/quereus-plugin-optimystic/plugin';
 import type { AppSchemaOutdatedError } from './app-schema-errors.js';
@@ -377,15 +377,25 @@ export interface ExtensionConnection {
 	 */
 	readonly offline: ExtensionOfflineController;
 	/**
+	 * Be told who holds each commit on this connection. A strand connection's listener of the same
+	 * name ({@link SereusPluginResult.onCommitDurability}). For a queued transaction it is called
+	 * when the queue commits it, before the `committed` status is delivered.
+	 */
+	onCommitDurability(listener: SqlCommitDurabilityListener): () => void;
+	/** Be told once when a followed commit becomes held by its whole cohort ({@link SereusPluginResult.onCommitFullyHeld}). */
+	onCommitFullyHeld(listener: CommitFullyHeldListener): () => void;
+	/**
 	 * Commit an empty collection for every table the extension declares, and every index and
 	 * unique-enforcement tree of those tables, and resolve to how many were committed. Run at
 	 * INSTALL only, with a sibling reachable, so a later read of a table nobody has written is
 	 * answered from local storage rather than by the cohort proving absence.
 	 *
 	 * Run it only while no other writer can reach {@link database}: each collection's `sync()`
-	 * commits whatever is staged in it, outside any SQL transaction.
+	 * commits whatever is staged in it, outside any SQL transaction. So {@link onCommitDurability}
+	 * hears nothing of these commits: `onCommitted` is called after each one with who holds it, which
+	 * is `undefined` when Optimystic could not say.
 	 */
-	createEmptyCollections(): Promise<number>;
+	createEmptyCollections(onCommitted?: (durability: WriteDurability | undefined) => void): Promise<number>;
 	/**
 	 * Release the offline queue, the transaction bridge and the collection factory's caches and
 	 * watches. Leaves the control node running — it belongs to the party, not to this extension.

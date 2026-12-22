@@ -37,6 +37,7 @@ import {
 } from '@serfab/quereus-plugin-sereus';
 import { buildExtensionApprovalMessage, type ControlDatabase } from './control-database.js';
 import { describeThrown } from './describe-thrown.js';
+import type { ExtensionWriteProgress } from './extension-write-progress.js';
 import { discardQueued } from './strand-offline.js';
 import type { OwnerSigner } from './owner-signer.js';
 import type { InstalledExtension } from './types.js';
@@ -82,6 +83,9 @@ export interface ExtensionHandle {
    * The write queue: a strand's, minus the two methods that would leave it. Every commit on
    * {@link database} is acknowledged out of it (docs/strands/writes.md → "What a local
    * acknowledgement promises"), and the mode cannot be turned off.
+   *
+   * `acknowledge` a transaction that failed once the user has been told: until then the extension's
+   * `extension-writes` action shows `write-failed` (docs/cadre/action-progress.md → "Extension writes").
    */
   readonly offline: ExtensionOfflineController;
   /**
@@ -263,6 +267,8 @@ export interface ExtensionManagerDeps {
   readonly committedAlone: () => boolean;
   /** Told when an open handle was closed because the party withdrew the extension's row. */
   readonly onUninstalled: (id: string) => void;
+  /** Counts what is written through each open extension toward the node's action records. */
+  readonly writes: ExtensionWriteProgress;
 }
 
 /** One live extension: the handle the app holds, the definition it was opened under, and the composition behind it. */
@@ -380,7 +386,8 @@ export class ExtensionManager {
   private async composeThenRecord(def: ExtensionDefinition, signer: OwnerSigner): Promise<ExtensionHandle> {
     const opened = await this.openOnce(def, () => new ExtensionInstallRefusedError(def.id, 'alone'));
     try {
-      const committed = await opened.connection.createEmptyCollections();
+      const committed = await opened.connection.createEmptyCollections(
+        (durability) => this.deps.writes.collectionCreated(def.id, durability));
       log('install(%s): committed %d empty collection(s)', def.id, committed);
       await signer.approve(
         { partyId: this.deps.partyId, action: `Install extension ${def.id}` },
@@ -484,6 +491,7 @@ export class ExtensionManager {
     if (await this.closeHandle(id, 'uninstalled here')) {
       this.deps.onUninstalled(id);
     }
+    this.deps.writes.uninstalled(id);
   }
 
   /**
@@ -555,9 +563,13 @@ export class ExtensionManager {
    * An `Extension` or `Revocation` change landed: close every open handle whose row is gone, and
    * report each one. A read that reached no answer changes nothing — a party that cannot list its
    * extensions has not withdrawn any.
+   *
+   * The action record of an extension whose row is gone ends too, open here or not: with the party's
+   * consent withdrawn nothing opens it again, so nothing else would ever end the record.
    */
   async reconcileOpenExtensions(): Promise<void> {
-    if (this.stopped || this.extensions.size === 0) {
+    const recorded = this.deps.writes.recorded();
+    if (this.stopped || this.extensions.size + recorded.length === 0) {
       return;
     }
     // An install that has not yet written its row leaves the party no live row for its id, so a
@@ -572,7 +584,7 @@ export class ExtensionManager {
       return;
     }
     const live = new Set(extensions.map((extension) => extension.id));
-    for (const id of [...this.extensions.keys()]) {
+    for (const id of new Set([...this.extensions.keys(), ...recorded])) {
       if (live.has(id) || this.installing.has(id)) {
         continue;
       }
@@ -583,6 +595,7 @@ export class ExtensionManager {
       if (await this.closeHandle(id, 'its row is gone')) {
         this.deps.onUninstalled(id);
       }
+      this.deps.writes.uninstalled(id);
     }
   }
 
@@ -665,16 +678,17 @@ export class ExtensionManager {
       throw error;
     }
     log('Extension %s open at schema version %d', def.id, def.schemaVersion);
-    return { handle: this.buildHandle(def, connection), definition: def, connection };
+    const offline = this.deps.writes.follow(def.id, connection);
+    return { handle: this.buildHandle(def, connection.database, offline), definition: def, connection };
   }
 
   /** The application's handle over one composed extension. */
-  private buildHandle(def: ExtensionDefinition, connection: ExtensionConnection): ExtensionHandle {
+  private buildHandle(def: ExtensionDefinition, database: Database, offline: ExtensionOfflineController): ExtensionHandle {
     return {
       id: def.id,
       schemaVersion: def.schemaVersion,
-      database: connection.database,
-      offline: connection.offline,
+      database,
+      offline,
       signOwner: async (action, fields) => {
         const signer = this.requireOwnerSigner(`approve "${action}" for extension ${def.id}`);
         const signature = await signer.approve({ partyId: this.deps.partyId, action }, (sign) =>

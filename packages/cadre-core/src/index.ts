@@ -256,6 +256,7 @@ export {
   PersistentActionProgressStore,
   type ActionProgressStore,
   type AwaitedBlock,
+  type ExtensionQueue,
   type StoredAction
 } from './action-progress-store.js';
 // The direct listen ports a node's running strand nodes have bound, which `cadre-cli` surfaces
