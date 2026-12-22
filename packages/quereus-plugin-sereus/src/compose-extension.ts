@@ -170,7 +170,8 @@ export async function connectToExtension(
 
 		// Hydrate the catalog from persisted optimystic vtab schemas BEFORE the declare/apply pair, so a
 		// warm reconnect diffs the extension's DDL against the already-present tables and re-emits
-		// nothing. No-op on a cold store (`{ tables: 0, indexes: 0 }`).
+		// only its views and assertions, which the hydrate does not restore and which store nothing.
+		// No-op on a cold store (`{ tables: 0, indexes: 0 }`).
 		const hydrated = await pluginResult.hydrate(db);
 		log('Hydrated extension %s (tables=%d, indexes=%d)', extensionId, hydrated.tables, hydrated.indexes);
 		// The hydrate's catalog is the Optimystic plugin's ONE catalog tree per network
@@ -183,7 +184,7 @@ export async function connectToExtension(
 		narrowCatalogToExtension(db, extensionId);
 		// A cold apply is the fork hazard, so the layer above gets to refuse it here — after the
 		// hydrate, which is what answers "cold", and before the apply that would invent the
-		// collections. A warm apply re-emits nothing and is never asked. `isWarmStore` is the same
+		// collections. A warm apply creates no collection and is never asked. `isWarmStore` is the same
 		// predicate `refuseIncompatibleExtensionStore` below judges a store by, asked earlier.
 		if (!isWarmStore(db, extensionId)) {
 			await refuseColdApply?.();

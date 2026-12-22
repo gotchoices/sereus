@@ -49,7 +49,7 @@ An id the party already has a live row for is not installed twice: the call is a
 A machine that is not the installer applies the extension's schema to **its own** catalog, exactly as [every machine migrates its own control catalog](control-schema.md#every-machine-migrates-its-own-catalog). A cold apply — one against a catalog with no record of the extension's tables — runs `create table`, which invents the same collections the installer created. So:
 
 - **cold, and this machine can reach none of the party's others** → refused with `ExtensionOpenRefusedError` and code `alone`. Retryable: try again once `CadreNode.hasReachableControlSibling()` answers true, for which the `control:connected` event is the coarse signal.
-- **warm** → opened whatever this machine can reach. The catalog already holds the extension's tables, so the apply re-emits nothing and invents nothing.
+- **warm** → opened whatever this machine can reach. The catalog already holds the extension's tables, so the apply invents no collection. It creates the extension's views and assertions again, which commits nothing ([what a new version may change](control-schema.md#what-a-new-version-may-change)).
 
 A machine's catalog is warm from its first successful open onward, so this is a once-per-machine wait and not a standing requirement.
 
@@ -172,6 +172,8 @@ Everything else is as it is for an application's handle: writes are queued on th
 ## Limits and accepted tradeoffs
 
 - **Uninstalling does not erase, and re-installing resumes.** Optimystic cannot drop a collection, so the tombstone hides the extension rather than deleting its rows, and collection ids are fixed by schema and table name — so installing the same id again reaches the same rows. That is what a user who uninstalled by mistake needs, and a surprise for one who expected the data to be gone. Revisit when Optimystic can drop a collection.
+- **A materialized view is not stored.** Optimystic cannot hold one, so each machine keeps its rows in memory and rebuilds them from the source tables at every open. A large source table makes each open slower. Revisit when Optimystic can host one.
+- **The edit-time check refuses a changed or removed materialized view,** as `alter table … set maintained` or `drop table`. No store sees either statement, because its catalog never lists the view, so such a version still opens on every machine. Revisit if an extension needs that check to pass.
 - **The isolation is one-way.** The control database's own catalog load finds an installed extension's tables the same way, and they are left there: `apply schema CadreControl` is scoped, and nothing in cadre-core reads an extension's tables through the control database. The narrowing is done on the extension's side, which is the handle an application holds.
 - **An extension's SQL cannot verify an owner approval.** It is verified in TypeScript against `ownerKeys()`, as [the trust boundary](#the-trust-boundary) describes. Closing it would mean giving an extension's schema a read of `CadreControl.OwnerKey`, which is the isolation the design rests on.
 - **The install refusal is not transactional.** It is checked before the owner is asked to approve the row, and the last connection can drop while the user approves. Such an install is logged and its row is left to the re-issue drain. Making it transactional would mean re-checking inside the write and rolling back, which has not been worth it; revisit if an installed extension is ever traced to a forked collection.

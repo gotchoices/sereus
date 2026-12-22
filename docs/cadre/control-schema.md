@@ -140,14 +140,17 @@ There is no per-version migration code. A start-time step holds no owner key, so
 
 | Kind | Statements | Effect on a store |
 |---|---|---|
-| `additive` | `create table`, `create index`, `alter table … set tags` | Applied; touches no row. |
-| `catalog-only` | `drop index`; add or drop a CHECK constraint; add a column declared `null` with no default or other column constraint; drop a column that no index, unique constraint or primary key covers | Applied to the table's catalog record; rewrites no row. |
+| `additive` | `create table`, `create index`, `create view`, `create materialized view`, `create assertion`, `alter table … set tags` | Applied; touches no stored row. |
+| `catalog-only` | `drop index`, `drop view`, `drop assertion`; set tags on an index or view; add or drop a CHECK constraint; add a column declared `null` with no default or other column constraint; drop a column that no index, unique constraint or primary key covers | Applied to the catalog; rewrites no row. |
 | `unmigratable` | Everything else, including `drop table`, any rename, `alter column`, `alter primary key`, a `not null` or `unique` column, and any constraint other than a CHECK | Refused. |
 
-A changed CHECK body appears as a drop and an add. Four cautions apply to changes the classifier accepts:
+The store's catalog records tables and indexes only. So every warm start creates the schema's views, materialized views and assertions again, whether or not they changed, and those creates commit nothing.
+
+A changed CHECK body appears as a drop and an add. Five cautions apply to changes the classifier accepts:
 
 - **A rule on a new column** goes in a named table-level CHECK, as `CadrePeer.KnownProfile` does, so the column stays a plain nullable add.
 - **An added CHECK over existing columns** is tested against stored rows by the apply, and fails the start on a store with a row that breaks it. Show that existing rows satisfy it before adding it.
+- **An added assertion** is not tested against stored rows. On a store whose rows break it the start succeeds, and every later commit to a table the assertion reads is refused. Show that existing rows satisfy it before adding it.
 - **A unique index on a table that holds rows** fails the apply on a store whose rows repeat the key.
 - **A new column on a table whose rows are updated** is cleared by machines still on the older release, as [mixed versions in one party](#mixed-versions-in-one-party) explains.
 

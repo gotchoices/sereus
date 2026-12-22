@@ -209,7 +209,11 @@ describe('control schema versions', () => {
 				name: 'migratable',
 				store: withItems(
 					replaceOnce(baseline, '    table ValidationKey (\n        Key text primary key,\n', '    table ValidationKey (\n        Key text primary key,\n        Retired text null,\n'),
-					'    index ValidationKeyByStamp on ValidationKey (StampId);\n'
+					'    index ValidationKeyByStamp on ValidationKey (StampId);\n' +
+					'    index JoinFailureByTime on JoinFailure (RecordedAt) with tags ("test.note" = 1);\n' +
+					'    view FailureCode as select Code from JoinFailure;\n' +
+					'    view FailureTime as select RecordedAt from JoinFailure with tags ("test.note" = 1);\n' +
+					"    assertion NoBlankCode check (not exists (select 1 from JoinFailure where Code = ''));\n"
 				),
 				next: withItems(
 					replaceOnce(
@@ -217,7 +221,11 @@ describe('control schema versions', () => {
 						"R.TableName = 'ValidationKey' and R.StampId = new.StampId)",
 						"R.TableName = 'ValidationKey' and R.StampId = new.StampId and new.Key is not null)"
 					),
-					'    table Annotation (Id text primary key, Body text null);\n    index JoinFailureByCode on JoinFailure (Code);\n'
+					'    table Annotation (Id text primary key, Body text null);\n    index JoinFailureByCode on JoinFailure (Code);\n' +
+					'    index JoinFailureByTime on JoinFailure (RecordedAt) with tags ("test.note" = 2);\n' +
+					'    view FailureCode as select Code, RecordedAt from JoinFailure;\n' +
+					'    view FailureTime as select RecordedAt from JoinFailure with tags ("test.note" = 2);\n' +
+					"    assertion NoBlankCode check (not exists (select 1 from JoinFailure where Code = ' '));\n"
 				),
 				expected: [
 					'createTable → additive',
@@ -226,7 +234,13 @@ describe('control schema versions', () => {
 					'alter table dropColumn → catalog-only',
 					'alter table dropConstraint → catalog-only',
 					'alter table addConstraint → catalog-only',
-					'drop index → catalog-only'
+					'drop index → catalog-only',
+					'alterIndex → catalog-only',
+					'drop view → catalog-only',
+					'createView → additive',
+					'alterView → catalog-only',
+					'drop assertion → catalog-only',
+					'createAssertion → additive'
 				]
 			},
 			{

@@ -231,6 +231,30 @@ describe('a control database extension', () => {
 		expect(await rows(second.database, 'select Id, Body from notes.Note')).toEqual([{ Id: 'n1', Body: 'before reconnect' }]);
 	}, CASE_TIMEOUT_MS);
 
+	it('reopens a schema that declares views and an assertion, which the hydrate does not restore', async () => {
+		const party = await startParty(freshPartyId('extension-view'), fileNodeStorage(await tempDir('extension-view')));
+		const schema = `
+			declare schema ${NOTES_ID} {
+				table Note (Id text primary key, Body text) with tags ("${EXTENSION_SCHEMA_VERSION_TAG}" = ${NOTES_VERSION});
+				view Titled as select Id, upper(Body) as Title from Note;
+				materialized view Kept as select Id, Body from Note;
+				assertion no_blank check (not exists (select 1 from Note where Body = ''));
+			}
+		`;
+
+		const first = await connect(party, schema);
+		await within('createEmptyCollections', GENESIS_TIMEOUT_MS, () => first.createEmptyCollections());
+		await within('insert', DRAIN_TIMEOUT_MS, () => first.database.exec("insert into notes.Note (Id, Body) values ('n1', 'kept')"));
+		await within('whenDrained', DRAIN_TIMEOUT_MS, () => first.offline.whenDrained());
+		await first.release();
+
+		const second = await connect(party, schema);
+		expect(await rows(second.database, 'select Id, Title from notes.Titled')).toEqual([{ Id: 'n1', Title: 'KEPT' }]);
+		expect(await rows(second.database, 'select Id, Body from notes.Kept')).toEqual([{ Id: 'n1', Body: 'kept' }]);
+		await expect(second.database.exec("insert into notes.Note (Id, Body) values ('n2', '')"), 'the assertion still holds')
+			.rejects.toThrow(/no_blank/);
+	}, CASE_TIMEOUT_MS);
+
 	it('refuses a schema text that is not exactly this extension\'s declaration', async () => {
 		const party = await startParty(freshPartyId('extension-schema-text'), fileNodeStorage(await tempDir('extension-schema-text')));
 

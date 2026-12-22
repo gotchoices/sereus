@@ -31,7 +31,7 @@
  */
 
 import { Parser, type Database, type SchemaManager, type SqlValue, type TableSchema } from '@quereus/quereus';
-import type { AlterTableStmt, ColumnDef, Statement } from '@quereus/quereus/parser';
+import type { AlterTableStmt, ColumnDef, DropStmt, Statement } from '@quereus/quereus/parser';
 
 /**
  * A guarded schema: its name, where its version lives, and the oldest store this build will
@@ -196,10 +196,11 @@ function schemaVersionOf(
 /**
  * How applying one `diff schema` statement to a warm store treats its rows, from most to least
  * migratable (docs/cadre/control-schema.md → "Schema versions and migrations"):
- *  - `additive`: a new table, a new index, or a table tag change, which the optimystic module
- *    applies without touching a row;
- *  - `catalog-only`: a change the optimystic module applies to the table's catalog record without
- *    rewriting a row (since Optimystic 1.16.0);
+ *  - `additive`: a new table, index, view, materialized view or assertion, or a table tag change,
+ *    which is applied without touching a stored row;
+ *  - `catalog-only`: a change applied to the catalog without rewriting a row: to a table's record,
+ *    by the optimystic module (since Optimystic 1.16.0), or to a view or an assertion, which have
+ *    no stored record;
  *  - `unmigratable`: everything else, which rewrites or discards rows.
  */
 export type SchemaChangeKind = 'additive' | 'catalog-only' | 'unmigratable';
@@ -246,13 +247,40 @@ export function classifySchemaChange(statement: Statement, catalog: SchemaManage
 		// adds one to a table that holds rows, prove the stored rows are unique on it.
 		case 'createIndex':
 			return 'additive';
+		// The hydrate restores tables and indexes only, so every warm start emits a create for each
+		// view, materialized view and assertion the schema declares, changed or not. A materialized
+		// view's rows are derived, and live in this process's memory: the optimystic module cannot
+		// host them.
+		// NOTE: creating an assertion does not test the stored rows. On a store whose rows break it
+		// the apply succeeds, and every later commit to a table it reads is refused. If a version
+		// adds one over a table that holds rows, prove the rows satisfy it.
+		case 'createView':
+		case 'createMaterializedView':
+		case 'createAssertion':
+			return 'additive';
+		// Both only ever set tags.
+		case 'alterView':
+		case 'alterIndex':
+			return 'catalog-only';
 		case 'drop':
-			return statement.objectType === 'index' ? 'catalog-only' : 'unmigratable';
+			return dropsNoStoredRow(statement) ? 'catalog-only' : 'unmigratable';
 		case 'alterTable':
 			return classifyTableAlteration(statement, catalog, schemaName);
 		default:
 			return 'unmigratable';
 	}
+}
+
+/**
+ * Whether the dropped object holds no stored row.
+ *
+ * NOTE: `diff schema` writes the removal of a materialized view as `drop table`, and a changed one
+ * as `alter table … set maintained`, so both read as `unmigratable`. Only an edit-time check over
+ * in-memory databases sees either: a hydrated catalog holds no materialized view to change. If an
+ * author needs that check to pass, look the table up and accept one that is maintained.
+ */
+function dropsNoStoredRow({ objectType }: DropStmt): boolean {
+	return objectType === 'index' || objectType === 'view' || objectType === 'assertion';
 }
 
 function classifyTableAlteration({ table, action }: AlterTableStmt, catalog: SchemaManager, schemaName: string): SchemaChangeKind {
