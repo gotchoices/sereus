@@ -101,14 +101,15 @@ describe('an extension write made while the other machine is off', () => {
 		await connect(b, a);
 		await expect.poll(() => a.hasReachableControlSibling(), { timeout: 30_000 }).toBe(true);
 		const { database } = await a.installExtension(NOTES);
+		const waitingForHolder = {
+			reached: 'local', awaiting: [queuedGap(1), { gap: 'machine-unreachable', peerId: holderId }], pursuing: false
+		};
 		await Promise.all(RECORDS.map((id) => a.whenActionReaches(id, 'held', { budgetMs: 60_000 })));
 
 		await stop(b);
 		await expect.poll(() => a.hasReachableControlSibling(), { timeout: 30_000 }).toBe(false);
 		await database.exec(`insert into notes.Note (Id, Body) values ('n1', 'unsent')`);
-		await expect.poll(() => a.actionProgress(RECORD), { timeout: 30_000 }).toMatchObject({
-			reached: 'local', awaiting: [queuedGap(1), { gap: 'machine-unreachable', peerId: holderId }], pursuing: false
-		});
+		await expect.poll(() => a.actionProgress(RECORD), { timeout: 30_000 }).toMatchObject(waitingForHolder);
 		expect(a.actionProgress(CONTROL_WRITES)).toMatchObject({ reached: 'local' });
 		expect(a.actionProgress(CONTROL_WRITES)!.awaiting).toContainEqual(queuedGap(1));
 
@@ -118,6 +119,7 @@ describe('an extension write made while the other machine is off', () => {
 		expect(a.actionProgress(CONTROL_WRITES)!.awaiting).toContainEqual(queuedGap(1));
 
 		await a.openExtension(NOTES);
+		await expect.poll(() => a.actionProgress(RECORD), { timeout: 30_000 }).toMatchObject(waitingForHolder);
 		b = await start(holder);
 		await connect(b, a);
 		await Promise.all(RECORDS.map((id) => a.whenActionReaches(id, 'held', { budgetMs: 60_000 })));

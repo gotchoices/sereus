@@ -47,7 +47,11 @@ export class ExtensionWriteProgress {
 		const queue: FollowedQueue = { extensionId, recordId, offline, queued: new Set(), failed: new Set() };
 		this.queues.set(extensionId, queue);
 		// Never unsubscribed: the listeners live on this connection and end with it.
-		onCommitDurability((report) => this.commits.committed(report, recordId));
+		onCommitDurability((report) => {
+			if (this.isFollowed(queue)) {
+				this.commits.committed(report, recordId);
+			}
+		});
 		onCommitFullyHeld((held) => this.commits.commitHeld(held));
 		offline.onStatus((status) => this.statusChanged(queue, status));
 		offline.onQueueState(() => this.report(queue));
@@ -120,7 +124,15 @@ export class ExtensionWriteProgress {
 		}
 	}
 
+	/** False once the extension is uninstalled. Its queue may still be closing, and what that says must not reach `control-writes`. */
+	private isFollowed(queue: FollowedQueue): boolean {
+		return this.queues.get(queue.extensionId) === queue;
+	}
+
 	private statusChanged(queue: FollowedQueue, status: QueuedTransactionStatus): void {
+		if (!this.isFollowed(queue)) {
+			return;
+		}
 		switch (status.kind) {
 			case 'queued':
 				queue.queued.add(status.transactionId);
@@ -148,18 +160,18 @@ export class ExtensionWriteProgress {
 	}
 
 	private report(queue: FollowedQueue): void {
-		const { extensionId, recordId, offline, queued, failed } = queue;
-		if (this.queues.get(extensionId) !== queue) {
-			// Uninstalled, and still closing. What it said now would stay in `control-writes` for good.
+		if (!this.isFollowed(queue)) {
 			return;
 		}
+		const { extensionId, recordId, offline, queued, failed } = queue;
 		const { depth, waitingFor } = offline.queueState();
-		// `depth` leaves out a journaled transaction that cannot be put back yet, which nothing here works on.
-		const waitsForMachines = waitingFor === 'cohort';
+		// `depth` leaves out a journaled transaction that cannot be put back yet, most often because no
+		// machine is there to read its table from. Nothing here works on one, and it is no `waitingFor`.
+		const sending = depth > 0 && waitingFor !== 'cohort';
 		this.tracker.queueChanged(
 			[recordId, actionId('control-writes', 'control')],
 			{ extensionId, queued: [...queued], failed: failed.size },
-			{ sending: depth > 0 && !waitsForMachines, unreachable: waitsForMachines ? this.machinesOutOfReach() : [] }
+			{ sending, unreachable: sending ? [] : this.machinesOutOfReach() }
 		);
 	}
 }

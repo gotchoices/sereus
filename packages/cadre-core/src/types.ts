@@ -2391,10 +2391,10 @@ export interface CadreNodeEvents {
   /**
    * Emitted after every commit on the control database that wrote something, with whether another
    * machine of the cadre already holds it (`heldElsewhere`) and whether `control:commit-held` will
-   * say when it does (`followed`). Not for an extension's commits, which its own queue reports. Synchronous, inside the commit: keep handlers short. Most of
-   * these commits are the node's own, and a control write returns no transaction id, so an app
-   * that wants to know whether its settings are safe reads the `control-writes` action instead
-   * (docs/cadre/action-progress.md → "Settings writes").
+   * say when it does (`followed`). Not for an extension's commits, which its own queue reports.
+   * Synchronous, inside the commit: keep handlers short. Most of these commits are the node's own,
+   * and a control write returns no transaction id, so an app that wants to know whether its settings
+   * are safe reads the `control-writes` action instead (docs/cadre/action-progress.md → "Settings writes").
    */
   'control:commit-durability': ControlCommitDurability;
   /**

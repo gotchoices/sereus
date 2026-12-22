@@ -15,6 +15,7 @@ import {
 	type ExtensionDefinition,
 	type ExtensionHandle,
 } from '../src/extension-manager.js';
+import type { ExtensionWriteProgress } from '../src/extension-write-progress.js';
 import { softwareOwnerSigner, type OwnerSigner } from '../src/owner-signer.js';
 import { freshKeyPair } from './control-constraint-helpers.js';
 import { createControlNode, freshPartyId, scopedWithin, unreadExtensionWrites } from './control-db-node-helpers.js';
@@ -43,6 +44,8 @@ import { createControlNode, freshPartyId, scopedWithin, unreadExtensionWrites } 
  *    discarding are the two halves of one decision the user makes.
  *  - **A row tombstoned elsewhere closes the handle here.** The diff `reconcileOpenExtensions`
  *    runs, which is what the node's `Extension` watch drives.
+ *  - **A reinstall keeps its action record.** The handle before it can still be closing, and what
+ *    that close does to the records must not reach the new one.
  *
  * `controlWriteCouldFork` is DRIVEN here rather than reproduced: it is `CadreNode`'s predicate
  * over the party's reachable machines, tested where it lives (`addOwner`'s refusal), and this
@@ -100,6 +103,8 @@ interface Party {
 	readonly fork: { could: boolean };
 	/** Every id reported through `extension:uninstalled`, in order. */
 	readonly uninstalled: string[];
+	/** What every manager of this party counts its writes in. */
+	readonly writes: ExtensionWriteProgress;
 	/**
 	 * A manager over this machine, as `CadreNode.start` builds one. `ownerSigner` defaults to the
 	 * party's; a case passes one of its own to run something at the moment an owner write asks for
@@ -145,10 +150,11 @@ async function startParty(tag: string): Promise<Party> {
 
 	const fork = { could: false };
 	const uninstalled: string[] = [];
+	const writes = unreadExtensionWrites(partyId);
 	const party: Party = {
 		partyId, node, controlDb, storage,
 		signer: softwareOwnerSigner(owner.privateKey),
-		fork, uninstalled,
+		fork, uninstalled, writes,
 		manager(ownerSigner?: OwnerSigner) {
 			const manager = new ExtensionManager({
 				partyId,
@@ -161,7 +167,7 @@ async function startParty(tag: string): Promise<Party> {
 				cohortReachability: () => node.cohortReachability,
 				committedAlone: () => fork.could,
 				onUninstalled: (id) => uninstalled.push(id),
-				writes: unreadExtensionWrites(partyId),
+				writes,
 			});
 			// Registered before the case runs, so a failed assertion still releases every queue and
 			// transaction bridge the manager opened on the party's control node.
@@ -347,5 +353,18 @@ describe('uninstalling a control database extension', () => {
 		await within('reconcile', OP_TIMEOUT_MS, () => manager.reconcileOpenExtensions());
 		expect(party.uninstalled).toEqual(['notes']);
 		await expect(rows(handle.database, 'select Id from notes.Note')).rejects.toThrow();
+	}, CASE_TIMEOUT_MS);
+
+	it('leaves the action record of a reinstall alone when the handle before it closes late', async () => {
+		const party = await startParty('extension-reinstall-while-closing');
+		const manager = party.manager();
+		await within('install', GENESIS_TIMEOUT_MS, () => manager.install(NOTES));
+		// The release runs while the first handle is closing: a loaded package may take a while over it.
+		manager.registerRelease('notes', async () => { await manager.install(NOTES); });
+
+		await within('uninstall', GENESIS_TIMEOUT_MS, () => manager.uninstall('notes'));
+
+		expect(await manager.list(), 'the reinstall went through').toEqual([{ id: 'notes', installedVersion: 1 }]);
+		expect(party.writes.recorded(), 'the new handle\'s writes are still counted').toEqual(['notes']);
 	}, CASE_TIMEOUT_MS);
 });

@@ -488,10 +488,7 @@ export class ExtensionManager {
     // after this node itself withdrew consent would accept writes the party has just disowned.
     // Reported like any other withdrawal, so an app component that holds the handle but did not
     // make this call learns of it the one way.
-    if (await this.closeHandle(id, 'uninstalled here')) {
-      this.deps.onUninstalled(id);
-    }
-    this.deps.writes.uninstalled(id);
+    await this.withdrawHandle(id, 'uninstalled here');
   }
 
   /**
@@ -592,10 +589,7 @@ export class ExtensionManager {
         log('reconcile: an install overlapped the read, which may not show its row; keeping every open handle');
         return;
       }
-      if (await this.closeHandle(id, 'its row is gone')) {
-        this.deps.onUninstalled(id);
-      }
-      this.deps.writes.uninstalled(id);
+      await this.withdrawHandle(id, 'its row is gone');
     }
   }
 
@@ -729,20 +723,46 @@ export class ExtensionManager {
   }
 
   /**
-   * Close and forget one id's handle, and say whether there was one. The `Database` goes first and
-   * the composition's `shutdown` second, which is the order `connectToExtension` states: a write
-   * begun on a released plugin re-subscribes a durability follower nothing releases.
+   * The party withdrew `id`: end its action record, and close and report its handle if it is open here.
+   *
+   * The record ends BEFORE the close, which can take as long as a loaded package's release does. The
+   * extension can be installed again meanwhile, and ending the record then would end the new one.
+   * It ends after the claim, which waits out an open in flight: that open begins the record.
    */
-  private async closeHandle(id: string, why: string): Promise<boolean> {
-    // Claimed before the first await, so two closes of one id — an uninstall here and the
-    // `Extension` watch's diff over the same tombstone — cannot both release the composition and
-    // both report it. The loser finds no entry and answers false.
-    const entry = this.extensions.get(id);
-    this.extensions.delete(id);
-    const opened = entry === undefined ? undefined : await entry.catch(() => undefined);
-    if (!opened) {
-      return false;
+  private async withdrawHandle(id: string, why: string): Promise<void> {
+    const opened = await this.claimHandle(id);
+    this.deps.writes.uninstalled(id);
+    if (opened) {
+      await this.closeClaimed(id, opened, why);
+      this.deps.onUninstalled(id);
     }
+  }
+
+  /** Close and forget one id's handle, if there is one. */
+  private async closeHandle(id: string, why: string): Promise<void> {
+    const opened = await this.claimHandle(id);
+    if (opened) {
+      await this.closeClaimed(id, opened, why);
+    }
+  }
+
+  /**
+   * Take one id's handle out of {@link extensions}, to close it. Taken before the first await, so two
+   * closes of one id — an uninstall here and the `Extension` watch's diff over the same tombstone —
+   * cannot both release the composition and both report it. The loser gets nothing.
+   */
+  private async claimHandle(id: string): Promise<OpenExtension | undefined> {
+    const opened = this.openedOrNothing(id);
+    this.extensions.delete(id);
+    return await opened;
+  }
+
+  /**
+   * Release a handle from {@link claimHandle}. The `Database` goes first and the composition's
+   * `shutdown` second, which is the order `connectToExtension` states: a write begun on a released
+   * plugin re-subscribes a durability follower nothing releases.
+   */
+  private async closeClaimed(id: string, opened: OpenExtension, why: string): Promise<void> {
     log('Closing extension %s (%s)', id, why);
     // Before the `Database` goes: whatever holds this handle gets to put it down first. A failure
     // here is logged rather than thrown — a release that cannot finish must not leave the
@@ -755,7 +775,6 @@ export class ExtensionManager {
       // the party's control node and would outlast this handle.
       await opened.connection.shutdown();
     }
-    return true;
   }
 
   /** Run and forget the release callback registered for `id`, if any ({@link registerRelease}). */
