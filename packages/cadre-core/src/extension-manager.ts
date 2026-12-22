@@ -413,7 +413,9 @@ export class ExtensionManager {
    * to this machine's own catalog, exactly as every machine migrates its own control catalog, and
    * that apply runs `create table` — which would invent this machine's own copy of collections the
    * installer already created. A later open on the same machine hydrates its catalog instead,
-   * invents nothing, and is allowed whatever this machine can reach.
+   * invents nothing, and is never refused for being alone. It can still fail when the schema
+   * declares a materialized view and a source row's block is out of reach (docs/cadre/extensions.md
+   * → "Limits and accepted tradeoffs").
    */
   async open(def: ExtensionDefinition): Promise<ExtensionHandle> {
     assertExtensionId(def.id);

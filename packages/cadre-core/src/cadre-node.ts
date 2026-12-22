@@ -8392,7 +8392,7 @@ export class CadreNode implements SAppIdLookup {
    * extension's schema to this machine's own catalog, which creates the tables and so could
    * invent a second copy of collections the installer already created. Retryable — try again once
    * {@link hasReachableControlSibling} answers true, for which `control:connected` is the coarse
-   * signal. Every later open on this machine needs nobody.
+   * signal. A later open on this machine is never refused this way.
    */
   async openExtension(def: ExtensionDefinition): Promise<ExtensionHandle> {
     return await this.requireExtensions(`open extension ${def.id}`).open(def);

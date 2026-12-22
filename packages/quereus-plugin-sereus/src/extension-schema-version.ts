@@ -107,25 +107,25 @@ export class ExtensionStoreIncompatibleError extends Error {
 }
 
 /**
- * The message for each {@link StoreIncompatibility} an extension store is refused with. Only the
- * two recreate cases advise uninstalling: a store a newer release migrated holds rows written
- * since, and discarding the extension's tables would throw them away.
+ * The message for each {@link StoreIncompatibility} an extension store is refused with. None
+ * advises uninstalling: an uninstall erases nothing, so a reinstall reaches the same store and is
+ * refused the same way (docs/cadre/extensions.md → "Limits and accepted tradeoffs").
  */
 function refusalMessage(reason: StoreIncompatibility, extensionId: string, storeVersion: number, buildVersion: number): string {
 	const store = `The store of extension ${JSON.stringify(extensionId)}`;
 	const versions = `it records extension schema version ${storeVersion}; this build declares ${buildVersion}`;
-	const reinstall = 'Run a build whose extension schema matches the store, or uninstall and reinstall the extension, ' +
-		'which discards its rows.';
+	const matchingBuild = 'Run a build whose extension schema matches the store; its rows are intact. Uninstalling and ' +
+		'reinstalling the extension does not help, because an uninstall erases nothing.';
 	switch (reason) {
 		case 'newer-release':
 			return `${store} was migrated by a newer build of it (${versions}). Update this machine's copy of the ` +
 				'extension to that build or a later one; the store and its rows are intact.';
 		case 'before-migrations':
 			return `${store} records a version below ${EXTENSION_SCHEMA_BASELINE_VERSION} (${versions}), which no ` +
-				`extension declares, so this build cannot upgrade it in place. ${reinstall}`;
+				`extension declares, so this build cannot upgrade it in place. ${matchingBuild}`;
 		case 'not-migratable':
 			return `${store} cannot be migrated to this build's schema for the extension (${versions}): applying it ` +
-				`would rewrite or discard stored rows. ${reinstall}`;
+				`would rewrite or discard stored rows. ${matchingBuild}`;
 	}
 }
 

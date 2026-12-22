@@ -250,7 +250,8 @@ export function classifySchemaChange(statement: Statement, catalog: SchemaManage
 		// The hydrate restores tables and indexes only, so every warm start emits a create for each
 		// view, materialized view and assertion the schema declares, changed or not. A materialized
 		// view's rows are derived, and live in this process's memory: the optimystic module cannot
-		// host them.
+		// host them. Its create reads the source tables, so unlike the other two it fails the apply
+		// when a source row's block is neither on this machine nor reachable.
 		// NOTE: creating an assertion does not test the stored rows. On a store whose rows break it
 		// the apply succeeds, and every later commit to a table it reads is refused. If a version
 		// adds one over a table that holds rows, prove the rows satisfy it.
