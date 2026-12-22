@@ -233,9 +233,11 @@ export class ActionProgressTracker {
 		}
 		const isHeld = (block: AwaitedBlock): boolean =>
 			block.scope === scope && (held.get(block.blockId) ?? -Infinity) >= block.rev;
-		for (const action of this.store.all().values()) {
-			const left = action.awaitedBlocks.filter((block) => !isHeld(block));
-			if (left.length < action.awaitedBlocks.length) {
+		for (const id of this.store.all().keys()) {
+			// Read afresh: settling the one before told the awaited-blocks listeners, which may have changed this one.
+			const action = this.store.get(id);
+			const left = action?.awaitedBlocks.filter((block) => !isHeld(block));
+			if (action && left && left.length < action.awaitedBlocks.length) {
 				this.settleBlocks(action, left);
 			}
 		}
@@ -301,7 +303,12 @@ export class ActionProgressTracker {
 		});
 	}
 
-	/** End every wait: the node is stopping, and nothing would move a record on. The records stay readable. */
+	/**
+	 * End every wait: the node is stopping, and nothing would move a record on. The records stay readable.
+	 *
+	 * NOTE: a save in flight is not waited for. If a change made during a stop is ever lost with the
+	 * process, or lands after `dissolve.ts` deleted the record, have the node's cleanup await the saves.
+	 */
 	close(): void {
 		this.closed = true;
 		this.awaitedBlocksListeners.clear();
@@ -341,7 +348,7 @@ export class ActionProgressTracker {
 			this.apply(action, { awaitedBlocks: [], untracedBlocks: (action.untracedBlocks ?? 0) + blocks, progress: lost });
 			return;
 		}
-		const awaiting: ActionGap[] = [{ gap: 'blocks-unheld', count: blocks }];
+		const awaiting = gapsOf({ ...action, awaitedBlocks: [], untracedBlocks: blocks });
 		this.apply(action, { awaitedBlocks: [], progress: { ...lost, awaiting, outcome: 'untracked' } });
 	}
 
@@ -369,7 +376,7 @@ export class ActionProgressTracker {
 	private apply(current: StoredAction, changes: ActionChanges): void {
 		const next = withRules({ ...current, ...changes, progress: { ...current.progress, ...changes.progress } });
 		const changed = !sameProgress(current.progress, next.progress);
-		const blocksChanged = next.awaitedBlocks !== current.awaitedBlocks || next.untracedBlocks !== current.untracedBlocks;
+		const blocksChanged = !sameBlocks(current, next);
 		if (!changed && !blocksChanged) {
 			return;
 		}
@@ -513,11 +520,15 @@ function withRules(action: StoredAction): StoredAction {
 /**
  * The gaps an action shows. While it awaits blocks their count comes from the blocks themselves,
  * not from a caller's `blocks-unheld`; `no-other-machine` replaces it, since no machine could hold them.
+ *
+ * A standing record that awaits no block shows no gap that only explains unheld blocks. One named
+ * just after the last block settled would otherwise keep it at `local` with nothing left to clear it.
  */
-function gapsOf({ progress: { awaiting }, awaitedBlocks, untracedBlocks }: StoredAction): readonly ActionGap[] {
+function gapsOf({ progress, awaitedBlocks, untracedBlocks }: StoredAction): readonly ActionGap[] {
+	const { awaiting } = progress;
 	const unheld = awaitedBlocks.length + (untracedBlocks ?? 0);
 	if (unheld === 0) {
-		return awaiting;
+		return isStanding(progress.kind) && gapsOnceHeld(progress).length === 0 ? [] : awaiting;
 	}
 	const named = awaiting.filter(({ gap }) => gap !== 'blocks-unheld');
 	return named.some(({ gap }) => gap === 'no-other-machine')
@@ -552,6 +563,12 @@ function mergeAwaited(current: readonly AwaitedBlock[], added: readonly AwaitedB
 
 function blockKey({ scope, blockId }: Pick<AwaitedBlock, 'scope' | 'blockId'>): string {
 	return JSON.stringify([scope, blockId]);
+}
+
+/** {@link mergeAwaited} returns the list it was given when nothing changed, so only two empty lists need more than identity. */
+function sameBlocks(a: StoredAction, b: StoredAction): boolean {
+	return (a.untracedBlocks ?? 0) === (b.untracedBlocks ?? 0)
+		&& (a.awaitedBlocks === b.awaitedBlocks || a.awaitedBlocks.length + b.awaitedBlocks.length === 0);
 }
 
 function sameProgress(a: ActionProgress, b: ActionProgress): boolean {

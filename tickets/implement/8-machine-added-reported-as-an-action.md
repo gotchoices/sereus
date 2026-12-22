@@ -70,3 +70,7 @@ Add it to the topology coverage map. No unit test for the listener.
 - Gaps, `pursuing`, abandon on removal, expiry of unused seeds, re-begin of expired records.
 - `actionId` on `ClaimNodeResult` and `DroneInitResult`; the admin-server response.
 - Integration scenario plus the coverage-map entry; docs; lint, build, tests.
+
+## Note from `action-progress-model-and-store`
+
+`begin` returns an ended record as it is, and `abandon` ignores one that has ended. So a machine that reached `held`, was removed, and is added again within the 7 days a record is kept would read `finished` and `held` at once, although it may hold nothing now. The restart this ticket asks for on an `expired` record has to cover a `finished` and an `abandoned` one as well, or removing a machine has to drop its record.

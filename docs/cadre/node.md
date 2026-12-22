@@ -130,7 +130,7 @@ With it off, the node announces the strand and launches nothing until an app cla
 | [What the node is and does](#node-classes) | `nodeClass`, `roles` | The class is required; each role takes its preset's value |
 | [Identity](#node-key-material-and-the-keystore) | `keyStore`, `identityKeyId`, `privateKey` | A new key each start |
 | [Trust before first sync](control-security.md) | `trustedOwners`, `seedTrustPolicy`, `claim` | Empty in-memory anchor; `anchoredTrustPolicy()`; not [claimable](membership.md#claiming-a-node) |
-| [Node-local stores](#node-local-state) | `bootstrapPeers`, `enrolledMachines`, `strandNetworkState`, `joinedStrands`, `actionProgress` | In memory, lost on exit |
+| [Node-local stores](#node-local-state) | `bootstrapPeers`, `enrolledMachines`, `strandNetworkState`, `strandListenPorts`, `joinedStrands`, `actionProgress` | In memory, lost on exit |
 | [Storage](#storage) | `storage.open`, `storage.allotmentBytes` | In-memory stores per network; no allotment |
 | [Which strands run](#strand-filtering) | `strandFilter`, `hostUnclaimedStrands`, `strandWatchInterval` | `all`; on when always on; 300 000 ms |
 | [Schema policy](../strands/lifecycle.md) | `requireSignedSchemas` | `true`: an unsigned sApp schema is refused |

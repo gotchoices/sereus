@@ -64,3 +64,7 @@ Add "## Extension writes" to `docs/cadre/action-progress.md`. Add one line in `d
 - Queue-status subscription per open extension, in both the app-opened (`ExtensionManager`) and the node-opened (`NodeExtensionHost`) paths.
 - Stored queued ids and reconcile on reopen; abandon on uninstall.
 - Spec; docs; lint, build, tests.
+
+## Note from `action-progress-model-and-store`
+
+`control-writes` reads `held` when it awaits nothing. A `queued` or `write-failed` gap keeps it at `local` even with no block awaited; `machine-unreachable`, `no-other-machine` and `blocks-unheld` on their own do not. `extension-writes` is a standing record too, so `isStanding` in `action-progress.ts` must include it, and `actionId` must then keep its subject in the id.

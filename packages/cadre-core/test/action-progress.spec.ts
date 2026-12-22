@@ -113,6 +113,36 @@ describe('ActionProgressTracker', () => {
 		expect(tracker.get(id)?.outcome).toBeUndefined();
 	});
 
+	it('leaves control-writes held when a gap about its blocks is named after the last one settled', () => {
+		const { tracker } = newTracker();
+		const id = tracker.begin('control-writes', 'control', 'held').id;
+		tracker.awaitBlocks(id, [block('x', 1)]);
+		tracker.setAwaiting(id, [{ gap: 'machine-unreachable', peerId: 'peer-1' }], true);
+		expect(tracker.get(id)?.reached).toBe('local');
+		tracker.blocksHeld(SCOPE, [block('x', 1)]);
+		tracker.setAwaiting(id, [{ gap: 'machine-unreachable', peerId: 'peer-1' }], true);
+		expect(tracker.get(id)).toMatchObject({ reached: 'held', awaiting: [], pursuing: false });
+	});
+
+	it('keeps a change an awaited-blocks listener makes while held blocks are being settled', () => {
+		const { tracker } = newTracker();
+		const first = tracker.begin('strand-founding', 'first', 'held').id;
+		const second = tracker.begin('strand-founding', 'second', 'held').id;
+		tracker.awaitBlocks(first, [block('x', 1)]);
+		tracker.awaitBlocks(second, [block('x', 1), block('y', 1)]);
+		let calls = 0;
+		tracker.onAwaitedBlocks(() => {
+			// The first call is the subscription's own; the second comes from settling `first`.
+			if (++calls === 2) {
+				tracker.awaitBlocks(second, [block('z', 1)]);
+			}
+		});
+
+		tracker.blocksHeld(SCOPE, [block('x', 1)]);
+
+		expect(tracker.get(second)).toMatchObject({ reached: 'local', awaiting: [{ gap: 'blocks-unheld', count: 2 }] });
+	});
+
 	it('answers a wait when the milestone is reached, and rejects on an end short of it, on the budget and on close', async () => {
 		const { tracker } = newTracker();
 		const id = tracker.begin('strand-founding', 's', 'held').id;
