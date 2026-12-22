@@ -115,6 +115,8 @@ import {
   type ActionProgressFilter
 } from './action-progress.js';
 import { MemoryActionProgressStore, type ActionProgressStore } from './action-progress-store.js';
+import type { ControlCommitListeners } from './control-commit-durability.js';
+import { ControlWriteProgress } from './control-write-progress.js';
 import { MemoryEnrolledMachineStore, type EnrolledMachineStore } from './enrolled-machine-store.js';
 import {
   JoinedStrandSession,
@@ -1819,6 +1821,7 @@ export class CadreNode implements SAppIdLookup {
       // Before anything else can happen on the node: the quiet period above holds every
       // connection off, so no stream can arrive ahead of the guard.
       this.installControlProtocolGuard(this.controlNode);
+      const controlCommitListeners = this.followControlWrites(this.controlNode);
       // Now the node has bound its ports, so the addresses this machine is reachable at can
       // be derived and published. Done here rather than later in start() so the very first
       // peer this node identifies with is told a usable address.
@@ -1845,6 +1848,7 @@ export class CadreNode implements SAppIdLookup {
         libp2pNode: this.controlNode,
         coordinatedRepo,
         schemaPath: this.config.controlNetwork.schemaPath,
+        commitListeners: controlCommitListeners,
       });
       await this.controlDatabase.initialize();
       timing('[start] controlDatabase.initialize: %dms', Math.round(performance.now() - t0));
@@ -2555,6 +2559,40 @@ export class CadreNode implements SAppIdLookup {
     }
     this.actionProgressStore = store;
     this.actionTracker = new ActionProgressTracker(store, (progress) => this.emit('action:progress', progress));
+  }
+
+  /**
+   * Count this start's control commits toward the action records, and settle the blocks they wait
+   * for as other machines take them. Returns what the control database is given to report to.
+   *
+   * Optimystic starts the push that announces those blocks before `createLibp2pNode` returns, so
+   * this cannot subscribe ahead of it. Nothing is missed: the bring-up quiet period
+   * ({@link controlBringUpInFlight}) keeps every peer off the node, so there is none to push to yet.
+   *
+   * Never unsubscribed: the listener lives on this start's node, and the node's own last events
+   * before it stops are wanted.
+   */
+  private followControlWrites(controlNode: Libp2p): ControlCommitListeners {
+    const progress = new ControlWriteProgress(
+      this.requireActionTracker('follow control writes'), controlStorageScope(this.config.controlNetwork.partyId));
+    const storageRepo = (controlNode as Libp2pNodeWithRepo).storageRepo;
+    if (storageRepo) {
+      storageRepo.onBlockDurabilityReached((event) => progress.blocksReached(event));
+    } else {
+      log('The control node exposes no storage repo; blocks held by other machines are only learned from later commits');
+    }
+    return {
+      connectedMachines: () => [...this.identifiedControlPeers].filter((peerId) => this.isControlCohortMember(peerId)),
+      onCommitDurability: (commit, actionId) => {
+        progress.committed(commit.report, actionId);
+        this.emit('control:commit-durability', commit);
+      },
+      onCommitHeld: (held) => {
+        progress.commitHeld(held);
+        this.emit('control:commit-held', held);
+      },
+      onCollectionsCreated: (durability) => progress.collectionsCreated(durability),
+    };
   }
 
   /**
@@ -3635,6 +3673,7 @@ export class CadreNode implements SAppIdLookup {
       if (hadOtherMembers !== (this.authorizedControlPeers.size > 0)) {
         this.extensions?.notifyCohortChanged();
       }
+      this.actionTracker?.setHasOtherMachine(this.authorizedControlPeers.size > 0);
       log('refreshAuthorizedControlPeers(%s): %d authorized peer(s)', reason, this.authorizedControlPeers.size);
       // Remember the party's size for the NEXT launch's control-node repair yardstick
       // (see `enrolled-machine-store.ts`): this is the only place the count is known,

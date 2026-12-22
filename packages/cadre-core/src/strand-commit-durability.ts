@@ -1,7 +1,6 @@
 import debug from 'debug';
-import { durabilityRank } from '@optimystic/db-core';
-import type { WriteDurability } from '@optimystic/db-core';
 import type { CommitFullyHeld, SqlCommitDurability } from '@serfab/quereus-plugin-sereus';
+import { isHeldElsewhere, machinesAwaited } from './commit-durability.js';
 import type { PartyStrandPeer } from './strand-party-peers.js';
 
 const log = debug('sereus:cadre:strand-commit-durability');
@@ -49,37 +48,7 @@ export interface StrandCommitListeners {
 // the app pass the id up front.
 const RECENT_COMMIT_LIMIT = 256;
 
-/**
- * `majority` counts: a strict majority of a cohort of at least two is at least two machines, so
- * the write survives this one stopping. A torn commit does not, though it can succeed as `majority`
- * (Optimystic clamps a torn `full` to it): its abandoned blocks are held by nobody. The one place
- * this rule lives; apps read the field.
- */
-function isHeldElsewhere(overall: WriteDurability | undefined): boolean {
-  return overall !== undefined
-    && durabilityRank(overall.quorum) >= durabilityRank('majority')
-    && (overall.torn?.length ?? 0) === 0;
-}
-
 const NO_MACHINES: readonly PartyStrandPeer[] = Object.freeze([]);
-
-/**
- * With no `cohortPeerIds` the answering layer could not name the cohort, so no machine is
- * confirmed to hold the commit and every one is listed.
- *
- * NOTE: reads the scalars, which describe the weakest answer, and ignores `otherCohorts`, so a
- * machine that another cohort's answer shows holding one block can be listed although that block
- * reached it. The list over-reports; {@link isHeldElsewhere} stays the answer to survival. If an
- * app ever needs the list per block, walk `otherCohorts` here.
- */
-function machinesAwaited(overall: WriteDurability | undefined, machines: readonly PartyStrandPeer[]): readonly PartyStrandPeer[] {
-  if (isHeldElsewhere(overall)) {
-    return NO_MACHINES;
-  }
-  const cohort = overall?.cohortPeerIds && new Set(overall.cohortPeerIds);
-  const unconfirmed = new Set(overall?.unconfirmed);
-  return Object.freeze(machines.filter(({ strandPeerId }) => !cohort?.has(strandPeerId) || unconfirmed.has(strandPeerId)));
-}
 
 /**
  * The durability of the most recent commits on one strand database, by transaction id. The
@@ -116,7 +85,7 @@ export class StrandCommitRecord {
       transactionId: report.transactionId,
       heldElsewhere: isHeldElsewhere(overall),
       followed: report.followed,
-      ...(this.partyMachines && { awaitedMachines: machinesAwaited(overall, this.partyMachines()) }),
+      ...(this.partyMachines && { awaitedMachines: machinesAwaited(overall, this.partyMachines(), ({ strandPeerId }) => strandPeerId) }),
       report
     });
     this.remember(commit);

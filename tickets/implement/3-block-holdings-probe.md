@@ -65,3 +65,9 @@ Add "## Checking with the other machines" to `docs/cadre/action-progress.md`, co
 - Codec, responder, asker, registration on the control node.
 - `BlockHoldingsProber`: startup pass, per-scope ladder, reset on identify, gaps.
 - Decision spec; restart integration check; docs; lint, build, tests.
+
+## Note from `control-commit-durability-and-attribution`
+
+- The tracker names `no-other-machine` by itself, on every action that waits for blocks, and clears it when the cadre gains a second machine: `CadreNode.refreshAuthorizedControlPeers` calls `ActionProgressTracker.setHasOtherMachine`. The prober does not need to name it for the control scope. A strand that none of the party's other machines runs is not covered by that.
+- Blocks a commit's report did not name are counted in `StoredAction.untracedBlocks` (`awaitUntraced`, reason `blocks-unnamed`). The probe has no block id to ask about, so it cannot clear them. Only `reach(id, 'held')` does.
+- Pushes seen while testing: a node with no storage configured does not run cadre-core's catch-up push, and Optimystic's own drain sends 64 blocks a pass. On a freshly founded cadre (110 blocks owed) that left some blocks for a later pass, about 30 s on. Give the test node storage, as `control-commit-durability.spec.ts` does.

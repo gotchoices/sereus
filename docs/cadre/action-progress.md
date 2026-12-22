@@ -1,6 +1,6 @@
 # Action progress
 
-An app that says "safe to close" has to know whether the thing its user just did would survive this device going away. The node answers that with one stored record for each thing an app asked it to do, one event, and one way to read a record or wait on it. This document covers what a record says and promises. The code is `action-progress.ts` (the types and the tracker) and `action-progress-store.ts` in `packages/cadre-core/src/`.
+An app that says "safe to close" has to know whether the thing its user just did would survive this device going away. The node answers that with one stored record for each thing an app asked it to do, one event, and one way to read a record or wait on it. This document covers what a record says and promises. The code is `action-progress.ts` (the types and the tracker), `action-progress-store.ts` and `control-write-progress.ts` in `packages/cadre-core/src/`.
 
 Related: [cadre-core API guide](../api.md#action-progress) · [Node-local state](node.md#node-local-state) · [A commit's durability](../strands/writes.md#a-commits-durability) · [Control database replication](control-replication.md)
 
@@ -35,7 +35,7 @@ An action's id is made from its kind and subject (`actionId`), so doing the same
 
 ### Control writes: one standing record
 
-Every write this device makes to the control database counts toward the one `control-writes` record. It reads `held` when no such write still waits for another machine to hold it, and goes back to `local` at the next write that does. It has no end and so never has an `outcome`. There is one record rather than one per write because apps save settings often.
+Every write this device makes to the control database counts toward the one `control-writes` record. It reads `held` when no such write still waits for another machine to hold it, and goes back to `local` at the next write that does. It has no end and so never has an `outcome`. There is one record rather than one per write because apps save settings often. [Settings writes](#settings-writes) says how a commit is counted.
 
 ### How an action ends
 
@@ -51,6 +51,29 @@ A record gets an `outcome` when nothing more will happen to it:
 ### What `pursuing` promises
 
 True means that something in the node is working toward the next milestone: a push, a retry, a probe on a timer. An app can say "still sending". False means that nothing will change until one of the gaps in `awaiting` clears, so an app should name the gap, for example that the person's other machine is off. It is false on every record when a node starts, until the part of the node that pursues the action takes it up again.
+
+## Settings writes
+
+A party's settings, machines, invitations and strand list are rows of the control database. The node counts each commit on it toward `control-writes`, and also toward the action the write was made for when the library names one (`ControlWriteOptions.actionId`).
+
+- **A commit another machine already holds** leaves nothing to wait for. An action is then at `local`, and whatever began it says when the whole of it is held.
+- **Any other commit** makes the action wait for the blocks it wrote. A block stops being waited for when Optimystic announces that every machine assigned it holds it, or when a later commit of the same block is held by another machine.
+- **The collections created when a party is founded** count toward `control-writes`. They are committed outside any transaction, so no commit event is emitted for them, and a founder that is alone is the only machine holding them.
+
+**With no other machine in the cadre**, an action that waits for blocks shows `no-other-machine` in place of a count, and `pursuing` is false, because nothing the node does can help. The node judges this from its set of authorized members. When a second machine is authorized the same actions wait for that one.
+
+**When a commit's report does not name its blocks**, nothing can follow them. The action shows `blocks-unheld`, counting at least one block for each collection concerned, with reason `blocks-unnamed` and `pursuing` false.
+
+### The commit events
+
+| Event | Fires when |
+| --- | --- |
+| `control:commit-durability` | A commit on the control database wrote something, synchronously inside the commit. |
+| `control:commit-held` | Once, when a commit reported as `followed` becomes held by every machine assigned the blocks it wrote. |
+
+They mean what the [strand commit events](../strands/writes.md#a-commits-durability) mean, with two differences. `heldElsewhere` says that another machine of this cadre holds the commit, because no other party's machine is ever in the control network's clusters. `awaitedMachines` lists only machines that are connected now, by control peer id.
+
+Most of these commits are the node's own, such as its address record, and a control write does not return its transaction id. The events are for logs and diagnosis. An app that asks whether its settings are safe reads `control-writes`.
 
 ## Storage and retention
 
@@ -74,8 +97,11 @@ A record dropped by its retention or by `dismissAction` fires no event.
 
 ## Limits and accepted tradeoffs
 
-- **No action is recorded yet.** The records, the calls and the event are in place, and nothing in the node begins an action, so `listActionProgress` returns an empty list. Each kind is begun by its own ticket: `control-commit-durability-and-attribution`, `strand-founding-reported-as-an-action`, `invitation-reported-as-an-action` and `machine-added-reported-as-an-action`.
+- **Only `control-writes` is recorded yet.** Each other kind is begun by its own ticket: `strand-founding-reported-as-an-action`, `invitation-reported-as-an-action` and `machine-added-reported-as-an-action`.
+- **A block announced while the node was stopped stays waited for**, because Optimystic announces each block once. The same holds for blocks no report named. Ticket `block-holdings-probe` adds asking the other machines.
+- **A removed machine's copies still count.** `held` says another machine took the blocks, not that one has them today, so removing the cadre's only other machine leaves `control-writes` at `held` until the next write.
+- **The control schema's own catalog is not counted.** Its commits are not reported, and every machine of the cadre writes the same catalog from the schema it ships with.
 - **An app's own commits on a strand are not actions.** There are too many of them for a stored record each. `strand:commit-durability` and `strand:commit-held` cover each commit ([A commit's durability](../strands/writes.md#a-commits-durability)), and the offline queue already stores the ones that have not been sent.
 - **Past the block limits, an action's progress is given up** rather than counted in part, because a partial list would report `held` too early. A device that writes for a long time with no other machine to hold anything can get there.
-- **`control-writes` cannot end, so past the limit it stays at `local`** with reason `too-many-blocks`, for as long as nothing in the node can say that everything written so far is held. The count it shows then includes the blocks it no longer follows, and can count a rewritten block twice.
+- **`control-writes` cannot end, so past the limit it stays at `local`** with reason `too-many-blocks`, for as long as nothing in the node can say that everything written so far is held. `blocks-unnamed` holds it there the same way. The count it shows then includes the blocks it no longer follows, and can count a rewritten block twice.
 - **A device that keeps the records in memory** reports nothing about what it was waiting for before a restart.

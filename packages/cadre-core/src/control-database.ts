@@ -7,9 +7,10 @@ import optimysticPlugin from '@optimystic/quereus-plugin-optimystic/plugin';
 import { digest, randomBytes } from '@optimystic/quereus-plugin-crypto';
 import { BearerTokenError, secretDigest, secretTag } from './secret-tag.js';
 import type { Libp2p } from '@libp2p/interface';
-import type { IRepo } from '@optimystic/db-core';
+import type { IRepo, WriteDurability } from '@optimystic/db-core';
 import { createEmptyCollections, registerPartyIdFunction } from '@serfab/quereus-plugin-sereus';
-import type { CollectionRegistrySource } from '@serfab/quereus-plugin-sereus';
+import type { CollectionRegistrySource, SereusPluginResult } from '@serfab/quereus-plugin-sereus';
+import { controlCommitDurability, type ControlCommitListeners } from './control-commit-durability.js';
 import type { StrandRow, StrandPeerRow, StrandPeerRole, PendingStrandPartyKeyRow, SealedPendingPartyKey, JoinRequestRow, JoinOutcome, PendingJoin, PeerAddressRecord, CadrePeerRow, OwnerKeyRow, RevocationRow, DeviceTokenRecord, DeviceTokenRow, PushPlatform, CadreInviteRow, CadreInviteUsageRow, CadreInviteRedemptionResult, CadreInviteStatus, OwnerGrantRow, OwnerGrantUsageRow, OwnerGrantRedemptionResult, OwnerGrantStatus, SeedPeer, MachineRemovalWrites, InstalledExtension, InstalledExtensions } from './types.js';
 import { APPLY_CONTROL_SCHEMA, CONTROL_SCHEMA_DECLARATION, CONTROL_SCHEMA_NAME, controlSchemaFileDeclaration } from './control-schema.js';
 import { refuseIncompatibleControlStore } from './control-schema-version.js';
@@ -519,7 +520,7 @@ interface CollectionFactory {
 }
 
 /** Result of registering the optimystic plugin */
-interface OptimysticPluginResult {
+interface OptimysticPluginResult extends Pick<SereusPluginResult, 'onCommitDurability' | 'onCommitFullyHeld'> {
   collectionFactory: CollectionFactory;
   vtables: VTablePluginInfo[];
   functions: FunctionPluginInfo[];
@@ -1410,6 +1411,17 @@ export interface ControlDatabaseConfig {
   libp2pNode: Libp2p;
   /** Coordinated repo from the libp2p node */
   coordinatedRepo: IRepo;
+  /** Told how far each commit on this database has got. */
+  commitListeners?: ControlCommitListeners;
+}
+
+/** How one local control write is made. */
+export interface ControlWriteOptions {
+  /**
+   * The action (`action-progress.ts`) the write is made for: its commit counts toward that action
+   * as well as toward the standing `control-writes`.
+   */
+  actionId?: string;
 }
 
 /**
@@ -1454,6 +1466,13 @@ export class ControlDatabase {
    * lock — a count rather than a flag so it stays truthful if that ever stops holding.
    */
   private runningWriteBodies = 0;
+  /**
+   * The action the running write body was given ({@link ControlWriteOptions.actionId}). The plugin
+   * reports a commit before the statement that made it resolves, so a report that arrives during
+   * the body belongs to it.
+   */
+  private currentAction: string | undefined;
+  private unsubscribeCommits: (() => void) | null = null;
   /**
    * Pacing seams for {@link lockedWithRetry}. Production leaves this empty (real backoff,
    * real clock); specs inject a recorded `sleep` / fake `now` so no test waits out a real
@@ -1525,6 +1544,7 @@ export class ControlDatabase {
 
     this.collectionFactory = pluginResult.collectionFactory;
     this.txnBridge = pluginResult.txnBridge;
+    this.subscribeToCommits(pluginResult);
 
     // Inject the libp2p node into the collection factory
     t0 = performance.now();
@@ -1655,6 +1675,28 @@ export class ControlDatabase {
     await refuseIncompatibleControlStore(this.db!, this.config.partyId);
     await this.applyControlSchema();
     log('Schema loaded and executed');
+  }
+
+  private subscribeToCommits(plugin: OptimysticPluginResult): void {
+    const unsubscribeDurability = plugin.onCommitDurability(report => this.tellCommitListener('durability', listeners =>
+      listeners.onCommitDurability?.(controlCommitDurability(report, listeners.connectedMachines?.() ?? []), this.currentAction)));
+    const unsubscribeHeld = plugin.onCommitFullyHeld(({ transactionId }) =>
+      this.tellCommitListener('held', listeners => listeners.onCommitHeld?.({ transactionId })));
+    this.unsubscribeCommits = () => {
+      unsubscribeDurability();
+      unsubscribeHeld();
+    };
+  }
+
+  /** Isolated: it runs inside the commit, which a listener's throw must not reach. */
+  private tellCommitListener(kind: string, tell: (listeners: ControlCommitListeners) => void): void {
+    try {
+      if (this.config.commitListeners) {
+        tell(this.config.commitListeners);
+      }
+    } catch (error) {
+      log('Control commit %s listener threw: %O', kind, error);
+    }
   }
 
   /** Apply the declared control schema, retrying transient cohort failures. */
@@ -2164,7 +2206,16 @@ export class ControlDatabase {
    */
   private async commitEmptyControlCollections(): Promise<void> {
     const t0 = performance.now();
-    const committed = await this.withWriteLock(() => createEmptyCollections(this.db!, this.txnBridge!, [CONTROL_SCHEMA_NAME]));
+    const committed = await this.withWriteLock(async () => {
+      const durability: (WriteDurability | undefined)[] = [];
+      try {
+        return await createEmptyCollections(this.db!, this.txnBridge!, [CONTROL_SCHEMA_NAME], [], answer => { durability.push(answer); });
+      } finally {
+        // Once for the whole step, since each call saves the action records; and after a failure
+        // too, for the collections that did commit.
+        this.tellCommitListener('collections', listeners => listeners.onCollectionsCreated?.(durability));
+      }
+    });
     log('Committed %d empty control collections in %dms', committed, Math.round(performance.now() - t0));
   }
 
@@ -4879,10 +4930,10 @@ export class ControlDatabase {
    * body ({@link updateSelfPeerRecord}, {@link reauthorizeCadrePeer}, {@link deleteGuardedRow}
    * under {@link deleteCadrePeer}, {@link removeMachine}).
    */
-  async withWriteLock<T>(fn: () => Promise<T>): Promise<T> {
+  async withWriteLock<T>(fn: () => Promise<T>, { actionId }: ControlWriteOptions = {}): Promise<T> {
     // Chain behind the current tail regardless of how it settled, then park a
     // swallowed copy as the new tail so one failed write never poisons the queue.
-    const body = () => this.runWriteBody(fn);
+    const body = () => this.runWriteBody(fn, actionId);
     const run = this.writeQueue.then(body, body);
     this.writeQueue = run.then(() => undefined, () => undefined);
     return run;
@@ -4892,13 +4943,15 @@ export class ControlDatabase {
    * Run one locked body, counted in {@link runningWriteBodies} from the moment it takes
    * the lock until it settles — so an unlocked read routes around it even while its
    * first statement is still waiting for the database's exec mutex, before
-   * `getAutocommit()` can show it (see {@link readRowsOnce}).
+   * `getAutocommit()` can show it (see {@link readRowsOnce}). Its commits count toward `actionId`.
    */
-  private async runWriteBody<T>(fn: () => Promise<T>): Promise<T> {
+  private async runWriteBody<T>(fn: () => Promise<T>, actionId: string | undefined): Promise<T> {
     this.runningWriteBodies++;
+    this.currentAction = actionId;
     try {
       return await fn();
     } finally {
+      this.currentAction = undefined;
       this.runningWriteBodies--;
     }
   }
@@ -4938,11 +4991,11 @@ export class ControlDatabase {
    * pacing, so this class's single listener is the one seam for it — a caller that
    * smuggled its own in through `policy` would be displaced here rather than fanning out.
    */
-  private lockedWithRetry<T>(fn: () => Promise<T>, policy: ControlWriteRetryOptions = {}, label?: string): Promise<T> {
+  private lockedWithRetry<T>(fn: () => Promise<T>, policy: ControlWriteRetryOptions = {}, label?: string, options?: ControlWriteOptions): Promise<T> {
     // The label lands LAST so a call site's own name survives both the policy and the
     // spec-injected pacing; it changes log attribution only, never behaviour.
     return retryControlWrite(
-      () => this.withWriteLock(fn),
+      () => this.withWriteLock(fn, options),
       {
         ...policy,
         ...this.controlWriteRetryPacing,
@@ -4967,9 +5020,9 @@ export class ControlDatabase {
    * `label` names the write in the retry loop's debug lines (see {@link lockedWithRetry});
    * optional only because it is log-only, but every caller in this repo passes one.
    */
-  execWrite(sql: string, params?: SqlParameters, label?: string): Promise<void> {
+  execWrite(sql: string, params?: SqlParameters, label?: string, options?: ControlWriteOptions): Promise<void> {
     this.ensureInitialized();
-    return this.lockedWithRetry(() => this.db!.exec(sql, params), {}, label);
+    return this.lockedWithRetry(() => this.db!.exec(sql, params), {}, label, options);
   }
 
   /**
@@ -6357,6 +6410,9 @@ export class ControlDatabase {
         log('Closing the control Quereus database failed; shutting storage down anyway: %O', err);
       }
     }
+    // Not before the drain above: a write that commits during it must still count toward its action.
+    this.unsubscribeCommits?.();
+    this.unsubscribeCommits = null;
     if (this.collectionFactory) {
       await this.collectionFactory.shutdown();
       this.collectionFactory = null;

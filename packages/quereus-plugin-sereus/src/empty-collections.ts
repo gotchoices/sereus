@@ -1,6 +1,6 @@
 import debug from 'debug';
 import type { Database, TableSchema } from '@quereus/quereus';
-import type { Collection, CollectionId } from '@optimystic/db-core';
+import type { Collection, CollectionId, WriteDurability } from '@optimystic/db-core';
 import { defaultCollectionUri } from '@optimystic/quereus-plugin-optimystic';
 
 const log = debug('sereus:plugin:empty-collections');
@@ -29,13 +29,16 @@ export interface CollectionRegistrySource {
  * throws, so a renamed table cannot quietly fall back to committing everything.
  *
  * Commits outside any SQL transaction whatever is staged in those collections, so it is only
- * sound while nothing else writes through `db`.
+ * sound while nothing else writes through `db`. For the same reason no `onCommitDurability`
+ * listener hears of these commits: `onCommitted` is called after each one with who holds it, which
+ * is `undefined` when Optimystic could not say.
  */
 export async function createEmptyCollections(
 	db: Database,
 	bridge: CollectionRegistrySource,
 	schemaNames: readonly string[],
-	except: readonly string[] = []
+	except: readonly string[] = [],
+	onCommitted?: (durability: WriteDurability | undefined) => void
 ): Promise<number> {
 	const declared = optimysticTables(db, schemaNames);
 	const excluded = excludedTables(declared, except, schemaNames);
@@ -43,7 +46,7 @@ export async function createEmptyCollections(
 	await openTables(db, tables);
 	const registry = bridge.getCollectionRegistry();
 	assertMainCollectionsRegistered(registry, tables, schemaNames);
-	return await syncInventedCollections(registry, excluded.map(mainCollectionId));
+	return await syncInventedCollections(registry, excluded.map(mainCollectionId), onCommitted);
 }
 
 /**
@@ -120,7 +123,8 @@ function mainCollectionId(table: TableSchema): CollectionId {
  */
 async function syncInventedCollections(
 	registry: ReadonlyMap<CollectionId, Collection<unknown>>,
-	excludedMainIds: readonly CollectionId[]
+	excludedMainIds: readonly CollectionId[],
+	onCommitted?: (durability: WriteDurability | undefined) => void
 ): Promise<number> {
 	let committed = 0;
 	for (const [id, collection] of registry) {
@@ -129,7 +133,8 @@ async function syncInventedCollections(
 		}
 		// `committedRevision() === undefined` is the invented STATE, which its doc says is safe to branch on.
 		if (collection.committedRevision() === undefined && collection.hasUnsyncedChanges()) {
-			await collection.sync();
+			const durability = await collection.sync();
+			onCommitted?.(durability);
 			log('Committed empty collection %s', id);
 			committed++;
 		}

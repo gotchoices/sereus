@@ -74,3 +74,8 @@ Add it to the topology coverage map. No unit test for the listener.
 ## Note from `action-progress-model-and-store`
 
 `begin` returns an ended record as it is, and `abandon` ignores one that has ended. So a machine that reached `held`, was removed, and is added again within the 7 days a record is kept would read `finished` and `held` at once, although it may hold nothing now. The restart this ticket asks for on an `expired` record has to cover a `finished` and an `abandoned` one as well, or removing a machine has to drop its record.
+
+## Note from `control-commit-durability-and-attribution`
+
+- `mutateCadrePeer`, which writes the `CadrePeer` row, takes no `actionId`. It wraps `lockedWithRetry`, whose fourth argument is `{ actionId }`; pass it through from `mutateCadrePeer` and from the insert that calls it.
+- Counting the `CadrePeer` commit toward `machine-added` also makes the action wait for that row's blocks, and an ordinary action with target `held` finishes when the last of them is held by any machine. For this kind `held` means that the new machine holds the whole control database, so take only `local` from the commit, or keep the action from finishing on its blocks.

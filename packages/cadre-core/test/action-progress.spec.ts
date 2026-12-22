@@ -99,7 +99,7 @@ describe('ActionProgressTracker', () => {
 		tracker.reach(id, 'local');
 		expect(tracker.get(id)).toMatchObject({ reached: 'local', awaiting: [{ gap: 'blocks-unheld', count: 1 }] });
 		await vi.advanceTimersByTimeAsync(0);
-		expect(events.map(({ reached }) => reached)).toEqual([undefined, 'local', 'held', 'local']);
+		expect(events.map(({ reached }) => reached)).toEqual(['held', 'local', 'held', 'local']);
 
 		tracker.awaitBlocks(id, blocks(MAX_AWAITED_BLOCKS_PER_ACTION));
 		tracker.awaitBlocks(id, [block('later', 1)]);

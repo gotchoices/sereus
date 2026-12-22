@@ -50,6 +50,8 @@ Whole-party breadth covers blocks written while the members were serving the net
 - by the block catch-up that runs when it connects ([Catching up a new machine](#catching-up-a-new-machine));
 - when the writer itself could reach no other member, by the writer re-issuing the row ([Writes made while alone](control-convergence.md#writes-made-while-alone)).
 
+The writer can tell whether its own writes have reached another member: [Settings writes](action-progress.md#settings-writes).
+
 ### Why a strand's default cluster size is 4 and its minimum 2
 
 Strand data is application data that no single node needs in full, so its breadth is a tradeoff between storage and availability. `DEFAULT_STRAND_CLUSTER_SIZE` is 4. A host overrides it with `CadreNodeConfig.strandClusterSize`, or with `StrandConnectionOptions.clusterSize` when it calls the SQL plugin directly. Every strand node is created through `resolveStrandClusterSize`, which applies the default and rejects a non-integer or a value below `MIN_CLUSTER_SIZE`. Leaving the value unset would not be neutral: Optimystic's own fallback is 10.

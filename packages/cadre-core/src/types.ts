@@ -1,7 +1,7 @@
 import type { ConnectionGater, Libp2p, PeerId, PrivateKey } from '@libp2p/interface';
 import type { CircuitRelayServerInit } from '@libp2p/circuit-relay-v2';
 import type { ConnectionCountField, Libp2pConnectionLimits, Libp2pConnectionMonitorInit, Libp2pTransports, NodeStorage, NoiseCryptoInterface } from '@optimystic/db-p2p';
-import type { CollectionChangeListener, ICohortReachability, IKeyNetwork, IPeerNetwork, IRepo } from '@optimystic/db-core';
+import type { CollectionChangeListener, IBlockDurabilityNotifier, ICohortReachability, IKeyNetwork, IPeerNetwork, IRepo } from '@optimystic/db-core';
 import type { PeerJoinBackfillConfig } from './peer-join-backfill.js';
 import type { StrandReactivityConfig } from './strand-reactivity.js';
 import type { StrandRevocationEnforcementConfig } from './strand-revocation-enforcer.js';
@@ -23,6 +23,7 @@ import type { StrandNetworkStateStore } from './strand-network-state.js';
 import type { StrandListenPortStore } from './strand-listen-port-store.js';
 import type { ActionProgress } from './action-progress.js';
 import type { ActionProgressStore } from './action-progress-store.js';
+import type { ControlCommitDurability, ControlCommitHeld } from './control-commit-durability.js';
 import type { StrandWsListener } from './strand-shared-ws-port.js';
 import type { EnrolledMachineStore } from './enrolled-machine-store.js';
 import type { JoinedStrandStore } from './joined-strand-store.js';
@@ -74,9 +75,10 @@ export interface Libp2pNodeWithRepo extends Libp2p {
    * `OptimysticNodeAttachments.storageRepo`), narrowed to the storage-wide change feed: it
    * fires for every block that lands in this node's store, a push or a commit. Optional for
    * the same reason as `keyNetwork`; the first-sync gate (`strand-first-sync-gate.ts`) wakes
-   * on it, and logs once and probes on its backstop alone when it is absent.
+   * on it, and logs once and probes on its backstop alone when it is absent. Its other feed says
+   * when every machine assigned a block holds it, which settles what an action waits for.
    */
-  storageRepo?: { onAnyCollectionChange(listener: CollectionChangeListener): () => void };
+  storageRepo?: { onAnyCollectionChange(listener: CollectionChangeListener): () => void } & IBlockDurabilityNotifier;
   /**
    * Tells the node a peer holds a block at a revision or later (Optimystic's
    * `OptimysticNodeAttachments.reportBlockHeld`), so its under-replication drain and rebalance
@@ -2385,6 +2387,21 @@ export interface CadreNodeEvents {
    * or connection state change.
    */
   'control:write-abandoned': ControlRetryAbandonment;
+  /**
+   * Emitted after every commit on the control database that wrote something, with whether another
+   * machine of the cadre already holds it (`heldElsewhere`) and whether `control:commit-held` will
+   * say when it does (`followed`). Synchronous, inside the commit: keep handlers short. Most of
+   * these commits are the node's own, and a control write returns no transaction id, so an app
+   * that wants to know whether its settings are safe reads the `control-writes` action instead
+   * (docs/cadre/action-progress.md → "Settings writes").
+   */
+  'control:commit-durability': ControlCommitDurability;
+  /**
+   * Emitted once when a control commit reported `followed` below full replication becomes held by
+   * every member of its cohort. Synchronous, and can come right after `control:commit-durability`
+   * inside the same commit. Never emitted for a commit made before this node last started.
+   */
+  'control:commit-held': ControlCommitHeld;
   /**
    * Emitted when this machine's view of a join asked for with `CadreNode.requestJoin` changes:
    * its own attempt started or ended, or a pass read an outcome another owner machine wrote.

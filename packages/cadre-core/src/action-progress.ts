@@ -99,6 +99,7 @@ export const ENDED_ACTION_RETENTION_MS = 7 * 24 * 60 * 60 * 1_000;
 /** The most ended actions kept, oldest dropped first. */
 export const MAX_ENDED_ACTIONS = 256;
 const TOO_MANY_BLOCKS = 'too-many-blocks';
+const BLOCKS_UNNAMED = 'blocks-unnamed';
 
 /** The longest delay a timer takes; a longer one, `Infinity` included, would fire at once. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
@@ -138,6 +139,8 @@ type AwaitedBlocksListener = (blocks: readonly AwaitedBlock[]) => void;
 export class ActionProgressTracker {
 	private readonly waiters = new Set<Waiter>();
 	private readonly awaitedBlocksListeners = new Set<AwaitedBlocksListener>();
+	/** False once {@link setHasOtherMachine} says so; until then the cadre is taken to have one. */
+	private hasOtherMachine = true;
 	private closed = false;
 
 	constructor(
@@ -167,8 +170,12 @@ export class ActionProgressTracker {
 			return existing;
 		}
 		const now = Date.now();
-		const progress = frozenProgress({ id, kind, subject, startedAt: now, updatedAt: now, target, awaiting: [], pursuing: true });
-		void this.save({ progress, awaitedBlocks: [] }, true);
+		const action = withRules({
+			progress: { id, kind, subject, startedAt: now, updatedAt: now, target, awaiting: [], pursuing: true },
+			awaitedBlocks: []
+		});
+		const progress = frozenProgress(action.progress);
+		void this.save({ ...action, progress }, true);
 		return progress;
 	}
 
@@ -205,7 +212,7 @@ export class ActionProgressTracker {
 	/**
 	 * Await another machine of the cadre holding `blocks`, which this device has committed. An empty
 	 * list changes nothing. A commit's own push is under way, so the action counts as pursued until
-	 * {@link setAwaiting} says otherwise.
+	 * {@link setAwaiting} says otherwise, unless the cadre has no other machine to push to.
 	 *
 	 * NOTE: an action whose target is `held` finishes when the last block it awaits is held, so one
 	 * that names its blocks in stages must keep an earlier stage from emptying the set.
@@ -220,9 +227,49 @@ export class ActionProgressTracker {
 			this.loseTrack(action, awaitedBlocks.length);
 			return;
 		}
+		const awaiting = this.withMachineGap(action.progress.awaiting);
+		const pursuing = !action.untracedBlocks && !namesNoOtherMachine(awaiting);
+		this.apply(action, { awaitedBlocks, progress: { reached: later(action.progress.reached, 'local'), awaiting, pursuing } });
+	}
+
+	/**
+	 * Note `count` more blocks this device committed that no other machine is known to hold and that
+	 * nothing can follow, because the commit's report did not name them. Zero changes nothing. The
+	 * action stays short of `held` until {@link reach} says everything is held.
+	 */
+	awaitUntraced(id: string, count: number): void {
+		const action = count > 0 ? this.live(id) : undefined;
+		if (!action) {
+			return;
+		}
 		const { reached, awaiting } = action.progress;
-		const pursuing = !action.untracedBlocks && !awaiting.some(({ gap }) => gap === 'no-other-machine');
-		this.apply(action, { awaitedBlocks, progress: { reached: later(reached, 'local'), pursuing } });
+		this.apply(action, {
+			untracedBlocks: (action.untracedBlocks ?? 0) + count,
+			progress: {
+				reached: later(reached, 'local'),
+				awaiting: this.withMachineGap(awaiting),
+				pursuing: false,
+				reason: BLOCKS_UNNAMED
+			}
+		});
+	}
+
+	/**
+	 * Whether the cadre has a machine besides this one. While it has none, every action that waits
+	 * for blocks shows `no-other-machine` and is not pursued; when it gains one, they wait for it.
+	 */
+	setHasOtherMachine(has: boolean): void {
+		this.hasOtherMachine = has;
+		for (const id of this.store.all().keys()) {
+			const action = this.store.get(id);
+			if (action && action.progress.outcome === undefined && unheldCount(action) > 0
+				&& namesNoOtherMachine(action.progress.awaiting) === has) {
+				const others = action.progress.awaiting.filter(({ gap }) => gap !== 'no-other-machine');
+				this.apply(action, {
+					progress: { awaiting: this.withMachineGap(others), pursuing: has && !action.untracedBlocks }
+				});
+			}
+		}
 	}
 
 	/** Another machine of the cadre holds each of `blocks` at its `rev`, and so at every earlier one. */
@@ -329,6 +376,11 @@ export class ActionProgressTracker {
 		this.apply(action, { awaitedBlocks: [], progress: { outcome, reason, pursuing: false } });
 	}
 
+	/** `gaps`, naming `no-other-machine` when the cadre has none. */
+	private withMachineGap(gaps: readonly ActionGap[]): readonly ActionGap[] {
+		return this.hasOtherMachine || namesNoOtherMachine(gaps) ? gaps : [...gaps, { gap: 'no-other-machine' }];
+	}
+
 	private settleBlocks(action: StoredAction, left: readonly AwaitedBlock[]): void {
 		const { progress } = action;
 		this.apply(action, left.length > 0 || action.untracedBlocks
@@ -344,11 +396,12 @@ export class ActionProgressTracker {
 	private loseTrack(action: StoredAction, blocks: number): void {
 		const { kind, reached } = action.progress;
 		const lost = { reached: later(reached, 'local'), pursuing: false, reason: TOO_MANY_BLOCKS };
+		const untracedBlocks = (action.untracedBlocks ?? 0) + blocks;
 		if (isStanding(kind)) {
-			this.apply(action, { awaitedBlocks: [], untracedBlocks: (action.untracedBlocks ?? 0) + blocks, progress: lost });
+			this.apply(action, { awaitedBlocks: [], untracedBlocks, progress: lost });
 			return;
 		}
-		const awaiting = gapsOf({ ...action, awaitedBlocks: [], untracedBlocks: blocks });
+		const awaiting = gapsOf({ ...action, awaitedBlocks: [], untracedBlocks });
 		this.apply(action, { awaitedBlocks: [], progress: { ...lost, awaiting, outcome: 'untracked' } });
 	}
 
@@ -524,16 +577,26 @@ function withRules(action: StoredAction): StoredAction {
  * A standing record that awaits no block shows no gap that only explains unheld blocks. One named
  * just after the last block settled would otherwise keep it at `local` with nothing left to clear it.
  */
-function gapsOf({ progress, awaitedBlocks, untracedBlocks }: StoredAction): readonly ActionGap[] {
+function gapsOf(action: StoredAction): readonly ActionGap[] {
+	const { progress } = action;
 	const { awaiting } = progress;
-	const unheld = awaitedBlocks.length + (untracedBlocks ?? 0);
+	const unheld = unheldCount(action);
 	if (unheld === 0) {
 		return isStanding(progress.kind) && gapsOnceHeld(progress).length === 0 ? [] : awaiting;
 	}
 	const named = awaiting.filter(({ gap }) => gap !== 'blocks-unheld');
-	return named.some(({ gap }) => gap === 'no-other-machine')
+	return namesNoOtherMachine(named)
 		? named
 		: [{ gap: 'blocks-unheld', count: unheld }, ...named];
+}
+
+/** Blocks the action wrote that no other machine is known to hold, followed or not. */
+function unheldCount({ awaitedBlocks, untracedBlocks }: StoredAction): number {
+	return awaitedBlocks.length + (untracedBlocks ?? 0);
+}
+
+function namesNoOtherMachine(gaps: readonly ActionGap[]): boolean {
+	return gaps.some(({ gap }) => gap === 'no-other-machine');
 }
 
 /**

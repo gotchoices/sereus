@@ -269,17 +269,17 @@ A formation invitation may carry a `validationUrl`: an HTTP endpoint run by an a
 
 ## Events
 
-`node.on(event, handler)` subscribes to the events of `CadreNodeEvents` in [`types.ts`](../packages/cadre-core/src/types.ts), which declares each payload. Every `strand:` payload carries `strandId`. Handlers for the two commit events run synchronously inside the commit, so keep them short.
+`node.on(event, handler)` subscribes to the events of `CadreNodeEvents` in [`types.ts`](../packages/cadre-core/src/types.ts), which declares each payload. Every `strand:` payload carries `strandId`. Commit event handlers run inside the commit, so keep them short.
 
 ### Strand lifecycle
 
 | Event | Fires when |
 | --- | --- |
 | `strand:discovered` | The party holds a strand, or the node remembers a join, that no sApp config claims. Once per strand per session. |
-| `strand:started` | A strand started on this machine. Its status is `active`, or `syncing` while its database is still withheld, in any of [three waits](strands/first-sync.md#which-of-the-three-waits-a-strand-is-in). |
+| `strand:started` | A strand started on this machine. Its status is `active`, or `syncing` while its database is withheld, in any of [three waits](strands/first-sync.md#which-of-the-three-waits-a-strand-is-in). |
 | `strand:writable` | A strand that started in `syncing` has had its `database` set and this machine may write to it: its first sync finished and, on a closed strand, its party is seated. |
 | `strand:seat-unobtainable` | Emitted in place of the row above: a closed strand this party has no seat in, so it is readable and its writes are refused. `reason` names who has to act. One event per distinct answer. |
-| `strand:syncing` | A strand's database is withheld from the app, and it has entered one of the three waits that hold it — `phase` is `awaiting-member`, `first-sync` or `seat`. One event per entry; the two rows above end the stream ([the three waits](strands/first-sync.md#which-of-the-three-waits-a-strand-is-in)). |
+| `strand:syncing` | A strand entered one of the three waits that withhold its database from the app: `phase` is `awaiting-member`, `first-sync` or `seat`. One event per entry; the two rows above end the stream ([the three waits](strands/first-sync.md#which-of-the-three-waits-a-strand-is-in)). |
 | `strand:stopped` | A strand stopped on this machine. |
 | `strand:error` | A strand failed to start, on every failed attempt; a deferred app schema apply failed; or a running strand was stopped because another member recorded a newer app schema version ([A running member stops](strands/app-schema.md#a-running-member-stops)). |
 | `strand:idle` | A strand saw no activity for its idle period. Only with the hibernation timers on. |
@@ -304,7 +304,7 @@ A formation invitation may carry a `validationUrl`: an HTTP endpoint run by an a
 | --- | --- |
 | `strand:revoked` | This node learned that its party is no longer a member of a closed strand. Not guaranteed to arrive. Nothing is stopped. |
 | `strand:refusing-party-machine` | This node is refusing a machine its own party names for the strand ([What a refusal reports](strands/admission.md#what-a-refusal-reports)). Say "still settling", not "offline". |
-| `strand:admission-stalled` | The opposite direction: another machine of a closed strand kept turning down this node's admission proof, or never answered it. Nothing is stopped and the offers go on. |
+| `strand:admission-stalled` | The opposite: another machine of a closed strand kept turning down this node's admission proof, or never answered it. The offers go on. |
 | `strand:rejoin-blocked` | The node holds a membership invitation it cannot redeem, usually because its party was removed. A manager admits the party with `addMemberByManager`. |
 | `strand:party-key-rotated` | On the machine that replaced the party's key in a closed strand, once the replacement is recorded. |
 | `strand:party-key-rotation-blocked` | A key replacement cannot finish here because the party is not a manager of the strand. |
@@ -316,6 +316,7 @@ A formation invitation may carry a `validationUrl`: an HTTP endpoint run by an a
 | `control:connected` | `start()` brought the control node and database up. It does not mean another machine is connected. |
 | `control:disconnected` | The node stopped, or a start failed after `control:connected`. |
 | `control:write-abandoned` | The node gave up retrying a control write ([Control-write retry](cadre/control-replication.md#control-write-retry)). A foreground caller also gets the error. |
+| `control:commit-durability`, `control:commit-held` | As the strand commit events, for the control database ([Settings writes](cadre/action-progress.md#settings-writes)). |
 | `action:progress` | An action's record changed and the change is saved ([Action progress](cadre/action-progress.md#what-the-api-promises)). |
 | `pendingJoin:changed` | This machine's view of a `requestJoin` request changed. Owner machines only. |
 | `seed:received` | A seed arrived over the seed protocol. |

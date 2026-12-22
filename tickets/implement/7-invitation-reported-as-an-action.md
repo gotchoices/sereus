@@ -83,3 +83,8 @@ The "any answer but `waiting` is final for the session" rule goes away. `invitat
 - The `control-database` gap: the genesis id set, `holdsControlGenesis`, walk position, hold.
 - The cadre-client readiness helper over the action.
 - Specs, integration, docs, citations; lint, build, tests.
+
+## Note from `control-commit-durability-and-attribution`
+
+- A write can be attributed to one action only: `ControlWriteOptions.actionId` and `ControlDatabase.currentAction` hold a single id. The founding transaction that also writes a `FormationInvite` has to count toward two (`strand-founding` and `invitation`), so widen both to a list, along with `ControlWriteProgress.count`.
+- A commit another machine already holds leaves the action at `local` with nothing awaited. Whatever drives the action must take it to `held`.

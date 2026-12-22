@@ -68,3 +68,9 @@ Add "## Extension writes" to `docs/cadre/action-progress.md`. Add one line in `d
 ## Note from `action-progress-model-and-store`
 
 `control-writes` reads `held` when it awaits nothing. A `queued` or `write-failed` gap keeps it at `local` even with no block awaited; `machine-unreachable`, `no-other-machine` and `blocks-unheld` on their own do not. `extension-writes` is a standing record too, so `isStanding` in `action-progress.ts` must include it, and `actionId` must then keep its subject in the id.
+
+## Note from `control-commit-durability-and-attribution`
+
+- The shared attribution code is `ControlWriteProgress` (`packages/cadre-core/src/control-write-progress.ts`). `committed(report, actionId)` counts a commit toward `actionId` and always toward `control-writes` as well, so passing the extension's record id gives both. `CadreNode.followControlWrites` makes one instance per control node and does not keep it in a field yet; extensions need the same instance.
+- The plugin reports nothing for the commits `createEmptyCollections` makes, because they do not go through a transaction. `createEmptyCollections` in quereus-plugin-sereus now takes an `onCommitted` callback for them, which `ControlDatabase` uses. `connectToExtension` does not pass one, so the empty collections of a newly installed extension are uncounted until it does.
+- `control:commit-durability` is documented as covering commits on the control database only. Decide whether extension commits emit it too, and update the text in `types.ts` and `docs/cadre/action-progress.md` if they do.

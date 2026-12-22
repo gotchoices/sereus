@@ -70,3 +70,9 @@ Add "## Founding a strand" to `docs/cadre/action-progress.md`: what is covered, 
 ## Note from `action-progress-model-and-store`
 
 An action whose target is `held` finishes when the last block it awaits is held. The founding control blocks can settle before the strand's blocks are snapshotted, which would finish the action early. Keep it open until the snapshot is taken, for example with a stored field saying the snapshot is still due.
+
+## Note from `control-commit-durability-and-attribution`
+
+- `insertFoundingRows` calls `lockedWithRetry` directly, not `execWrite`. Pass `{ actionId }` as the fourth argument of `lockedWithRetry`.
+- A commit another machine already holds adds nothing to the action and leaves it at `local`, not `held`. When the founding rows and the strand's blocks were all held at commit, no block settles later, so the founding code has to call `reach(id, 'held')` itself once the snapshot is taken.
+- `Libp2pNodeWithRepo.storageRepo` is typed with `onBlockDurabilityReached` already, and `machinesAwaited` / `isHeldElsewhere` are in `packages/cadre-core/src/commit-durability.ts`. `isHeldElsewhere` counts any cohort member, so the own-machine rule here needs its own check.
