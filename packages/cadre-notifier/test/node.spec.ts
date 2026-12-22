@@ -65,7 +65,8 @@ function context(db: Database, options: Record<string, number> = {}): { ctx: Nod
 		partyId: 'party',
 		options: { graceMs: 0, debounceMs: 50, ...options },
 		database: db,
-		offline: false,
+		// Only the read the package makes: whether the last read was served from this machine's own view.
+		offline: { queueState: () => ({ readsServedLocally: false }) },
 		local: {
 			get: async (k: string) => local.get(k),
 			set: async (k: string, v: string) => { local.set(k, v); },

@@ -134,6 +134,11 @@ export async function start(ctx: NodeExtensionContext): Promise<void> {
 
 	const evaluate = async (sAppId: string | undefined, at: number): Promise<void> => {
 		const state = await read();
+		// What the decision saw. With the extension's gate closed (a party machine out of reach)
+		// a read is served from this machine's own view without a refresh, and can miss a row the
+		// device wrote: say so, since an empty plan otherwise logs nothing at all (sereus#95).
+		ctx.log('evaluating an arrival: %d registration(s), reads served locally: %s',
+			state.registrations.length, ctx.offline.queueState().readsServedLocally);
 		const plan = planNotices({ ...state, reported: [...reported.values()], ...(sAppId !== undefined ? { sAppId } : {}), at, now: Date.now(), presentTtlMs: options.presentTtlMs });
 		for (const s of plan.skipped) ctx.log('notice skipped for %s (%s): %s', s.device.slice(-8), s.sAppId, s.why);
 		if (plan.recheckAt !== undefined) recheck(sAppId, at, plan.recheckAt);
