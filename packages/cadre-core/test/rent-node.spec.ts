@@ -40,7 +40,7 @@ function fakeNode(reach: CadreInvitationReach): FakeNode {
 }
 
 /** What {@link fakeNode}'s claim reports: a node that took the cadre's control database, nothing left to push. */
-const CLAIMED_HOLDING = { holdsControlDatabase: true, offered: 0, accepted: 0 } as const;
+const CLAIMED_HOLDING = { holdsControlDatabase: true, offered: 0, accepted: 0, actionId: 'machine-added:rented' } as const;
 
 function container(id: string, join: 'claim' | 'invitation' | undefined, status: RentedContainerStatus = 'creating', peerId?: string): RentedContainer {
 	const partyId = join === 'claim' ? 'unclaimed' : 'party-1';

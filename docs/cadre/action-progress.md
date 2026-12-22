@@ -1,6 +1,6 @@
 # Action progress
 
-An app that says "safe to close" has to know whether the thing its user just did would survive this device going away. The node answers that with one stored record for each thing an app asked it to do, one event, and one way to read a record or wait on it. This document covers what a record says and promises. The code is `action-progress.ts` (the types and the tracker), `action-progress-store.ts`, `control-write-progress.ts`, `extension-write-progress.ts`, `strand-founding-progress.ts`, `invitation-progress.ts`, `block-holdings-prober.ts` and `block-holdings-protocol.ts` in `packages/cadre-core/src/`.
+An app that says "safe to close" has to know whether the thing its user just did would survive this device going away. The node answers that with one stored record for each thing an app asked it to do, one event, and one way to read a record or wait on it. This document covers what a record says and promises. The code is `action-progress.ts` (the types and the tracker), `action-progress-store.ts`, `control-write-progress.ts`, `extension-write-progress.ts`, `strand-founding-progress.ts`, `invitation-progress.ts`, `machine-added-progress.ts`, `block-holdings-prober.ts` and `block-holdings-protocol.ts` in `packages/cadre-core/src/`.
 
 Related: [cadre-core API guide](../api.md#action-progress) · [Showing progress in an app](cadre-client.md#showing-progress) · [Node-local state](node.md#node-local-state) · [A commit's durability](../strands/writes.md#a-commits-durability) · [Control database replication](control-replication.md)
 
@@ -17,7 +17,7 @@ They are reached in this order, and an action never goes back to an earlier one,
 | Milestone | Means |
 | --- | --- |
 | `local` | Committed on this device. Lost if the device is lost. |
-| `held` | Every block the action wrote is held by at least one other machine of this party's cadre. |
+| `held` | Every block the action wrote is held by at least one other machine of this party's cadre. For [an added machine](#adding-a-machine): that machine holds the control database. |
 | `answerable` | The cadre can carry on without this device. Only an invitation has this milestone. |
 
 **`held` counts only the party's own machines.** A strand's cohort also has other parties' machines, and one of them may hold a block first. That does not count, because the person closing the app relies on their own always-on machine having it: another party can leave the strand, or refuse to serve it.
@@ -155,6 +155,34 @@ The node asks each of those machines over `/sereus/formation-ready/1.0.0` on the
 - **`expired`** with reason `spent`, once any machine says that the invitation is used up.
 - **`expired`** with reason `expired`, once its time is past. That is noticed at the next round and at node start, not by a timer.
 
+## Adding a machine
+
+A machine that joins holds nothing at first. Until it holds the control database, it can commit nothing of its own once the machines that do hold it are away ([Reconnecting after the restart](membership.md#reconnecting-after-the-restart)). The action `machine-added:<peer id>` follows a machine until then, however long it takes. `claimNode`, `addDrone` and `addPhoneWithRelay` begin it on the machine that makes the call, and return its id as `actionId`.
+
+- **`local`**: the new machine's `CadrePeer` row is committed here.
+- **`held`**: the new machine itself holds the control database. That another machine holds the row does not count.
+
+### What settles it
+
+- **A push from this machine that left nothing out.** This machine pushes its whole control database to each machine that connects ([Catching up a new machine](control-replication.md#catching-up-a-new-machine)). If the new machine took or already had every block, the action finishes.
+- **The new machine saying so.** Another machine of the cadre may have made the push, while this one was off. So the node asks the new machine, over the [same protocol](#checking-with-the-other-machines), whether it holds the blocks the control database was founded with. It asks only about those, because they are the ones that may have had a single holder.
+
+It asks when the new machine connects, after a push that fell short, and at each pass of the membership refresh while they are connected. An answer that does not come, or a refusal because the new machine does not know this one as a member yet, settles nothing.
+
+### What the record shows meanwhile
+
+- **`never-connected`**: the new machine has not connected to this one since it was added.
+- **`catch-up-incomplete`**: it has connected and is not known to hold the control database. `cause` says what the last push lacked (`CatchUpShortfall` lists the values).
+
+`pursuing` is true while the new machine is connected, or while this node keeps an address to dial it at. A machine added by a setup code alone gives this node no address, so nothing happens until it applies the code and connects.
+
+### Its other endings
+
+- **`abandoned`** with reason `machine-removed`, once the machine's row is gone and its removal is recorded in `Revocation`. The node reads that from the tables, so it also notices a removal made by another machine or while it was off.
+- **`expired`** with reason `seed-unused`, 7 days after a seed was last issued for the machine, if it has not connected here and has not signed its own row. A claimed machine's action does not expire, because the claim had already reached the machine.
+
+**Adding the machine again** starts an ended record over, whatever its outcome, because a machine that was removed or reset may hold nothing. Before the end it is the same action, and a new seed starts the 7 days again.
+
 ## Checking with the other machines
 
 Optimystic announces a block's arrival once, so an action can be left waiting for a block that another machine already holds:
@@ -179,7 +207,7 @@ A block that no commit report named has no id to ask about. When no other block 
 
 ## Storage and retention
 
-The records are [node-local state](node.md#node-local-state): kept per party, never replicated, in the store given as `CadreNodeConfig.actionProgress`. They grant nothing. An invitation's record holds its token, which the party's control database already stores in the clear on every machine. Beside what an app reads, each keeps the list of blocks the action still waits for, by storage scope, block id and revision, which is how a restarted node knows what to ask its other machines about. A founding also keeps whether its strand's blocks are still to be listed, and a standing record the ids of the extension transactions still queued.
+The records are [node-local state](node.md#node-local-state): kept per party, never replicated, in the store given as `CadreNodeConfig.actionProgress`. They grant nothing. An invitation's record holds its token, which the party's control database already stores in the clear on every machine. Beside what an app reads, each keeps the list of blocks the action still waits for, by storage scope, block id and revision, which is how a restarted node knows what to ask its other machines about. A founding also keeps whether its strand's blocks are still to be listed, a standing record the ids of the extension transactions still queued, and a machine added by a seed the time at which the seed counts as unused.
 
 - **An action that has not ended is kept** for as long as it takes.
 - **A standing record is kept** for as long as its subject lasts.
@@ -201,7 +229,11 @@ A record dropped by its retention or by `dismissAction` fires no event.
 
 ## Limits and accepted tradeoffs
 
-- **Added machines are not recorded yet** (ticket `machine-added-reported-as-an-action`).
+- **A machine is followed only by the one that added it.** A machine that joins by a cadre invitation or an owner grant has no action, and neither has one admitted by `authorizePeer` alone.
+- **A push covers what this machine holds.** If this machine is not caught up itself, a push that leaves nothing out can still leave the new machine without some of the control database, and its action reads `held`.
+- **A machine emptied and added again under the same peer id can read `held` too early.** While this node keeps running, it remembers what it already sent that machine and does not send it again.
+- **A seed applied after its action expired is not followed.** The machine joins as usual. Adding it again starts the action over.
+- **An add that is refused drops the record of an earlier one that had ended**, for example when the owner declines the approval.
 - **An invitation is followed only by the machine that published it.** The party's other machines have no action for it.
 - **`answerable` says nothing about the guest's network.** Whether the guest can dial the machine that answered is decided on the guest's side ([How the joiner uses the list](../strands/formation.md#how-the-joiner-uses-the-list)).
 - **A machine that will never be able to answer is asked until the invitation ends.** It may have been removed from the cadre, or its strand filter may exclude the strand. The record names it as `machine-unreachable`, or by the same gap each time, with `pursuing` true.

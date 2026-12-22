@@ -143,7 +143,7 @@ export interface AdminOwnerGrant extends CreateOwnerGrantResult {
  * - `GET    /admin/owner-grants`      → `{ grants: OwnerGrantStatus[] }` (every owner grant this node holds, with its standing)
  * - `POST   /admin/owner-grants`      → {@link AdminOwnerGrant} (mint an owner grant; body `{ label?, expiresInMs?: number | null, uses? }`, `null` a backup)
  * - `DELETE /admin/owner-grants/:key` → `{ withdrawn: boolean }` (owner-signed withdrawal; `false` when not held here or already withdrawn)
- * - `POST   /admin/add-drone`         → `{ seed, encodedSeed }` (mint a seed authorizing a drone/donated node)
+ * - `POST   /admin/add-drone`         → `{ seed, encodedSeed, actionId }` (mint a seed authorizing a drone/donated node)
  * - `DELETE /admin/members/:peerId`   → `{ ok: true }`
  * - `DELETE /admin/strands/:id?confirm=1` → {@link AdminStrandRemoval} (closed strands need `confirm`)
  * - `PUT    /admin/invite-addresses`  → `{ ok: true }`
@@ -332,11 +332,11 @@ export class AdminServer {
       if (!Array.isArray(body.droneMultiaddrs) || !body.droneMultiaddrs.every((a) => typeof a === 'string')) {
         throw new AdminError('bad_request', 'droneMultiaddrs must be an array of strings');
       }
-      const { seed, encodedSeed } = await node.addDrone({
+      const { seed, encodedSeed, actionId } = await node.addDrone({
         dronePeerId: body.dronePeerId,
         droneMultiaddrs: body.droneMultiaddrs as string[],
       });
-      return { seed, encodedSeed };
+      return { seed, encodedSeed, actionId };
     }
 
     if (resource === 'invite-addresses' && method === 'PUT') {

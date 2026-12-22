@@ -76,6 +76,8 @@ export interface StoredAction {
 	readonly queues?: readonly ExtensionQueue[];
 	/** On `invitation` only. */
 	readonly invitation?: InvitationToAsk;
+	/** On a `machine-added` begun by a seed only: when to stop waiting for a machine that never applied it. */
+	readonly giveUpAtMs?: number;
 }
 
 export interface ActionProgressStore {
@@ -124,20 +126,22 @@ const ACTION_PROGRESS_SNAPSHOT: NodeLocalSnapshotSpec<StoredAction> = {
 	unusableEntry: 'drop-entry',
 	acceptEntry: (id, entry) => {
 		if (!isObject(entry)) return undefined;
-		const { progress, awaitedBlocks, untracedBlocks, blocksDue, queues, invitation } = entry;
+		const { progress, awaitedBlocks, untracedBlocks, blocksDue, queues, invitation, giveUpAtMs } = entry;
 		if (!isProgress(progress) || progress.id !== id) return undefined;
 		// One bad block or queue costs the whole entry: without it the action could read `held` too early.
 		if (!Array.isArray(awaitedBlocks) || !awaitedBlocks.every(isAwaitedBlock)) return undefined;
 		if (!isOptional(untracedBlocks, isNumber) || !isOptional(blocksDue, isBoolean) || !isOptional(queues, isQueues)) return undefined;
 		// Without this an invitation could never be asked about, so it would wait for good.
 		if (!isOptional(invitation, isInvitationToAsk) || (progress.kind === 'invitation' && !invitation)) return undefined;
+		if (!isOptional(giveUpAtMs, isNumber)) return undefined;
 		return {
 			progress: frozenProgress(progress),
 			awaitedBlocks,
 			...(untracedBlocks !== undefined && { untracedBlocks }),
 			...(blocksDue !== undefined && { blocksDue }),
 			...(queues !== undefined && { queues }),
-			...(invitation !== undefined && { invitation })
+			...(invitation !== undefined && { invitation }),
+			...(giveUpAtMs !== undefined && { giveUpAtMs })
 		};
 	}
 };

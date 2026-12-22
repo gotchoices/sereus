@@ -3,6 +3,7 @@ import type { Libp2p, PeerId } from '@libp2p/interface';
 import { jsonEncodedBytes, MAX_BLOCK_BYTES, type ActionRev, type CollectionChangeEvent, type CollectionChangeListener, type IBlock, type IPeerNetwork } from '@optimystic/db-core';
 import { buildBlockTransferProtocol, type BlockCommitProof, type IRawStorage } from '@optimystic/db-p2p';
 import {
+  catchUpShortfall,
   PeerJoinBackfill,
   type PeerJoinBackfillDeps,
   type PeerJoinBackfillConfig,
@@ -474,6 +475,7 @@ describe('PeerJoinBackfill', () => {
       expect((await backfill.catchUpPeer(peer('p1'))).offered).toBe(0);
       const forced = await backfill.forceCatchUpPeer(peer('p1'));
       expect(forced.alreadyHeld).toBe(2);
+      expect(catchUpShortfall(forced), 'the peer still lacks b2').toBe('blocks-refused');
       expect(pushes.length).toBe(1);
 
       blocks.b2 = committed('b2', 2);
@@ -762,6 +764,7 @@ describe('PeerJoinBackfill', () => {
     expect(pushes.length).toBe(1);
     // Stopped before the run finished — nothing more may be pushed, ever.
     expect(result.offered).toBeLessThan(3);
+    expect(catchUpShortfall(result), 'all it offered was accepted, and it did not get through the store').toBe('push-incomplete');
     const after = await backfill.catchUpPeer(peer('p1'));
     expect(after.offered).toBe(0);
     expect(pushes.length).toBe(1);
@@ -781,6 +784,7 @@ describe('PeerJoinBackfill', () => {
 
     const result = await backfill.catchUpPeer(peer('p1'));
     expect(result.offered).toBe(0);
+    expect(catchUpShortfall(result)).toBe('push-incomplete');
     expect(pushes.length).toBe(0);
   });
 

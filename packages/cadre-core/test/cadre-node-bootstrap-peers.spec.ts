@@ -109,7 +109,7 @@ describe('CadreNode dial targets for the nodes it adds and removes', () => {
 
 		const result = await node.addDrone({ dronePeerId: DRONE, droneMultiaddrs: DRONE_ADDRS });
 
-		expect(result).toBe(DRONE_RESULT);
+		expect(result).toMatchObject(DRONE_RESULT);
 		expect(store.all().get(DRONE)?.addrs).toEqual(DRONE_ADDRS);
 	});
 
@@ -146,7 +146,7 @@ describe('CadreNode dial targets for the nodes it adds and removes', () => {
 		}
 		const { node, store } = wire({}, new FailingPersistStore('p'));
 
-		await expect(node.addDrone({ dronePeerId: DRONE, droneMultiaddrs: DRONE_ADDRS })).resolves.toBe(DRONE_RESULT);
+		await expect(node.addDrone({ dronePeerId: DRONE, droneMultiaddrs: DRONE_ADDRS })).resolves.toMatchObject(DRONE_RESULT);
 
 		expect(store.all().get(DRONE)?.addrs).toEqual(DRONE_ADDRS);
 	});

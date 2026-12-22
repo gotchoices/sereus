@@ -67,6 +67,7 @@ Terms used in the rows:
 | An owner authorizes a drone; the seed is encoded, decoded and validated | `seed-bootstrap.integration.ts` | — |
 | An owner adds drones by seed and by an invitation redeemed at the owner; a tampered seed; an expired invitation | `enrollment-e2e.integration.ts` | The seed delivery protocol: seeds are applied directly |
 | Two separate libp2p networks in one process, over TCP; the seed delivery stream | `deliver-seed-cross-network.integration.ts` | — |
+| An owner adds two machines by setup code; the first applies it with the owner running, the second with the owner stopped and is caught up by the first; the owner's action for each reads `held`, the second after a restart with its push off | `machine-added-followed-as-an-action.integration.ts` | A claim; a removal; a machine that never applies its seed (cadre-core unit spec); a relay |
 | Phone-shaped owner offline; a new device redeems an owner grant at the only always-on member; a withdrawn invitation is refused | `cadre-invite-any-member.integration.ts` | — |
 | An invitation minted while the owner is cut off from the always-on member, redeemed at that member with the owner offline | `cadre-invite-row-unreplicated.integration.ts` | The owner returning afterwards |
 | An app's node joins a cadre by targeted invitation while the owner and the always-on member are both down; a second device joins by owner grant | `app-joins-cadre-by-invitation.integration.ts` | — |

@@ -121,6 +121,7 @@ const host: CadreHost = {
 | This device and its cadrons, with a status dot each | `client.cadre.status()` | `cadreStore(client)`; `cadronPresence(machine)` per row |
 | Add a cadron from its code (scanned or pasted) | `cadre.inspectNodeCode(text)`, then after the person approves `cadre.claimNode(text)` | `nodeCodeInbox()` holds a code that arrives early |
 | Add a node listening for seeds, by its address | `cadre.connectNode(address)` (returns a seed to hand over when not delivered) | |
+| Whether an added cadron has received the cadre's settings yet | `actionId` from `claimNode` or `connectNode` | `actionProgressStore(client, actionId)`: `reached` is `held` |
 | A seed for a node not created yet | `cadre.createSeed()` (authorizes nothing) | |
 | Remove a cadron | `cadre.planRemoval(peerId)` for the confirmation, then `cadre.removeMachine(peerId)` | `client.changes.removed(peerId => …)` |
 | Back up the owner key (behind a confirmed, private reveal) | `cadre.exportOwnerKey()` | |

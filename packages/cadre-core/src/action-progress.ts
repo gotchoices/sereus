@@ -9,7 +9,7 @@ import { canonicalJson } from './canonical-json.js';
 import { isControlStorageScope } from './storage-scope.js';
 import { defaultTimeoutScheduler } from './timeout-scheduler.js';
 import type { ActionProgressStore, AwaitedBlock, ExtensionQueue, InvitationToAsk, StoredAction } from './action-progress-store.js';
-import type { FormationReadinessGap } from './types.js';
+import type { CatchUpShortfall, FormationReadinessGap } from './types.js';
 
 const log = debug('sereus:cadre:action-progress');
 
@@ -19,7 +19,8 @@ export type ActionKind = (typeof ACTION_KINDS)[number];
 /**
  * In the order they are reached. `local`: committed on this device. `held`: every block the
  * action wrote is held by at least one other machine of this party's cadre; another party's
- * machine does not count. `answerable`: the cadre can carry on without this device.
+ * machine does not count. On `machine-added` it means instead that the new machine holds the control
+ * database. `answerable`: the cadre can carry on without this device.
  */
 export const ACTION_MILESTONES = ['local', 'held', 'answerable'] as const;
 export type ActionMilestone = (typeof ACTION_MILESTONES)[number];
@@ -33,6 +34,10 @@ export type ActionGap =
 	| { readonly gap: 'machine-unreachable'; readonly peerId: string }
 	/** What the machine `peerId`, which an invitation names, lacks before it could answer the guest. */
 	| { readonly gap: FormationReadinessGap; readonly peerId: string }
+	/** The machine being added has not connected to this one since it was added. */
+	| { readonly gap: 'never-connected'; readonly peerId: string }
+	/** It has connected, and is not known to hold the control database: what this machine's last push to it lacked. */
+	| { readonly gap: 'catch-up-incomplete'; readonly peerId: string; readonly cause: CatchUpShortfall }
 	/** Transactions saved in the extension's write queue on this device and not yet committed to the cadre's machines. */
 	| { readonly gap: 'queued'; readonly count: number; readonly extensionId: string }
 	/** Transactions the extension's write queue gave up. They will never be held; the app clears each with `offline.acknowledge`. */
@@ -126,6 +131,7 @@ interface ActionChanges {
 	readonly blocksDue?: boolean;
 	readonly queues?: readonly ExtensionQueue[];
 	readonly invitation?: InvitationToAsk;
+	readonly giveUpAtMs?: number;
 }
 
 /** How {@link ActionProgressTracker.begin} starts an action. */
@@ -270,6 +276,30 @@ export class ActionProgressTracker {
 			const awaiting = unheldCount(action) > 0 ? this.withMachineGap(action, gaps) : gaps;
 			this.apply(action, { progress: { awaiting, pursuing } });
 		}
+	}
+
+	/**
+	 * When the caller means to {@link expire} the action, kept with it across a restart; undefined for
+	 * never. The caller watches the clock.
+	 */
+	giveUpAt(id: string, giveUpAtMs: number | undefined): void {
+		const action = this.live(id);
+		if (action) {
+			this.apply(action, { giveUpAtMs });
+		}
+	}
+
+	/** Whether the time given to {@link giveUpAt} is past. */
+	isOverdue(id: string): boolean {
+		return (this.store.get(id)?.giveUpAtMs ?? Infinity) <= Date.now();
+	}
+
+	/**
+	 * Whether the action is `held` once its own blocks are. False for `machine-added`, which waits for the
+	 * new machine to hold the whole control database, wherever the blocks of its own write are.
+	 */
+	isHeldByItsBlocks(id: string): boolean {
+		return this.get(id)?.kind !== 'machine-added';
 	}
 
 	/** What asking the machines of the invitation `id` takes, or undefined once it has ended. */
@@ -690,7 +720,8 @@ export class ActionProgressTracker {
 		const next = withRules({ ...current, ...changes, progress: { ...current.progress, ...changes.progress } });
 		const changed = !sameProgress(current.progress, next.progress);
 		const blocksChanged = !sameBlocks(current, next);
-		if (!changed && !blocksChanged && sameQueues(current.queues, next.queues) && sameInvitation(current, next)) {
+		if (!changed && !blocksChanged && sameQueues(current.queues, next.queues) && sameInvitation(current, next)
+			&& current.giveUpAtMs === next.giveUpAtMs) {
 			return;
 		}
 		const progress = changed ? frozenProgress({ ...next.progress, updatedAt: Date.now() }) : current.progress;

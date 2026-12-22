@@ -119,7 +119,7 @@ class MockNode {
     if (this.seedUninitialized) {
       throw new Error('Seed bootstrap service not initialized. Call initializeSeedBootstrap() first.');
     }
-    return { seed: { partyId: this.partyId, peers: [] }, encodedSeed: 'seed-' + options.dronePeerId };
+    return { seed: { partyId: this.partyId, peers: [] }, encodedSeed: 'seed-' + options.dronePeerId, actionId: 'machine-added:' + options.dronePeerId };
   }
 
   setInviteAddresses(addresses: string[] | null) {
@@ -355,6 +355,7 @@ describe('AdminServer', () => {
       const body = await res.json();
       expect(body.ok).toBe(true);
       expect(body.data.encodedSeed).toBe('seed-12D3KooWDrone');
+      expect(body.data.actionId).toBe('machine-added:12D3KooWDrone');
       expect(body.data.seed).toBeDefined();
       const call = node.calls.find((c) => c.method === 'addDrone');
       expect(call?.args[0]).toEqual(drone);

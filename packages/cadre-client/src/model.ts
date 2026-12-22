@@ -102,9 +102,22 @@ export type RemovalOutcome = {
 	closedStrands: Array<{ strandId: string; outcome: 'rotated' | 'pending' | 'needs-another-party' }>;
 };
 
+/** What claiming a node did (`CadreModel.claimNode`). The machine is in the cadre either way. */
+export type ClaimNodeOutcome = {
+	/**
+	 * The machine took this device's copy of the cadre's settings within the claim's wait. Until it has, it
+	 * can change nothing in the cadre and admit nobody, so this device has to stay on.
+	 */
+	holdsControlDatabase: boolean;
+	/** The action that follows the machine until it does, for `actionProgressStore`. */
+	actionId: string;
+};
+
 /** What connecting to a node by its address did (`CadreModel.connectNode`). */
 export type ConnectNodeOutcome = {
 	peerId: string;
+	/** The action that follows the machine until it holds the cadre's settings, for `actionProgressStore`. */
+	actionId: string;
 	/** The node took the seed over the network. */
 	delivered: boolean;
 	/** Why it did not (the node's refusal, or no answer), when not delivered. */
@@ -126,7 +139,7 @@ export interface CadreModel {
 	 * answers. Fails `invalid-node-code`, `node-unreachable`, `claim-refused` (`retryable`
 	 * says whether the same code can still work) or `claim-failed`.
 	 */
-	claimNode(text: string): Promise<CadreResult<void>>;
+	claimNode(text: string): Promise<CadreResult<ClaimNodeOutcome>>;
 	/**
 	 * Add a node by its address (`/…/p2p/<peerId>`), for a node started to listen for seeds: authorize
 	 * it (an owner-signed record), then deliver the seed. When the node does not take it over the

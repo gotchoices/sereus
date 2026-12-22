@@ -32,9 +32,20 @@ function withPeer(addr: string, peerId: string): string {
 	}
 }
 
-/** What a machine said it lacks. The other gaps say it has not answered, or how far the invitation's own record has got. */
+/** What a machine said it lacks. The other gaps say it has not answered, how far the invitation's own record has got, or belong to other kinds of action. */
 function lackedByAMachine(gap: ActionGap): FormationReadinessGap[] {
-	return 'peerId' in gap && gap.gap !== 'machine-unreachable' ? [gap.gap] : [];
+	switch (gap.gap) {
+		case 'blocks-unheld':
+		case 'no-other-machine':
+		case 'machine-unreachable':
+		case 'never-connected':
+		case 'catch-up-incomplete':
+		case 'queued':
+		case 'write-failed':
+			return [];
+		default:
+			return [gap.gap];
+	}
 }
 
 /** The invitation's action as one answer about it. No action: another device published it, or none has. */

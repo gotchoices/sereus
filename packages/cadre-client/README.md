@@ -52,7 +52,7 @@ const cadrons = cadreStore(client);           // { state, value: CadreStatus, er
 const reach = reachabilityStore(client);      // { state, value: Reachability, error }
 
 await client.cadre.inspectNodeCode(scanned);  // preview (peer, reach, this cadre's id and owner fingerprint) to approve
-await client.cadre.claimNode(scanned);        // after they approve
+await client.cadre.claimNode(scanned);        // after they approve → { holdsControlDatabase, actionId }
 const who = await client.invitable();         // before minting a strand invitation
 ```
 
@@ -61,6 +61,7 @@ const who = await client.invitable();         // before minting a strand invitat
 ```ts
 await client.cadre.connectNode('/dns4/node.example.com/tcp/443/wss/p2p/<peerId>'); // a node listening for seeds:
                                               // authorized, seed delivered (or returned to hand over another way)
+actionProgressStore(client, actionId);        // from claimNode or connectNode: has the new cadron received this cadre's settings?
 await client.cadre.createSeed();              // for a node not created yet; authorizes nothing
 
 const plan = await client.cadre.planRemoval(peerId);     // invitations it closes, closed strands re-keyed

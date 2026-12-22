@@ -322,14 +322,13 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 				}
 				ownMachine = null; // a new machine may answer for this device now
 				log.info('[cadre-client] ✓ node accepted the claim:', reading.payload.peerId);
-				// The claim succeeded either way, so this is not a failure for the app: the machine is
-				// in the cadre. It cannot write to the cadre or admit anyone until it holds the control
-				// database, though, which `CadreNode.claimNode` also warns about.
-				if (!claim.holdsControlDatabase) {
+				// The claim succeeded either way, so this is not a failure for the app.
+				const { holdsControlDatabase, actionId } = claim;
+				if (!holdsControlDatabase) {
 					log.warn("[cadre-client] the claimed machine has not taken this device's cadre settings yet:", claim.incomplete);
 				}
 				announceCadre(); // the list gains it now, not at the next connection event or poll
-				return cadreOk();
+				return cadreOk({ holdsControlDatabase, actionId });
 			} finally {
 				claiming = false;
 			}
@@ -343,7 +342,7 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 			if (!peerId) throw new CadreFailure('invalid-address', 'The address must end in /p2p/<peer id>, so the node can be identified.', { reason: 'no-peer-id' });
 			if (!host.node.ownerEnrolled()) throw new CadreFailure('not-supported', 'This device holds no owner key, so it cannot add a node.');
 			// Authorizes (an owner-signed record) and mints the seed; dials nothing itself.
-			const { seed, encodedSeed } = await withTimeout(node.addDrone({ dronePeerId: peerId, droneMultiaddrs: [target] }), controlOpMs, 'addDrone');
+			const { seed, encodedSeed, actionId } = await withTimeout(node.addDrone({ dronePeerId: peerId, droneMultiaddrs: [target] }), controlOpMs, 'addDrone');
 			log.info('[cadre-client] node authorized:', peerId);
 			let delivered = false;
 			let reason: string | undefined;
@@ -357,7 +356,7 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 			// The connection: now rather than at the next timed pass.
 			await withTimeout(node.reconcileControlCohort(), controlOpMs, 'reconcileControlCohort').catch(() => undefined);
 			ownMachine = null;
-			return { peerId, delivered, ...(reason ? { reason } : {}), ...(delivered ? {} : { seed: encodedSeed }) };
+			return { peerId, actionId, delivered, ...(reason ? { reason } : {}), ...(delivered ? {} : { seed: encodedSeed }) };
 		}),
 
 		createSeed: () => cadreAttempt(async () => {

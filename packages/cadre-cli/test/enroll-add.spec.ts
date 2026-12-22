@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import type { DroneInitResult, SeedPeer } from '@serfab/cadre-core';
+import type { PreparedSeed, SeedPeer } from '@serfab/cadre-core';
 import type { AdminConnection, AdminFetch } from '../src/commands/admin-client.js';
 import { describeAdminFailure } from '../src/commands/admin-client.js';
 import { buildEnrollAddReport, mintSeed } from '../src/commands/enroll-add.js';
@@ -8,7 +8,7 @@ import { decodeSeedFor } from '../src/commands/start.js';
 const NEW_PEER = '12D3KooWNewMachine';
 const OWNER_ADDR = '/ip4/192.168.1.10/tcp/4001/p2p/12D3KooWOwner';
 
-function minted(peers: SeedPeer[]): DroneInitResult {
+function minted(peers: SeedPeer[]): PreparedSeed {
   return {
     seed: { partyId: 'party-a', peers, signature: 'sig', signerKey: 'owner-key' },
     encodedSeed: 'encoded-seed',

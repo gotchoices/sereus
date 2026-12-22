@@ -81,7 +81,7 @@ Nothing reports this as an error, because detecting it would need knowledge of t
 ```typescript
 // On an owner node (owner signer wired). `droneMultiaddrs` may be empty
 // when the new machine will dial this one.
-const { seed, encodedSeed } = await ownerNode.addDrone({ dronePeerId, droneMultiaddrs });
+const { seed, encodedSeed, actionId } = await ownerNode.addDrone({ dronePeerId, droneMultiaddrs });
 
 // To wait for the connection instead of leaving it to the background pass:
 await ownerNode.reconcileControlCohort();
@@ -99,6 +99,8 @@ const result = await newNode.applySeed(seed, { trustPolicy: pinnedKeyTrustPolicy
 With cadre-cli the same step is `cadre start --seed <encodedSeed> --pin-owner-key <owner key>`.
 
 `addPhoneWithRelay(phonePeerId)` is `addDrone` with no addresses, for an owner phone that holds a relay reservation: the seed's entry for the minting phone carries its relayed address. A phone adding a phone normally uses a cadre invitation instead, which needs neither the owner phone online nor an owner key pinned by hand on the new phone.
+
+The call returns before the new machine has applied anything, and nobody can say when it will. The returned `actionId` names a stored record that says when the new machine has connected and when it holds the control database ([Adding a machine](action-progress.md#adding-a-machine)).
 
 ## Seed delivery protocol
 
@@ -211,7 +213,7 @@ The wait is the catch-up push itself ([Catching up a new machine](control-replic
 
 Running out of the budget does not fail the claim. By then the seed was accepted and the node's row written, so the claim succeeded and the node is a member. The result reports instead that the node does not hold the control database, and why: it never came back, the push was denied for the whole budget, the node refused blocks, blocks went unaccounted for, or this machine runs no catch-up at all.
 
-A node in that state is in the cadre, and until the catch-up finishes it can commit nothing of its own to the cadre and admit nobody to it. Claiming it again is safe and repeats the attempt. The claim also warns on the console, because on a device no event surface reaches a user who could act on it.
+A node in that state is in the cadre, and until the catch-up finishes it can commit nothing of its own to the cadre and admit nobody to it. The claim's own wait is over, but the machine is still followed: the result's `actionId` names a stored record that reaches `held` when the node has the control database, also after the claiming machine restarts ([Adding a machine](action-progress.md#adding-a-machine)). Claiming the node again is safe and repeats the attempt. The claim also warns on the console.
 
 ## Cadre invitations
 

@@ -374,7 +374,8 @@ describe('Seed Types', () => {
           signature: 'sig',
           signerKey: 'key'
         },
-        encodedSeed: 'base64url-encoded-seed'
+        encodedSeed: 'base64url-encoded-seed',
+        actionId: 'machine-added:drone'
       };
 
       expect(result.seed.partyId).toBe('test-party');

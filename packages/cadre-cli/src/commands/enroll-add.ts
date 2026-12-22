@@ -3,7 +3,7 @@ import debug from 'debug';
 import { peerIdFromString } from '@libp2p/peer-id';
 import { multiaddr, type Multiaddr } from '@multiformats/multiaddr';
 import type { PeerId } from '@libp2p/interface';
-import { withTrailingPeerId, type DroneInitResult, describeThrown } from '@serfab/cadre-core';
+import { withTrailingPeerId, type PreparedSeed, describeThrown } from '@serfab/cadre-core';
 import {
   adminRequest, resolveAdminConnection, describeAdminFailure, DEFAULT_ADMIN_TIMEOUT_MS,
   type AdminConnection, type AdminConnectionOptions, type AdminFetch
@@ -127,14 +127,14 @@ export async function mintSeed(
   connection: AdminConnection,
   peerId: string,
   addrs: string[]
-): Promise<DroneInitResult> {
+): Promise<PreparedSeed> {
   const identity = await adminRequest<AdminIdentity>(connection, 'GET', '/admin/identity');
   if (identity.peerId === peerId) {
     throw new EnrollAddError(
       `${peerId} is the owner node's own peer ID. Pass the new machine's ID: the .id file \`cadre enroll create\` wrote on it.`
     );
   }
-  return await adminRequest<DroneInitResult>(connection, 'POST', '/admin/add-drone', {
+  return await adminRequest<PreparedSeed>(connection, 'POST', '/admin/add-drone', {
     dronePeerId: peerId,
     droneMultiaddrs: addrs,
   });
@@ -144,7 +144,7 @@ export async function mintSeed(
  * What the new machine needs from the minted seed. The party is the seed's own, since that is
  * what `cadre start --seed` on the new machine checks its config against.
  */
-export function buildEnrollAddReport(minted: DroneInitResult, peerId: string, addrsGiven: boolean): EnrollAddReport {
+export function buildEnrollAddReport(minted: PreparedSeed, peerId: string, addrsGiven: boolean): EnrollAddReport {
   // A re-run for a machine that has since published that it is always on finds it preferred in
   // its own seed; its addresses are not ones it can dial.
   const seedAddrs = minted.seed.peers

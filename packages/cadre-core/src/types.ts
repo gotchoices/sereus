@@ -3715,22 +3715,34 @@ export interface ClaimNodeResult {
   holdsControlDatabase: boolean;
   /**
    * Why not, when `holdsControlDatabase` is false:
-   * - `never-reconnected` — the node did not identify as serving this party inside the budget.
-   * - `push-denied` — this node's own member gate refused the push for the whole budget.
-   * - `blocks-refused` — the node reported blocks it would not persist.
-   * - `push-incomplete` — blocks were offered that the node neither accepted nor refused, or
-   *   blocks this machine could not ship (over the per-block size limit, or past the catch-up's
-   *   own block ceiling with the budget gone), or this machine stopped before the push settled.
-   * - `no-catch-up` — this machine runs no control catch-up (`controlBackfill: { enabled: false }`).
+   * `never-reconnected`, when the node did not identify as serving this party inside the budget,
+   * or what its catch-up lacked when the budget ran out.
    */
-  incomplete?: 'never-reconnected' | 'push-denied' | 'blocks-refused' | 'push-incomplete' | 'no-catch-up';
+  incomplete?: 'never-reconnected' | CatchUpShortfall;
   /**
    * Control blocks offered to the node, and the number it reported persisting, summed over the
    * catch-up's attempts. Both are 0 for a node that already held everything this machine has.
    */
   offered: number;
   accepted: number;
+  /**
+   * The action that follows the node until it holds the control database, past the end of this wait
+   * (docs/cadre/action-progress.md → "Adding a machine").
+   */
+  actionId: string;
 }
+
+/**
+ * Why a machine of the cadre has not taken this machine's whole control database:
+ * - `push-denied` — this node's own member gate refused the push.
+ * - `blocks-refused` — the machine reported blocks it would not persist.
+ * - `push-incomplete` — no push has reached the end yet; or blocks were offered that the machine
+ *   neither accepted nor refused, or blocks this machine could not ship (over the per-block size
+ *   limit, or past the catch-up's own block ceiling), or this machine stopped before the push settled.
+ * - `no-catch-up` — this machine runs no control catch-up (`controlBackfill: { enabled: false }`, or
+ *   no storage configured).
+ */
+export type CatchUpShortfall = 'push-denied' | 'blocks-refused' | 'push-incomplete' | 'no-catch-up';
 
 /**
  * Options for adding a drone via provider API.
@@ -3742,12 +3754,21 @@ export interface AddDroneOptions {
   droneMultiaddrs: string[];
 }
 
-/**
- * Result of preparing a seed for drone initialization.
- */
-export interface DroneInitResult {
+/** A seed for a machine being added, in both forms. */
+export interface PreparedSeed {
   /** The seed to send to the provider API */
   seed: ControlNetworkSeed;
   /** Base64url encoded seed for transport */
   encodedSeed: string;
+}
+
+/**
+ * Result of preparing a seed for drone initialization.
+ */
+export interface DroneInitResult extends PreparedSeed {
+  /**
+   * The action that follows the machine until it holds the control database, however much later it
+   * applies the seed (docs/cadre/action-progress.md → "Adding a machine").
+   */
+  actionId: string;
 }

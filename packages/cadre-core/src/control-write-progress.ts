@@ -97,6 +97,10 @@ export class ControlWriteProgress {
 	}
 
 	private attribute(id: string, { unheld, untraced }: CommittedBlocks): void {
+		if (!this.tracker.isHeldByItsBlocks(id)) {
+			this.tracker.reach(id, 'local');
+			return;
+		}
 		if (unheld.length === 0 && untraced === 0) {
 			this.tracker.committedHeld(id);
 			return;

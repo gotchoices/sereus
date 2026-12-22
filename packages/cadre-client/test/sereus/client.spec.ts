@@ -210,14 +210,14 @@ describe('removing a cadron', () => {
 describe('adding a node by its address', () => {
 	const ADDR = '/dns4/node.example.com/tcp/443/wss/p2p/12D3KooWHA9QDCHrzvezCn4oHuqUfDgdwwQaRdn7bMAyenKmofdM';
 	const seeding = (accepted: boolean) => ({
-		addDrone: async () => ({ seed: { s: 1 }, encodedSeed: 'seed-text' }),
+		addDrone: async () => ({ seed: { s: 1 }, encodedSeed: 'seed-text', actionId: 'machine-added:n' }),
 		deliverSeed: async () => (accepted ? { accepted: true } : { accepted: false, reason: 'not listening' }),
 		reconcileControlCohort: async () => {},
 	});
 
 	it('authorizes the node and delivers the seed', async () => {
 		const client = createCadreClient(fakeHost({ extra: seeding(true) }));
-		expect(await client.cadre.connectNode(ADDR)).toEqual({ ok: true, value: { peerId: '12D3KooWHA9QDCHrzvezCn4oHuqUfDgdwwQaRdn7bMAyenKmofdM', delivered: true } });
+		expect(await client.cadre.connectNode(ADDR)).toEqual({ ok: true, value: { peerId: '12D3KooWHA9QDCHrzvezCn4oHuqUfDgdwwQaRdn7bMAyenKmofdM', actionId: 'machine-added:n', delivered: true } });
 	});
 
 	it('hands back the seed when the node does not take it over the network', async () => {
@@ -333,15 +333,15 @@ describe('the cadron list, and what a client change announces', () => {
 });
 
 describe('after a claim', () => {
-	it('announces a cadre change, so the list gains the cadron at once', async () => {
+	it('announces a cadre change, so the list gains the cadron at once, and says how to follow the machine', async () => {
 		const { encodeNodeClaimPayload } = await import('@serfab/cadre-core');
 		const peerId = '12D3KooWHA9QDCHrzvezCn4oHuqUfDgdwwQaRdn7bMAyenKmofdM';
 		const code = encodeNodeClaimPayload({ peerId, multiaddrs: [`/dns4/n.example.com/tcp/443/wss/p2p/${peerId}`], secret: randomBytes(32).toString('base64url') });
-		const claim = { holdsControlDatabase: true, offered: 0, accepted: 0 };
+		const claim = { holdsControlDatabase: false, incomplete: 'never-reconnected', offered: 0, accepted: 0, actionId: `machine-added:${peerId}` };
 		const client = createCadreClient(fakeHost({ extra: { claimNode: async () => claim } }), { log: { info() {}, warn() {} } });
 		let changes = 0;
 		client.changes.cadre(() => { changes++; });
-		expect((await client.cadre.claimNode(code)).ok).toBe(true);
+		expect(await client.cadre.claimNode(code)).toEqual({ ok: true, value: { holdsControlDatabase: false, actionId: claim.actionId } });
 		expect(changes).toBe(1);
 	});
 });

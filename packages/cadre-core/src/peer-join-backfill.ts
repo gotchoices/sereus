@@ -3,7 +3,7 @@ import type { IdentifyResult, Libp2p, PeerId } from '@libp2p/interface';
 import { jsonEncodedBytes, MAX_BLOCK_BYTES, type ActionId, type ActionRev, type BlockId, type CollectionChangeListener, type IBlock, type IPeerNetwork } from '@optimystic/db-core';
 import { BlockTransferClient, buildBlockTransferProtocol, type BlockCommitProof, type IRawStorage } from '@optimystic/db-p2p';
 import { peerJoinPushBudget } from './link-budget.js';
-import type { Libp2pNodeWithRepo } from './types.js';
+import type { CatchUpShortfall, Libp2pNodeWithRepo } from './types.js';
 
 // Peer-join whole-store block catch-up, shared by the STRAND networks and the CONTROL
 // network. On a new peer's `peer:identify` result — libp2p's identify protocol runs once per
@@ -381,6 +381,12 @@ export interface PeerJoinBackfillDeps {
    */
   subscribeStorageChanges?: (listener: CollectionChangeListener) => () => void;
   /**
+   * Told how each run that went through the whole store ended, scheduled or forced, also one that
+   * delivered nothing; {@link catchUpShortfall} reads the result. Not told of a commit-driven run,
+   * which says nothing about the rest of the store.
+   */
+  onWholeRun?: (peerId: string, result: PeerJoinBackfillResult) => void;
+  /**
    * Test seam: build the per-peer push client. Defaults to a real
    * `BlockTransferClient` over {@link peerNetwork} + {@link protocolPrefix}.
    */
@@ -406,6 +412,8 @@ export interface PeerJoinBackfillResult {
    * `maxBlocks`.
    */
   alreadyHeld: number;
+  /** Of `alreadyHeld`, the blocks the peer refused at this revision in an earlier run, so it does not have them from this node. */
+  refusedEarlier: number;
   /** Blocks the remote reported it persisted. */
   accepted: number;
   /**
@@ -424,10 +432,24 @@ export interface PeerJoinBackfillResult {
   oversized: string[];
   /** True when the `authorizePeer` gate refused (or threw) — nothing was pushed, peer not memoized. */
   denied: boolean;
+  /** True when the run did not get through the store: a push threw, the store could not be listed or read, or this backfill stopped. The counts are then partial. */
+  failed: boolean;
 }
 
 function emptyResult(): PeerJoinBackfillResult {
-  return { offered: 0, alreadyHeld: 0, accepted: 0, rejected: [], uncommitted: 0, unmaterialized: 0, capped: 0, oversized: [], denied: false };
+  return { offered: 0, alreadyHeld: 0, refusedEarlier: 0, accepted: 0, rejected: [], uncommitted: 0, unmaterialized: 0, capped: 0, oversized: [], denied: false, failed: false };
+}
+
+/** Why the peer does not hold this node's whole store after `run`, or undefined when it does. */
+export function catchUpShortfall(run: PeerJoinBackfillResult): CatchUpShortfall | undefined {
+  if (run.rejected.length > 0 || run.refusedEarlier > 0) {
+    return 'blocks-refused';
+  }
+  if (run.denied) {
+    return 'push-denied';
+  }
+  const whole = !run.failed && run.accepted === run.offered && run.capped === 0 && run.oversized.length === 0;
+  return whole ? undefined : 'push-incomplete';
 }
 
 /**
@@ -454,10 +476,10 @@ interface PeerMemo {
   rejected: Map<string, number>;
 }
 
-/** Whether the peer's replies already settled revision `rev` of `blockId`, either way. */
-function memoSettled(memo: PeerMemo, blockId: string, rev: number): boolean {
-  return (memo.accepted.get(blockId) ?? -Infinity) >= rev
-    || (memo.rejected.get(blockId) ?? -Infinity) >= rev;
+/** What the peer's replies already said of revision `rev` of `blockId`, if anything. */
+function memoVerdict(memo: PeerMemo, blockId: string, rev: number): 'accepted' | 'refused' | undefined {
+  if ((memo.accepted.get(blockId) ?? -Infinity) >= rev) return 'accepted';
+  return (memo.rejected.get(blockId) ?? -Infinity) >= rev ? 'refused' : undefined;
 }
 
 /** Whether `peerId` approved the commit round that `proof` certifies. */
@@ -832,7 +854,7 @@ export class PeerJoinBackfill {
    * wait out a run already in flight for it, then run again. The run still skips every block the
    * peer is known to hold (it accepted or refused that revision, or signed it), so for a peer that
    * holds the whole store it pushes nothing and returns `alreadyHeld` equal to the store size.
-   * Never rejects; an all-zero result only when stopped.
+   * Never rejects.
    *
    * For a caller that must know the peer holds this store before it proceeds, where
    * {@link catchUpPeer}'s empty answer would hide a run that was denied (a `peer:identify`
@@ -845,7 +867,7 @@ export class PeerJoinBackfill {
       await pending;
     }
     if (this.stopped) {
-      return emptyResult();
+      return { ...emptyResult(), failed: true };
     }
     return await this.trackRun(peerId, 'whole');
   }
@@ -860,7 +882,9 @@ export class PeerJoinBackfill {
     const run = this.settleRun(peerId, kind);
     this.inFlight.set(key, run);
     try {
-      return await run;
+      const result = await run;
+      if (kind === 'whole') this.reportWholeRun(key, result);
+      return result;
     } finally {
       this.inFlight.delete(key);
       this.disconnectedInFlight.delete(key);
@@ -869,6 +893,15 @@ export class PeerJoinBackfill {
       if (this.rearmAfterFlight.delete(key)) {
         this.schedulePeer(peerId);
       }
+    }
+  }
+
+  /** Tell {@link PeerJoinBackfillDeps.onWholeRun}, isolated so that a run never rejects. */
+  private reportWholeRun(key: string, result: PeerJoinBackfillResult): void {
+    try {
+      this.deps.onWholeRun?.(key, result);
+    } catch (error) {
+      log('[%s] the listener for the run to peer=%s threw: %o', this.deps.label, key, error);
     }
   }
 
@@ -908,15 +941,15 @@ export class PeerJoinBackfill {
         // owns its own retry policy and must not be left holding a background timer.
         this.scheduleRetryWithBackoff(peerId);
       }
-      log('[%s] catch-up peer=%s kind=%s offered=%d alreadyHeld=%d accepted=%d rejected=%d uncommitted=%d unmaterialized=%d capped=%d oversized=%d denied=%s done=%s',
-        this.deps.label, key, kind, result.offered, result.alreadyHeld, result.accepted, result.rejected.length,
+      log('[%s] catch-up peer=%s kind=%s offered=%d alreadyHeld=%d refusedEarlier=%d accepted=%d rejected=%d uncommitted=%d unmaterialized=%d capped=%d oversized=%d denied=%s done=%s',
+        this.deps.label, key, kind, result.offered, result.alreadyHeld, result.refusedEarlier, result.accepted, result.rejected.length,
         result.uncommitted, result.unmaterialized, result.capped, result.oversized.length, result.denied, clean);
       return result;
     } catch (error) {
       // runCatchUp already contains a per-chunk catch; this guards the enumeration and
       // metadata reads too — a backfill fault must never surface through a libp2p event.
       log('[%s] catch-up peer=%s failed: %o', this.deps.label, key, error);
-      return emptyResult();
+      return { ...emptyResult(), failed: true };
     }
   }
 
@@ -1021,6 +1054,7 @@ export class PeerJoinBackfill {
 
     const blockIds = this.blockIdsFor(kind, owed);
     if (!blockIds) {
+      result.failed = true;
       return { result, clean: false, pushFailed: false };
     }
 
@@ -1119,6 +1153,7 @@ export class PeerJoinBackfill {
         this.deps.label, key, this.config.maxBlocks, result.capped);
     }
 
+    result.failed = chunkFailed || this.stopped;
     return { result, clean: !chunkFailed, pushFailed: chunkFailed };
   }
 
@@ -1160,8 +1195,10 @@ export class PeerJoinBackfill {
       result.uncommitted += 1;
       return undefined;
     }
-    if (memoSettled(memo, blockId, latest.rev)) {
+    const verdict = memoVerdict(memo, blockId, latest.rev);
+    if (verdict) {
       result.alreadyHeld += 1;
+      result.refusedEarlier += verdict === 'refused' ? 1 : 0;
       return undefined;
     }
     const proof = await storage.getBlockProof(blockId, latest.rev);

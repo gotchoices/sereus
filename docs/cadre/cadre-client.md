@@ -56,6 +56,10 @@ Three ways, for three kinds of node ([Adding and removing machines](membership.m
 - **By a seed alone** (`createSeed`): for a node not created yet. A seed carries addresses and
   authorizes nothing, so the node is added by address or claim once it exists.
 
+The first two return an `actionId`. `actionProgressStore(view, actionId)` then shows whether the
+node has connected and when it holds this cadre's settings ([Adding a machine](action-progress.md#adding-a-machine)),
+which for a node code can be after the call has returned.
+
 A code arriving while the screen is not ready, or while a claim runs, waits in a `nodeCodeInbox`:
 one slot, the latest arrival kept. Listening for the links is the platform's.
 
@@ -171,7 +175,7 @@ device and only a test is ever sent.
 `CadreClient.actions` holds cadre-core's [action records](action-progress.md) as a screen reads them: one for each thing this device was asked to do that has to reach the person's other machines, whatever its kind. Reads are synchronous, and `changes.actions` reports a change. Three stores cover what a screen shows:
 
 - **`settingsSavedStore(view, extensionId)`**: a "saved" mark for one feature whose settings are in an extension. Without an id it covers everything this device wrote to its cadre, extensions included.
-- **`actionProgressStore(view, id)`**: one action's record, for example a new strand's, by the `actionId` that `foundStrand` returns.
+- **`actionProgressStore(view, id)`**: one action's record, for example a new strand's or a new cadron's, by the `actionId` that `foundStrand`, `claimNode` or `connectNode` returns.
 - **`unfinishedActionsStore(view)`**: everything still on its way, for one "do not close yet" indicator. `subjectsOf(actions, 'strand-founding')` picks out the strands, so a strand list can mark each one founded here that no other machine holds yet.
 
 While the node is stopped or restarting they show what was last known. The records are read again when a node comes up, and dropped when an owner removes this device from its cadre.

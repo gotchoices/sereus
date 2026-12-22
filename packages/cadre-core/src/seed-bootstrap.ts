@@ -25,7 +25,7 @@ import type {
   AuthorizePeerOptions,
   ApplySeedResult,
   AddDroneOptions,
-  DroneInitResult,
+  PreparedSeed,
   CadreInviteRow,
   OwnerGrantRow,
   PeerAddressRecord,
@@ -33,7 +33,7 @@ import type {
   RevocationRow,
   MachineRemovalWrites
 } from './types.js';
-import type { CadrePeerRetouchMode, CadrePeerRetouchOutcome, ControlDatabase, StrandPartyKeySwap } from './control-database.js';
+import type { CadrePeerRetouchMode, CadrePeerRetouchOutcome, ControlDatabase, ControlWriteOptions, StrandPartyKeySwap } from './control-database.js';
 import { generateStampId, ownerKeyLabel } from './control-database.js';
 import { canonicalJson } from './canonical-json.js';
 import { deviceTokenAddDigest } from './peer-authorization.js';
@@ -459,7 +459,7 @@ export class SeedBootstrapService {
    * @param sign - The signature function of an owner approval the caller already holds, so a
    *   multi-step action asks once; omitted, this write asks for its own approval.
    */
-  async authorizePeer(options: AuthorizePeerOptions, sign?: OwnerSign): Promise<void> {
+  async authorizePeer(options: AuthorizePeerOptions, sign?: OwnerSign, write?: ControlWriteOptions): Promise<void> {
     const { peerId, multiaddrs } = options;
     log('Authorizing peer: %s', peerId);
     // CadrePeer.Multiaddr stores a comma-joined list; use '' when no addrs provided.
@@ -471,7 +471,7 @@ export class SeedBootstrapService {
       updatedAt: Date.now(),
       sig: null,
       profile: null,
-    }, `Add the machine ${peerId} to the cadre`, sign);
+    }, `Add the machine ${peerId} to the cadre`, sign, write);
     log('Peer %s authorized successfully', peerId);
   }
 
@@ -521,11 +521,11 @@ export class SeedBootstrapService {
     updatedAt: number;
     sig: string | null;
     profile: PublishedProfile | null;
-  }, action: string, sign: OwnerSign | undefined): Promise<boolean> {
+  }, action: string, sign: OwnerSign | undefined, write?: ControlWriteOptions): Promise<boolean> {
     const controlDatabase = this.requireControlDatabase();
     const ownerKey = this.requireOwnerSigner().publicKey;
     return await this.withOwnerSign(action, sign, (approved) =>
-      controlDatabase.insertCadrePeer(row, ownerKey, approved));
+      controlDatabase.insertCadrePeer(row, ownerKey, approved, write));
   }
 
   /**
@@ -1475,14 +1475,14 @@ export class SeedBootstrapService {
    * @param options - Drone peer info from provider API
    * @returns Seed and encoded seed for drone initialization
    */
-  async addDrone(options: AddDroneOptions, sign?: OwnerSign): Promise<DroneInitResult> {
+  async addDrone(options: AddDroneOptions, sign?: OwnerSign, write?: ControlWriteOptions): Promise<PreparedSeed> {
     const { dronePeerId, droneMultiaddrs } = options;
 
     log('Adding drone: %s', dronePeerId);
 
     const seed = await this.withOwnerSign(`Add the machine ${dronePeerId} to the cadre`, sign, async (approved) => {
       // 1. Authorize the new drone peer
-      await this.authorizePeer({ peerId: dronePeerId, multiaddrs: droneMultiaddrs }, approved);
+      await this.authorizePeer({ peerId: dronePeerId, multiaddrs: droneMultiaddrs }, approved, write);
       // 2. Create seed with current state
       return await this.createSeed(approved);
     });
@@ -1507,13 +1507,13 @@ export class SeedBootstrapService {
    * @param phonePeerId - Peer ID of the new phone
    * @returns Seed with relay addresses for out-of-band delivery
    */
-  async addPhoneWithRelay(phonePeerId: string, sign?: OwnerSign): Promise<DroneInitResult> {
+  async addPhoneWithRelay(phonePeerId: string, sign?: OwnerSign, write?: ControlWriteOptions): Promise<PreparedSeed> {
     log('Adding phone with relay: %s', phonePeerId);
 
     const relayAddr = await this.getRelayAddress();
     const seed = await this.withOwnerSign(`Add the phone ${phonePeerId} to the cadre`, sign, async (approved) => {
       // 1. Authorize the new phone peer (no multiaddrs - NAT'd)
-      await this.authorizePeer({ peerId: phonePeerId }, approved);
+      await this.authorizePeer({ peerId: phonePeerId }, approved, write);
       // 2. Create seed - with our relay address in our own entry, when we have one
       return await this.mintSeed(approved, relayAddr);
     });

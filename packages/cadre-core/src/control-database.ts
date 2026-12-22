@@ -4173,7 +4173,8 @@ export class ControlDatabase {
       profile: PublishedProfile | null;
     },
     ownerKey: string,
-    signMessage: ControlSign
+    signMessage: ControlSign,
+    options?: ControlWriteOptions
   ): Promise<boolean> {
     this.ensureInitialized();
     // Stamp is minted from the ADMITTED peer's id, not this node's — the nonce names the
@@ -4200,7 +4201,7 @@ export class ControlDatabase {
           values (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `, [ownerKey, signature, row.peerId, row.publicKey, row.multiaddr, row.updatedAt, row.sig, row.profile, stampId, ownerKey, signature]);
       return true;
-    });
+    }, {}, options);
   }
 
   /**
@@ -4889,7 +4890,12 @@ export class ControlDatabase {
    *   `CadrePeer` writers whose bodies re-read the row and decide inside pass
    *   `LOST_UPDATE_RETRY_POLICY` (its `NOTE:` names them and the rule).
    */
-  async mutateCadrePeer<T>(reason: string, body: () => Promise<T>, policy: ControlWriteRetryOptions = {}): Promise<T> {
+  async mutateCadrePeer<T>(
+    reason: string,
+    body: () => Promise<T>,
+    policy: ControlWriteRetryOptions = {},
+    options?: ControlWriteOptions
+  ): Promise<T> {
     this.ensureInitialized();
     return this.lockedWithRetry(async () => {
       this.assertCommitBoundary(reason, 'on entry to');
@@ -4897,7 +4903,7 @@ export class ControlDatabase {
       this.assertCommitBoundary(reason, 'on return from');
       await this.notifyMembershipChanged(reason);
       return result;
-    }, policy, reason);
+    }, policy, reason, options);
   }
 
   /**

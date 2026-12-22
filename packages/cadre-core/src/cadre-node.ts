@@ -121,6 +121,7 @@ import { ControlWriteProgress } from './control-write-progress.js';
 import { ExtensionWriteProgress } from './extension-write-progress.js';
 import { StrandFoundingProgress } from './strand-founding-progress.js';
 import { InvitationProgress, invitationActionId } from './invitation-progress.js';
+import { MachineAddedProgress } from './machine-added-progress.js';
 import { ControlGenesisHoldings } from './control-genesis.js';
 import { BlockHoldingsService, askBlockHoldings } from './block-holdings-protocol.js';
 import { BlockHoldingsProber, type ScopeMachines } from './block-holdings-prober.js';
@@ -162,7 +163,7 @@ import {
 import { StrandWatcher, DEFAULT_STRAND_WATCH_BACKSTOP_MS, type StrandQueryable, type SAppIdLookup } from './strand-watcher.js';
 import { StrandInstanceManager, liveStrandStatus, publishedWithoutSeat } from './strand-instance-manager.js';
 import type { StrandSeat } from './strand-seat-outcome.js';
-import { PeerJoinBackfill, type PeerJoinBackfillResult } from './peer-join-backfill.js';
+import { catchUpShortfall, PeerJoinBackfill, type PeerJoinBackfillResult } from './peer-join-backfill.js';
 import { WebrtcUpgradeService } from './webrtc-upgrade.js';
 import { deriveCohortMembers } from './strand-cohort.js';
 import { decodeAlwaysOn, encodeAlwaysOn } from './node-class.js';
@@ -196,7 +197,7 @@ import { resolveNodeConnectionLimits } from './connection-limits.js';
 import { EnrollmentService } from './enrollment.js';
 import { HibernationManager, type HibernationCallbacks } from './hibernation-manager.js';
 import { secretTag } from './secret-tag.js';
-import { ControlDatabase, generateStampId, isPendingJoinConflict, isStrandIdConflict, IssuedRowNotHereYetError, pendingJoinId, type CadrePeerRetouchOutcome, type FoundingInvite, type JoinRequestFields, type PendingPartyKeyEntry, type RevokedRowRef } from './control-database.js';
+import { ControlDatabase, generateStampId, isPendingJoinConflict, isStrandIdConflict, IssuedRowNotHereYetError, pendingJoinId, type CadrePeerRetouchOutcome, type ControlWriteOptions, type FoundingInvite, type JoinRequestFields, type PendingPartyKeyEntry, type RevokedRowRef } from './control-database.js';
 import {
   ExtensionManager,
   type ExtensionDefinition,
@@ -440,23 +441,8 @@ function unrefDelay(ms: number): Promise<void> {
   return new Promise<void>((resolve) => defaultTimeoutScheduler.setTimeout(resolve, ms));
 }
 
-/**
- * Why the claimed node does not hold this machine's control database after one catch-up run, or
- * `undefined` when it does ({@link CadreNode.pushControlDatabaseToClaimedNode}). `refused` is the
- * number of blocks refused over ALL of the catch-up's runs, not just this one: a refusal is the
- * one shortfall a later run cannot report, since the backfill counts a refused block as
- * `alreadyHeld` until the local revision moves.
- */
-function claimCatchUpShortfall(run: PeerJoinBackfillResult, refused: number): ClaimNodeResult['incomplete'] {
-  if (refused > 0) {
-    return 'blocks-refused';
-  }
-  if (run.denied) {
-    return 'push-denied';
-  }
-  const clean = run.accepted === run.offered && run.capped === 0 && run.oversized.length === 0;
-  return clean ? undefined : 'push-incomplete';
-}
+/** What a claim's wait for the catch-up established ({@link CadreNode.claimNode}). */
+type ClaimCatchUp = Omit<ClaimNodeResult, 'actionId'>;
 
 /**
  * Whether another {@link PeerJoinBackfill.forceCatchUpPeer} could improve on this run: it was
@@ -514,6 +500,11 @@ type InvitationChainSource = () => Promise<InvitationChain>;
  * row keys), each of which calls it only when it has something to judge.
  */
 type RevocationSource = () => Promise<RevocationRow[]>;
+
+/** The control peer ids of the machines `tombstones` say an owner removed. One of them may have been added again since. */
+function removedMachines(tombstones: readonly RevocationRow[]): Set<string> {
+  return new Set(tombstones.filter(({ tableName }) => tableName === 'CadrePeer').map(({ rowKey }) => rowKey));
+}
 
 /**
  * One strand's `PendingStrandPartyKey` row as this machine reads it (`CadreNode.readPendingPartyKey`):
@@ -695,6 +686,8 @@ export class CadreNode implements SAppIdLookup {
   private strandFoundings: StrandFoundingProgress | null = null;
   /** Follows the invitations this machine publishes in the same records, asking the machines they name. One per {@link start}. */
   private invitationActions: InvitationProgress | null = null;
+  /** Follows the machines this one adds in the same records, until each holds the control database. One per {@link start}. */
+  private machineAdditions: MachineAddedProgress | null = null;
   /**
    * The subscription that closes an open extension whose `CadreControl.Extension` row the party
    * has tombstoned. `Revocation` is watched beside `Extension` because the tombstone is what a
@@ -1965,6 +1958,7 @@ export class CadreNode implements SAppIdLookup {
         ownMachines: async (strandId) => (await this.readPartyStrandPeers(strandId)).live.map(({ strandPeerId }) => strandPeerId),
       });
       this.invitationActions = this.newInvitationProgress(this.controlNode);
+      this.machineAdditions = this.newMachineAddedProgress(this.controlNode);
       // The extensions seam. The manager is built here — it reads everything it needs through
       // callbacks, so building it opens nothing and costs nothing — and the watch beside it is
       // what makes the party's withdrawal of an extension take effect on this machine: a
@@ -2654,6 +2648,19 @@ export class CadreNode implements SAppIdLookup {
     });
   }
 
+  private newMachineAddedProgress(controlNode: Libp2p): MachineAddedProgress {
+    const timeoutMs = relayedRequestBudgetMs(this.config.network?.linkRoundTripMs);
+    const scope = controlStorageScope(this.config.controlNetwork.partyId);
+    return new MachineAddedProgress({
+      tracker: this.requireActionTracker('follow added machines'),
+      isConnected: (peerId) => this.identifiedControlPeers.has(peerId),
+      hasDialTarget: (peerId) => this.bootstrapPeerStore?.all().has(peerId) ?? false,
+      pushesToPeers: () => this.controlBackfill !== null,
+      genesisBlockIds: async () => await this.controlGenesisHoldings().blockIds(),
+      ask: (peerId, blocks) => askBlockHoldings(controlNode, peerId, { scope, blocks }, timeoutMs),
+    });
+  }
+
   /** This machine's raw block storage for `scope` if it is open already. Opens nothing. */
   private openBlockStorage(scope: string): IRawStorage | undefined {
     return scope === controlStorageScope(this.config.controlNetwork.partyId)
@@ -2926,7 +2933,8 @@ export class CadreNode implements SAppIdLookup {
       // The membership snapshot, not {@link isControlNetworkMember}: that predicate admits
       // everyone while the snapshot is empty and admits bootstrap/relay peers outright, and
       // neither may receive the control store.
-      authorizePeer: async (peerId) => this.admittingDevices.has(peerId) || this.authorizedControlPeers.has(peerId)
+      authorizePeer: async (peerId) => this.admittingDevices.has(peerId) || this.authorizedControlPeers.has(peerId),
+      onWholeRun: (peerId, run) => this.machineAdditions?.pushed(peerId, run)
     }, {
       // A shorter settle window than the strand default (1000 ms): the control
       // store is small (a party's membership — dozens of blocks), a re-push is
@@ -3748,6 +3756,7 @@ export class CadreNode implements SAppIdLookup {
       const loadTombstones = this.revocationSource(this.controlDatabase, false);
       await this.syncOwnerAnchor(reason, false, loadTombstones);
       const loadChain = this.invitationChainSource(this.controlDatabase, false);
+      const added = this.machineAdditions?.followed() ?? [];
       const rows = await this.controlDatabase.queryCadrePeers(false);
       const members = this.authorizedAmong(rows, await this.chainFor(rows, loadChain));
       // Read before the snapshot is replaced: `controlWriteCouldFork` asks only whether the party
@@ -3832,8 +3841,33 @@ export class CadreNode implements SAppIdLookup {
       this.updateControlSiblingReachability();
       await this.hangUpRevokedControlPeers(rows, loadTombstones);
       await this.noteOwnRemoval(rows, loadTombstones);
+      await this.settleAddedMachines(added, rows, loadTombstones);
     } catch (error) {
       log('refreshAuthorizedControlPeers(%s) failed — keeping previous snapshot: %o', reason, error);
+    }
+  }
+
+  /**
+   * Tell the actions of the machines added here what `rows` say of each, and end those of the `added`
+   * ones an owner has removed, from this machine or another, also while this one was off.
+   *
+   * A missing row alone is not a removal, for the reason {@link endFoundingsOfRemovedStrands} gives. A
+   * tombstone outlives an earlier membership of a machine added again, so an empty read, which is what a
+   * table not wholly held here gives, says nothing at all.
+   */
+  private async settleAddedMachines(added: readonly string[], rows: readonly CadrePeerRow[], loadTombstones: RevocationSource): Promise<void> {
+    if (rows.length === 0) {
+      return;
+    }
+    this.machineAdditions?.rowsRead(rows);
+    const live = new Set(rows.map(({ peerId }) => peerId));
+    const absent = added.filter((peerId) => !live.has(peerId));
+    if (absent.length === 0) {
+      return;
+    }
+    const removed = removedMachines(await loadTombstones());
+    for (const peerId of absent.filter((id) => removed.has(id))) {
+      this.machineAdditions?.removed(peerId);
     }
   }
 
@@ -3878,7 +3912,7 @@ export class CadreNode implements SAppIdLookup {
     // refresh ever shows up in the consult budget, skip this read while the anchor is empty.
     let revoked: Set<string>;
     try {
-      revoked = new Set((await loadTombstones()).filter((tombstone) => tombstone.tableName === 'CadrePeer').map((tombstone) => tombstone.rowKey));
+      revoked = removedMachines(await loadTombstones());
     } catch (error) {
       log('membership refresh: tombstone read for the hang-up of removed peers failed; next refresh retries: %o', error);
       return;
@@ -6236,8 +6270,8 @@ export class CadreNode implements SAppIdLookup {
   }
 
   /**
-   * Tell the holdings prober which of the party's machines are online, and the extension records
-   * that this may have changed, then re-evaluate {@link hasReachableControlSibling} and act on its
+   * Tell the holdings prober which of the party's machines are online, and the records of extensions
+   * and of added machines that this may have changed, then re-evaluate {@link hasReachableControlSibling} and act on its
    * edges: on false→true, drain the write-while-alone re-replication queue (single-flight;
    * best-effort, a drain failure is logged, not thrown); on true→false, re-arm, so the next
    * reachable sibling drains again.
@@ -6254,6 +6288,7 @@ export class CadreNode implements SAppIdLookup {
     this.blockHoldingsProber?.machinesOnline(
       [...this.identifiedControlPeers].filter((peerId) => this.authorizedControlPeers.has(peerId)));
     this.extensionWrites?.machinesChanged();
+    this.machineAdditions?.machinesChanged();
     const reachable = this.hasReachableControlSibling();
     if (reachable === this.controlSiblingReachable) {
       return;
@@ -6906,6 +6941,7 @@ export class CadreNode implements SAppIdLookup {
     this.blockHoldingsProber = null;
     this.invitationActions?.stop();
     this.invitationActions = null;
+    this.machineAdditions = null;
 
     // Resolve + clear any in-flight wake windows first, so an in-flight check-in
     // or serviceWake unblocks and tears down cleanly rather than firing a stale
@@ -11248,13 +11284,13 @@ export class CadreNode implements SAppIdLookup {
   }
 
   /** {@link authorizePeer}'s body, signing inside the caller's owner approval when it passes `sign` ({@link claimNode}). */
-  private async vouchPeer(peerId: string, multiaddrs: string[] | undefined, sign?: OwnerSign): Promise<void> {
+  private async vouchPeer(peerId: string, multiaddrs: string[] | undefined, sign?: OwnerSign, write?: ControlWriteOptions): Promise<void> {
     if (!this.seedBootstrapService) {
       throw new Error('Seed bootstrap service not initialized. Call initializeSeedBootstrap() first.');
     }
     // The insert notifies the control DB's membership hub, so the per-stream gate
     // has already admitted the just-vouched peer by the time this resolves.
-    await this.seedBootstrapService.authorizePeer({ peerId, multiaddrs }, sign);
+    await this.seedBootstrapService.authorizePeer({ peerId, multiaddrs }, sign, write);
     // Queue for re-replication if this committed local-only (no connected cohort).
     this.noteControlWrite(peerId, 'authorize');
     // NOTE: unlike addDrone, `multiaddrs` is not retained as a dial target: the
@@ -12270,17 +12306,40 @@ export class CadreNode implements SAppIdLookup {
    * in flight joins it, and that pass may have listed siblings before this add.
    */
   async addDrone(options: AddDroneOptions): Promise<DroneInitResult> {
-    if (!this.seedBootstrapService) {
+    const service = this.seedBootstrapService;
+    if (!service) {
       throw new Error('Seed bootstrap service not initialized. Call initializeSeedBootstrap() first.');
     }
     // The drone's `CadrePeer` insert notifies the membership hub on the way to the
     // seed, so the per-stream gate already admits it here.
-    const result = await this.seedBootstrapService.addDrone(options);
+    const result = await this.addingMachine(options.dronePeerId, 'seed',
+      async (write) => await service.addDrone(options, undefined, write));
     // Same queueing as authorizePeer: a phone adding its first always-on node has
     // no control connection, so the insert usually committed local-only.
     this.noteControlWrite(options.dronePeerId, 'authorize');
     this.retainDialTarget(options.dronePeerId, options.droneMultiaddrs, 'addDrone');
-    return result;
+    return { ...result, actionId: this.machineAdded(options.dronePeerId) };
+  }
+
+  /**
+   * Run `write`, which writes the `CadrePeer` row of a machine being added, as the action that follows
+   * the machine from then on. The caller ends with {@link machineAdded}, once it has retained the
+   * machine's addresses.
+   */
+  private async addingMachine<T>(peerId: string, by: 'seed' | 'claim', write: (options: ControlWriteOptions) => Promise<T>): Promise<T> {
+    const id = this.machineAdditions?.begin(peerId, by);
+    try {
+      return await write({ actionIds: id === undefined ? [] : [id] });
+    } catch (error) {
+      this.machineAdditions?.withdraw(peerId);
+      throw error;
+    }
+  }
+
+  /** The machine's row is stored. Returns the id of the action that follows it. */
+  private machineAdded(peerId: string): string {
+    this.machineAdditions?.added(peerId);
+    return actionId('machine-added', peerId);
   }
 
   /**
@@ -12329,7 +12388,8 @@ export class CadreNode implements SAppIdLookup {
    * this machine's control database, and reports whether it did
    * ({@link catchUpClaimedNode} for why the claim waits at all; {@link ClaimNodeResult} for what
    * it reports). The wait is past the claim's commit point, so none of the three failures above
-   * can come out of it: a catch-up that runs out of budget or fails is reported, never thrown.
+   * can come out of it: a catch-up that runs out of budget or fails is reported, never thrown. The
+   * action it returns goes on following the node after that.
    *
    * @throws {ClaimRefusedError} when the node was reached and refused the claim.
    * @throws {PeerUnreachableError} when the node was never reached.
@@ -12365,14 +12425,18 @@ export class CadreNode implements SAppIdLookup {
       // (drainPendingPeerWrites, reconstructAuthoredMembership), so a vouch carrying it would
       // never reach this cadre's other members. The node publishes its record once it has
       // restarted. Revisit if the drain ever re-sends signed rows.
-      await this.vouchPeer(target.peerId, target.multiaddrs, sign);
+      await this.addingMachine(target.peerId, 'claim',
+        async (write) => await this.vouchPeer(target.peerId, target.multiaddrs, sign, write));
     });
     this.retainDialTarget(target.peerId, dialAddrs, 'claimNode');
+    const addedId = this.machineAdded(target.peerId);
     void this.reconcileControlCohort().catch((error) =>
       log('claimNode: reconcile kick after claiming %s failed: %o', target.peerId, error));
     void this.redialClaimedNode(target.peerId).catch((error) =>
       log('claimNode: redialing %s while it restarts failed: %o', target.peerId, error));
-    return await this.catchUpClaimedNode(target.peerId);
+    const caughtUp = await this.catchUpClaimedNode(target.peerId);
+    this.machineAdditions?.caughtUp(target.peerId, caughtUp.incomplete);
+    return { ...caughtUp, actionId: addedId };
   }
 
   /**
@@ -12394,7 +12458,7 @@ export class CadreNode implements SAppIdLookup {
    * operator reading the warning can act on it (keep the app running, or check the machine), and
    * on a phone no event surface reaches a user who could.
    */
-  private async catchUpClaimedNode(peerId: string): Promise<ClaimNodeResult> {
+  private async catchUpClaimedNode(peerId: string): Promise<ClaimCatchUp> {
     const result = await this.pushControlDatabaseToClaimedNode(peerId, Date.now() + CLAIM_CATCH_UP_BUDGET_MS);
     log("claimNode: %s %s this machine's control database (offered=%d accepted=%d%s)", peerId,
       result.holdsControlDatabase ? 'holds' : 'does NOT hold',
@@ -12422,12 +12486,9 @@ export class CadreNode implements SAppIdLookup {
    *
    * Retried only for what a retry can fix: a denied run (that same snapshot race, which the
    * insert resolves within a pass) and blocks the node neither accepted nor refused (a chunk
-   * whose transport failed). A refusal is not retried — the node refuses the same revision again
-   * — and is carried forward across the attempts, because the backfill counts a refused block as
-   * `alreadyHeld` until the local revision moves, so a later attempt reports every offered block
-   * accepted with the refused one still absent.
+   * whose transport failed). A refusal is not retried — the node refuses the same revision again.
    */
-  private async pushControlDatabaseToClaimedNode(peerId: string, endsAt: number): Promise<ClaimNodeResult> {
+  private async pushControlDatabaseToClaimedNode(peerId: string, endsAt: number): Promise<ClaimCatchUp> {
     const backfill = this.controlBackfill;
     if (!backfill) {
       return { holdsControlDatabase: false, incomplete: 'no-catch-up', offered: 0, accepted: 0 };
@@ -12436,29 +12497,14 @@ export class CadreNode implements SAppIdLookup {
       return { holdsControlDatabase: false, incomplete: 'never-reconnected', offered: 0, accepted: 0 };
     }
     const remote = peerIdFromString(peerId);
-    // NOTE: a refusal reported to a run this method did NOT make — the one the node's own
-    // `peer:identify` started, which `forceCatchUpPeer` waits out — is invisible here: the memo
-    // counts that block `alreadyHeld`, so the first attempt reports the store clean with the block
-    // absent. On a fast link that is the usual shape (offered=0). Fine for now: a receiver refuses
-    // a control block only on a malformed push or a commit proof it rejects, neither of which
-    // happens between two machines of one party, and a write the missing block then blocks is
-    // reported (`a-control-write-blocked-by-a-missing-block-gets-its-own-refusal`). If refusals
-    // are ever seen in practice, have `PeerJoinBackfill` report a peer's remembered refusals.
     let offered = 0;
     let accepted = 0;
-    let refused = 0;
     for (;;) {
       const run = await backfill.forceCatchUpPeer(remote);
-      // Before the run is trusted: a stopped backfill answers an all-zero result, which reads as
-      // a peer that holds everything. A stop mid-push reports incomplete instead.
-      if (!this._running) {
-        return { holdsControlDatabase: false, incomplete: 'push-incomplete', offered, accepted };
-      }
       offered += run.offered;
       accepted += run.accepted;
-      refused += run.rejected.length;
-      const incomplete = claimCatchUpShortfall(run, refused);
-      if (!incomplete || !claimCatchUpWorthRetrying(run) || Date.now() >= endsAt) {
+      const incomplete = catchUpShortfall(run);
+      if (!incomplete || !this._running || !claimCatchUpWorthRetrying(run) || Date.now() >= endsAt) {
         return { holdsControlDatabase: !incomplete, ...(incomplete && { incomplete }), offered, accepted };
       }
       await unrefDelay(CLAIM_RESTART_REDIAL_STEP_MS);
@@ -12552,14 +12598,17 @@ export class CadreNode implements SAppIdLookup {
    * Use when both nodes are NAT'd (phone-to-phone).
    */
   async addPhoneWithRelay(phonePeerId: string): Promise<DroneInitResult> {
-    if (!this.seedBootstrapService) {
+    const service = this.seedBootstrapService;
+    if (!service) {
       throw new Error('Seed bootstrap service not initialized. Call initializeSeedBootstrap() first.');
     }
     // The service authorizes the phone (a `CadrePeer` insert, which notifies the
     // membership hub) on the way to the seed, so the per-stream gate admits it
     // before this resolves — not on the next reconcile, by which time the phone's
     // own control-DB schema load may have died denied.
-    return await this.seedBootstrapService.addPhoneWithRelay(phonePeerId);
+    const result = await this.addingMachine(phonePeerId, 'seed',
+      async (write) => await service.addPhoneWithRelay(phonePeerId, undefined, write));
+    return { ...result, actionId: this.machineAdded(phonePeerId) };
   }
 
   // ============================================================================
@@ -13926,7 +13975,7 @@ export class CadreNode implements SAppIdLookup {
       this.formationReadinessReader ?? this.newFormationReadinessReader();
     return {
       readToken: (value) => reader().readToken(value),
-      holdsControlGenesis: async () => await (this.controlGenesis ?? this.newControlGenesisHoldings()).holdsAll(),
+      holdsControlGenesis: async () => await this.controlGenesisHoldings().holdsAll(),
       resolveStrand: (read) => reader().resolveStrand(read),
       holdsApprovalKey: async () =>
         (await this.requireControlDatabase('read formation readiness').queryValidationKeys()).length > 0,
@@ -13987,12 +14036,15 @@ export class CadreNode implements SAppIdLookup {
   }
 
   /** Throws on a node with no storage of its own: it cannot tell, and its answer to a probe is then `unavailable`. */
-  private newControlGenesisHoldings(): ControlGenesisHoldings {
+  private controlGenesisHoldings(): ControlGenesisHoldings {
+    if (this.controlGenesis) {
+      return this.controlGenesis;
+    }
     const storage = this.openBlockStorage(controlStorageScope(this.config.controlNetwork.partyId));
     if (!storage) {
       throw new Error('This node has no storage configured, so it cannot tell which blocks of the control database it holds');
     }
-    this.controlGenesis = new ControlGenesisHoldings(storage, this.requireControlDatabase('read formation readiness').genesisCollectionIds());
+    this.controlGenesis = new ControlGenesisHoldings(storage, this.requireControlDatabase('tell which of its blocks this machine holds').genesisCollectionIds());
     return this.controlGenesis;
   }
 
