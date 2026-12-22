@@ -1,5 +1,5 @@
 import type { PrivateKey } from '@libp2p/interface';
-import type { ConnectionCounts, NodeClass, NodeRoles, LatencyHint, StrandFilter, PushCredentials, StrandReactivityConfig } from '@serfab/cadre-core';
+import type { ConnectionCounts, NodeClass, NodeRoles, LatencyHint, PortReach, StrandFilter, PushCredentials, StrandReactivityConfig } from '@serfab/cadre-core';
 
 /**
  * One extension package this machine's operator loaded: a module the node imports at start and
@@ -149,17 +149,23 @@ export interface CliConfig {
      * dials. The two differ whenever a router entry or a container publishes an inside port
      * under another number.
      *
+     * A value may instead be `{ port?, tls? }`, whose `tls` lists the TLS proxies in front of
+     * that port, each a DNS name and a TCP port (`/dns4/node.example/tcp/443`). The node
+     * announces each as a `wss://` address, whether or not `publicHosts` names anything: a page
+     * served over HTTPS may not open a plain `ws://` connection.
+     *
      * **Absent and empty mean different things**, unlike `publicHosts` where empty means
      * unset. Absent is no restriction — every bound port advertised at its own number, which
      * is what a node with no manager gets. Present but empty means the declared hosts reach
-     * NO port, so no declared-host address is advertised at all.
+     * NO port, so no declared-host address is advertised at all. A present map restricts, so
+     * one written to add a proxy must also list every other port to be announced.
      *
-     * A key or value that is not a whole port number fails startup, naming the entry. Set it
-     * where a router or a container forwards on a different outside number; a manager that
+     * A malformed entry fails startup, naming it. Set it where a router or a container
+     * forwards on a different outside number, or where a TLS proxy answers; a manager that
      * learns the mapping while the node runs replaces it through `PUT /public-reach` on the
      * health port instead. See `NetworkConfig.publicPorts` in `@serfab/cadre-core`.
      */
-    publicPorts?: Record<number, number>;
+    publicPorts?: Record<number, number | PortReach>;
     /**
      * The one WebSocket port every per-strand node of this machine publishes on, with the
      * strand's node named in the web-address path.

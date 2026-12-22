@@ -395,27 +395,38 @@ roles:                      # optional, and so is every role in it
 | `network.listenAddrs` | `CADRE_LISTEN_ADDRS` | Multiaddrs to bind. Default: one TCP port chosen by the OS |
 | `network.appendAnnounceAddrs` | `CADRE_APPEND_ANNOUNCE_ADDRS` | Addresses to advertise as well: how to publish a forwarded or public address |
 | `network.announceAddrs` | `CADRE_ANNOUNCE_ADDRS` | Addresses to advertise instead of all others, a relay address included |
-| `network.publicHosts` | `CADRE_PUBLIC_HOSTS` | Hosts this machine is reachable at, with no port (`/dns4/server.example.com`). Unlike the two above, every node on the machine advertises them, each carrying the port it bound itself |
-| `network.publicPorts` | `CADRE_PUBLIC_PORTS` | Bound port to its number from outside, as JSON. Absent: every bound port at its own. Empty: none |
+| `network.publicHosts` | `CADRE_PUBLIC_HOSTS` | Hosts this machine is reachable at, with no port (`/dns4/server.example.com`). Every node on the machine advertises them, each at the port it bound |
+| `network.publicPorts` | `CADRE_PUBLIC_PORTS` | Bound port to its number from outside, as JSON, or to an object that also names its TLS proxies (below). Absent: every bound port at its own. Empty: none |
 | `network.strandWsPort` | `CADRE_STRAND_WS_PORT` | The one WebSocket port every per-strand node publishes on, with the strand's node named in the address path. Needs one plain `/ws` entry in `listenAddrs`, whose port it replaces |
 | `network.relayAddrs` | `CADRE_RELAY_ADDRS` | Circuit relays to reserve a slot on, each a dial address ending in the relay's peer ID |
-| `network.webrtc` | `CADRE_WEBRTC` | Offer a WebRTC address as well, so peers reaching this node through a relay can go direct. Needs a relay. Default: off |
+| `network.webrtc` | `CADRE_WEBRTC` | Offer a [WebRTC address](#direct-connections-over-webrtc) as well. Needs a relay. Default: off |
 | `network.stunUrls` | `CADRE_STUN_URLS` | Comma-separated `stun:` URLs for `network.webrtc`, replacing the ones derived from the relays |
-| `network.enableRelay` | `CADRE_ENABLE_RELAY` | Run a circuit-relay server. Default: the `alwaysOn` role, so on for a `server` and off for a `device` unless [`roles`](#node-roles) says otherwise |
+| `network.enableRelay` | `CADRE_ENABLE_RELAY` | Run a circuit-relay server. Default: the [`alwaysOn` role](#node-roles), so on for a `server` and off for a `device` |
 
-With `publicHosts` but no `publicPorts`, every bound port is advertised at its own number, a strand node's unopened TCP port included. A machine whose interface already holds a public address needs neither key — each node publishes it. A manager that learns the mapping only once the node runs sends it to [`PUT /public-reach`](#public-reach) instead. See [A node's own public address](https://github.com/gotchoices/sereus/blob/master/docs/network/strand-addressing.md#a-nodes-own-public-address).
+With `publicHosts` but no `publicPorts`, every bound port is advertised at its own number, a strand node's unopened TCP port included. A machine whose interface holds a public address needs neither key. A manager that learns the mapping at run time sends it to [`PUT /public-reach`](#public-reach). See [A node's own public address](https://github.com/gotchoices/sereus/blob/master/docs/network/strand-addressing.md#a-nodes-own-public-address).
+
+A page served over HTTPS cannot open the node's plain `/ws` port. Run a proxy that ends TLS and passes the WebSocket on with its path unchanged, and name it under that port by DNS name and TCP port:
+
+```yaml
+network:
+  publicPorts:
+    4001: 4001
+    4002: { port: 4002, tls: [/dns4/node.example/tcp/443] }
+```
+
+Omit `port` when only the proxy is reachable. A present map restricts: list every port to announce, `strandWsPort` included.
 
 Three more keys have no variable: `network.unauthorizedRelayReservationCap` (default `8`), `network.linkRoundTripMs` (default `3500`; set the same value on every machine of a party) and `network.cohortQueryTimeoutMs` (default: two link round trips). [Configuration](https://github.com/gotchoices/sereus/blob/master/docs/cadre/node.md#configuration) and [Deadlines and the link budget](https://github.com/gotchoices/sereus/blob/master/docs/network/deadlines.md) say what they govern. The [connection counts](#connection-counts) do have variables: a provider-hosted node is configured through the environment alone.
 
-- **Bindable transports.** A config file can bind TCP and WebSocket (`/ws`, `/wss`) addresses only. WebRTC has `network.webrtc` instead; a `/webrtc` entry written into `listenAddrs` is refused, since the flag is what also supplies the transport and the ICE servers.
-- **Relays.** Name a relay in `relayAddrs`, not as a `/p2p-circuit` listen address. When no named relay grants a reservation on the first attempt, the start fails ([Relays](https://github.com/gotchoices/sereus/blob/master/docs/network/relay.md)).
-- **Strand nodes.** The configured ports and announce addresses belong to the machine's control node. `network.strandWsPort` is the only strand port to open: each strand node's other port is a TCP one the OS assigns, for the party's own machines on the LAN. See [Where the port comes from](https://github.com/gotchoices/sereus/blob/master/docs/network/strand-addressing.md#where-the-port-comes-from).
+- **Bindable transports.** A config file can bind TCP and WebSocket (`/ws`, `/wss`) addresses only. A `/webrtc` entry is refused: `network.webrtc` also supplies the transport and ICE servers.
+- **Relays.** Name a relay in `relayAddrs`, not as a `/p2p-circuit` listen address. The start fails when no named relay grants a reservation on the first attempt ([Relays](https://github.com/gotchoices/sereus/blob/master/docs/network/relay.md)).
+- **Strand nodes.** The configured ports and announce addresses are the control node's. `network.strandWsPort` is the only strand port to open: each strand node's other port is a TCP one the OS assigns, for the party's own machines on the LAN. See [Where the port comes from](https://github.com/gotchoices/sereus/blob/master/docs/network/strand-addressing.md#where-the-port-comes-from).
 
 ### Direct connections over WebRTC
 
-`network.webrtc: true` gives the node a WebRTC address alongside its relayed one, so a peer that reached it through a relay can move onto a direct path. It needs `network.relayAddrs` — with no relay the node logs one line at start and runs unchanged — and off is the default, including in the Docker image. [Direct connections over WebRTC](https://github.com/gotchoices/sereus/blob/master/docs/network/relay.md#direct-connections-over-webrtc) says which machines gain.
+`network.webrtc: true` gives the node a WebRTC address alongside its relayed one, so a peer that reached it through a relay can go direct. Without `network.relayAddrs` the node logs one line at start and runs unchanged. Off by default, in the Docker image too. [Direct connections over WebRTC](https://github.com/gotchoices/sereus/blob/master/docs/network/relay.md#direct-connections-over-webrtc) says which machines gain.
 
-**Platform support.** The transport is `@libp2p/webrtc`, which loads a `node-datachannel` native binary. Prebuilt binaries ship for Linux x64 and arm64 (glibc and musl, so Alpine is covered), macOS x64 and arm64, and Windows x64 and arm64, as platform-filtered optional dependencies — so an install never fails for want of one, but on a platform with none (32-bit ARM) a node with the flag on fails at start naming `node-datachannel`. With it off nothing WebRTC-related loads, so such a platform is unaffected.
+**Platform support.** The transport is `@libp2p/webrtc`, which loads a `node-datachannel` native binary. Prebuilt binaries ship for Linux x64 and arm64 (glibc, and musl for Alpine), macOS x64 and arm64, and Windows x64 and arm64, as optional dependencies, so an install never fails for want of one. On a platform with none (32-bit ARM), a node with the flag on fails at start naming `node-datachannel`; with it off, nothing WebRTC-related loads.
 
 ### Connection counts
 
@@ -504,7 +515,7 @@ It answers 200 with the result of applying the seed, 400 when the seed is malfor
 
 ### Public reach
 
-`PUT /public-reach` exists only when `CADRE_STARTUP_TOKEN` is set, and only answers a request from this machine; anything else gets a 404. A manager tells the node through it which of its ports are reachable and under which number from outside.
+`PUT /public-reach` exists only when `CADRE_STARTUP_TOKEN` is set, and only answers a request from this machine; anything else gets a 404. A manager tells the node through it which ports are reachable from outside, and how.
 
 ```bash
 curl -X PUT http://localhost:8080/public-reach \

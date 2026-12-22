@@ -15,6 +15,7 @@ import {
   type SeedTrustPolicy,
   type CadreInvitation,
   type OwnerGrantBundle,
+  type PortReach,
   type PublicReach,
   describeThrown,
 } from '@serfab/cadre-core';
@@ -239,9 +240,19 @@ function reportClaimOnRecord(claim: ClaimRecord, configuredPartyId: string): voi
 function describePublicReach({ hosts, ports }: PublicReach): string {
   const where = hosts.length > 0 ? hosts.join(', ') : 'no declared host';
   if (ports === undefined) return `${where}, every bound port at its own number`;
-  const entries = Object.entries(ports)
-    .map(([bound, outside]) => (Number(bound) === outside ? bound : `${bound} as ${outside}`));
+  const entries = Object.entries(ports).map(([bound, reach]) => describePort(bound, reach));
   return `${where}, ${entries.length > 0 ? entries.join(', ') : 'no port reachable'}`;
+}
+
+/**
+ * One entry of the map: `10004`, or `10004 as 30004` when the outside number differs, then its
+ * TLS fronts — `10004 (TLS at /dns4/node.example/tcp/443)`, `only TLS` when no host reaches it.
+ */
+function describePort(bound: string, reach: number | PortReach): string {
+  const { port, tls = [] }: PortReach = typeof reach === 'number' ? { port: reach } : reach;
+  const plain = port === undefined || port === Number(bound) ? bound : `${bound} as ${port}`;
+  if (tls.length === 0) return plain;
+  return `${plain} (${port === undefined ? 'only ' : ''}TLS at ${tls.join(' and ')})`;
 }
 
 /** The `cadre start` options the health server is built from. */

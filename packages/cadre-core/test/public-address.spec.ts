@@ -11,6 +11,7 @@ import {
   resolvePublicReach,
   samePublicReach,
   vouchPublicAddrs,
+  type PortReach,
   type PublicReach
 } from '../src/public-address.js';
 import { strandNodeAddrs } from '../src/strand-network-config.js';
@@ -36,6 +37,8 @@ import type { CadreNodeConfig, NetworkConfig } from '../src/types.js';
 
 const DECLARED_HOST = '/dns4/server.example.com';
 const ROUTABLE_IP = '93.184.216.34';
+/** A TLS proxy in front of one of this machine's ports. */
+const FRONT = '/dns4/node.example/tcp/443';
 /** A real peer id, for the `/http-path/<peer id>` suffix a shared WebSocket port carries. */
 const STRAND_PEER_ID = '12D3KooWFpjUfPWFSQXYCnKgMvAFKxrUuGAGH7mUwNpiMCMnxTRc';
 
@@ -122,6 +125,28 @@ describe('expandPublicHostAddrs', () => {
     // Present but empty is NOT "unset": the hosts reach no port, so nothing is claimed.
     expect(expandPublicHostAddrs([DECLARED_HOST], bound, {})).toEqual([]);
   });
+
+  it('puts a TLS front on the WebSocket port it is named for, keeping the strand path', () => {
+    const bound = [
+      '/ip4/192.168.1.9/tcp/54321',
+      '/ip4/127.0.0.1/tcp/10004/ws',
+      '/ip4/192.168.1.9/tcp/10004/ws',
+      `/ip4/192.168.1.9/tcp/21000/ws/http-path/${STRAND_PEER_ID}`
+    ];
+
+    expect(expandPublicHostAddrs([DECLARED_HOST], bound, {
+      // Plain TCP carries no WebSocket for a front to pass on, so its front adds nothing.
+      54321: { port: 54321, tls: [FRONT] },
+      10004: { port: 30004, tls: [FRONT] },
+      // No `port`: the declared host does not reach this one, and the front still does.
+      21000: { tls: [FRONT] }
+    })).toEqual([
+      `${DECLARED_HOST}/tcp/54321`,
+      `${DECLARED_HOST}/tcp/30004/ws`,
+      `${FRONT}/tls/ws`,
+      `${FRONT}/tls/ws/http-path/${STRAND_PEER_ID}`
+    ]);
+  });
 });
 
 describe('publicTransportAddrs', () => {
@@ -193,6 +218,17 @@ describe('a reach that moves a port stops advertising the old one', () => {
   });
 });
 
+describe('a machine with a TLS front and no declared host', () => {
+  it('advertises the front, and nothing else from the declared set', async () => {
+    const node = await startNode(['/ip4/127.0.0.1/tcp/0/ws']);
+    const bound = boundPorts(node).ws;
+
+    expect(vouchPublicAddrs(node, { hosts: [], ports: { [bound]: { port: bound, tls: [FRONT] } } }, 'control'))
+      .toEqual({ transport: [], observed: [`${FRONT}/tls/ws`] });
+    expect(advertised(node)).toContain(`${FRONT}/tls/ws/p2p/${node.peerId.toString()}`);
+  });
+});
+
 /**
  * The same contract through the public surface a manager uses: the configured reach at
  * start, and a replacement applied to a running node. A `/dns4/` host here, which libp2p
@@ -200,14 +236,14 @@ describe('a reach that moves a port stops advertising the old one', () => {
  * are covered.
  */
 describe('CadreNode public reach', () => {
-  it('advertises the control port at its outside number, and replaces it while running', async () => {
+  it('advertises the control port at its outside number and TLS front, and replaces both while running', async () => {
     const port = await freePort();
     const node = new CadreNode({
       ...createConfig(),
       network: {
-        listenAddrs: [`/ip4/127.0.0.1/tcp/${port}`],
+        listenAddrs: [`/ip4/127.0.0.1/tcp/${port}/ws`],
         publicHosts: [DECLARED_HOST],
-        publicPorts: { [port]: 30000 }
+        publicPorts: { [port]: { port: 30000, tls: [FRONT] } }
       }
     });
 
@@ -215,11 +251,18 @@ describe('CadreNode public reach', () => {
       await node.start();
       const control = node.getControlNode();
       const selfId = control!.peerId.toString();
-      const at = (outside: number): string => `${DECLARED_HOST}/tcp/${outside}/p2p/${selfId}`;
+      const at = (outside: number): string => `${DECLARED_HOST}/tcp/${outside}/ws/p2p/${selfId}`;
+      const atFront = `${FRONT}/tls/ws/p2p/${selfId}`;
 
       // The outside number, not the one it bound: the whole point of the map.
       expect(advertised(control!)).toContain(at(30000));
       expect(advertised(control!)).not.toContain(at(port));
+      expect(advertised(control!)).toContain(atFront);
+
+      // The front goes away: its address is withdrawn and the plain one stays.
+      node.setPublicReach({ hosts: [DECLARED_HOST], ports: { [port]: 30000 } });
+      expect(advertised(control!)).not.toContain(atFront);
+      expect(advertised(control!)).toContain(at(30000));
 
       expect(node.setPublicReach({ hosts: [DECLARED_HOST], ports: { [port]: 30001 } }))
         .toEqual({ hosts: [DECLARED_HOST], ports: { [port]: 30001 } });
@@ -273,6 +316,35 @@ describe('resolvePublicReach', () => {
         .toThrow(/network\.publicPorts/);
     }
   });
+
+  it('spells an entry with no TLS front as the bare number, however it was written', () => {
+    expect(resolvePublicReach({
+      publicHosts: [],
+      publicPorts: { 4001: { port: 30000 }, 4002: { port: 4002, tls: [] }, 4003: { tls: [FRONT] } }
+    })).toEqual({ hosts: [], ports: { 4001: 30000, 4002: 4002, 4003: { tls: [FRONT] } } });
+  });
+
+  it('refuses an object entry that is not a port and TLS fronts, naming what is wrong with it', () => {
+    const refusals: Array<[entry: unknown, message: RegExp]> = [
+      [{}, /network\.publicPorts .*"4001" names neither a port nor a TLS front/],
+      [{ tls: [] }, /network\.publicPorts .*"4001" names neither a port nor a TLS front/],
+      // A misspelling beside a valid key would otherwise be dropped without a word.
+      [{ port: 4001, tsl: [FRONT] }, /network\.publicPorts .*"4001" has an unknown key "tsl"/],
+      [{ port: 70000 }, /network\.publicPorts port 70000 .*"4001"/],
+      [{ tls: FRONT }, /network\.publicPorts tls .*"4001" must be an array/]
+    ];
+    const badFronts = [
+      '/dns4/node.example', '/dns4/node.example/tcp/0', '/dns4/node.example/udp/443', '/dns4/node.example/tcp/443/tls/ws',
+      `/ip4/${ROUTABLE_IP}/tcp/443`, 'node.example:443', '', 443
+    ];
+    for (const front of badFronts) {
+      refusals.push([{ tls: [front] }, /network\.publicPorts tls entry .*"4001" must be a DNS name and a TCP port/]);
+    }
+    for (const [entry, message] of refusals) {
+      expect(() => resolvePublicReach({ publicPorts: { 4001: entry as PortReach } }), JSON.stringify(entry))
+        .toThrow(message);
+    }
+  });
 });
 
 describe('samePublicReach', () => {
@@ -286,6 +358,15 @@ describe('samePublicReach', () => {
     expect(samePublicReach({ hosts: [], ports: { 1: 2 } }, { hosts: [], ports: { 1: 2 } })).toBe(true);
     expect(samePublicReach({ hosts: [], ports: { 1: 2 } }, { hosts: [], ports: { 1: 3 } })).toBe(false);
     expect(samePublicReach({ hosts: [], ports: { 1: 2 } }, { hosts: [], ports: { 1: 2, 4: 5 } })).toBe(false);
+  });
+
+  it('compares TLS fronts in any order, and an entry in either of its forms', () => {
+    const on = (entry: number | PortReach): PublicReach => ({ hosts: [], ports: { 1: entry } });
+    const other = '/dns4/other.example/tcp/443';
+    expect(samePublicReach(on({ port: 2, tls: [FRONT, other] }), on({ port: 2, tls: [other, FRONT] }))).toBe(true);
+    expect(samePublicReach(on(2), on({ port: 2, tls: [] }))).toBe(true);
+    expect(samePublicReach(on(2), on({ port: 2, tls: [FRONT] }))).toBe(false);
+    expect(samePublicReach(on({ tls: [FRONT] }), on({ port: 2, tls: [FRONT] }))).toBe(false);
   });
 });
 

@@ -37,6 +37,7 @@ import type { RedemptionAddressOutcome } from './member-redemption.js';
 import type { ControlRetryAbandonment } from './control-retry.js';
 import type { FormationRejectionCode } from './strand-formation-rejection.js';
 import type { ListenTransportOptions } from './relay-addrs.js';
+import type { PortReach } from './public-address.js';
 import type { NodeClass, PublishedProfile } from './node-class.js';
 import type { NodeRoles } from './node-roles.js';
 import type { NodeExtensionEntry } from './node-extension.js';
@@ -384,21 +385,28 @@ export interface NetworkConfig {
    * dials. The two differ whenever a router or a container publishes an inside port under
    * another number (`-p 30000:4001`, or a router entry that translates).
    *
+   * A value may instead be an object, `{ port?, tls? }`, whose `tls` names the TLS fronts of
+   * that port: reverse proxies that answer `wss://` and pass the WebSocket on to it, for a page
+   * served over HTTPS, which may not open a plain `ws://` connection. A front is announced
+   * whether or not {@link publicHosts} names anything ({@link PortReach}).
+   *
    * **Absent and empty mean different things**, unlike {@link publicHosts} where empty means
    * unset. Absent means no restriction: every bound port is advertised at its own number,
    * which is what a standalone node, a browser and a React Native embedder all get. Present
    * but empty means the declared hosts reach NO port, so no declared-host address is
-   * advertised at all — what a manager says before it has mapped anything.
+   * advertised at all — what a manager says before it has mapped anything. A present map
+   * restricts, so one written to add a front must also list every other port to be announced.
    *
-   * Set by a manager that knows the machine's real port mapping, not by hand: a strand
+   * Usually set by a manager that knows the machine's real port mapping, not by hand: a strand
    * node's direct port is chosen by the operating system, so a map written in a config file
    * cannot name it. A running node's value is replaced through
    * `CadreNode.setPublicReach` rather than by restarting it.
    *
-   * A key or value that is not a whole number in 1..65535 throws at node start, naming the
-   * field and the entry.
+   * A key or port that is not a whole number in 1..65535 throws at node start, naming the field
+   * and the entry, and so does an object that names neither a port nor a front, carries any
+   * other key, or names a front that is not one DNS name and one TCP port.
    */
-  publicPorts?: Record<number, number>;
+  publicPorts?: Record<number, number | PortReach>;
   /**
    * The ONE WebSocket port every strand node of this machine publishes on, routed by the
    * node's peer id in the HTTP path. Unset: each strand node binds a WebSocket port of its

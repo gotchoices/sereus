@@ -179,6 +179,18 @@ describe('config file validation', () => {
     expect(message).toContain('network.publicPorts.4002 must be a whole port number in 1..65535');
   });
 
+  it('accepts a network.publicPorts entry naming a TLS front beside a bare number, and reports a bad one at its own path', async () => {
+    const publicPorts = { 4001: 40001, 4002: { port: 40002, tls: ['/dns4/node.example/tcp/443'] } };
+    await expect(loadValidatedConfig(writeConfig({ ...VALID, network: { publicPorts } }), {}))
+      .resolves.toMatchObject({ network: { publicPorts } });
+
+    const message = await rejection(loadValidatedConfig(
+      writeConfig({ ...VALID, network: { publicPorts: { 4002: { tls: '/dns4/node.example/tcp/443' }, 4003: { tsl: [] } } } }), {},
+    ));
+    expect(message).toContain('network.publicPorts.4002.tls must be a list');
+    expect(message).toContain('unknown key network.publicPorts.4003.tsl');
+  });
+
   // The CLI must never reject its own shipped configs.
   it('accepts the shipped example.cadre.yaml with no environment', async () => {
     await expect(loadValidatedConfig(EXAMPLE_CONFIG, {})).resolves.toMatchObject({ nodeClass: 'server' });

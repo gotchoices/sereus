@@ -1272,6 +1272,7 @@ export {
   publicTransportAddrs,
   expandPublicHostAddrs,
   vouchPublicAddrs,
+  type PortReach,
   type PublicReach,
   type PublicVouch
 } from './public-address.js';

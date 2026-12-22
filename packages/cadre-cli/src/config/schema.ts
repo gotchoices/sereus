@@ -18,7 +18,7 @@
  * of `CliConfig`, and which `CADRE_*` variables can supply a missing key.
  */
 
-import type { ApnsCredentials, BlobHoldPolicy, FcmCredentials, LatencyHint, NodeClass, OverlayTier, PushCredentials, ReactivityRole } from '@serfab/cadre-core';
+import type { ApnsCredentials, BlobHoldPolicy, FcmCredentials, LatencyHint, NodeClass, OverlayTier, PortReach, PushCredentials, ReactivityRole } from '@serfab/cadre-core';
 import {
   type Checker,
   arrayOf,
@@ -178,7 +178,7 @@ function storageCrossFields(
 const MAX_PORT = 65535;
 
 /**
- * A whole number in 1..65535 — what `network.strandWsPort` must be, and each value of
+ * A whole number in 1..65535 — what `network.strandWsPort` must be, and each outside port in
  * `network.publicPorts`.
  *
  * `strandWsPort`'s cross-field rules — the WebSocket entry it needs, the ports it must not
@@ -204,8 +204,22 @@ function portKey(text: string): number | undefined {
 }
 
 /**
- * A mapping of bound port to the port it is reached at from outside — what
- * `network.publicPorts` must be.
+ * The object form of a `network.publicPorts` value. Shape only: that it names at least one of
+ * the two, and that each `tls` entry is a DNS name and a TCP port, is cadre-core's rule
+ * (`validatePublicReach`), as the syntax of a `publicHosts` entry is.
+ */
+const portReach = objectOf<PortReach>({
+  port: portNumber,
+  tls: arrayOf(stringValue),
+});
+
+/** One `network.publicPorts` value, in either of its two forms. */
+const portEntry: Checker<number | PortReach> = (value, keyPath, ctx) =>
+  isPlainObject(value) ? portReach(value, keyPath, ctx) : portNumber(value, keyPath, ctx);
+
+/**
+ * A mapping of bound port to how it is reached from outside — what `network.publicPorts`
+ * must be.
  *
  * Its KEY carries meaning, which no other field table here has: it names a port this machine
  * bound. So both halves of every entry are checked and each is reported at its own path. A
@@ -213,7 +227,7 @@ function portKey(text: string): number | undefined {
  * restriction) and empty (the declared hosts reach no port) say opposite things, and nothing
  * tells which an operator meant by writing neither.
  */
-const portMap: Checker<Record<number, number>> = (value, keyPath, ctx) => {
+const portMap: Checker<Record<number, number | PortReach>> = (value, keyPath, ctx) => {
   if (!isPlainObject(value)) {
     return ctx.fail(
       keyPath,
@@ -221,7 +235,7 @@ const portMap: Checker<Record<number, number>> = (value, keyPath, ctx) => {
     );
   }
   const before = ctx.problems.length;
-  const out: Record<number, number> = {};
+  const out: Record<number, number | PortReach> = {};
   for (const [key, outside] of Object.entries(value)) {
     const entryPath = `${keyPath}.${key}`;
     const bound = portKey(key);
@@ -229,7 +243,7 @@ const portMap: Checker<Record<number, number>> = (value, keyPath, ctx) => {
       ctx.fail(entryPath, `${entryPath} must be keyed by the port this machine bound, a whole number in 1..${MAX_PORT}`);
       continue;
     }
-    const checked = portNumber(outside, entryPath, ctx);
+    const checked = portEntry(outside, entryPath, ctx);
     if (checked !== undefined) out[bound] = checked;
   }
   return ctx.problems.length === before ? out : undefined;

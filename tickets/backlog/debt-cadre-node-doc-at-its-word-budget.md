@@ -175,3 +175,7 @@ It was paid by deleting restatement from three paragraphs elsewhere in the file,
 - The **Strand nodes** bullet restated the `strandWsPort` row's "with the strand's node named in the address path". −22 words.
 
 Two things for whoever does the cut. The payment is the first on this file made by deleting rather than moving — the fourth arm's previous payment moved documentation into `docs/cadre/extensions.md`, which had room, and the counts had no such document available: `docs/cadre/node.md` is the one that owns their meaning and the first arm measured it at 5,998 words in the same chain. And the three deletions are defensible one at a time under "link instead of restating", but they are three unrelated paragraphs edited inside a connection-count change by someone with no reason to have an opinion about them, which is the cost this ticket exists to stop paying.
+
+## All three at the limit (2026-12-22, `public-reach-names-a-tls-front`)
+
+`docs/network/strand-addressing.md`, `docs/cadre/node.md` and `packages/cadre-cli/README.md` each measure exactly **6,000** words by the gate's own count. That ticket added a sentence or a paragraph to each and paid for it by shortening text around it, so the next addition to any of the three needs an equal cut or the split.

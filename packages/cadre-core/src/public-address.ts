@@ -26,6 +26,8 @@
  *   machine reached at an address no interface of it holds (one-to-one NAT, as on EC2).
  *   Naming no port is what makes the setting inheritable by every node on the machine,
  *   which `announceAddrs` / `appendAnnounceAddrs` are not (`strand-network-config.ts`).
+ *   The same arm produces the address of every TLS front the port map names
+ *   ({@link PortReach.tls}), with or without a declared host.
  *
  * ### Which ports a declared host actually reaches
  *
@@ -37,9 +39,20 @@
  * `-p 30000:4001` both need, and the one thing a port-less host prefix cannot carry.
  *
  * Absent means "no restriction", which is every configuration that declares no map: a
- * standalone `cadre-cli`, a browser, a React Native embedder. An empty map means "these
- * hosts reach no port", so nothing is expanded — a manager that has not mapped anything yet
- * says so, rather than advertising addresses it knows are dead.
+ * standalone `cadre-cli`, a browser, a React Native embedder. An empty map means "no port is
+ * reachable", so nothing is expanded — a manager that has not mapped anything yet says so,
+ * rather than advertising addresses it knows are dead.
+ *
+ * ### TLS fronts
+ *
+ * A page served over HTTPS may open only encrypted connections, and a node speaks plain
+ * WebSocket: it never handles TLS or a certificate. A **TLS front** is a reverse proxy the
+ * operator runs that answers `wss://<name>:<port>`, ends the TLS connection, and passes the
+ * WebSocket on to one plain `/ws` port of this machine with the request path kept — the path
+ * is what names the strand node behind the shared WebSocket port. An entry of the map lists
+ * the fronts for its port, and {@link tlsFrontAddrs} turns each into the address to announce.
+ * Those addresses are part of the declared set like any other, so a front that is taken away
+ * is withdrawn by the mechanism below.
  *
  * ### How an address gets published, and unpublished
  *
@@ -116,6 +129,42 @@ const MAX_PORT = 65535;
 const HOST_COMPONENTS = new Set(['ip4', 'ip6', 'ip6zone', 'dns', 'dns4', 'dns6', 'dnsaddr']);
 
 /**
+ * The components a {@link PortReach.tls} entry may name its host with. `dnsaddr` is not one: it
+ * resolves to whole addresses, so a port after it means nothing.
+ */
+const DNS_NAME_COMPONENTS = new Set(['dns', 'dns4', 'dns6']);
+
+/** What a {@link PortReach.tls} entry must be, as every refusal of one words it. */
+const TLS_FRONT_SHAPE = 'a DNS name and a TCP port in 1..65535, such as /dns4/node.example/tcp/443';
+
+/** The components that make a suffix a WebSocket one; whatever follows is the request path. */
+const WEBSOCKET_COMPONENTS = new Set(['ws', 'wss']);
+
+/** What a TLS front adds between its own port and the request path. */
+const TLS_WEBSOCKET = multiaddr('/tls/ws').getComponents();
+
+/**
+ * How one bound port is reached from outside. A bare number `N` in {@link PublicReach.ports}
+ * is short for `{ port: N }`. At least one of the two is named.
+ */
+export interface PortReach {
+  /** The number {@link PublicReach.hosts} reach this port at. Absent: those hosts do not reach it. */
+  port?: number;
+  /**
+   * TLS fronts for this port (module doc → "TLS fronts"), each a DNS name and a TCP port:
+   * `/dns4/node.example/tcp/443`. Announced as `…/tls/ws` plus whatever followed `/ws` in the
+   * bound address, whether or not {@link PublicReach.hosts} is empty. A port that carries no
+   * WebSocket gains nothing from one.
+   *
+   * A DNS name (`dns4`, `dns6` or `dns`) and never an IP. A certificate normally names a DNS
+   * name; and libp2p matches a confirmed public-IPv4 address on its external IP alone (module
+   * doc → "Withdrawal is two calls, not one"), so a TLS and a plain address at one IP would be
+   * confused with each other.
+   */
+  tls?: string[];
+}
+
+/**
  * Where this machine is reachable from outside — the one value every node on it vouches for
  * itself with, and the one value a manager replaces when the machine's reachability changes
  * (`CadreNode.setPublicReach`).
@@ -124,26 +173,31 @@ export interface PublicReach {
   /**
    * Host-only multiaddr prefixes naming NO port — `/dns4/server.example.com`,
    * `/ip4/198.18.7.4`. What `network.publicHosts` holds; empty means the machine declares
-   * none, and then only arm 1 of the module doc runs.
+   * none, and then only the TLS fronts in {@link ports} add to arm 1 of the module doc.
    */
   hosts: string[];
   /**
-   * Which bound ports those hosts reach: key = the port this machine bound, value = the
-   * port number seen from outside. The two differ whenever a router or a container
-   * publishes an inside port under another number.
+   * Which bound ports are reachable, and how: key = the port this machine bound, value = the
+   * port number those hosts reach it at, or a {@link PortReach} that can also name TLS fronts.
+   * The two numbers differ whenever a router or a container publishes an inside port under
+   * another number.
    *
    * **Absent and empty differ.** Absent means no restriction — every bound port, at its own
    * number, which is what every configuration that declares no map gets. Present but empty
-   * means the hosts reach NO port, so nothing is expanded.
+   * means NO port is reachable, so nothing is expanded. A present map restricts, so naming a
+   * front for one port leaves out every bound port the map does not also list.
    */
-  ports?: Record<number, number>;
+  ports?: PortMap;
 }
+
+/** What {@link PublicReach.ports} holds once it is present. */
+type PortMap = Record<number, number | PortReach>;
 
 /** The addresses {@link vouchPublicAddrs} confirms, split by the channel each is confirmed in. */
 export interface PublicVouch {
   /** Arm 1: bound transport addresses whose host is a public IP, confirmed as `transport`. */
   transport: string[];
-  /** Arm 2: declared hosts expanded against the reachable bound ports, confirmed as `observed`. */
+  /** Arm 2: declared hosts and TLS fronts carried onto the reachable bound ports, confirmed as `observed`. */
   observed: string[];
 }
 
@@ -154,8 +208,8 @@ export interface PublicVouch {
  * Fail-fast at node start, as `relayCircuitAddrs` and `resolveAnnounceAddrs` already are. A
  * host entry that does not parse, names nothing, or names anything but a host (a port above
  * all — the whole point of the field is that it names none) throws here rather than silently
- * contributing no address at first use, and so does a port-map key or value that is not a
- * whole number in 1..{@link MAX_PORT}.
+ * contributing no address at first use, and so does a port-map entry that is not on
+ * {@link validatedPorts}' terms.
  *
  * An empty `publicHosts` is "unset" and resolves to `[]`, matching `announce-addrs.ts`. An
  * empty `publicPorts` is NOT unset — see {@link PublicReach.ports}.
@@ -170,7 +224,8 @@ export function resolvePublicReach(network: NetworkConfig | undefined): PublicRe
 /**
  * `reach` validated on the same terms as {@link resolvePublicReach}, as a NEW value — so no
  * caller keeps a handle on what a node has in force, and an already-valid reach passes
- * through this as a copy.
+ * through this as a copy. The port map comes back in one canonical form: an entry that names
+ * no TLS front is a bare number, however it was written.
  *
  * Throws before anything is stored, which is what lets `CadreNode.setPublicReach` leave the
  * value in force untouched when a replacement is malformed.
@@ -187,31 +242,42 @@ export function validatePublicReach(reach: PublicReach): PublicReach {
 
 /**
  * Whether `a` and `b` say the same thing: the same hosts in any order, and the same port map
- * entry for entry. An ABSENT map equals only another absent one — it means "no restriction",
- * which an empty map is the opposite of.
+ * entry for entry, TLS fronts in any order. An ABSENT map equals only another absent one — it
+ * means "no restriction", which an empty map is the opposite of.
  *
  * One definition because two programs compare reaches to decide whether to re-apply one
- * (`cadre-cli` and `cadre-host`), and two spellings of "same" would disagree.
+ * (`cadre-cli` and `cadre-host`), and two spellings of "same" would disagree. Neither side has
+ * to be in {@link validatePublicReach}'s canonical form: `{ port: N }` equals `N`, because a
+ * wrong "different" makes `cadre-host` send the value again on every pass.
  */
 export function samePublicReach(a: PublicReach, b: PublicReach): boolean {
-  return sameHosts(a.hosts, b.hosts) && samePorts(a.ports, b.ports);
+  return sameEntries(a.hosts, b.hosts) && samePorts(a.ports, b.ports);
 }
 
-/** Set equality: the order hosts are declared in changes nothing about reachability. */
-function sameHosts(a: readonly string[], b: readonly string[]): boolean {
+/** Set equality: the order hosts or fronts are declared in changes nothing about reachability. */
+function sameEntries(a: readonly string[], b: readonly string[]): boolean {
   const left = new Set(a);
   const right = new Set(b);
-  return left.size === right.size && [...left].every((host) => right.has(host));
+  return left.size === right.size && [...left].every((entry) => right.has(entry));
 }
 
 /** Entry-for-entry equality, with absent unequal to every present map, the empty one included. */
-function samePorts(a: Record<number, number> | undefined, b: Record<number, number> | undefined): boolean {
+function samePorts(a: PortMap | undefined, b: PortMap | undefined): boolean {
   if (a === undefined || b === undefined) {
     return a === b;
   }
-  const keys = Object.keys(a);
+  const keys = Object.keys(a).map(Number);
   return keys.length === Object.keys(b).length
-    && keys.every((key) => a[Number(key)] === b[Number(key)]);
+    && keys.every((key) => key in b && samePortReach(portReachOf(a[key]), portReachOf(b[key])));
+}
+
+function samePortReach(a: PortReach, b: PortReach): boolean {
+  return a.port === b.port && sameEntries(a.tls ?? [], b.tls ?? []);
+}
+
+/** `entry` in its object form, whichever of the two it was written in. */
+function portReachOf(entry: number | PortReach): PortReach {
+  return typeof entry === 'number' ? { port: entry } : entry;
 }
 
 /** `host` unchanged, having proved {@link hostPrefixComponents} accepts it. */
@@ -221,27 +287,93 @@ function validatedHost(host: string): string {
 }
 
 /**
- * `ports` as a new map, having proved it IS a map and that every key and every value is a
- * whole number in 1..{@link MAX_PORT}. Port `0` is refused on both sides: as a key it names no
- * bound listener (the operating system has already replaced it by the time anything is
- * advertised), and as a value it names no port a peer could dial.
+ * `ports` as a new map, having proved it IS a map, that every key is a whole number in
+ * 1..{@link MAX_PORT}, and that every value is one too or a valid {@link PortReach}. Port `0` is
+ * refused on both sides: as a key it names no bound listener (the operating system has already
+ * replaced it by the time anything is advertised), and as a value it names no port a peer could
+ * dial.
  *
  * The shape is checked as well as the entries, for the reason the host list's `Array.isArray`
  * is: a reach arrives from a manager over a management API, so the static type is a claim
  * rather than a guarantee. Anything that is not a plain object — a number, an array, `null` —
- * would otherwise enumerate as no entries at all and read as "these hosts reach no port",
- * silently withdrawing every address the node had.
+ * would otherwise enumerate as no entries at all and read as "no port is reachable", silently
+ * withdrawing every address the node had.
  */
-function validatedPorts(ports: Record<number, number>): Record<number, number> {
-  if (typeof ports !== 'object' || ports === null || Array.isArray(ports)) {
+function validatedPorts(ports: PortMap): PortMap {
+  if (!isRecord(ports)) {
     throw new Error(`${PUBLIC_PORTS_FIELD} must be an object of bound-port to outside-port entries`);
   }
-  const validated: Record<number, number> = {};
+  const validated: PortMap = {};
   for (const [key, value] of Object.entries(ports)) {
-    validated[validatedPort(key, `key ${JSON.stringify(key)}`)] =
-      validatedPort(value, `value ${JSON.stringify(value)} for key ${JSON.stringify(key)}`);
+    validated[validatedPort(key, `key ${JSON.stringify(key)}`)] = isRecord(value)
+      ? validatedPortReach(value, key)
+      : validatedPort(value, `value ${JSON.stringify(value)} for key ${JSON.stringify(key)}`);
   }
   return validated;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The object form of the entry under `key`, in canonical form: a bare number when it names no
+ * TLS front. Refused when it names neither a port nor a front — an entry that makes its port
+ * reachable by nothing is a mistake, and leaving the key out is how that is said — and when it
+ * carries any other key, so a misspelling is reported rather than dropped.
+ */
+function validatedPortReach(entry: Record<string, unknown>, key: string): number | PortReach {
+  const where = `for key ${JSON.stringify(key)}`;
+  const { port, tls, ...unknown } = entry;
+  const [misspelled] = Object.keys(unknown);
+  if (misspelled !== undefined) {
+    throw new Error(`${PUBLIC_PORTS_FIELD} value ${where} has an unknown key ${JSON.stringify(misspelled)}`
+      + ' — it may name port and tls');
+  }
+  const outside = port === undefined ? undefined : validatedPort(port, `port ${JSON.stringify(port)} ${where}`);
+  const fronts = tls === undefined ? [] : validatedTlsFronts(tls, where);
+  if (fronts.length > 0) {
+    return { ...(outside !== undefined && { port: outside }), tls: fronts };
+  }
+  if (outside === undefined) {
+    throw new Error(`${PUBLIC_PORTS_FIELD} value ${where} names neither a port nor a TLS front`);
+  }
+  return outside;
+}
+
+/** `tls` as a new list, having proved every entry is a TLS front ({@link isTlsFront}). */
+function validatedTlsFronts(tls: unknown, where: string): string[] {
+  if (!Array.isArray(tls)) {
+    throw new Error(`${PUBLIC_PORTS_FIELD} tls ${where} must be an array of ${TLS_FRONT_SHAPE}`);
+  }
+  return tls.map((front: unknown) => {
+    if (!isTlsFront(front)) {
+      throw new Error(`${PUBLIC_PORTS_FIELD} tls entry ${JSON.stringify(front)} ${where} must be ${TLS_FRONT_SHAPE}`);
+    }
+    return front;
+  });
+}
+
+/**
+ * Whether `front` is exactly one DNS name and one TCP port in 1..{@link MAX_PORT}. `unknown`
+ * for the reason {@link validatedPort} takes one.
+ */
+function isTlsFront(front: unknown): front is string {
+  if (typeof front !== 'string') {
+    return false;
+  }
+  let components: Component[];
+  try {
+    components = multiaddr(front).getComponents();
+  } catch {
+    return false;
+  }
+  const [name, port] = components;
+  return components.length === 2
+    && DNS_NAME_COMPONENTS.has(name.name)
+    && port.name === 'tcp'
+    // Only zero is left to refuse: the parser accepts nothing outside 0..65535.
+    && Number(port.value) > 0;
 }
 
 /**
@@ -280,11 +412,13 @@ export function publicTransportAddrs(bound: readonly string[]): string[] {
  * `/dns4/server.example.com/tcp/54321/ws`.
  *
  * `ports` narrows and renumbers that; see {@link reachableSuffix}. Absent, every bound port
- * contributes at its own number.
+ * contributes at its own number. It also names the TLS fronts, whose addresses follow the
+ * hosts' and do not depend on them: with no host at all, the fronts are the whole result
+ * ({@link tlsFrontAddrs}).
  *
  * Suffixes are deduplicated before the expansion, so the several interfaces a
- * `/ip4/0.0.0.0/tcp/0` listener reports — which share one port — yield one entry per host
- * rather than one per interface. A bound address that carries no local port of ours
+ * `/ip4/0.0.0.0/tcp/0` listener reports — which share one port — yield one entry per host and
+ * per front rather than one per interface. A bound address that carries no local port of ours
  * contributes nothing: see {@link portSuffix}.
  *
  * `hosts` is expected to have been through {@link resolvePublicReach}; an entry that has not
@@ -293,23 +427,33 @@ export function publicTransportAddrs(bound: readonly string[]): string[] {
 export function expandPublicHostAddrs(
   hosts: readonly string[],
   bound: readonly string[],
-  ports?: Record<number, number>
+  ports?: PublicReach['ports']
 ): string[] {
+  const suffixes = boundSuffixes(bound);
+  const reachable = suffixes.map((suffix) => reachableSuffix(suffix, ports)).filter((suffix) => suffix !== undefined);
+  const out = new Set<string>();
+  for (const host of hosts) {
+    const prefix = hostPrefixComponents(host);
+    for (const suffix of reachable) {
+      out.add(multiaddr([...prefix, ...suffix]).toString());
+    }
+  }
+  for (const addr of suffixes.flatMap((suffix) => tlsFrontAddrs(suffix, ports))) {
+    out.add(addr);
+  }
+  return [...out];
+}
+
+/** The distinct {@link portSuffix}es of `bound`, in the order given. */
+function boundSuffixes(bound: readonly string[]): Component[][] {
   const suffixes = new Map<string, Component[]>();
   for (const addr of bound) {
-    const suffix = reachableSuffix(portSuffix(addr), ports);
+    const suffix = portSuffix(addr);
     if (suffix) {
       suffixes.set(suffixKey(suffix), suffix);
     }
   }
-  const out = new Set<string>();
-  for (const host of hosts) {
-    const prefix = hostPrefixComponents(host);
-    for (const suffix of suffixes.values()) {
-      out.add(multiaddr([...prefix, ...suffix]).toString());
-    }
-  }
-  return [...out];
+  return [...suffixes.values()];
 }
 
 /**
@@ -317,25 +461,46 @@ export function expandPublicHostAddrs(
  * it at all.
  *
  * With no map, every bound port is reachable at its own number — today's behaviour, and what
- * every configuration that declares no map gets. With one, the suffix's port must be a key,
- * and that key's VALUE replaces it: what a peer dials is the outside number, not the one this
- * machine bound.
+ * every configuration that declares no map gets. With one, the suffix's port must be a key
+ * whose entry names an outside port, and that number replaces it: what a peer dials is the
+ * outside number, not the one this machine bound. An entry that names only TLS fronts leaves
+ * the hosts not reaching the port.
  *
  * NOTE: the map is keyed by port number alone, not by (protocol, port). Every listener a
  * cadre node binds is TCP, so there is nothing to tell apart. If a UDP transport (QUIC) is
  * ever bound, a TCP and a UDP listener that happened to share a number would share one entry
  * — key the map by protocol as well at that point.
  */
-function reachableSuffix(
-  suffix: Component[] | undefined,
-  ports: Record<number, number> | undefined
-): Component[] | undefined {
-  if (!suffix || !ports) {
+function reachableSuffix(suffix: Component[], ports: PublicReach['ports']): Component[] | undefined {
+  if (!ports) {
     return suffix;
   }
-  const port = suffix[0];
-  const outside = ports[Number(port.value)];
-  return outside === undefined ? undefined : [withPortValue(port, outside), ...suffix.slice(1)];
+  const outside = entryFor(suffix, ports)?.port;
+  return outside === undefined ? undefined : [withPortValue(suffix[0], outside), ...suffix.slice(1)];
+}
+
+/**
+ * The address of every TLS front `ports` names for `suffix`'s port: the front, then `/tls/ws`,
+ * then whatever followed the suffix's own WebSocket component — the `/http-path/<peer id>` that
+ * picks one strand node behind a shared port. None for a suffix that carries no WebSocket. A
+ * listener bound as `/tls/ws` or `/wss` comes out the same, since everything up to its WebSocket
+ * component is replaced.
+ */
+function tlsFrontAddrs(suffix: Component[], ports: PublicReach['ports']): string[] {
+  const websocket = suffix.findIndex((component) => WEBSOCKET_COMPONENTS.has(component.name));
+  if (!ports || websocket === -1) {
+    return [];
+  }
+  const fronts = entryFor(suffix, ports)?.tls ?? [];
+  const path = suffix.slice(websocket + 1);
+  return fronts.map((front) =>
+    multiaddr([...multiaddr(front).getComponents(), ...TLS_WEBSOCKET, ...path]).toString());
+}
+
+/** The entry of `ports` for the port `suffix` starts with, or `undefined` when it has none. */
+function entryFor(suffix: Component[], ports: PortMap): PortReach | undefined {
+  const entry = ports[Number(suffix[0].value)];
+  return entry === undefined ? undefined : portReachOf(entry);
 }
 
 /**
@@ -372,9 +537,9 @@ const confirmedDeclared = new WeakMap<object, readonly string[]>();
  *
  * `label` names the node in the log line (`'control'`, or a strand id).
  *
- * NOTE: a declared host adds one advertised address per reachable port-and-transport, so the
- * count is (hosts × reachable suffixes) — two or three in every configuration seen so far,
- * and libp2p's own cap on observed addresses does not apply to a confirmed one. A formation
+ * NOTE: a declared host adds one advertised address per reachable port-and-transport, and a TLS
+ * front one more on a WebSocket port, so the count is (hosts × reachable suffixes) + fronts —
+ * a handful in every configuration seen so far, and libp2p's own cap on observed addresses does not apply to a confirmed one. A formation
  * discloses at most sixteen strand addresses, relayed ones first, so a machine declaring many
  * hosts would start crowding the direct addresses out of that disclosure. If an operator ever
  * needs more than a handful, cap the expansion here.
@@ -390,7 +555,7 @@ export function vouchPublicAddrs(node: Libp2p | null | undefined, reach: PublicR
     const bound = transportAddrs(addressManager);
     const vouch: PublicVouch = {
       transport: publicTransportAddrs(bound),
-      observed: reach.hosts.length === 0 ? [] : expandPublicHostAddrs(reach.hosts, bound, reach.ports)
+      observed: expandPublicHostAddrs(reach.hosts, bound, reach.ports)
     };
     // BEFORE the confirmations, not after: an IP-mapped address is re-verified by the
     // confirmation of ANY address at the same external IP, so a stale mapping left in place
