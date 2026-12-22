@@ -93,7 +93,6 @@ export class ControlWriteProgress {
 			this.tracker.reach(id, 'local');
 			return;
 		}
-		// Untraced first: with it recorded, the blocks that follow do not count the action as pursued.
 		this.tracker.awaitUntraced(id, untraced);
 		this.tracker.awaitBlocks(id, unheld);
 	}
@@ -111,9 +110,9 @@ export class ControlWriteProgress {
  * collection that is already held may have no record of missing copies, so nothing would ever
  * announce it and an action awaiting it would wait for good.
  *
- * NOTE: one collection's blocks can get different answers too (`otherCohorts`), and the answer does
- * not say which block got which. They are then all awaited, though one already held is never
- * announced. If a record is seen waiting on such a block, asking the other machines settles it.
+ * One collection's blocks can get different answers too (`otherCohorts`), and the answer does not say
+ * which block got which. They are then all awaited, though one already held is never announced;
+ * asking the other machines settles it (`block-holdings-prober.ts`).
  */
 function committedBlocks(scope: string, answers: Iterable<WriteDurability | undefined>): CommittedBlocks {
 	const held: AwaitedBlock[] = [];

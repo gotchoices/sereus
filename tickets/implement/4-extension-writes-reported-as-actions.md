@@ -74,3 +74,9 @@ Add "## Extension writes" to `docs/cadre/action-progress.md`. Add one line in `d
 - The shared attribution code is `ControlWriteProgress` (`packages/cadre-core/src/control-write-progress.ts`). `committed(report, actionId)` counts a commit toward `actionId` and always toward `control-writes` as well, so passing the extension's record id gives both. `CadreNode.followControlWrites` makes one instance per control node and does not keep it in a field yet; extensions need the same instance.
 - The plugin reports nothing for the commits `createEmptyCollections` makes, because they do not go through a transaction. `createEmptyCollections` in quereus-plugin-sereus now takes an `onCommitted` callback for them, which `ControlDatabase` uses. `connectToExtension` does not pass one, so the empty collections of a newly installed extension are uncounted until it does.
 - `control:commit-durability` is documented as covering commits on the control database only. Decide whether extension commits emit it too, and update the text in `types.ts` and `docs/cadre/action-progress.md` if they do.
+
+## Note from `block-holdings-probe`
+
+- A commit whose blocks are not known can be counted with `ActionProgressTracker.awaitUntraced(id, count)`. While no named block of the control database is awaited, the node asks its other machines about every block in its own control store, and clears the count once they hold them all. So transactions that left the queue before the extension reopened can be settled that way, rather than by nothing.
+- `awaitUntraced` is for blocks of the control database's storage scope only. If extension collections turn out to be stored in another scope, it does not cover them.
+- An action with untraced blocks now reads `pursuing: true` unless the cadre has no other machine.

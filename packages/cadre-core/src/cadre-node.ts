@@ -3,7 +3,7 @@ import { toString as uint8ArrayToString, fromString as uint8ArrayFromString } fr
 import type { Connection, IdentifyResult, Libp2p, PeerId, PeerUpdate, PrivateKey } from '@libp2p/interface';
 import { peerIdFromString, peerIdFromPrivateKey } from '@libp2p/peer-id';
 import { generateKeyPair } from '@libp2p/crypto/keys';
-import { createLibp2pNode, type NodeStorage, type ReadCacheLease } from '@optimystic/db-p2p';
+import { createLibp2pNode, type IRawStorage, type NodeStorage, type ReadCacheLease } from '@optimystic/db-p2p';
 import { appSchemaRefusalOf, type AppSchemaRefusedError } from '@serfab/quereus-plugin-sereus';
 import { cachedNodeStorage, releaseReadCacheLease } from './node-storage-cache.js';
 import { multiaddr } from '@multiformats/multiaddr';
@@ -117,6 +117,8 @@ import {
 import { MemoryActionProgressStore, type ActionProgressStore } from './action-progress-store.js';
 import type { ControlCommitListeners } from './control-commit-durability.js';
 import { ControlWriteProgress } from './control-write-progress.js';
+import { BlockHoldingsService, askBlockHoldings } from './block-holdings-protocol.js';
+import { BlockHoldingsProber, type ScopeMachines } from './block-holdings-prober.js';
 import { MemoryEnrolledMachineStore, type EnrolledMachineStore } from './enrolled-machine-store.js';
 import {
   JoinedStrandSession,
@@ -1185,6 +1187,10 @@ export class CadreNode implements SAppIdLookup {
    * readable while the node is stopped.
    */
   private actionTracker: ActionProgressTracker | null = null;
+  /** Answers the party's other machines asking which blocks this one holds. */
+  private blockHoldingsService: BlockHoldingsService | null = null;
+  /** Asks them the same about the blocks {@link actionTracker}'s records wait for. */
+  private blockHoldingsProber: BlockHoldingsProber | null = null;
 
   /**
    * PENDING strand membership invitations learned at formation, keyed by strandId — the
@@ -2041,6 +2047,9 @@ export class CadreNode implements SAppIdLookup {
       });
       await this.formationReadinessService.initialize(this.controlNode);
 
+      this.blockHoldingsService = new BlockHoldingsService({ storageOf: (scope) => this.openBlockStorage(scope) });
+      await this.blockHoldingsService.initialize(this.controlNode);
+
       // Answer strand formation for this party from now on. Every machine of a party
       // holds the replicated FormationInvite/FormationUsage rows, so an always-on one can
       // check a token for an inviter that is offline. After the control database is up,
@@ -2109,6 +2118,9 @@ export class CadreNode implements SAppIdLookup {
       // lands the snapshot is empty, which the stream gate treats as cold
       // start and admits.
       void this.refreshMembershipGate('start');
+
+      this.blockHoldingsProber = this.newBlockHoldingsProber(this.controlNode);
+      this.blockHoldingsProber.start();
 
       // Reserve the configured relays LAST, so every step above ran against a
       // cohort of one (see driveControlRelayReservation). Ahead of
@@ -2579,7 +2591,7 @@ export class CadreNode implements SAppIdLookup {
     if (storageRepo) {
       storageRepo.onBlockDurabilityReached((event) => progress.blocksReached(event));
     } else {
-      log('The control node exposes no storage repo; blocks held by other machines are only learned from later commits');
+      log('The control node exposes no storage repo; blocks held by other machines are only learned from later commits and by asking them');
     }
     return {
       connectedMachines: () => [...this.identifiedControlPeers].filter((peerId) => this.isControlCohortMember(peerId)),
@@ -2593,6 +2605,44 @@ export class CadreNode implements SAppIdLookup {
       },
       onCollectionsCreated: (durability) => progress.collectionsCreated(durability),
     };
+  }
+
+  private newBlockHoldingsProber(controlNode: Libp2p): BlockHoldingsProber {
+    const timeoutMs = relayedRequestBudgetMs(this.config.network?.linkRoundTripMs);
+    return new BlockHoldingsProber({
+      tracker: this.requireActionTracker('ask about awaited blocks'),
+      controlScope: controlStorageScope(this.config.controlNetwork.partyId),
+      storageOf: (scope) => this.openBlockStorage(scope),
+      machinesFor: (scope) => this.machinesStoring(scope),
+      ask: (peerId, request) => askBlockHoldings(controlNode, peerId, request, timeoutMs),
+    });
+  }
+
+  /** This machine's raw block storage for `scope` if it is open already. Opens nothing. */
+  private openBlockStorage(scope: string): IRawStorage | undefined {
+    return scope === controlStorageScope(this.config.controlNetwork.partyId)
+      ? this.controlStorage?.storage.blocks
+      : this.strandManager.openBlockStorage(scope);
+  }
+
+  /**
+   * This party's other machines that store `scope`, for {@link blockHoldingsProber}. Another party's
+   * machine in a strand's cohort is never among them: a copy there does not count as held.
+   *
+   * Every cadre machine stores the control database, and the reconcile passes already dial the ones
+   * that are away, so an unconnected one is not dialed again here. For a strand they are all asked,
+   * because in a large cadre this node keeps no control connection to some of them.
+   */
+  private async machinesStoring(scope: string): Promise<ScopeMachines> {
+    if (scope === controlStorageScope(this.config.controlNetwork.partyId)) {
+      const members = [...this.authorizedControlPeers];
+      return {
+        ask: members.filter((peerId) => this.identifiedControlPeers.has(peerId)),
+        offline: members.filter((peerId) => !this.identifiedControlPeers.has(peerId)),
+      };
+    }
+    const { live } = await this.readPartyStrandPeers(scope);
+    return { ask: live.filter(({ serves }) => serves).map(({ peerId }) => peerId), offline: [] };
   }
 
   /**
@@ -6115,7 +6165,8 @@ export class CadreNode implements SAppIdLookup {
   }
 
   /**
-   * Re-evaluate {@link hasReachableControlSibling} and act on its edges: on false→true, drain
+   * Tell the holdings prober which of the party's machines are online, then
+   * re-evaluate {@link hasReachableControlSibling} and act on its edges: on false→true, drain
    * the write-while-alone re-replication queue (single-flight; best-effort, a drain failure is
    * logged, not thrown); on true→false, re-arm, so the next reachable sibling drains again.
    * Called when a peer identifies, when a connection closes, and after every membership refresh,
@@ -6128,6 +6179,8 @@ export class CadreNode implements SAppIdLookup {
     if (!this._running || !this.controlNode) {
       return;
     }
+    this.blockHoldingsProber?.machinesOnline(
+      [...this.identifiedControlPeers].filter((peerId) => this.authorizedControlPeers.has(peerId)));
     const reachable = this.hasReachableControlSibling();
     if (reachable === this.controlSiblingReachable) {
       return;
@@ -6775,6 +6828,8 @@ export class CadreNode implements SAppIdLookup {
 
     // An app waiting on an action hears now that this node will not get it there.
     this.actionTracker?.close();
+    this.blockHoldingsProber?.stop();
+    this.blockHoldingsProber = null;
 
     // Resolve + clear any in-flight wake windows first, so an in-flight check-in
     // or serviceWake unblocks and tears down cleanly rather than firing a stale
@@ -6814,6 +6869,12 @@ export class CadreNode implements SAppIdLookup {
     }
     // Dropped with it: a restarted node reads through a recorder over its new control database.
     this.formationReadinessReader = null;
+
+    // Before the control scope's storage, which it reads, is released.
+    if (this.blockHoldingsService) {
+      await this.blockHoldingsService.shutdown();
+      this.blockHoldingsService = null;
+    }
 
     // Unregister the two redemption handlers, for the same reason.
     if (this.cadreInviteHandler && this.controlNode) {

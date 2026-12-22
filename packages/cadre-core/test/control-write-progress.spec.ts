@@ -44,7 +44,7 @@ describe('ControlWriteProgress', () => {
 		progress.blocksReached({ blockIds: ['b'], rev: 1, actionId: 't1' });
 		for (const id of [action, STANDING]) {
 			expect(tracker.get(id)).toMatchObject({
-				reached: 'local', awaiting: [{ gap: 'blocks-unheld', count: 1 }], pursuing: false, reason: 'blocks-unnamed'
+				reached: 'local', awaiting: [{ gap: 'blocks-unheld', count: 1 }], pursuing: true, reason: 'blocks-unnamed'
 			});
 		}
 	});

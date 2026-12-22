@@ -76,3 +76,11 @@ An action whose target is `held` finishes when the last block it awaits is held.
 - `insertFoundingRows` calls `lockedWithRetry` directly, not `execWrite`. Pass `{ actionId }` as the fourth argument of `lockedWithRetry`.
 - A commit another machine already holds adds nothing to the action and leaves it at `local`, not `held`. When the founding rows and the strand's blocks were all held at commit, no block settles later, so the founding code has to call `reach(id, 'held')` itself once the snapshot is taken.
 - `Libp2pNodeWithRepo.storageRepo` is typed with `onBlockDurabilityReached` already, and `machinesAwaited` / `isHeldElsewhere` are in `packages/cadre-core/src/commit-durability.ts`. `isHeldElsewhere` counts any cohort member, so the own-machine rule here needs its own check.
+
+## Note from `block-holdings-probe`
+
+- Awaiting a strand's blocks is enough to have them asked about: `CadreNode.machinesStoring` picks the party's own machines in that strand, by control peer id. No real-network test covers a strand scope yet, so this ticket's scenario is the first.
+- Do not count strand blocks with `awaitUntraced`. It is for the control database only.
+- A strand that none of the party's other machines runs shows `blocks-unheld` with `pursuing: true`, and nobody is asked. The tracker names `no-other-machine` only when the whole cadre has none.
+- A machine answers for a strand while its storage is open, from its launch until it is stopped, hibernation included. Before that it answers `unavailable`.
+- A block whose latest local revision is its deletion counts as held once some machine has replied, so the snapshot need not leave deleted blocks out.

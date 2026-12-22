@@ -27,8 +27,8 @@
  *    back only public addresses on the requester's own observed host, and refuses a request made
  *    on another peer's behalf, so it cannot be pointed at a third machine. Relay reservations
  *    are decided separately, at the connection gate's reservation hook.
- *  - `members` — wake, strand-addr, the formation-readiness probe, and every protocol a loaded
- *    extension package serves (the `/sereus/ext/` prefix, classed by rule rather than by table —
+ *  - `members` — wake, strand-addr, the formation-readiness and block-holdings probes, and every
+ *    protocol a loaded extension package serves (the `/sereus/ext/` prefix, classed by rule rather than by table —
  *    only `extensionProtocolId` can produce one). Authorized members by the
  *    voucher-anchored LIVE read (`CadreNode.isAuthorizedMember`), the check the first two
  *    handlers made themselves before this guard existed, so moving it here changed nobody's
@@ -98,6 +98,7 @@ import { OWNER_GRANT_PROTOCOL } from './owner-grant-protocol.js';
 import { WAKE_PROTOCOL } from './strand-wake-protocol.js';
 import { STRAND_ADDR_PROTOCOL } from './strand-addr-protocol.js';
 import { FORMATION_READY_PROTOCOL } from './formation-readiness-protocol.js';
+import { BLOCK_HOLDINGS_PROTOCOL } from './block-holdings-protocol.js';
 import { WEBRTC_SIGNALING_PROTOCOL } from './webrtc-upgrade.js';
 import { EXTENSION_PROTOCOL_PREFIX } from './node-extension-protocol.js';
 import { withTimeout } from './control-stream.js';
@@ -183,6 +184,7 @@ export function controlProtocolClasses(partyId: string): ReadonlyMap<string, Con
 		[WAKE_PROTOCOL, 'members'],
 		[STRAND_ADDR_PROTOCOL, 'members'],
 		[FORMATION_READY_PROTOCOL, 'members'],
+		[BLOCK_HOLDINGS_PROTOCOL, 'members'],
 
 		...controlDatabaseProtocols(partyId).map((protocol): [string, ControlProtocolClass] => [protocol, 'members-snapshot']),
 		[`${prefix}/db-p2p/sync/1.0.0`, 'members-snapshot'],

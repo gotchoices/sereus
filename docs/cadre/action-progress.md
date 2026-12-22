@@ -1,6 +1,6 @@
 # Action progress
 
-An app that says "safe to close" has to know whether the thing its user just did would survive this device going away. The node answers that with one stored record for each thing an app asked it to do, one event, and one way to read a record or wait on it. This document covers what a record says and promises. The code is `action-progress.ts` (the types and the tracker), `action-progress-store.ts` and `control-write-progress.ts` in `packages/cadre-core/src/`.
+An app that says "safe to close" has to know whether the thing its user just did would survive this device going away. The node answers that with one stored record for each thing an app asked it to do, one event, and one way to read a record or wait on it. This document covers what a record says and promises. The code is `action-progress.ts` (the types and the tracker), `action-progress-store.ts`, `control-write-progress.ts`, `block-holdings-prober.ts` and `block-holdings-protocol.ts` in `packages/cadre-core/src/`.
 
 Related: [cadre-core API guide](../api.md#action-progress) · [Node-local state](node.md#node-local-state) · [A commit's durability](../strands/writes.md#a-commits-durability) · [Control database replication](control-replication.md)
 
@@ -62,7 +62,7 @@ A party's settings, machines, invitations and strand list are rows of the contro
 
 **With no other machine in the cadre**, an action that waits for blocks shows `no-other-machine` in place of a count, and `pursuing` is false, because nothing the node does can help. The node judges this from its set of authorized members. When a second machine is authorized the same actions wait for that one.
 
-**When a commit's report does not name its blocks**, nothing can follow them. The action shows `blocks-unheld`, counting at least one block for each collection concerned, with reason `blocks-unnamed` and `pursuing` false. Blocks that a commit reports as `torn`, meaning it abandoned them partway, are counted the same way, because no copy of them will ever arrive.
+**When a commit's report does not name its blocks**, nothing can follow them. The action shows `blocks-unheld`, counting at least one block for each collection concerned, with reason `blocks-unnamed`. Blocks that a commit reports as `torn`, meaning it abandoned them partway, are counted the same way, because no copy of them will ever arrive. Both are cleared by [asking about the whole control database](#blocks-that-have-no-name).
 
 ### The commit events
 
@@ -74,6 +74,28 @@ A party's settings, machines, invitations and strand list are rows of the contro
 They mean what the [strand commit events](../strands/writes.md#a-commits-durability) mean, with two differences. `heldElsewhere` says that another machine of this cadre holds the commit, because no other party's machine is ever in the control network's clusters. `awaitedMachines` lists only machines that are connected now, by control peer id.
 
 Most of these commits are the node's own, such as its address record, and a control write does not return its transaction id. The events are for logs and diagnosis. An app that asks whether its settings are safe reads `control-writes`.
+
+## Checking with the other machines
+
+Optimystic announces a block's arrival once, so an action can be left waiting for a block that another machine already holds:
+
+- **After a restart.** A block announced while the node was stopped was announced to nobody.
+- **After a commit reported with `followed` false.** Nothing will announce its blocks, for example because another node keeps the record of the missing copies, or because some blocks of one table were held at once and others were not.
+
+So while any action waits for a block, the node asks the party's other machines which of the awaited blocks they hold, over `/sereus/block-holdings/1.0.0` on the control network. A machine answers from its own storage, so the answer is exact. The action stops waiting for a block once any of them holds it at the awaited revision or a later one.
+
+- **Who is asked.** For the control database, the cadre's machines that are connected. For a strand, the party's own machines that store it. Another party's machine is never asked, because its copy [does not count](#milestones).
+- **When.** At node start for whatever an earlier run left waiting, then at growing intervals while anything is awaited. The intervals start over when one of the party's machines comes online, since it may be the holder.
+- **Who may ask.** Only an authorized member of the cadre ([The classes](control-security.md#the-classes)).
+- **What the record shows meanwhile.** `blocks-unheld`, with `pursuing` true. When none of the machines can be reached, each is also named as `machine-unreachable`.
+
+**It only reads.** The answering machine looks in storage it already has open. It fetches no block and starts, wakes or opens no strand, because an answer that fetched the block would be true only because it was asked. A hibernating strand's storage stays open, so it is answered for. For a strand the machine does not run, it says that it cannot tell, which is not the same as not holding the blocks. Sending the missing blocks is left to the [pushes](control-replication.md).
+
+**A deleted block counts as held** once some machine has answered. No push carries a deletion, so a machine that missed it may never record it, and there is no content to lose.
+
+### Blocks that have no name
+
+A block that no commit report named has no id to ask about. When no other block of the control database is awaited, the node asks about every block in its own copy of that database instead. Once the other machines hold all of those, they hold the unnamed ones too. This is also how `control-writes` returns to `held` after passing the [block limits](#storage-and-retention).
 
 ## Storage and retention
 
@@ -98,10 +120,12 @@ A record dropped by its retention or by `dismissAction` fires no event.
 ## Limits and accepted tradeoffs
 
 - **Only `control-writes` is recorded yet.** Each other kind is begun by its own ticket: `strand-founding-reported-as-an-action`, `invitation-reported-as-an-action` and `machine-added-reported-as-an-action`.
-- **A block announced while the node was stopped stays waited for**, because Optimystic announces each block once. The same can happen to a commit reported with `followed` false. Ticket `block-holdings-probe` adds asking the other machines.
+- **A strand that none of the party's other machines runs** shows `blocks-unheld` with `pursuing` true, not `no-other-machine`. The node cannot tell a machine that has yet to start the strand from one that never will.
+- **A machine whose build has no `block-holdings` protocol** is named as `machine-unreachable`, though it may be connected.
+- **A node with no storage configured cannot be asked**, and cannot ask about blocks that have no name. An action with reason `blocks-unnamed` stays short of `held` there, although `pursuing` is true.
 - **A removed machine's copies still count.** `held` says another machine took the blocks, not that one has them today, so removing the cadre's only other machine leaves `control-writes` at `held` until the next write.
 - **The control schema's own catalog is not counted.** Its commits are not reported, and every machine of the cadre writes the same catalog from the schema it ships with.
 - **An app's own commits on a strand are not actions.** There are too many of them for a stored record each. `strand:commit-durability` and `strand:commit-held` cover each commit ([A commit's durability](../strands/writes.md#a-commits-durability)), and the offline queue already stores the ones that have not been sent.
 - **Past the block limits, an action's progress is given up** rather than counted in part, because a partial list would report `held` too early. A device that writes for a long time with no other machine to hold anything can get there.
-- **`control-writes` cannot end, so past the limit it stays at `local`** with reason `too-many-blocks`, for as long as nothing in the node can say that everything written so far is held. `blocks-unnamed` holds it there the same way. The count it shows then includes the blocks it no longer follows, and can count a rewritten block twice.
+- **`control-writes` cannot end, so past the limit it stays at `local`** with reason `too-many-blocks` until the other machines hold [the whole control database](#blocks-that-have-no-name). The count it shows then includes the blocks it no longer follows, and can count a rewritten block twice.
 - **A device that keeps the records in memory** forgets at a restart what it was waiting for. `control-writes` then starts again at `held`, whether or not another machine took the earlier writes, so an app that shows "safe to close" needs a durable store.

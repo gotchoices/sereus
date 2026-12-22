@@ -1,7 +1,7 @@
 import debug from 'debug';
 import type { Libp2p, PrivateKey } from '@libp2p/interface';
 import type { ICohortReachability } from '@optimystic/db-core';
-import { createLibp2pNode } from '@optimystic/db-p2p';
+import { createLibp2pNode, type IRawStorage } from '@optimystic/db-p2p';
 import { checkAppSchema, appSchemaRefusalOf, STRAND_BLOB_PATH_MODE } from '@serfab/quereus-plugin-sereus';
 import { cachedNodeStorage, releaseReadCacheLease, type CachedNodeStorage } from './node-storage-cache.js';
 import { StrandDatabase, type StrandDatabaseOffline } from './strand-database.js';
@@ -2213,6 +2213,16 @@ export class StrandInstanceManager {
       .filter((connection) => connection.status === 'open')
       .map((connection) => connection.remotePeer.toString()));
     return partyMachines.machines().filter((machine) => !connected.has(machine.strandPeerId));
+  }
+
+  /**
+   * The strand's block store, open on this machine from its launch until it is stopped, hibernation
+   * included. Undefined for any other strand, and nothing is opened to answer: `StorageConfig.open`
+   * would create a store for a strand this machine does not run, and one opened beside a launch in
+   * progress is a second open, which some backends refuse.
+   */
+  openBlockStorage(strandId: string): IRawStorage | undefined {
+    return this.strandStorages.get(strandId)?.storage.blocks;
   }
 
   /**

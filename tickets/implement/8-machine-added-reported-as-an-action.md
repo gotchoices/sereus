@@ -79,3 +79,8 @@ Add it to the topology coverage map. No unit test for the listener.
 
 - `mutateCadrePeer`, which writes the `CadrePeer` row, takes no `actionId`. It wraps `lockedWithRetry`, whose fourth argument is `{ actionId }`; pass it through from `mutateCadrePeer` and from the insert that calls it.
 - Counting the `CadrePeer` commit toward `machine-added` also makes the action wait for that row's blocks, and an ordinary action with target `held` finishes when the last of them is held by any machine. For this kind `held` means that the new machine holds the whole control database, so take only `local` from the commit, or keep the action from finishing on its blocks.
+
+## Note from `block-holdings-probe`
+
+- `BlockHoldingsProber` counts a block as held when any own machine has it, so it cannot say what the new machine holds. Ask that machine directly with `askBlockHoldings(controlNode, peerId, { scope, blocks }, timeoutMs)` from `packages/cadre-core/src/block-holdings-protocol.ts`, at most `MAX_BLOCKS_PER_HOLDINGS_REQUEST` (512) blocks a call. `CadreNode.newBlockHoldingsProber` shows the timeout to use.
+- `unavailable` and `unreachable` say nothing about the blocks. The new machine also refuses the question, which reads as `unreachable`, until it knows this device as a member.
