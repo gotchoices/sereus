@@ -1451,9 +1451,10 @@ export interface CadreNodeConfig {
    * {@link strandNetworkState}: same NON-replicated, per-party, injected-backend shape, and not
    * trust-bearing.
    *
-   * Absent ⇒ an in-memory store is created at start(), and a restarted process reports nothing it
-   * was still waiting for. A new platform needs no new store class: supply a `DurableSlot` and
-   * inject `PersistentActionProgressStore.open(slot, partyId)`.
+   * Absent ⇒ an in-memory store is created at start(), and a restarted process has forgotten what it
+   * was still waiting for: `control-writes` reads `held` again, whatever had not got out. A new
+   * platform needs no new store class: supply a `DurableSlot` and inject
+   * `PersistentActionProgressStore.open(slot, partyId)`.
    */
   actionProgress?: {
     /**

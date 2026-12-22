@@ -78,11 +78,13 @@ export class ControlWriteProgress {
 
 	private count(answers: Iterable<WriteDurability | undefined>, actionId?: string): CommittedBlocks {
 		const blocks = committedBlocks(this.scope, answers);
-		// A block another machine took at this revision settles an earlier write of it too.
-		this.tracker.blocksHeld(this.scope, blocks.held);
 		for (const id of actionId === undefined ? [this.standingId] : [actionId, this.standingId]) {
 			this.attribute(id, blocks);
 		}
+		// A block another machine took at this revision settles an earlier write of it too. After the
+		// blocks above are awaited: settling an action's last wait finishes it, and it would then
+		// ignore the blocks of this same commit that no other machine holds.
+		this.tracker.blocksHeld(this.scope, blocks.held);
 		return blocks;
 	}
 
@@ -108,6 +110,10 @@ export class ControlWriteProgress {
  * Sorted per collection, not on the commit's overall answer, which is its weakest: a block of a
  * collection that is already held may have no record of missing copies, so nothing would ever
  * announce it and an action awaiting it would wait for good.
+ *
+ * NOTE: one collection's blocks can get different answers too (`otherCohorts`), and the answer does
+ * not say which block got which. They are then all awaited, though one already held is never
+ * announced. If a record is seen waiting on such a block, asking the other machines settles it.
  */
 function committedBlocks(scope: string, answers: Iterable<WriteDurability | undefined>): CommittedBlocks {
 	const held: AwaitedBlock[] = [];

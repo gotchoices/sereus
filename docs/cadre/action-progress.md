@@ -62,7 +62,7 @@ A party's settings, machines, invitations and strand list are rows of the contro
 
 **With no other machine in the cadre**, an action that waits for blocks shows `no-other-machine` in place of a count, and `pursuing` is false, because nothing the node does can help. The node judges this from its set of authorized members. When a second machine is authorized the same actions wait for that one.
 
-**When a commit's report does not name its blocks**, nothing can follow them. The action shows `blocks-unheld`, counting at least one block for each collection concerned, with reason `blocks-unnamed` and `pursuing` false.
+**When a commit's report does not name its blocks**, nothing can follow them. The action shows `blocks-unheld`, counting at least one block for each collection concerned, with reason `blocks-unnamed` and `pursuing` false. Blocks that a commit reports as `torn`, meaning it abandoned them partway, are counted the same way, because no copy of them will ever arrive.
 
 ### The commit events
 
@@ -98,10 +98,10 @@ A record dropped by its retention or by `dismissAction` fires no event.
 ## Limits and accepted tradeoffs
 
 - **Only `control-writes` is recorded yet.** Each other kind is begun by its own ticket: `strand-founding-reported-as-an-action`, `invitation-reported-as-an-action` and `machine-added-reported-as-an-action`.
-- **A block announced while the node was stopped stays waited for**, because Optimystic announces each block once. The same holds for blocks no report named. Ticket `block-holdings-probe` adds asking the other machines.
+- **A block announced while the node was stopped stays waited for**, because Optimystic announces each block once. The same can happen to a commit reported with `followed` false. Ticket `block-holdings-probe` adds asking the other machines.
 - **A removed machine's copies still count.** `held` says another machine took the blocks, not that one has them today, so removing the cadre's only other machine leaves `control-writes` at `held` until the next write.
 - **The control schema's own catalog is not counted.** Its commits are not reported, and every machine of the cadre writes the same catalog from the schema it ships with.
 - **An app's own commits on a strand are not actions.** There are too many of them for a stored record each. `strand:commit-durability` and `strand:commit-held` cover each commit ([A commit's durability](../strands/writes.md#a-commits-durability)), and the offline queue already stores the ones that have not been sent.
 - **Past the block limits, an action's progress is given up** rather than counted in part, because a partial list would report `held` too early. A device that writes for a long time with no other machine to hold anything can get there.
 - **`control-writes` cannot end, so past the limit it stays at `local`** with reason `too-many-blocks`, for as long as nothing in the node can say that everything written so far is held. `blocks-unnamed` holds it there the same way. The count it shows then includes the blocks it no longer follows, and can count a rewritten block twice.
-- **A device that keeps the records in memory** reports nothing about what it was waiting for before a restart.
+- **A device that keeps the records in memory** forgets at a restart what it was waiting for. `control-writes` then starts again at `held`, whether or not another machine took the earlier writes, so an app that shows "safe to close" needs a durable store.

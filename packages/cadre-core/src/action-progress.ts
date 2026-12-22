@@ -234,8 +234,8 @@ export class ActionProgressTracker {
 
 	/**
 	 * Note `count` more blocks this device committed that no other machine is known to hold and that
-	 * nothing can follow, because the commit's report did not name them. Zero changes nothing. The
-	 * action stays short of `held` until {@link reach} says everything is held.
+	 * nothing can follow: the commit's report did not name them, or the commit abandoned them. Zero
+	 * changes nothing. The action stays short of `held` until {@link reach} says everything is held.
 	 */
 	awaitUntraced(id: string, count: number): void {
 		const action = count > 0 ? this.live(id) : undefined;

@@ -36,8 +36,8 @@ export interface StoredAction {
 	readonly awaitedBlocks: readonly AwaitedBlock[];
 	/**
 	 * Blocks written that no other machine is known to hold and that nothing follows: the commit's
-	 * report did not name them (at least this many), or, on `control-writes` only, there were too
-	 * many. Above zero, the action is not `held`.
+	 * report did not name them (at least this many), the commit abandoned them, or, on
+	 * `control-writes` only, there were too many. Above zero, the action is not `held`.
 	 */
 	readonly untracedBlocks?: number;
 }
