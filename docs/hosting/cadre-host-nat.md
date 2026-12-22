@@ -105,7 +105,7 @@ A host is named only beside a port it reaches, and a port has an outside number 
 
 ### Ports reached through a TLS front
 
-A browser on an HTTPS page can dial only `wss`. cadre-host does not terminate TLS and holds no certificates. An operator who runs a TLS reverse proxy in front of a node declares, per node and per port, the DNS name and outside port the proxy answers on: one declaration for the node's control WebSocket port, one for its strand port. Each is recorded in `nat.json` beside the manual forwards, and like them is kept when the node respawns and deleted when it is removed.
+A browser on an HTTPS page can dial only `wss`. cadre-host does not terminate TLS and holds no certificates. An operator who runs a TLS reverse proxy in front of a node declares, per node and per port, the DNS name and outside port the proxy answers on: one declaration for the node's control WebSocket port, one for its strand port. The `cadre-host nat forward` command and the reachability card in the web page both record them; the [package README](../../packages/cadre-host/README.md#reach-a-node-from-a-web-page-over-https) has the steps. Each is stored in `nat.json` beside the manual forwards, and like them is kept when the node respawns and deleted when it is removed.
 
 The two may name the same name and port when the proxy routes by path, because the control connection uses the path `/` and each strand node its own `/<peer id>`. For the same reason two nodes may share a strand declaration but never a control one: every node's control connection uses `/`, so a proxy could not tell them apart, and the second is refused.
 

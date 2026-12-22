@@ -5,6 +5,7 @@
  *   - POSTs /nat/test
  *   - PUTs /nat/ddns with the expected body
  *   - PUTs /nat/settings
+ *   - PUTs /nat/nodes/:nodeId/forward with only the keys the flags name
  *   - Exits non-zero when the host is not reachable
  *   - Exits 2 when the reply carries no `x-cadre-host` header (gotchoices/sereus#85)
  *
@@ -244,5 +245,20 @@ describe('cadre-host nat settings', () => {
     expect(result.code).toBe(0);
     expect(stub.requests[0]!.url).toBe('/nat/settings');
     expect(JSON.parse(stub.requests[0]!.body)).toEqual({ upnpEnabled: false });
+  });
+});
+
+describe('cadre-host nat forward', () => {
+  it('PUTs a TLS proxy as typed and a cleared one as null, leaving other keys out', async () => {
+    const result = await runCli([
+      'nat', 'forward', 'owner',
+      '--ws-tls', 'Node.example.org:443',
+      '--clear-strand-tls',
+      '--port', String(stub.port),
+    ]);
+    expect(result.code).toBe(0);
+    expect(stub.requests[0]!.method).toBe('PUT');
+    expect(stub.requests[0]!.url).toBe('/nat/nodes/owner/forward');
+    expect(JSON.parse(stub.requests[0]!.body)).toEqual({ wsTls: 'Node.example.org:443', strandTls: null });
   });
 });

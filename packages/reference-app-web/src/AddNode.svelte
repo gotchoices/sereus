@@ -10,8 +10,8 @@
 	// A browser limit shapes the wording: a page served over HTTPS can dial only `wss://` addresses
 	// (docs/platforms/browser.md, "Transport and reachability"), so a code that carries plain
 	// `ws://` addresses claims from a page on http://localhost and not from a deployed one. The
-	// node's operator puts a `wss` address in the code with cadre-host's `claimAddresses.addrs`
-	// or `cadre code --addr`.
+	// node's operator puts a `wss` address in the code by declaring a TLS proxy to cadre-host
+	// (`cadre-host nat forward --ws-tls`), or with `cadre code --addr`.
 	import { decodeNodeClaimPayload, type NodeClaimPayload } from '@serfab/cadre-core';
 	import { getCadreNode } from './lib/cadre-web.js';
 	import { refreshMachines } from './lib/machines.svelte.js';

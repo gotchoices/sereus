@@ -151,13 +151,13 @@ cadre-host nat status   # network mode, router, external IP, and a verdict per n
 cadre-host nat test     # run the probes again now
 ```
 
-Each node reads `mapped` (UPnP), `manual` (forwarded by you), `direct` (public IP) or `unreachable`. An `unreachable` node says why and what to do. The **Connectivity** page shows the same.
+Each node reads `mapped` (UPnP), `manual` (forwarded by you, or reached only through your [TLS proxy](#reach-a-node-from-a-web-page-over-https)), `direct` (public IP) or `unreachable`. An `unreachable` node says why and what to do. The **Connectivity** page shows the same.
 
 Three cases need a setting made by hand:
 
 - **A cloud machine with a private interface address** whose provider forwards a public IP to it (AWS, GCP): `cadre-host nat settings --network public`.
 - **A machine behind a router that also has a public address** on a second network card or a tunnel: `cadre-host nat settings --network lan`.
-- **Carrier-grade NAT.** If your ISP shares one public address among customers, neither UPnP nor a port forward works, and the status says so. cadre-host cannot make such a node reachable from outside your network.
+- **Carrier-grade NAT.** If your ISP shares one public address among customers, neither UPnP nor a port forward works, and the status says so. cadre-host cannot make such a node reachable from outside your network by itself; a [TLS proxy](#reach-a-node-from-a-web-page-over-https) on a machine outside it can.
 
 The verdicts above cover the two ports a phone dials. **Joining a strand shared by another party uses one more port per node:** every strand a node serves answers behind one shared WebSocket port, which cadre-host takes from 21000–21255 — one port per node, whatever strands come and go. cadre-host maps it over UPnP with the other two; where UPnP is not available, forward the range once ([Forward the strand port range](#forward-the-strand-port-range)). Behind carrier-grade NAT it cannot be opened at all and such a strand stays stuck syncing — see [What each network mode makes joinable](https://github.com/gotchoices/sereus/blob/master/docs/hosting/cadre-host-nat.md#what-each-network-mode-makes-joinable).
 
@@ -172,7 +172,7 @@ The verdicts above cover the two ports a phone dials. **Joining a strand shared 
    ```
 4. cadre-host tells the running node its new address, within a minute, and `nat status` shows the port as `manual`.
 
-`cadre-host nat forward <id> --clear` forgets a forward. cadre-host does not test the forward: it trusts the ports you give it. A node keeps its ports when it restarts, so the router rule stays valid until you remove the node. [Manual port forwarding](https://github.com/gotchoices/sereus/blob/master/docs/hosting/cadre-host-nat.md#manual-port-forwarding) has the details.
+`cadre-host nat forward <id> --clear-tcp --clear-ws` forgets the forwards. cadre-host does not test the forward: it trusts the ports you give it. A node keeps its ports when it restarts, so the router rule stays valid until you remove the node. [Manual port forwarding](https://github.com/gotchoices/sereus/blob/master/docs/hosting/cadre-host-nat.md#manual-port-forwarding) has the details.
 
 ### Forward the strand port range
 
@@ -187,6 +187,37 @@ The ports above are each node's own two. The port a node's **strands** answer on
    ```
 
 `--no-strand-range-forwarded` takes it back. As with the per-node forwards, cadre-host cannot test the rule from inside your network and trusts what you tell it; with the range declared forwarded it stops asking the router over UPnP for those ports.
+
+### Reach a node from a web page over HTTPS
+
+A browser refuses a plain `ws://` connection from a page served over HTTPS, so such a page can reach a node only through a proxy that answers `wss://`. cadre-host does not run that proxy or hold certificates; you run one and tell cadre-host where it answers.
+
+1. Run `cadre-host nat status` and note the internal port on the node's **WebSocket** line and on its **Strands** line.
+2. Set up a reverse proxy that holds the certificate for a DNS name, passes WebSocket upgrades on with the path unchanged, and sends the path `/` to the WebSocket port and every other path to the strand port. With [Caddy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy), on the same machine as the node:
+
+   ```
+   node.example.org {
+     @control path /
+     reverse_proxy @control 127.0.0.1:10004
+     reverse_proxy 127.0.0.1:21000
+   }
+   ```
+
+   Caddy obtains the certificate itself, provided the name's DNS record points at it and ports 80 and 443 reach it.
+3. Tell cadre-host the name and port, the same for both flags:
+
+   ```bash
+   cadre-host nat forward hn_abc123 --ws-tls node.example.org:443 --strand-tls node.example.org:443
+   ```
+
+   Or enter them under **A TLS proxy answers for this node** on the **Connectivity** page.
+
+The node announces the `wss` address within a minute, beside its other addresses, and the next claim code carries it. cadre-host does not test the proxy. `--clear-ws-tls` and `--clear-strand-tls` forget it.
+
+- **Give each further node its own name or port.** Every node's control connection uses the path `/`, so a proxy cannot tell two nodes apart at one name and port, and cadre-host refuses the second.
+- **Never put the proxy in front of a node's health port.** Forwarded requests would look local there, which defeats a check that the caller is on the same machine ([cadre-cli README](https://github.com/gotchoices/sereus/blob/master/packages/cadre-cli/README.md#ports)).
+
+[Ports reached through a TLS front](https://github.com/gotchoices/sereus/blob/master/docs/hosting/cadre-host-nat.md#ports-reached-through-a-tls-front) has the details.
 
 ### Set up dynamic DNS
 
@@ -215,9 +246,9 @@ A phone tries each address in the code in turn, so the code carries only address
 | `{ "lan": "auto" }` | Default. This machine's address on the router's network; none on a public IP. |
 | `{ "lan": "192.168.1.20" }` | Use this LAN address. |
 | `{ "lan": "none" }` | No LAN address; phones use the public address only. |
-| `{ "addrs": ["/dns4/node.example.org/tcp/443/wss"] }` | Use exactly these addresses, for example behind a reverse proxy. |
+| `{ "addrs": ["/dns4/node.example.org/tcp/443/wss"] }` | Use exactly these addresses and no others. |
 
-The next code shown uses the change. Exact `addrs` apply to every node on this host and each code appends that node's own peer id, so leave `/p2p/…` off and either run one node or give each node its own address.
+The next code shown uses the change. Exact `addrs` apply to every node on this host and each code appends that node's own peer id, so leave `/p2p/…` off and use them only on a host with one node. A TLS proxy does not need them: [declare it for the node](#reach-a-node-from-a-web-page-over-https) and the code carries its address beside the others.
 
 ## Push credentials
 
@@ -291,7 +322,7 @@ Start an invitation node again with the same invitation and identity, after no m
 
 ### `cadre-host nat status [--json] [--data-dir <path>]`
 
-Print the network mode, UPnP and router state, the external IP, whether carrier-grade NAT was detected, the overall reachability, the strand port range with the forward to make for it, and the DDNS state. Then, for each node: its verdict, its TCP, WebSocket and strand ports as internal → external with the source of the route, its public addresses, and for an unreachable node the reason and the fix. `--json` prints the raw API response.
+Print the network mode, UPnP and router state, the external IP, whether carrier-grade NAT was detected, the overall reachability, the strand port range with the forward to make for it, and the DDNS state. Then, for each node: its verdict, its TCP, WebSocket and strand ports as internal → external with the source of the route, the TLS proxy declared for a port, its public addresses, and for an unreachable node the reason and the fix. `--json` prints the raw API response.
 
 ### `cadre-host nat test [--json] [--data-dir <path>]`
 
@@ -301,9 +332,9 @@ Run router discovery and the external IP probes again, then print the status.
 
 Set the network mode, turn UPnP on or off, or declare the strand port range forwarded on your router. `auto` (the default) picks `public` when an interface holds a public IPv4 address. Turning UPnP off releases the router's mappings and keeps the ports you forwarded by hand. `--strand-range-forwarded` stops UPnP being asked for the strand ports and treats each as reached at its own number ([Forward the strand port range](#forward-the-strand-port-range)).
 
-### `cadre-host nat forward <nodeId> [--tcp <port>] [--ws <port>] [--clear-tcp] [--clear-ws] [--clear] [--data-dir <path>]`
+### `cadre-host nat forward <nodeId> [--tcp <port>] [--ws <port>] [--ws-tls <name:port>] [--strand-tls <name:port>] [--clear-tcp] [--clear-ws] [--clear-ws-tls] [--clear-strand-tls] [--clear] [--data-dir <path>]`
 
-Record the external ports your router forwards to one node's TCP and WebSocket ports, or forget them. Ports are whole numbers from 1 to 65535. If that changes where the node is reachable, the running node is told within a minute; it is not restarted.
+Record what you set up to reach one node, or forget it. `--tcp` and `--ws` are the external ports your router forwards to the node's TCP and WebSocket ports, whole numbers from 1 to 65535. `--ws-tls` and `--strand-tls` are the DNS name and port, such as `node.example.org:443`, where a [TLS proxy](#reach-a-node-from-a-web-page-over-https) answers for its WebSocket and strand ports. Each flag changes only its own value; `--clear` forgets all four. If that changes where the node is reachable, the running node is told within a minute; it is not restarted.
 
 ### `cadre-host nat ddns set <provider> --hostname <hostname> [--token <token>] [--data-dir <path>]`
 
@@ -436,7 +467,7 @@ A node whose `identity.key` is lost cannot be restored; the owner removes it fro
 
 - **Per-user install only.** `cadre-host install --system` fails. There is no install under a dedicated system user.
 - **No login.** Any account on the machine can call the management API. Do not run cadre-host on a machine with users you do not trust.
-- **Carrier-grade NAT.** A node behind it cannot be reached from outside the home network, because hosted nodes do not use relays. No forward and no UPnP mapping helps, the strand range included.
+- **Carrier-grade NAT.** A node behind it cannot be reached from outside the home network, because hosted nodes do not use relays. No forward and no UPnP mapping helps, the strand range included. A [TLS proxy](#reach-a-node-from-a-web-page-over-https) on a machine outside that network is the one way in.
 - **UPnP only.** NAT-PMP is not supported. UPnP 1.0 and 2.0 routers are both found; forward ports by hand for a router with UPnP turned off.
 - **Updates use `npm install -g`.** They update a global install whose npm prefix your account can write. A folder install is not updated by **Apply**: run `npm install @serfab/cadre-host@latest` in its folder and restart the service.
 - **No storage limit.** A node stores all the shared data of its cadre's strands.

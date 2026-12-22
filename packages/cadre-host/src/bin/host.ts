@@ -791,51 +791,66 @@ withApiTargetOptions(
 interface ForwardOptions extends ApiTargetOptions {
   tcp?: number;
   ws?: number;
+  wsTls?: string;
+  strandTls?: string;
   clearTcp?: boolean;
   clearWs?: boolean;
+  clearWsTls?: boolean;
+  clearStrandTls?: boolean;
   clear?: boolean;
 }
 
 withApiTargetOptions(
   nat
     .command('forward')
-    .description('Tell cadre-host the external ports you forwarded on your router for one node')
+    .description('Tell cadre-host what you set up to reach one node: ports forwarded on your router, TLS proxies in front of it')
     .argument('<nodeId>', 'Node id as `cadre-host nat status` lists it')
     .option('--tcp <port>', "External port your router forwards to the node's TCP port", parsePortOption)
     .option('--ws <port>', "External port your router forwards to the node's WebSocket port", parsePortOption)
+    .option('--ws-tls <name:port>', "DNS name and port your TLS proxy answers on for the node's WebSocket port")
+    .option('--strand-tls <name:port>', "DNS name and port your TLS proxy answers on for the node's strand port")
     .option('--clear-tcp', 'Forget the TCP forward')
     .option('--clear-ws', 'Forget the WebSocket forward')
-    .option('--clear', 'Forget both forwards'),
+    .option('--clear-ws-tls', 'Forget the TLS proxy for the WebSocket port')
+    .option('--clear-strand-tls', 'Forget the TLS proxy for the strand port')
+    .option('--clear', 'Forget both forwards and both TLS proxies'),
 )
   .action(async (nodeId: string, opts: ForwardOptions) => {
     const patch = forwardPatchFrom(opts);
     const path = `/nat/nodes/${encodeURIComponent(nodeId)}/forward`;
     const body = await callJson<NatStatusLike>(resolveApiTarget(opts), path, 'PUT', patch, (error) => (error.code === 'unknown_node'
       ? `No node with id "${nodeId}" runs on this host. Run \`cadre-host nat status\` to list node ids.`
-      : `cadre-host refused the forward: ${error.message} (${error.code})`));
+      : `cadre-host refused the change: ${error.message} (${error.code})`));
     printForwardResult(nodeId, body);
     process.exit(0);
   });
 
-/** The route's patch: a port sets that forward, a clear flag sends `null`. Exits on conflicting or missing flags. */
+/** The route's patch: a value sets that key, a clear flag sends `null`. Exits on conflicting or missing flags. */
 function forwardPatchFrom(opts: ForwardOptions): ManualForwardPatch {
-  const patch: ManualForwardPatch = {};
-  const clears = { tcp: opts.clearTcp === true, ws: opts.clearWs === true };
-  for (const kind of ['tcp', 'ws'] as const) {
-    const value = opts[kind];
-    const clear = opts.clear === true || clears[kind];
-    if (value !== undefined && clear) {
-      console.error(`--${kind} conflicts with ${opts.clear ? '--clear' : `--clear-${kind}`}`);
-      process.exit(1);
-    }
-    if (value !== undefined) patch[kind] = value;
-    else if (clear) patch[kind] = null;
-  }
-  if (Object.keys(patch).length === 0) {
-    console.error('Nothing to change: pass --tcp, --ws, --clear-tcp, --clear-ws or --clear.');
+  const all = opts.clear === true;
+  const patch: ManualForwardPatch = {
+    tcp: setOrCleared('tcp', opts.tcp, opts.clearTcp, all),
+    ws: setOrCleared('ws', opts.ws, opts.clearWs, all),
+    wsTls: setOrCleared('ws-tls', opts.wsTls, opts.clearWsTls, all),
+    strandTls: setOrCleared('strand-tls', opts.strandTls, opts.clearStrandTls, all),
+  };
+  if (Object.values(patch).every((value) => value === undefined)) {
+    console.error(
+      'Nothing to change: pass --tcp, --ws, --ws-tls, --strand-tls, --clear-tcp, --clear-ws, --clear-ws-tls, --clear-strand-tls or --clear.',
+    );
     process.exit(1);
   }
   return patch;
+}
+
+/** What one flag pair asks for: the value, `null` to clear, or `undefined` (left out of the JSON body) for no change. */
+function setOrCleared<T>(flag: string, value: T | undefined, clear: boolean | undefined, clearAll: boolean): T | null | undefined {
+  const cleared = clearAll || clear === true;
+  if (value !== undefined && cleared) {
+    console.error(`--${flag} conflicts with ${clearAll ? '--clear' : `--clear-${flag}`}`);
+    process.exit(1);
+  }
+  return cleared ? null : value;
 }
 
 /** Commander parser for an external port. */

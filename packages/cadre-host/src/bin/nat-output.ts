@@ -24,6 +24,8 @@ export interface NatNodeLike {
   ws?: NatPortRouteLike | null;
   strandWsPort?: NatPortRouteLike | null;
   strandWsPortAssigned?: number | null;
+  wsTls?: string | null;
+  strandTls?: string | null;
   publicAddrs?: string[];
 }
 
@@ -67,7 +69,7 @@ const FIELD_WIDTH = 11;
 
 /**
  * A forward changes where the node is reachable only when it changes the external port or
- * makes a port routable. Either way the running node is told, within the NAT layer's
+ * makes a port routable; a TLS proxy, whenever it is declared, changed or cleared. Either way the running node is told, within the NAT layer's
  * 60-second backstop pass and usually at once; nothing restarts.
  */
 const FORWARD_CORRECTION_NOTE =
@@ -82,7 +84,7 @@ export function printNatStatus(s: NatStatusLike): void {
   for (const n of nodes) printNodeReachability(n, s);
 }
 
-/** The block for the node a forward was saved for, then what happens next. */
+/** The block for the node a forward or TLS proxy was saved for, then what happens next. */
 export function printForwardResult(nodeId: string, s: NatStatusLike): void {
   const node = s.nodes?.find((n) => n.nodeId === nodeId);
   if (node) printNodeReachability(node, s);
@@ -166,8 +168,8 @@ function printDdns(s: NatStatusLike): void {
 function printNodeReachability(n: NatNodeLike, s: NatStatusLike): void {
   console.log(`  ${n.nodeId ?? '?'}: ${n.verdict ?? '?'}${n.running === false ? '  [stopped]' : ''}`);
   printField('TCP', [formatRoute(n.tcp)]);
-  printField('WebSocket', [n.ws ? formatRoute(n.ws) : 'not available']);
-  printField('Strands', [formatStrandRoute(n)]);
+  printField('WebSocket', [n.ws ? formatRoute(n.ws) : 'not available', ...tlsFrontLines(n.wsTls)]);
+  printField('Strands', [formatStrandRoute(n), ...tlsFrontLines(n.strandTls)]);
   printField('Public', n.publicAddrs?.length ? n.publicAddrs : ['none']);
   if (n.reason) printField(n.verdict === 'direct' ? 'Firewall' : 'Why', [n.reason]);
   const advice = forwardAdvice(n, s);
@@ -176,6 +178,11 @@ function printNodeReachability(n: NatNodeLike, s: NatStatusLike): void {
 
 function printField(label: string, values: string[]): void {
   values.forEach((value, i) => console.log(`    ${(i === 0 ? label : '').padEnd(FIELD_WIDTH)}${value}`));
+}
+
+/** The line under a port's route naming the TLS proxy declared for it; none when there is none. */
+function tlsFrontLines(front: string | null | undefined): string[] {
+  return front ? [`TLS proxy at ${front}`] : [];
 }
 
 /** The node's shared strand port, whose absence has two different meanings worth naming. */

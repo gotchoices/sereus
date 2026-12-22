@@ -32,65 +32,101 @@
 
 	const { node, connectivity, header }: Props = $props();
 
+	/** One form's progress. Each form has its own, so saving one leaves the other's typing alone. */
+	interface FormStatus {
+		/** Set on the first keystroke so a status refresh does not overwrite what the user is typing. */
+		edited: boolean;
+		saving: boolean;
+		error: string | null;
+	}
+
 	let tcpText = $state('');
 	let wsText = $state('');
-	/** Set on the first keystroke so a status refresh does not overwrite what the user is typing. */
-	let edited = $state(false);
-	let saving = $state(false);
-	let formError: string | null = $state(null);
+	const forwardForm: FormStatus = $state({ edited: false, saving: false, error: null });
+
+	let wsTlsText = $state('');
+	let strandTlsText = $state('');
+	const tlsForm: FormStatus = $state({ edited: false, saving: false, error: null });
 
 	const storedTcp = $derived(manualPortText(node.tcp));
 	const storedWs = $derived(manualPortText(node.ws));
 	const instruction = $derived(forwardInstruction(node, connectivity));
 	const cgnatBlocked = $derived(connectivity.cgnatDetected && node.verdict === 'unreachable');
 	const hasManual = $derived(storedTcp !== '' || storedWs !== '');
+	const storedWsTls = $derived(node.wsTls ?? '');
+	const storedStrandTls = $derived(node.strandTls ?? '');
+	const hasTls = $derived(storedWsTls !== '' || storedStrandTls !== '');
 
-	// The fields follow the stored forward (saved from another tab or the CLI) until edited.
+	// Each form's fields follow the stored values (saved from another tab or the CLI) until edited.
 	$effect(() => {
 		const tcp = storedTcp;
 		const ws = storedWs;
-		if (edited) return;
+		if (forwardForm.edited) return;
 		tcpText = tcp;
 		wsText = ws;
 	});
+	$effect(() => {
+		const ws = storedWsTls;
+		const strand = storedStrandTls;
+		if (tlsForm.edited) return;
+		wsTlsText = ws;
+		strandTlsText = strand;
+	});
 
-	function save(event: SubmitEvent): void {
+	function saveForwards(event: SubmitEvent): void {
 		event.preventDefault();
 		const tcp = parsePortField(tcpText);
 		const ws = node.ws ? parsePortField(wsText) : null;
 		if (tcp === undefined || ws === undefined) {
-			formError = 'Enter each port as a whole number from 1 to 65535, or leave it blank.';
+			forwardForm.error = 'Enter each port as a whole number from 1 to 65535, or leave it blank.';
 			return;
 		}
-		void submit({ tcp, ws }, 'Saved the forwarded ports');
+		void submit(forwardForm, { tcp, ws }, 'Saved the forwarded ports');
 	}
 
-	function clear(): void {
-		void submit({ tcp: null, ws: null }, 'Cleared the forwarded ports');
+	function clearForwards(): void {
+		void submit(forwardForm, { tcp: null, ws: null }, 'Cleared the forwarded ports');
 	}
 
-	async function submit(patch: ManualForwardPatch, done: string): Promise<void> {
-		saving = true;
-		formError = null;
+	function saveTls(event: SubmitEvent): void {
+		event.preventDefault();
+		void submit(tlsForm, tlsPatch(wsTlsText, strandTlsText), 'Saved the TLS proxy');
+	}
+
+	function clearTls(): void {
+		void submit(tlsForm, tlsPatch('', ''), 'Cleared the TLS proxy');
+	}
+
+	/** Blank clears; anything else goes as typed for the server to judge. A field not shown is left out, so it is never cleared unseen. */
+	function tlsPatch(ws: string, strand: string): ManualForwardPatch {
+		return {
+			...(node.ws && { wsTls: ws.trim() || null }),
+			...(node.strandWsPortAssigned !== null && { strandTls: strand.trim() || null }),
+		};
+	}
+
+	async function submit(form: FormStatus, patch: ManualForwardPatch, done: string): Promise<void> {
+		form.saving = true;
+		form.error = null;
 		try {
 			await saveForward(node.nodeId, patch);
-			edited = false;
+			form.edited = false;
 			pushToast('success', `${done} for ${node.nodeId}`);
 		} catch (err) {
-			reportSaveFailure(err);
+			reportSaveFailure(form, err);
 		} finally {
-			saving = false;
+			form.saving = false;
 		}
 	}
 
-	function reportSaveFailure(err: unknown): void {
+	function reportSaveFailure(form: FormStatus, err: unknown): void {
 		if (err instanceof ApiError && err.code === 'unknown_node') {
 			pushToast('error', `Node ${node.nodeId} is no longer running on this machine.`);
 			void refreshConnectivity();
 			return;
 		}
 		if (err instanceof ApiError && err.code === 'invalid_config') {
-			formError = err.message;
+			form.error = err.message;
 			return;
 		}
 		const code = err instanceof ApiError ? err.code : 'error';
@@ -108,7 +144,9 @@
 	<dl class="kv">
 		<div><dt>TCP</dt><dd>{routeLabel(node.tcp)}</dd></div>
 		<div><dt>WebSocket</dt><dd>{routeLabel(node.ws)}</dd></div>
+		{#if node.wsTls}<div><dt>WebSocket TLS proxy</dt><dd>{node.wsTls}</dd></div>{/if}
 		<div><dt>Strands</dt><dd>{strandRouteLabel(node)}</dd></div>
+		{#if node.strandTls}<div><dt>Strands TLS proxy</dt><dd>{node.strandTls}</dd></div>{/if}
 		<div>
 			<dt>Public addresses</dt>
 			<dd>
@@ -139,7 +177,7 @@
 	{#if node.verdict !== 'direct'}
 	<details open={node.verdict === 'unreachable' || hasManual}>
 		<summary>I forwarded these ports</summary>
-		<form class="forward" onsubmit={save}>
+		<form class="forward" onsubmit={saveForwards}>
 			<div class="fields">
 				<div>
 					<label for={`fwd-tcp-${node.nodeId}`}>External TCP port (to {node.tcp.internalPort})</label>
@@ -150,7 +188,7 @@
 						autocomplete="off"
 						placeholder={String(node.tcp.internalPort)}
 						bind:value={tcpText}
-						oninput={() => (edited = true)}
+						oninput={() => (forwardForm.edited = true)}
 					/>
 				</div>
 				{#if node.ws}
@@ -163,21 +201,69 @@
 							autocomplete="off"
 							placeholder={String(node.ws.internalPort)}
 							bind:value={wsText}
-							oninput={() => (edited = true)}
+							oninput={() => (forwardForm.edited = true)}
 						/>
 					</div>
 				{/if}
 			</div>
-			{#if formError}<p class="error small">{formError}</p>{/if}
+			{#if forwardForm.error}<p class="error small">{forwardForm.error}</p>{/if}
 			<div class="actions">
-				<button type="button" disabled={saving || !hasManual} onclick={clear}>Clear</button>
-				<button type="submit" class="primary" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+				<button type="button" disabled={forwardForm.saving || !hasManual} onclick={clearForwards}>Clear</button>
+				<button type="submit" class="primary" disabled={forwardForm.saving}>{forwardForm.saving ? 'Saving…' : 'Save'}</button>
 			</div>
 			<p class="muted small">
 				A blank field means no forward for that port. If that changes where the node is reachable, the running node is told within a minute; it is not restarted.
 			</p>
 			<p class="muted small">
 				These are the node's own two ports. The port its strands answer on is forwarded as part of the host-wide strand range, on the Connectivity page.
+			</p>
+		</form>
+	</details>
+	{/if}
+
+	{#if node.ws || node.strandWsPortAssigned !== null}
+	<details open={hasTls}>
+		<summary>A TLS proxy answers for this node</summary>
+		<form class="forward" onsubmit={saveTls}>
+			<div class="fields">
+				{#if node.ws}
+					<div>
+						<label for={`tls-ws-${node.nodeId}`}>Name and port for WebSocket (to {node.ws.internalPort})</label>
+						<input
+							id={`tls-ws-${node.nodeId}`}
+							type="text"
+							autocomplete="off"
+							autocapitalize="off"
+							spellcheck="false"
+							placeholder="node.example.org:443"
+							bind:value={wsTlsText}
+							oninput={() => (tlsForm.edited = true)}
+						/>
+					</div>
+				{/if}
+				{#if node.strandWsPortAssigned !== null}
+					<div>
+						<label for={`tls-strand-${node.nodeId}`}>Name and port for strands (to {node.strandWsPortAssigned})</label>
+						<input
+							id={`tls-strand-${node.nodeId}`}
+							type="text"
+							autocomplete="off"
+							autocapitalize="off"
+							spellcheck="false"
+							placeholder="node.example.org:443"
+							bind:value={strandTlsText}
+							oninput={() => (tlsForm.edited = true)}
+						/>
+					</div>
+				{/if}
+			</div>
+			{#if tlsForm.error}<p class="error small">{tlsForm.error}</p>{/if}
+			<div class="actions">
+				<button type="button" disabled={tlsForm.saving || !hasTls} onclick={clearTls}>Clear</button>
+				<button type="submit" class="primary" disabled={tlsForm.saving}>{tlsForm.saving ? 'Saving…' : 'Save'}</button>
+			</div>
+			<p class="muted small">
+				A web page served over HTTPS can reach this node only through a proxy that ends TLS and passes WebSockets on. Enter the name and port the proxy answers on. Both fields may hold the same one when the proxy sends the path / to the WebSocket port and every other path to the strand port. A blank field means no proxy for that port.
 			</p>
 		</form>
 	</details>

@@ -63,13 +63,22 @@ export interface NodeReachability {
 	strandWsPort: PortRoute | null;
 	/** The port the host assigned it out of the strand range; null when the range had no room. */
 	strandWsPortAssigned: number | null;
+	/** `name:port` of the TLS proxy declared for the control WebSocket port; null when none is. */
+	wsTls: string | null;
+	/** `name:port` of the TLS proxy declared for the strand port; null when none is. */
+	strandTls: string | null;
 	publicAddrs: string[];
 }
 
-/** Mirror of the server's `ManualForwardPatch`: the external ports forwarded by hand; `null` clears one. */
+/**
+ * Mirror of the server's `ManualForwardPatch`: the external ports forwarded by hand and the
+ * `name:port` of each TLS proxy. `null` clears a value; an absent key leaves it alone.
+ */
 export interface ManualForwardPatch {
 	tcp?: number | null;
 	ws?: number | null;
+	wsTls?: string | null;
+	strandTls?: string | null;
 }
 
 export type NetworkSetting = 'auto' | 'lan' | 'public';
@@ -429,10 +438,10 @@ export async function refreshConnectivity(): Promise<void> {
 }
 
 /**
- * Store the external ports the user forwarded by hand for one node. The route
+ * Store what the user set up to reach one node: forwarded ports, TLS proxies. The route
  * answers with the whole snapshot, which replaces the slice. Errors reach the
  * caller as `ApiError` (404 `unknown_node` for a node that is gone, 400
- * `invalid_config` for a bad port) so the form can say which.
+ * `invalid_config` for a refused value) so the form can say which.
  */
 export async function saveForward(nodeId: string, patch: ManualForwardPatch): Promise<void> {
 	state.connectivity = await apiPut<NatStatusSnapshot>(`/nat/nodes/${encodeURIComponent(nodeId)}/forward`, patch);
