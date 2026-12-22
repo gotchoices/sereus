@@ -2,17 +2,15 @@
  * Which addresses an invitation names: the few that will reach one of the person's cadrons
  * (the machines of their cadre) from anywhere, in the order a joiner should try them.
  *
- * WORKAROUND(sereus: ranked open invitations, curated published records). cadre-core's
- * `createOpenInvitation` names each other machine's first four addresses in the order the
- * machine published them, and a machine publishes every address libp2p reports, loopback,
- * private and plain TCP first. A cadre-host machine on a VPS so ends up named only by
- * addresses no phone can dial, its public WebSocket address cut. This plans the list itself from the
- * machines' full records, and the app puts it in the invitation before encoding it (the list is
- * not signed; the responder checks only the token).
+ * WORKAROUND(sereus: an option on `createOpenInvitation`). cadre-core's own list names up to four
+ * addresses of each machine, widest reach first, and fills places left over with private, loopback
+ * and plain TCP ones; it knows nothing of the person's preferred cadrons or cap. This plans a
+ * shorter list from the machines' full records, and the app puts it in the invitation before
+ * encoding it (the list is not signed; the responder checks only the token).
  *
  * Pure: the evidence comes in (`BootstrapInput`), the plan goes out. `/sereus` gathers it.
  */
-import { addressKind, ADDRESS_KIND_RANK, reachesAnywhere, type CadronAddressKind } from './address.js';
+import { addressKind, ADDRESS_KIND_RANK, dialsOverTls, reachesAnywhere, type CadronAddressKind } from './address.js';
 
 /** Where an address of a cadron came from, best evidence first. */
 export type AddressSource =
@@ -114,10 +112,15 @@ export interface BootstrapPlan {
 
 const SOURCE_RANK: Record<AddressSource, number> = { connection: 0, record: 1, claim: 2 };
 
+/** Best first: reach, then dialed over TLS, which any app can dial and an HTTPS page must. */
+function byReachThenTls(a: { addr: string; kind: CadronAddressKind }, b: { addr: string; kind: CadronAddressKind }): number {
+	return ADDRESS_KIND_RANK[a.kind] - ADDRESS_KIND_RANK[b.kind] || Number(dialsOverTls(b.addr)) - Number(dialsOverTls(a.addr));
+}
+
 /**
  * The plan: preferred cadrons first (in the person's order), then other always-on cadrons, then
  * the rest, each group newest record first; each cadron's addresses best first (reach, then
- * evidence), loopback and undialable ones never; at most `maxAddrs` in all, one address per
+ * TLS, then evidence), loopback and undialable ones never; at most `maxAddrs` in all, one address per
  * cadron before any cadron gets a second, so a second cadron backs up the first. This device's
  * addresses go in as `prefs.thisDevice` says.
  */
@@ -142,7 +145,7 @@ export function planBootstrap(input: BootstrapInput): BootstrapPlan {
 			const addrs = [...best]
 				.map(([addr, source]) => ({ addr, source, kind: addressKind(addr) }))
 				.filter((a): a is { addr: string; source: AddressSource; kind: CadronAddressKind } => usable(a.kind))
-				.sort((a, b) => ADDRESS_KIND_RANK[a.kind] - ADDRESS_KIND_RANK[b.kind] || SOURCE_RANK[a.source] - SOURCE_RANK[b.source]);
+				.sort((a, b) => byReachThenTls(a, b) || SOURCE_RANK[a.source] - SOURCE_RANK[b.source]);
 			return { ...c, addrs, preferred: preferredAt(c.peerId) !== Infinity };
 		})
 		.filter(c => c.addrs.length > 0)
@@ -153,7 +156,7 @@ export function planBootstrap(input: BootstrapInput): BootstrapPlan {
 	const own = input.thisDevice.addrs
 		.map(addr => ({ addr, kind: addressKind(addr) }))
 		.filter((a): a is { addr: string; kind: CadronAddressKind } => usable(a.kind))
-		.sort((a, b) => ADDRESS_KIND_RANK[a.kind] - ADDRESS_KIND_RANK[b.kind]);
+		.sort(byReachThenTls);
 	const ownEntry = (a: { addr: string; kind: CadronAddressKind }): BootstrapEntry => ({
 		addr: a.addr, peerId: input.thisDevice.peerId, thisDevice: true, kind: a.kind, source: 'this-device', preferred: false, alwaysOn: false,
 	});

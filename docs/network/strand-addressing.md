@@ -102,7 +102,7 @@ The same list is also what the sibling RPC answers with, and the two audiences a
 
 So a node states who it is answering, and the cross-party answer is narrowed to what that joiner could plausibly dial. One rule answers "how widely can this address be dialed", on the classifier shared with the one that picks the addresses a node's claim code carries, so that question has one answer in `@serfab/cadre-core`:
 
-- an address dialable from anywhere — a public address, a DNS name — always crosses, since that is what a machine elsewhere can reach;
+- an address dialable from anywhere — a public address, a DNS name — always crosses, and is listed first so the cap spares it;
 - one dialable only on the network it names crosses only when there is evidence the two machines share that network;
 - one dialable only on a single machine crosses only when the joiner is running on that machine;
 - one whose transport the rule cannot place is withheld rather than guessed about.

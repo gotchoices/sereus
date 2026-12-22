@@ -110,7 +110,9 @@ list is not signed: the responder checks only the token.
 - **Cadrons:** the ones the person marked preferred, in their order; then other always-on cadrons;
   then the rest, each group newest address record first.
 - **Each cadron's addresses:** a public DNS name or IP over a WebSocket first, then a relayed
-  address whose hop to the relay is a WebSocket, then WebRTC. Private addresses only when the person
+  address whose hop to the relay is a WebSocket, then WebRTC. Of two in the same group, one dialed
+  over TLS goes first, even ahead of one this device is connected on: any app can dial it, and a
+  page served over HTTPS can dial no other WebSocket. Private addresses only when the person
   allows them. Never loopback, plain TCP, or a relay reached over plain TCP: no phone can dial those.
 - **The cap:** one address per cadron before any cadron gets a second, at most the person's
   `maxAddrs` (two by default). Fewer addresses make a shorter link and a sparser QR code.
@@ -203,11 +205,9 @@ party coming up or going quiet.
 Each item is a workaround for something cadre-core does not yet do. The source marks each site
 with `WORKAROUND(sereus: …)` naming the same feature.
 
-- **The client replaces cadre-core's bootstrap list.** An open invitation names each sibling's
-  first four addresses in the order the sibling published them, and a sibling publishes every
-  address libp2p reports, loopback, private and plain TCP first, so a cadre-host machine on a
-  server can be named only by addresses no phone can dial. Revisit when open invitations rank
-  addresses, or published address records leave those addresses out.
+- **The client replaces cadre-core's bootstrap list.** cadre-core names up to four addresses of each
+  sibling, private, loopback and plain TCP ones included when places are left, and does not know the
+  person's preferred cadrons or cap. Revisit when `createOpenInvitation` takes a policy for its list.
 - **A just-claimed cadron is named by its claim's addresses.** cadre-core leaves a sibling with no
   address record out of an invitation altogether. Revisit when a claim publishes the first record.
 - **Preferences are per device.** Each of the person's devices keeps its own preferred cadrons and

@@ -39,7 +39,7 @@ describe('addressKind', () => {
 });
 
 describe('planBootstrap', () => {
-	it('names a VPS cadron by its public WebSocket address, not the loopback and private ones cadre-core leads with', () => {
+	it('names a VPS cadron by its public WebSocket address, not the loopback and private ones its record leads with', () => {
 		const plan = planBootstrap({ cadrons: [server()], thisDevice: { peerId: PHONE, addrs: [] }, prefs: prefs({ maxAddrs: 2 }) });
 		expect(plan.entries.map(e => e.addr)).toEqual([`/ip4/203.0.113.10/tcp/10007/ws/p2p/${SERVER}`]);
 		expect(plan.warnings).toEqual([]);
@@ -54,14 +54,16 @@ describe('planBootstrap', () => {
 		expect(plan.warnings).toContain('no-cadron-reachable-from-anywhere');
 	});
 
-	it('reports what it left out: cadron addresses past the cap, then this device', () => {
+	it('names a cadron by its TLS address first, and reports what it left out: its others past the cap, then this device', () => {
+		// The phone is connected to the plain address, which still does not displace the one a web page needs.
+		const plain = `/ip4/203.0.113.10/tcp/10007/ws/p2p/${SERVER}`;
 		const home = { addr: `/dns4/home.example.net/tcp/443/wss/p2p/${SERVER}`, source: 'record' as const };
 		const plan = planBootstrap({
-			cadrons: [server({ addrs: [...serverRecord.map(addr => ({ addr, source: 'record' as const })), home] })],
+			cadrons: [server({ addrs: [...serverRecord.map(addr => ({ addr, source: 'record' as const })), { addr: plain, source: 'connection' }, home] })],
 			thisDevice: { peerId: PHONE, addrs: [phoneRelay] }, prefs: prefs({ maxAddrs: 1 }),
 		});
-		expect(plan.entries.map(e => e.addr)).toEqual([`/ip4/203.0.113.10/tcp/10007/ws/p2p/${SERVER}`]);
-		expect(plan.others.map(e => [e.addr, e.thisDevice])).toEqual([[home.addr, false], [phoneRelay, true]]);
+		expect(plan.entries.map(e => e.addr)).toEqual([home.addr]);
+		expect(plan.others.map(e => [e.addr, e.thisDevice])).toEqual([[plain, false], [phoneRelay, true]]);
 	});
 
 	it('puts this device in the last slot when asked to always', () => {

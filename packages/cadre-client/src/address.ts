@@ -76,6 +76,18 @@ export function reachesAnywhere(kind: CadronAddressKind | null): boolean {
 /** Best first for an invitation: a direct name or public address, then a relay, then WebRTC, then private. */
 export const ADDRESS_KIND_RANK: Record<CadronAddressKind, number> = { name: 0, public: 0, relay: 1, webrtc: 2, private: 3, loopback: 4 };
 
+/**
+ * Whether dialing `addr` opens a TLS WebSocket (`/tls/ws` or `/wss`), the only kind a page served
+ * over HTTPS may open; for a relayed address, whether dialing its relay does. False when `addr`
+ * does not parse. The counterpart of cadre-core's `dialsOverTls`, which this entry point cannot load.
+ */
+export function dialsOverTls(addr: string): boolean {
+	const components = addressComponents(addr) ?? [];
+	const circuit = components.findIndex(c => c.name === 'p2p-circuit');
+	const dialed = new Set((circuit >= 0 ? components.slice(0, circuit) : components).map(c => c.name));
+	return dialed.has('wss') || (dialed.has('tls') && dialed.has('ws'));
+}
+
 /** `anywhere` when at least one address names a public IP or a DNS name, else `home-network`. */
 export function nodeReach(multiaddrs: readonly string[]): NodeReach {
 	return multiaddrs.some(isPublicAddress) ? 'anywhere' : 'home-network';

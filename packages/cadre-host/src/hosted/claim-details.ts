@@ -15,7 +15,7 @@ export interface ClaimDetails {
   /** `encodeNodeClaimPayload` of the three fields below — the text the QR code carries. */
   payload: string;
   peerId: string;
-  /** Public names (or public IPs when there is no name), then the one LAN address; see {@link dialAddressesFor}. */
+  /** Public names, public IPs unless a name is reached without TLS, then the one LAN address; see {@link dialAddressesFor}. */
   multiaddrs: string[];
   /** The NAT layer's verdict for the node, or null when it has no entry yet. A phone at home reaches the LAN address either way. */
   reachability: NodeReachability | null;
@@ -90,7 +90,8 @@ export async function claimLanAddress(
  * - With `exactAddrs`, exactly those, each given the node's peer id.
  * - Otherwise cadre-core's `selectNodeClaimAddresses` over the NAT layer's public addresses
  *   and the node's own (`/status`): WebSocket and relay only (a phone has no TCP), public
- *   names before raw public IPs, and of the private addresses only `lan`. Docker bridges,
+ *   names first, raw public IPs unless some name is reached without TLS, and of the private
+ *   addresses only `lan`. Docker bridges,
  *   VPNs and other interfaces a phone cannot reach are left out.
  */
 function dialAddressesFor({ id, status, ports, addresses, exactAddrs, lan }: ClaimDetailsInput): string[] {

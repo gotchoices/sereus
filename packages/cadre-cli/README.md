@@ -211,7 +211,7 @@ Starts the node and runs until SIGINT or SIGTERM, then stops its servers, the no
 
 Prints the node code that the owner's phone scans to claim this node: `sereus-join:1.<base64url>`, holding the peer ID, addresses and claim secret. Only the code goes to stdout.
 
-The command reads the peer ID and addresses from the running node's `/status`. It exits with code 3 when no node answers, and refuses a node that is not waiting to be claimed. It reads the secret itself, from `claim.secretFile` or `CADRE_CLAIM_SECRET`, so a node started with a different secret refuses the code. By default the code carries public names from `network.appendAnnounceAddrs`, then the machine's primary LAN address.
+It reads the peer ID and addresses from the running node's `/status`. It exits with code 3 when no node answers, and refuses a node not waiting to be claimed. It reads the secret itself, from `claim.secretFile` or `CADRE_CLAIM_SECRET`, so a node started with a different secret refuses the code. By default it carries public names from `network.appendAnnounceAddrs`, public IPs if every name needs TLS, and the primary LAN address.
 
 - `--lan <ip>`, `--no-lan`: Use this LAN address instead of the primary one, or none.
 - `--addr <multiaddr>`: Put exactly these addresses in the code, in order. Repeatable.

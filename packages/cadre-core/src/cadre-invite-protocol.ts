@@ -67,7 +67,11 @@ export const CADRE_INVITE_PROTOCOL = '/sereus/cadre-invite/1.0.0';
 /** What the dialer calls the credential in log lines, deadline labels and error text. */
 const LABEL = 'Cadre invitation';
 
-/** Most addresses a request may carry for the device, and a reply per peer (`sanitizeAddrs`). */
+/**
+ * Most addresses a request may carry for the device, and a reply per peer (`sanitizeAddrs`).
+ * NOTE: the cut keeps the list's own order, bound addresses ahead of announced ones, so a machine
+ * publishing more than 16 can lose its public address; if that is seen, rank by reach before it.
+ */
 const MAX_ADDRS = 16;
 
 /** Most machines an invitation bundle may name; the issuer caps its own list far below this. */
