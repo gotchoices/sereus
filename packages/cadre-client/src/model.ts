@@ -269,21 +269,21 @@ export interface RelaysModel {
 
 /**
  * What a machine of the party is missing before it could answer a join through an invitation,
- * as cadre-core's probe names it (`docs/strands/formation.md` → "Whether a named machine can
- * answer yet"). Re-exported so a screen can label the gaps without importing cadre-core.
+ * as cadre-core names it (`docs/strands/formation.md` → "Whether a named machine can answer
+ * yet"). Re-exported so a screen can label the gaps without importing cadre-core.
  */
 export type { FormationReadinessGap };
 
 /**
- * Whether a new invitation can be handed out with this device about to go quiet. cadre-core
- * asks each machine the invitation names whether it could answer a redemption of it right now
- * (`CadreNode.readInvitationReadiness`); this is that report as one answer about the invitation.
+ * Whether a new invitation can be handed out with this device about to go quiet: the action
+ * cadre-core follows it as (docs/cadre/action-progress.md → "Invitations"), as one answer.
  */
 export interface InvitationReadiness {
 	/**
-	 * - `ready`: another of the party's machines can answer a join through this invitation now,
-	 *   so this device may go quiet;
-	 * - `waiting`: none of them can yet, and `missing` says what they lack;
+	 * - `ready`: another of the party's machines said it can answer a join through this
+	 *   invitation, so this device may go quiet. Never taken back, even once it is used up;
+	 * - `waiting`: none of them can yet, and `missing` says what they lack. Also the answer, for
+	 *   good, for an invitation another of the person's devices published;
 	 * - `no-cadron`: the invitation names no machine but this one, so only this device can ever
 	 *   answer it. Waiting changes nothing: stay open until the guest joins, or add a machine
 	 *   that stays on and make a new invitation;
@@ -293,8 +293,8 @@ export interface InvitationReadiness {
 	state: 'ready' | 'waiting' | 'no-cadron' | 'spent';
 	/**
 	 * What the other machines are missing, each gap once, in the order they reported it. Empty
-	 * unless `state` is `waiting` — and empty there too when no machine answered the probe at
-	 * all (unreachable, or too busy to decide), which a later probe may change.
+	 * unless `state` is `waiting`, and empty there too when no machine has answered: unreachable,
+	 * too busy to decide, or not asked yet.
 	 */
 	missing: readonly FormationReadinessGap[];
 }
@@ -312,18 +312,17 @@ export interface InvitationsModel {
 	bootstrapPlan(): Promise<CadreResult<BootstrapPlan>>;
 	/**
 	 * The invitation with its bootstrap list replaced by the plan's. Never fails: on any problem,
-	 * or an empty plan, it returns the invitation as it came.
+	 * or an empty plan, it returns the invitation as it came. Before or after publishing it; the
+	 * machines whose answer `readiness` waits for are the ones on the new list.
 	 */
-	withBootstrap<T extends { bootstrap: string[] }>(invitation: T): Promise<T>;
+	withBootstrap<T extends { token: string; bootstrap: string[] }>(invitation: T): Promise<T>;
 	/**
-	 * Whether another machine can answer a join through this invitation now. The encoded
-	 * invitation, not a strand id: half the question is whether that invitation's own record has
-	 * reached the machine that would answer.
+	 * Whether another machine can answer a join through this invitation. The encoded invitation,
+	 * not a strand id: half the question is whether that invitation's own record has reached the
+	 * machine that would answer.
 	 *
-	 * Synchronous, over a cache per token: the first read for a token starts cadre-core's probe
-	 * and answers `waiting`, and `changes.invitations` fires when an answer differs from the one
-	 * before. While an answer stays `waiting` the probe repeats on cadre-core's own ladder, and
-	 * only while something is watching, so a subscribed store sees `waiting` turn `ready`.
+	 * Synchronous: it reads the invitation's action as last stored, and asks nothing.
+	 * `changes.invitations` fires when the answer may have changed.
 	 */
 	readiness(token: string): InvitationReadiness;
 	/**
@@ -335,8 +334,8 @@ export interface InvitationsModel {
 	describe(token: string, link?: string): Promise<CadreResult<InvitationText>>;
 	/**
 	 * The encoded invitation with its addresses replaced by `addrs`, in that order: the person's
-	 * own choice for this one invitation. The token and its terms are the same, so a link already
-	 * handed out still works, with the addresses it had. Fails `invalid-address` for an address
+	 * own choice for this one invitation, whose machines `readiness` then waits for. The token and
+	 * its terms are the same, so a link already handed out still works, with the addresses it had. Fails `invalid-address` for an address
 	 * that names no peer, or an empty list.
 	 */
 	rebootstrap(token: string, addrs: readonly string[]): Promise<CadreResult<string>>;

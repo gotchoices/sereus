@@ -25,11 +25,12 @@
  * any later change here.
  *
  * It classifies with {@link decideFormationReadiness}, the same walk the
- * `/sereus/formation-ready/1.0.0` probe answers with, over the same five injected reads. That
+ * `/sereus/formation-ready/1.0.0` probe answers with, over the same six injected reads. That
  * walk already orders the gaps the way a real redemption fails through them, so one shared
  * function keeps the hold's idea of "not yet" from drifting from the probe's, and from the
- * issuance both predict. Six rejection codes are therefore held — `token-unknown`,
- * `host-strand-unknown`, `host-party-key-missing`, `host-strand-not-running`, the
+ * issuance both predict. Seven rejection codes are therefore held — `token-unknown`,
+ * `host-strand-unknown`, `host-party-key-missing`, `host-strand-not-running`,
+ * `control-data-unreachable` where this machine lacks a starting block of the control database, the
  * database-still-building case of `host-strand-unavailable`, and the unenrolled-key case of
  * `approval-invalid` — and nothing else is: `spent` ends a hold at once, because no amount of
  * waiting makes an expired or used-up invitation redeemable, and `host-strand-invite-refused`
@@ -38,8 +39,8 @@
  *
  * The approval gap is the one held code a redemption calls FINAL, and holding it is the point:
  * the walk reaches it only when the party enrolled no approval key THAT THIS MACHINE CAN SEE,
- * which on a machine seconds behind the inviting phone is a replication lag like the other
- * four. The hook's own answer is not held and cannot be — see
+ * which on a machine seconds behind the inviting phone is a replication lag like the others. The
+ * hook's own answer is not held and cannot be — see
  * {@link decideFormationReadiness} → "What the walk cannot test".
  *
  * ## What wakes a hold
@@ -52,7 +53,7 @@
  * ({@link FormationHoldOptions.subscribeStorageChanges}, the strand watcher's wake source),
  * debounced the same way: every record a hold waits for arrives as blocks landing in that
  * store, the first row of a table included, and the strand runtime going live is itself driven
- * by the strand watcher that same feed wakes. One feed covers all six gaps. Generalizing the
+ * by the strand watcher that same feed wakes. One feed covers all seven gaps. Generalizing the
  * seam belongs to that debt ticket; a second instance here is evidence for it, not a reason to
  * build its fix.
  *
@@ -157,8 +158,7 @@ export interface FormationHoldRequest {
 /** What {@link FormationHold} needs from its host (`CadreNode`), injected so it is testable alone. */
 export interface FormationHoldOptions {
   /**
-   * The five reads {@link decideFormationReadiness} walks — the same ones a redemption makes,
-   * and the same ones the readiness probe is answered from.
+   * The six reads {@link decideFormationReadiness} walks, and the same ones the readiness probe is answered from.
    */
   reads: FormationReadinessReads;
   /**
@@ -188,8 +188,8 @@ export interface FormationHoldOptions {
  * {@link wait} resolves on the first notify after it was called, at `withinMs`, or when the
  * session's signal aborts.
  *
- * A notify arriving while the hold is mid-walk is LATCHED rather than lost. The walk is up to five
- * control reads, so a record landing during one must make the next wait return at once instead of
+ * A notify arriving while the hold is mid-walk is LATCHED rather than lost. The walk is up to six
+ * reads, so a record landing during one must make the next wait return at once instead of
  * sitting out the rest of the allowance — which is also why the waiter is registered before
  * the first walk rather than after it. An ABORT during a walk is checked the same way, since
  * `addEventListener` never fires for a signal that has already aborted.

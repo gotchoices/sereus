@@ -28,7 +28,7 @@ async function writeFor(owner: SelfOwnerNode, actionId: string): Promise<void> {
 	const message = buildAuthorizationMessage(VALIDATION_KEY, 'add', owner.node.partyId, [key, stampId]);
 	await owner.node.getControlDatabase()!.execWrite(
 		`insert into ${VALIDATION_KEY} (Key, StampId) with context OwnerKey = ?, Signature = ? values (?, ?)`,
-		[publicKeyB64, signAs({ publicKey: publicKeyB64, privateKey: privateKeyB64 }, message), key, stampId], 'test-write', { actionId });
+		[publicKeyB64, signAs({ publicKey: publicKeyB64, privateKey: privateKeyB64 }, message), key, stampId], 'test-write', { actionIds: [actionId] });
 }
 
 /** Nothing public begins an action of this kind, so the spec begins one where the node's own code would. */
@@ -82,7 +82,7 @@ describe('control commits', () => {
 		const together = beginAction(node, 'written-together');
 		await writeFor(owner, together);
 		expect(commits.at(-1)).toMatchObject({ heldElsewhere: true, awaitedMachines: [] });
-		expect(node.actionProgress(together)).toMatchObject({ reached: 'local', awaiting: [] });
+		expect(node.actionProgress(together)).toMatchObject({ reached: 'held', outcome: 'finished', awaiting: [] });
 		expect(node.actionProgress('control-writes')).toMatchObject({ reached: 'held', awaiting: [] });
 	}, 150_000);
 });

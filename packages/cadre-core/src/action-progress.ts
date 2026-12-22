@@ -8,7 +8,8 @@ import debug from 'debug';
 import { canonicalJson } from './canonical-json.js';
 import { isControlStorageScope } from './storage-scope.js';
 import { defaultTimeoutScheduler } from './timeout-scheduler.js';
-import type { ActionProgressStore, AwaitedBlock, ExtensionQueue, StoredAction } from './action-progress-store.js';
+import type { ActionProgressStore, AwaitedBlock, ExtensionQueue, InvitationToAsk, StoredAction } from './action-progress-store.js';
+import type { FormationReadinessGap } from './types.js';
 
 const log = debug('sereus:cadre:action-progress');
 
@@ -30,6 +31,8 @@ export type ActionGap =
 	/** The cadre has no other machine to hold anything. */
 	| { readonly gap: 'no-other-machine' }
 	| { readonly gap: 'machine-unreachable'; readonly peerId: string }
+	/** What the machine `peerId`, which an invitation names, lacks before it could answer the guest. */
+	| { readonly gap: FormationReadinessGap; readonly peerId: string }
 	/** Transactions saved in the extension's write queue on this device and not yet committed to the cadre's machines. */
 	| { readonly gap: 'queued'; readonly count: number; readonly extensionId: string }
 	/** Transactions the extension's write queue gave up. They will never be held; the app clears each with `offline.acknowledge`. */
@@ -122,6 +125,7 @@ interface ActionChanges {
 	readonly untracedBlocks?: number;
 	readonly blocksDue?: boolean;
 	readonly queues?: readonly ExtensionQueue[];
+	readonly invitation?: InvitationToAsk;
 }
 
 /** How {@link ActionProgressTracker.begin} starts an action. */
@@ -130,6 +134,8 @@ export interface BeginOptions {
 	readonly startOver?: boolean;
 	/** The action names some of its blocks later, with {@link ActionProgressTracker.awaitLastBlocks}. */
 	readonly blocksDue?: boolean;
+	/** For an `invitation`: what asking its machines takes. */
+	readonly invitation?: InvitationToAsk;
 }
 
 /** What an extension's write queue is doing about the transactions it holds. Not stored: a restarted node learns it afresh. */
@@ -205,7 +211,7 @@ export class ActionProgressTracker {
 		kind: ActionKind,
 		subject: string,
 		target: ActionMilestone,
-		{ startOver = isStanding(kind), blocksDue = false }: BeginOptions = {}
+		{ startOver = isStanding(kind), blocksDue = false, invitation }: BeginOptions = {}
 	): ActionProgress {
 		const id = actionId(kind, subject);
 		const existing = this.get(id);
@@ -216,7 +222,8 @@ export class ActionProgressTracker {
 		const action = withRules({
 			progress: { id, kind, subject, startedAt: now, updatedAt: now, target, awaiting: [], pursuing: true },
 			awaitedBlocks: [],
-			...(blocksDue && { blocksDue })
+			...(blocksDue && { blocksDue }),
+			...(invitation && { invitation })
 		});
 		const progress = frozenProgress(action.progress);
 		void this.save({ ...action, progress }, true);
@@ -226,9 +233,6 @@ export class ActionProgressTracker {
 	/**
 	 * Record a milestone the caller knows is reached. From `held` on, that includes every block the
 	 * action still awaited, so they are dropped. The action finishes at its target.
-	 *
-	 * `local` on a standing record says a write committed with nothing to wait for: the record is
-	 * `held` unless an earlier write still waits.
 	 */
 	reach(id: string, milestone: ActionMilestone): void {
 		const action = this.live(id);
@@ -247,11 +251,54 @@ export class ActionProgressTracker {
 		});
 	}
 
-	/** Replace the gaps the caller names. The count of awaited blocks is the tracker's own and is kept ({@link gapsOf}). */
+	/**
+	 * A write made for the action committed, and other machines hold every block of it already. The
+	 * action is `held` with it, unless it waits for other blocks or has some still to name.
+	 */
+	committedHeld(id: string): void {
+		this.reach(id, 'local');
+		const action = this.store.get(id);
+		if (action && action.progress.outcome === undefined && !isStanding(action.progress.kind) && unheldCount(action) === 0) {
+			this.reach(id, 'held');
+		}
+	}
+
+	/** Replace the gaps the caller names. Those of the blocks awaited are the tracker's own and are kept ({@link gapsOf}). */
 	setAwaiting(id: string, gaps: readonly ActionGap[], pursuing: boolean): void {
 		const action = this.live(id);
 		if (action) {
-			this.apply(action, { progress: { awaiting: gaps, pursuing } });
+			const awaiting = unheldCount(action) > 0 ? this.withMachineGap(gaps) : gaps;
+			this.apply(action, { progress: { awaiting, pursuing } });
+		}
+	}
+
+	/** What asking the machines of the invitation `id` takes, or undefined once it has ended. */
+	invitation(id: string): InvitationToAsk | undefined {
+		const action = this.store.get(id);
+		return action?.progress.outcome === undefined ? action?.invitation : undefined;
+	}
+
+	/**
+	 * The invitation `id` is handed out naming `machines` from now on. What the earlier ones lacked says
+	 * nothing about these. An action finished on the word of a machine that may no longer be named starts
+	 * again from `held`; one that ended otherwise stays ended.
+	 */
+	nameMachines(id: string, machines: readonly string[]): void {
+		const action = this.store.get(id);
+		if (!action?.invitation) {
+			return;
+		}
+		const { progress, invitation: { machines: before, ...rest } } = action;
+		const invitation = { ...rest, machines };
+		const stillNamed = before.every((peerId) => machines.includes(peerId));
+		if (progress.outcome === 'finished' && !stillNamed) {
+			this.begin(progress.kind, progress.subject, progress.target, { startOver: true, invitation });
+			this.reach(id, 'held');
+		} else if (progress.outcome !== undefined || (stillNamed && before.length === machines.length)) {
+			this.apply(action, { invitation });
+		} else {
+			const awaiting = unheldCount(action) > 0 ? this.withMachineGap([]) : [];
+			this.apply(action, { invitation, progress: { awaiting, pursuing: true } });
 		}
 	}
 
@@ -340,9 +387,12 @@ export class ActionProgressTracker {
 			const action = this.store.get(id);
 			if (action && action.progress.outcome === undefined && awaitsBlocksOf(action, scope)) {
 				this.followed.add(id);
-				const others = action.progress.awaiting.filter(({ gap }) => gap !== 'machine-unreachable');
-				const awaiting = [...others, ...this.unreachableFor(action)];
-				this.apply(action, { progress: { awaiting, pursuing: !namesNoOtherMachine(others) || this.isSending(action) } });
+				const { awaiting: named, target } = action.progress;
+				// Past `held` the machines out of reach are those the milestone waits on, which its own asking names.
+				const awaiting = rank(target) > rank('held')
+					? named
+					: [...named.filter(({ gap }) => gap !== 'machine-unreachable'), ...this.unreachableFor(action)];
+				this.apply(action, { progress: { awaiting, pursuing: !namesNoOtherMachine(awaiting) || this.isSending(action) } });
 			}
 		}
 	}
@@ -636,7 +686,7 @@ export class ActionProgressTracker {
 		const next = withRules({ ...current, ...changes, progress: { ...current.progress, ...changes.progress } });
 		const changed = !sameProgress(current.progress, next.progress);
 		const blocksChanged = !sameBlocks(current, next);
-		if (!changed && !blocksChanged && sameQueues(current.queues, next.queues)) {
+		if (!changed && !blocksChanged && sameQueues(current.queues, next.queues) && sameInvitation(current, next)) {
 			return;
 		}
 		const progress = changed ? frozenProgress({ ...next.progress, updatedAt: Date.now() }) : current.progress;
@@ -777,7 +827,8 @@ function withRules(action: StoredAction): StoredAction {
 	const standing = isStanding(progress.kind);
 	const reached = standing ? (awaiting.length === 0 ? 'held' : 'local') : progress.reached;
 	if (rank(reached) < rank(progress.target)) {
-		return { ...action, progress: { ...progress, reached, awaiting } };
+		const pursuing = progress.pursuing && (standing || !namesNoOtherMachine(awaiting));
+		return { ...action, progress: { ...progress, reached, awaiting, pursuing } };
 	}
 	return {
 		...action,
@@ -793,6 +844,9 @@ function gapsOf(action: StoredAction): readonly ActionGap[] {
 	const { kind, awaiting } = action.progress;
 	if (isStanding(kind)) {
 		return standingGapsOf(action);
+	}
+	if (namesOnlyThisMachine(action)) {
+		return [{ gap: 'no-other-machine' }];
 	}
 	const unheld = unheldCount(action);
 	if (unheld === 0) {
@@ -850,6 +904,11 @@ function awaitsBlocksOf({ awaitedBlocks, untracedBlocks }: StoredAction, scope: 
 	return awaitedBlocks.some((block) => block.scope === scope) || (!!untracedBlocks && isControlStorageScope(scope));
 }
 
+/** An invitation no other machine can ever answer, whatever machines the cadre has or gains. */
+function namesOnlyThisMachine({ invitation }: StoredAction): boolean {
+	return invitation?.machines.length === 0;
+}
+
 function namesNoOtherMachine(gaps: readonly ActionGap[]): boolean {
 	return gaps.some(({ gap }) => gap === 'no-other-machine');
 }
@@ -892,6 +951,10 @@ function sameBlocks(a: StoredAction, b: StoredAction): boolean {
 
 function sameQueues(a: readonly ExtensionQueue[] = [], b: readonly ExtensionQueue[] = []): boolean {
 	return a === b || canonicalJson(a) === canonicalJson(b);
+}
+
+function sameInvitation({ invitation: a }: StoredAction, { invitation: b }: StoredAction): boolean {
+	return a === b || canonicalJson(a ?? {}) === canonicalJson(b ?? {});
 }
 
 function sameProgress(a: ActionProgress, b: ActionProgress): boolean {

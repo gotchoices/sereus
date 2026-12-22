@@ -49,7 +49,7 @@ export class ExtensionWriteProgress {
 		// Never unsubscribed: the listeners live on this connection and end with it.
 		onCommitDurability((report) => {
 			if (this.isFollowed(queue)) {
-				this.commits.committed(report, recordId);
+				this.commits.committed(report, [recordId]);
 			}
 		});
 		onCommitFullyHeld((held) => this.commits.commitHeld(held));
@@ -64,7 +64,7 @@ export class ExtensionWriteProgress {
 
 	/** An empty collection was committed for a table of the extension, outside any transaction. */
 	collectionCreated(extensionId: string, durability: WriteDurability | undefined): void {
-		this.commits.collectionsCreated([durability], actionId('extension-writes', extensionId));
+		this.commits.collectionsCreated([durability], [actionId('extension-writes', extensionId)]);
 	}
 
 	/** The extensions with a record that has not ended, whether or not they are open. */
@@ -115,7 +115,7 @@ export class ExtensionWriteProgress {
 	/** A transaction left the queue while nothing here listened. `outcome` is what the queue kept of it. */
 	private leftUnseen(queue: FollowedQueue, outcome: QueuedTransactionStatus | undefined): void {
 		if (outcome?.kind === 'committed') {
-			this.commits.committed(outcome, queue.recordId);
+			this.commits.committed(outcome, [queue.recordId]);
 		} else if (outcome?.kind === 'failed') {
 			this.countCommittedPart(queue, outcome);
 		} else {

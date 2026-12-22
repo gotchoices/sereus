@@ -28,8 +28,8 @@ describe('ControlWriteProgress', () => {
 	});
 
 	it('does not finish an action on a commit that settles its earlier block and writes one only this machine holds', () => {
-		progress.committed(commit('t1', { Strand: onlyHere({ a: 1 }) }), action);
-		progress.committed(commit('t2', { Strand: everywhere({ a: 2 }), Peer: onlyHere({ b: 1 }) }), action);
+		progress.committed(commit('t1', { Strand: onlyHere({ a: 1 }) }), [action]);
+		progress.committed(commit('t2', { Strand: everywhere({ a: 2 }), Peer: onlyHere({ b: 1 }) }), [action]);
 		for (const id of [action, STANDING]) {
 			expect(tracker.get(id)).toMatchObject({ reached: 'local', awaiting: [{ gap: 'blocks-unheld', count: 1 }] });
 		}
@@ -40,7 +40,7 @@ describe('ControlWriteProgress', () => {
 	});
 
 	it('stays short of held after a report that names no blocks, whatever else is held', () => {
-		progress.committed(commit('t1', { Strand: undefined, Peer: onlyHere({ b: 1 }) }, false), action);
+		progress.committed(commit('t1', { Strand: undefined, Peer: onlyHere({ b: 1 }) }, false), [action]);
 		progress.blocksReached({ blockIds: ['b'], rev: 1, actionId: 't1' });
 		for (const id of [action, STANDING]) {
 			expect(tracker.get(id)).toMatchObject({
@@ -51,7 +51,7 @@ describe('ControlWriteProgress', () => {
 
 	it('settles a commit whose blocks were announced before its own report', () => {
 		progress.blocksReached({ blockIds: ['a'], rev: 1, actionId: 't1' });
-		progress.committed(commit('t1', { Strand: onlyHere({ a: 1 }) }), action);
+		progress.committed(commit('t1', { Strand: onlyHere({ a: 1 }) }), [action]);
 		expect(tracker.get(action)).toMatchObject({ reached: 'local' });
 		progress.commitHeld({ transactionId: 't1' });
 		expect(tracker.get(action)).toMatchObject({ reached: 'held', outcome: 'finished' });

@@ -4,10 +4,11 @@
  */
 import { describe, expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
-import { MachineRemovalRefusedError, type CadreNode, type FormationReadinessReport, type MachineFormationReadiness } from '@serfab/cadre-core';
+import { invitationActionId, MachineRemovalRefusedError, type ActionProgress, type CadreNode } from '@serfab/cadre-core';
 import type { InvitationReadiness } from '../../src/model.js';
-import { createCadreClient, type CadreClient } from '../../src/sereus/client.js';
+import { createCadreClient } from '../../src/sereus/client.js';
 import type { CadreHost } from '../../src/sereus/host.js';
+import { invitationReadinessStore } from '../../src/stores.js';
 
 type Machine = { peerId: string; isSelf: boolean; trusted: boolean; alwaysOn: boolean | null; lastPublishedAt: number | null };
 
@@ -268,11 +269,14 @@ describe('changing one invitation\'s addresses', () => {
 		encodeInvitation: (i: unknown) => JSON.stringify(i),
 	};
 
-	it('re-encodes the same token with the chosen list, in order, once each', async () => {
-		const client = createCadreClient(fakeHost({ extra: codec }));
+	it('re-encodes the same token with the chosen list, in order, once each, and has its action follow that list', async () => {
+		const named: string[][] = [];
+		const setInvitationBootstrap = ({ bootstrap }: { bootstrap: string[] }) => { named.push(bootstrap); };
+		const client = createCadreClient(fakeHost({ extra: { ...codec, setInvitationBootstrap } }));
 		const token = JSON.stringify({ token: 't', expiration: '2026-12-01T00:00:00.000Z', bootstrap: [A] });
 		const r = await client.invitations.rebootstrap(token, [B, A, B]);
 		expect(r.ok && JSON.parse(r.value)).toEqual({ token: 't', expiration: '2026-12-01T00:00:00.000Z', bootstrap: [B, A] });
+		expect(named).toEqual([[B, A]]);
 	});
 
 	it('refuses an empty list, or an address naming no peer', async () => {
@@ -343,75 +347,44 @@ describe('after a claim', () => {
 });
 
 describe('whether an invitation is ready to hand out', () => {
-	/** cadre-core's probe, stubbed: one report per encoded invitation, and a record of the asks. */
-	function probing(reports: Record<string, FormationReadinessReport | 'throws'>) {
-		const asks: string[] = [];
-		return {
-			asks,
-			extra: {
-				decodeInvitation: (token: string) => ({ token, bootstrap: [] }),
-				readInvitationReadiness: async ({ token }: { token: string }) => {
-					asks.push(token);
-					const report = reports[token];
-					if (report === undefined || report === 'throws') throw new Error('the probe could not be made');
-					return report;
-				},
-			},
-		};
-	}
+	const id = invitationActionId({ token: 't' });
+	const published: ActionProgress = {
+		id, kind: 'invitation', subject: id.slice('invitation:'.length), startedAt: 1, updatedAt: 1,
+		reached: 'held', target: 'answerable', awaiting: [], pursuing: true,
+	};
+	const cases: Array<{ name: string; action?: Partial<ActionProgress>; expected: InvitationReadiness }> = [
+		{ name: 'answerable', action: { reached: 'answerable', outcome: 'finished' }, expected: { state: 'ready', missing: [] } },
+		{ name: 'used up', action: { outcome: 'expired', reason: 'spent' }, expected: { state: 'spent', missing: [] } },
+		{ name: 'past its expiry', action: { outcome: 'expired', reason: 'expired' }, expected: { state: 'spent', missing: [] } },
+		{ name: 'naming no other machine', action: { awaiting: [{ gap: 'no-other-machine' }], pursuing: false }, expected: { state: 'no-cadron', missing: [] } },
+		{
+			name: 'waiting on machines that said what they lack, or did not answer',
+			action: { awaiting: [
+				{ gap: 'blocks-unheld', count: 2 }, { gap: 'strand-record', peerId: 'a' }, { gap: 'machine-unreachable', peerId: 'b' },
+				{ gap: 'strand-record', peerId: 'c' }, { gap: 'strand-runtime', peerId: 'c' },
+			] },
+			expected: { state: 'waiting', missing: ['strand-record', 'strand-runtime'] },
+		},
+		{ name: 'published by another device', expected: { state: 'waiting', missing: [] } },
+	];
+	const codec = { decodeInvitation: (token: string) => ({ token, bootstrap: [] }) };
 
-	const machine = (over: Partial<MachineFormationReadiness>): MachineFormationReadiness =>
-		({ peerId: 'server', self: false, outcome: 'gaps', gaps: [], ...over });
-
-	/** The first read starts the probe; the next, once it has landed, carries its answer. */
-	async function readAfterProbe(client: CadreClient, token: string): Promise<InvitationReadiness> {
-		client.invitations.readiness(token);
-		await new Promise(r => setTimeout(r, 0));
-		return client.invitations.readiness(token);
-	}
-
-	it('is settled, not a wait, when the invitation names no machine but this one', async () => {
-		const { extra } = probing({ solo: { answerable: false, machines: [machine({ peerId: 'self', self: true, outcome: 'answerable' })] } });
-		const client = createCadreClient(fakeHost({ extra }));
-		expect(await readAfterProbe(client, 'solo')).toEqual({ state: 'no-cadron', missing: [] });
+	it.each(cases)('reads its action: $name', ({ action, expected }) => {
+		const client = createCadreClient(fakeHost({ extra: { ...codec, listActionProgress: () => (action ? [{ ...published, ...action }] : []) } }));
+		expect(client.invitations.readiness('t')).toEqual(expected);
 	});
 
-	it('never reports a failed probe as ready, and asks again on the next read', async () => {
-		const { asks, extra } = probing({ bad: 'throws' });
-		const client = createCadreClient(fakeHost({ extra }), { log: { info() {}, warn() {} } });
-		expect(client.invitations.readiness('bad')).toEqual({ state: 'waiting', missing: [] });
-		await new Promise(r => setTimeout(r, 0));
-		expect(client.invitations.readiness('bad')).toEqual({ state: 'waiting', missing: [] });
-		expect(asks).toEqual(['bad', 'bad']); // the failure was forgotten, so the second read asked again
-	});
-
-	it('says spent for a spent invitation, and never reads one token\'s answer for another', async () => {
-		const { extra } = probing({
-			dead: { answerable: false, machines: [machine({ outcome: 'spent' })] },
-			live: { answerable: false, machines: [machine({ gaps: ['strand-record'] })] },
-		});
-		const client = createCadreClient(fakeHost({ extra }));
-		expect(await readAfterProbe(client, 'dead')).toEqual({ state: 'spent', missing: [] });
-		expect(await readAfterProbe(client, 'live')).toEqual({ state: 'waiting', missing: ['strand-record'] });
-	});
-
-	it('keeps a settled answer when a cadron connects, and asks again for one still waiting', async () => {
+	it('is followed by its store, which replaces no value with an equal one', () => {
 		const events = nodeEvents();
-		const { asks, extra } = probing({
-			done: { answerable: true, machines: [machine({ outcome: 'answerable' })] },
-			slow: { answerable: false, machines: [machine({ gaps: ['strand-runtime'] })] },
-		});
-		const client = createCadreClient(fakeHost({ extra, nodeEvents: events }));
-		expect(await readAfterProbe(client, 'done')).toEqual({ state: 'ready', missing: [] });
-		expect(await readAfterProbe(client, 'slow')).toEqual({ state: 'waiting', missing: ['strand-runtime'] });
-
-		events.fire('control:connected');
-		// `ready` must not read `waiting` again while a re-probe runs: a screen already telling the
-		// person they may close the app would take it back.
-		expect(client.invitations.readiness('done')).toEqual({ state: 'ready', missing: [] });
-		client.invitations.readiness('slow'); // back at the foot of the ladder, so this asks at once
-		expect(asks.filter(t => t === 'done')).toEqual(['done']);
-		expect(asks.filter(t => t === 'slow')).toEqual(['slow', 'slow']);
+		let action: ActionProgress = { ...published, awaiting: [{ gap: 'strand-record', peerId: 'a' }] };
+		const client = createCadreClient(fakeHost({ nodeEvents: events, extra: { ...codec, listActionProgress: () => [action] } }));
+		const seen: string[] = [];
+		invitationReadinessStore(client, 't').subscribe(({ state }) => { seen.push(state); });
+		for (const next of [{ updatedAt: 2 }, { reached: 'answerable' }] as const) {
+			action = { ...action, ...next };
+			events.fire('action:progress');
+		}
+		expect(seen).toEqual(['waiting', 'ready']);
 	});
 });
 

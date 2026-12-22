@@ -50,12 +50,11 @@ export function reachabilityStore(view: ReachabilityView, opts: StoreOptions = {
 /**
  * Whether the invitation `token` is ready to hand out (`InvitationReadiness`), live: it turns
  * `ready` once one of the machines the invitation names can answer a join through it, and until
- * then says what those machines are missing. The answer comes from cadre-core's probe of those
- * machines, which the model asks in the background and asks again on its own ladder while the
- * answer is still `waiting`; this store re-reads each time one lands.
+ * then says what those machines are missing. cadre-core asks them whether or not a store is
+ * subscribed, and keeps the answer across a restart.
  */
 export function invitationReadinessStore(view: InvitationsView, token: string): Readable<InvitationReadiness> {
-	return live(() => view.invitations.readiness(token), onChange => view.changes.invitations(onChange));
+	return live(() => view.invitations.readiness(token), onChange => view.changes.invitations(onChange), sameReadiness);
 }
 
 /** One action's record, by its `ActionProgress.id`; undefined while there is none. */
@@ -94,6 +93,10 @@ function live<T>(read: () => T, changes: (onChange: () => void) => () => void, s
 		refresh();
 		return changes(refresh);
 	});
+}
+
+function sameReadiness(a: InvitationReadiness, b: InvitationReadiness): boolean {
+	return a.state === b.state && sameItems(a.missing, b.missing);
 }
 
 function sameItems<T>(a: readonly T[], b: readonly T[]): boolean {

@@ -23,7 +23,7 @@
  *
  * ── Flow ──
  *
- * 1. The phone founds a closed strand, invites, waits for `whenInvitationAnswerable`, stops.
+ * 1. The phone founds a closed strand, invites, waits until the invitation is `answerable`, stops.
  * 2. The joiner forms, becomes writable, writes m1; m1 must be held elsewhere.
  * 3. The always-on machine stops and a new node starts over what it kept, and relaunches the
  *    strand. (It hosts the strand without the app's schema, so its copy is not read here.)
@@ -57,6 +57,7 @@ import {
 	MemoryStrandListenPortStore,
 	MemoryStrandNetworkStateStore,
 	generateStrandMemberKey,
+	invitationActionId,
 } from '@serfab/cadre-core';
 import type { CadreNodeConfig, FormStrandResult, StrandRow } from '@serfab/cadre-core';
 import {
@@ -217,7 +218,8 @@ async function runWriteAfterRestart(publicMode: boolean): Promise<void> {
 		const named = { ...invitation, bootstrap: alwaysOn.getMultiaddrs().map(String) };
 		const encoded = phone.encodeInvitation(named);
 		await founded.instance.database!.getDatabase().exec("insert into App.Message (Id, Body) values ('m0', 'hello')");
-		await phone.whenInvitationAnswerable(named, { budgetMs: READY_MS });
+		phone.setInvitationBootstrap(named);
+		await phone.whenActionReaches(invitationActionId(named), 'answerable', { budgetMs: READY_MS });
 		await phone.stop();
 		log('the phone is off');
 

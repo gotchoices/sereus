@@ -1,7 +1,7 @@
 import debug from 'debug';
 import type { Database, TableSchema } from '@quereus/quereus';
 import type { Collection, CollectionId, WriteDurability } from '@optimystic/db-core';
-import { defaultCollectionUri } from '@optimystic/quereus-plugin-optimystic';
+import { defaultCollectionUri, uniqueEnforcementTreeName } from '@optimystic/quereus-plugin-optimystic';
 
 const log = debug('sereus:plugin:empty-collections');
 
@@ -47,6 +47,39 @@ export async function createEmptyCollections(
 	const registry = bridge.getCollectionRegistry();
 	assertMainCollectionsRegistered(registry, tables, schemaNames);
 	return await syncInventedCollections(registry, excluded.map(mainCollectionId), onCommitted);
+}
+
+/**
+ * The ids of the collections {@link createEmptyCollections} commits for the same arguments, worked out
+ * from the declared schemas alone: it opens no table and reads no storage.
+ *
+ * NOTE: which trees a table has is Optimystic's decision, repeated in {@link secondaryTreeNames}. Its
+ * `buildUniqueEnforcementIndexes` is not exported; if it ever is, call it here instead.
+ */
+export function declaredCollectionIds(db: Database, schemaNames: readonly string[], except: readonly string[] = []): CollectionId[] {
+	const declared = optimysticTables(db, schemaNames);
+	const excluded = excludedTables(declared, except, schemaNames);
+	return declared.filter(table => !excluded.includes(table)).flatMap(table => {
+		const mainId = mainCollectionId(table);
+		return [mainId, ...secondaryTreeNames(table).map(name => `${mainId}/index/${name}` as CollectionId)];
+	});
+}
+
+/** A table's declared indexes, and a tree for each unique constraint that neither the primary key nor a whole-table index enforces. */
+function secondaryTreeNames(table: TableSchema): string[] {
+	const indexes = table.indexes ?? [];
+	const enforced = new Set([
+		columnSet(table.primaryKeyDefinition.map(({ index }) => index)),
+		...indexes.filter(({ predicate }) => predicate === undefined).map(({ columns }) => columnSet(columns.map(({ index }) => index)))
+	]);
+	const unique = (table.uniqueConstraints ?? [])
+		.filter(({ predicate, columns }) => predicate === undefined && columns.length > 0 && !enforced.has(columnSet(columns)))
+		.map(({ columns }) => uniqueEnforcementTreeName(columns.map(index => table.columns[index].name)));
+	return [...indexes.map(({ name }) => name), ...new Set(unique)];
+}
+
+function columnSet(columns: readonly number[]): string {
+	return [...columns].sort((a, b) => a - b).join();
 }
 
 /**

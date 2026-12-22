@@ -252,12 +252,14 @@ export {
   type ActionProgress,
   type ActionProgressFilter
 } from './action-progress.js';
+export { invitationActionId } from './invitation-progress.js';
 export {
   MemoryActionProgressStore,
   PersistentActionProgressStore,
   type ActionProgressStore,
   type AwaitedBlock,
   type ExtensionQueue,
+  type InvitationToAsk,
   type StoredAction
 } from './action-progress-store.js';
 // The direct listen ports a node's running strand nodes have bound, which `cadre-cli` surfaces
@@ -805,16 +807,11 @@ export {
 // FormationReadyResponse / FormationReadyStatus / FormationReadinessGap).
 export {
   FormationReadinessService,
-  InvitationNotAnswerableError,
   askFormationReadiness,
-  awaitFormationReadiness,
   decideFormationReadiness,
   formationReadinessReport,
   describeFormationReadiness,
-  nextFormationReadyPoll,
   FORMATION_READY_PROTOCOL,
-  FORMATION_READY_POLL_FIRST_MS,
-  FORMATION_READY_POLL_MAX_MS,
   type FormationReadinessServiceOptions,
   type FormationReadinessReads,
   type FormationReadinessPeer,

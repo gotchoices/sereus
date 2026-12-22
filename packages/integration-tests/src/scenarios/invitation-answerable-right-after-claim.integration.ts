@@ -10,9 +10,9 @@
  * (`docs/cadre/membership.md` → "Reconnecting after the restart"). Without that wait a control
  * table the node has neither read nor received is unwritable there the moment the phone goes: a
  * write fails on its own read of the collection, and a redemption the node answers is refused.
- * Readiness cannot stand in for it, because a control read on the node can be answered by the
- * phone over the cohort and leaves nothing held on the node
- * (`docs/strands/formation.md` → "Limits and accepted tradeoffs").
+ * Readiness reports a node in that state as missing `control-database`
+ * (`docs/strands/formation.md` → "Whether a named machine can answer yet"), which tells the phone to
+ * stay but does not bring the collections to the node any sooner.
  *
  * ── Flow, per round (`ROUNDS`, default 1) ──
  *

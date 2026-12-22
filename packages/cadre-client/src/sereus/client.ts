@@ -96,7 +96,7 @@ export interface CadreClient extends CadreView, ReachabilityView, InvitationsVie
 		notifier(onChange: () => void): () => void;
 		/** An action's record changed, appeared or went. */
 		actions(onChange: () => void): () => void;
-		/** Cadron preferences changed, or an invitation's readiness did (a probe answered differently). */
+		/** Cadron preferences changed, or an invitation's readiness may have. */
 		invitations(onChange: () => void): () => void;
 		/**
 		 * A cadron left the cadre: removed through this client, or found gone when the machine list is
@@ -139,8 +139,8 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 	let claiming = false;
 	let ownMachine: { node: CadreNode; at: number; answers: boolean } | null = null;
 	const { actions, onChange: onActions } = createActions(host.node);
-	const { invitations, onChange: onInvitations } = createInvitations({
-		host, controlReadMs, log,
+	const { invitations, onPreferencesChange } = createInvitations({
+		host, actions, controlReadMs, log,
 		machines: async () => { const s = await cadre.status(); return s.ok ? s.value.machines : []; },
 	});
 
@@ -568,10 +568,14 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 				const offControl = onControl(onChange);
 				const offPeers = onPeers(onChange); // `connected` in the machine list
 				cadreListeners.add(onChange);
-				const offPrefs = onInvitations(onChange); // names and preferred show in the machine list
+				const offPrefs = onPreferencesChange(onChange); // names and preferred show in the machine list
 				return () => { offControl(); offPeers(); offPrefs(); cadreListeners.delete(onChange); };
 			},
-			invitations: onInvitations,
+			invitations(onChange) {
+				const offPrefs = onPreferencesChange(onChange);
+				const offActions = onActions(onChange); // an invitation's readiness is its action's
+				return () => { offPrefs(); offActions(); };
+			},
 			removed(onRemoved) {
 				removedListeners.add(onRemoved);
 				return () => { removedListeners.delete(onRemoved); };

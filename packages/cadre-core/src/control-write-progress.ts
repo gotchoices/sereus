@@ -21,7 +21,7 @@ interface CommittedBlocks {
 
 /**
  * Counts this node's commits on the control network toward its actions (docs/cadre/action-progress.md
- * → "Settings writes"): each toward the standing `control-writes` record, and toward the action its
+ * → "Settings writes"): each toward the standing `control-writes` record, and toward each action its
  * write was made for, if any. It then settles the blocks as other machines come to hold them. An
  * extension's commits come through here too (`extension-write-progress.ts`).
  *
@@ -42,8 +42,8 @@ export class ControlWriteProgress {
 	}
 
 	/** A commit reported by the plugin. */
-	committed(report: SqlCommitDurability, actionId?: string): void {
-		const blocks = this.count(report.durability.collections.values(), actionId);
+	committed(report: SqlCommitDurability, actionIds: readonly string[] = []): void {
+		const blocks = this.count(report.durability.collections.values(), actionIds);
 		if (blocks.untraced > 0) {
 			log('commit %s: at least %d block(s) cannot be followed', report.transactionId, blocks.untraced);
 		}
@@ -53,9 +53,9 @@ export class ControlWriteProgress {
 	}
 
 	/** Collections committed outside any transaction ({@link ControlCommitListeners.onCollectionsCreated}). */
-	collectionsCreated(durability: readonly (WriteDurability | undefined)[], actionId?: string): void {
+	collectionsCreated(durability: readonly (WriteDurability | undefined)[], actionIds: readonly string[] = []): void {
 		if (durability.length > 0) {
-			this.count(durability, actionId);
+			this.count(durability, actionIds);
 		}
 	}
 
@@ -84,9 +84,9 @@ export class ControlWriteProgress {
 		this.tracker.blocksHeld(this.scope, blockIds.map((blockId) => ({ blockId, rev })));
 	}
 
-	private count(answers: Iterable<WriteDurability | undefined>, actionId?: string): CommittedBlocks {
+	private count(answers: Iterable<WriteDurability | undefined>, actionIds: readonly string[]): CommittedBlocks {
 		const blocks = committedBlocks(this.scope, answers);
-		for (const id of actionId === undefined ? [this.standingId] : [actionId, this.standingId]) {
+		for (const id of [...actionIds, this.standingId]) {
 			this.attribute(id, blocks);
 		}
 		// A block another machine took at this revision settles an earlier write of it too. After the
@@ -98,7 +98,7 @@ export class ControlWriteProgress {
 
 	private attribute(id: string, { unheld, untraced }: CommittedBlocks): void {
 		if (unheld.length === 0 && untraced === 0) {
-			this.tracker.reach(id, 'local');
+			this.tracker.committedHeld(id);
 			return;
 		}
 		this.tracker.awaitUntraced(id, untraced);

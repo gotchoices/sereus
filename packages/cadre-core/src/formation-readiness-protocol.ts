@@ -9,8 +9,9 @@
  * being held elsewhere — an inference that is wrong in both directions. A commit held
  * elsewhere says one machine stored one commit; answering a join needs the invitation's row,
  * the strand's row, an enrolled approval key where the invitation demands an approval, this
- * party's membership key for the strand, a runtime for it and a built database. This protocol
- * asks the machine that would answer, which is the only place all six are known.
+ * party's membership key for the strand, a runtime for it, a built database, and the starting
+ * blocks of the control database, without which it cannot record the guest's consent. This
+ * protocol asks the machine that would answer, which is the only place all seven are known.
  *
  * Modeled on `strand-addr-protocol.ts` and deliberately not a second framing: a dedicated
  * protocol id, 4-byte big-endian length-prefixed JSON frames, `node.handle` on the receiver,
@@ -53,7 +54,6 @@ import { readJsonFrame } from './seed-bootstrap.js';
 import { dialTargetsFor, describeDialTarget } from './peer-addr-book.js';
 import { type ControlStream, withDeadline, exchangeFrame, replyAndClose } from './control-stream.js';
 import { relayedRequestBudgetMs } from './link-budget.js';
-import { defaultTimeoutScheduler } from './timeout-scheduler.js';
 import { secretTag } from './secret-tag.js';
 import { toError } from './describe-thrown.js';
 
@@ -64,7 +64,7 @@ export const FORMATION_READY_PROTOCOL = '/sereus/formation-ready/1.0.0';
 
 /**
  * Maximum formation-readiness frame size. A request is one token and a response one status
- * plus at most six gap names, so this is a defensive cap — far below the 1MB seed ceiling —
+ * plus at most seven gap names, so this is a defensive cap — far below the 1MB seed ceiling —
  * that bounds the bytes a peer can make the receiver buffer per stream.
  */
 const MAX_READY_SIZE = 4 * 1024;
@@ -98,13 +98,20 @@ function gapless(status: FormationReadyStatus): FormationReadyResponse {
 export type HostStrandRuntimeKind = 'live' | 'waking' | 'building' | 'absent';
 
 /**
- * The five reads {@link decideFormationReadiness} takes, each the same read a real redemption
- * makes. `CadreNode` supplies them from its own control database and strand manager, which is
- * what makes the answer this node's rather than an installed responder's.
+ * The six reads {@link decideFormationReadiness} takes, each but {@link holdsControlGenesis} the same
+ * read a real redemption makes. `CadreNode` supplies them from its own control database, control
+ * storage and strand manager, which is what makes the answer this node's rather than an installed
+ * responder's.
  */
 export interface FormationReadinessReads {
   /** The invitation's row and its recorded uses (`FormationUsageRecorder.readToken`). */
   readToken(token: string): Promise<FormationTokenRead>;
+  /**
+   * Whether this machine's own storage has every block of the control database's starting
+   * collections (`ControlGenesisHoldings`). The other reads can be served by another machine;
+   * a redemption writes to the control database, and this machine cannot while one of these is missing.
+   */
+  holdsControlGenesis(): Promise<boolean>;
   /** The host strand the invitation binds (`FormationUsageRecorder.resolveStrand`). */
   resolveStrand(read: FormationTokenRead): Promise<ResolvedHostStrand>;
   /**
@@ -151,6 +158,10 @@ export interface FormationReadinessReads {
  * - An expired or used-up invitation → `spent`, its own answer rather than a gap: no amount
  *   of waiting makes it redeemable, and folding it into the record gap would leave an app
  *   showing "waiting for replication" forever.
+ * - A machine missing any of the control database's starting blocks → the `control-database` gap.
+ *   A redemption's first write is there, and it fails (`control-data-unreachable`) on a machine that
+ *   reads everything it needs from others. Asked after the invitation's own state, so that a dead
+ *   invitation reads `spent` whatever this machine holds.
  * - A bound invitation whose `Strand` row is not here → the `strand-record` gap
  *   (`host-strand-unknown` in a redemption).
  * - An invitation carrying a `ValidationUrl` with no `ValidationKey` row here → the
@@ -172,8 +183,8 @@ export interface FormationReadinessReads {
  *
  * ## What the walk cannot test
  *
- * It reports what is READABLE here. A redemption additionally needs an outside answer and two
- * commits, and no local read predicts any of the three
+ * It reports what is readable here and, for the control database, what is held here. A redemption
+ * additionally needs an outside answer and two commits, and no local read predicts any of the three
  * (`docs/strands/formation.md` → "Limits and accepted tradeoffs"):
  *
  * - **The approval hook's own answer.** The service behind a `ValidationUrl` signs over a nonce
@@ -195,6 +206,9 @@ export async function decideFormationReadiness(
   const check = classifyTokenRead(read, nowMs);
   if (!check.valid) {
     return check.code === 'token-unknown' ? { status: 'gaps', gaps: ['invitation-record'] } : gapless('spent');
+  }
+  if (!await reads.holdsControlGenesis()) {
+    return { status: 'gaps', gaps: ['control-database'] };
   }
   const host = await reads.resolveStrand(read);
   if (host.kind === 'missing') {
@@ -386,10 +400,10 @@ export interface AskFormationReadinessOptions {
  * - `gaps` — it was reached and could not; `gaps` names what it is missing.
  * - `spent` — it holds the invitation's row and the invitation is dead (expired, or no uses
  *   left). Not a readiness gap: no amount of waiting fixes it.
- * - `unavailable` — it was reached and could not decide (over its concurrency cap, an
- *   unreadable request, a read that threw).
+ * - `unavailable` — it was reached and did not say (over its concurrency cap, an unreadable
+ *   request, a read that threw), or said something this build cannot read.
  * - `unreachable` — no usable reply: every dial target failed or timed out, the machine does
- *   not serve this protocol (an older build, a dedicated relay), the reply was malformed, or
+ *   not serve this protocol (an older build, a dedicated relay), or
  *   its protocol guard reset the stream because it does not count the asker as a member.
  */
 export type FormationReadinessOutcome = FormationReadyStatus | 'unreachable';
@@ -451,49 +465,11 @@ export function describeFormationReadiness(report: FormationReadinessReport): st
 }
 
 /**
- * Whether a report says the invitation itself is dead: some machine holds its row and read it
- * as expired or used up. One machine saying so is enough — an expiry is the same everywhere,
- * and a machine that has seen a use is ahead of one that has not, never wrong about it — and
- * no amount of further waiting revives it.
- */
-function reportsSpent(report: FormationReadinessReport): boolean {
-  return report.machines.some((machine) => machine.outcome === 'spent');
-}
-
-/** Why {@link awaitFormationReadiness} gave up: a dead invitation, or the caller's budget. */
-function describeNotAnswerable(report: FormationReadinessReport, budgetMs: number): string {
-  const machines = describeFormationReadiness(report);
-  return reportsSpent(report)
-    ? `The invitation is spent or expired, so no machine of this party will answer it: ${machines}`
-    : `No other machine of this party could answer the invitation within ${budgetMs}ms: ${machines}`;
-}
-
-/**
- * No other machine of the party became able to answer the invitation. Carries the last
- * {@link FormationReadinessReport} taken, so an app can show which machines it asked and which
- * gaps stood rather than a bare timeout.
- */
-export class InvitationNotAnswerableError extends Error {
-  constructor(readonly report: FormationReadinessReport, readonly budgetMs: number) {
-    super(describeNotAnswerable(report, budgetMs));
-    this.name = 'InvitationNotAnswerableError';
-  }
-
-  /**
-   * True when the wait ended because the invitation is spent or expired rather than because
-   * `budgetMs` ran out. The remedy differs: a new invitation, not a longer wait.
-   */
-  get spent(): boolean {
-    return reportsSpent(this.report);
-  }
-}
-
-/**
  * The first wait between readiness asks ({@link nextFormationReadyPoll}), doubling per
  * further ask. Short enough that a party whose always-on machine is already running is
  * reported in one step.
  */
-export const FORMATION_READY_POLL_FIRST_MS = 2_000;
+const FORMATION_READY_POLL_FIRST_MS = 2_000;
 
 /**
  * The longest wait between readiness asks. Reached after three doublings, so a party that
@@ -509,58 +485,13 @@ export function nextFormationReadyPoll(priorAsks: number): number {
   return Math.min(FORMATION_READY_POLL_FIRST_MS * 2 ** priorAsks, FORMATION_READY_POLL_MAX_MS);
 }
 
-/** Wait `ms`, on a timer that never holds a Node process open on its own. */
-function delay(ms: number): Promise<void> {
-  return new Promise<void>((resolve) => defaultTimeoutScheduler.setTimeout(resolve, ms));
-}
-
-/**
- * Probe until another machine can answer, or `budgetMs` runs out.
- *
- * `probe` is taken once immediately, then on the ladder {@link nextFormationReadyPoll} sets.
- * A wait is never started past the deadline, so the call makes at least one probe and at most
- * one probe's own cost beyond the budget — a single probe can take a whole dial timeout, and
- * cutting it off mid-flight would discard the answer the caller is waiting for.
- *
- * Rejects with {@link InvitationNotAnswerableError}, carrying the last report taken; a probe
- * that itself throws propagates, since a caller cannot act on readiness it could not read. A
- * report that says the invitation is spent ends the wait at once rather than at the budget:
- * telling that apart from a replication gap is the point of the status, and burning the whole
- * budget on it would leave an app waiting out a replication that has already happened.
- *
- * NOTE: cost is one small request per machine the invitation names per step of the ladder, at
- * most four steps a minute once the ladder tops out, and nothing coalesces two waits on the
- * same invitation or on two invitations of the same party. Fine for an invitation screen,
- * which waits on one invitation at a time. If an app ever waits on many at once, share one
- * poll across them rather than giving each its own ladder.
- */
-export async function awaitFormationReadiness(
-  probe: () => Promise<FormationReadinessReport>,
-  options: { budgetMs: number }
-): Promise<FormationReadinessReport> {
-  const deadlineAt = Date.now() + options.budgetMs;
-  let report = await probe();
-  for (let asks = 1; !report.answerable; asks++) {
-    if (reportsSpent(report)) {
-      throw new InvitationNotAnswerableError(report, options.budgetMs);
-    }
-    const waitMs = Math.min(nextFormationReadyPoll(asks - 1), deadlineAt - Date.now());
-    if (waitMs <= 0) {
-      throw new InvitationNotAnswerableError(report, options.budgetMs);
-    }
-    await delay(waitMs);
-    report = await probe();
-  }
-  return report;
-}
-
 /**
  * Ask one machine whether it could answer a redemption of `token` now.
  *
  * Tries each dial target in order (peer id first, so libp2p reuses the control connection the
- * party already holds; then the invitation's own addresses) until one produces a well-formed
- * reply. A reply of any status ends the loop: every target reaches the same responder, so
- * asking again by another address would get the same answer.
+ * party already holds; then the invitation's own addresses) until one produces a
+ * reply. A reply of any status ends the loop, a malformed one included: every target reaches the
+ * same responder, so asking again by another address would get the same answer.
  *
  * Never throws. A total failure — including a machine that serves no handler for this
  * protocol, which is how an older build answers — is `'unreachable'`, so one dead machine
@@ -573,8 +504,7 @@ export async function awaitFormationReadiness(
  * NOTE: an offline machine costs (targets × `timeoutMs`, 28.5 s each at the declared link)
  * with no whole-machine budget, the same shape `collectStrandAddrs` carries, and an
  * invitation names up to four addresses of a machine besides its peer id. Machines are asked
- * concurrently, so a report costs its slowest machine, not the sum; a caller's own budget
- * bounds the ladder but not one probe already in flight. If a readiness screen is ever seen
+ * concurrently, so a report costs its slowest machine, not the sum. If a readiness screen is ever seen
  * sitting on an offline machine, give the whole machine one budget.
  */
 export async function askFormationReadiness(
@@ -649,7 +579,8 @@ async function sendFormationReady(
     'Formation-ready dial aborted by timeout',
   ));
   if (!response) {
-    throw new Error('Malformed formation-ready response');
+    log('Malformed formation-ready reply (tag=%s)', secretTag(request.token));
+    return gapless('unavailable');
   }
   return response;
 }
@@ -658,29 +589,26 @@ const FORMATION_READY_STATUSES: ReadonlySet<string> =
   new Set<FormationReadyStatus>(['answerable', 'gaps', 'spent', 'unavailable']);
 
 const FORMATION_READINESS_GAPS: ReadonlySet<string> = new Set<FormationReadinessGap>([
-  'invitation-record', 'strand-record', 'approval-key', 'membership-key', 'strand-runtime', 'strand-database'
+  'invitation-record', 'control-database', 'strand-record', 'approval-key', 'membership-key', 'strand-runtime', 'strand-database'
 ]);
 
 /**
  * A decoded reply as this build reads it, or null when it is not one. The responder is another
  * machine, so a reply missing its status — an older responder, or a buggy one — is a failed
- * exchange rather than an answer.
- *
- * A gap name this build does not know is dropped rather than failing the whole reply: the
- * status already carries the decision, so a newer responder naming a gap this build has no name
- * for still reports `'gaps'` and an app shows one fewer reason instead of reading the machine as
- * unreachable.
+ * exchange rather than an answer, and so is one naming a gap this build does not know.
  */
 function parseFormationReadyResponse(value: unknown): FormationReadyResponse | null {
   if (typeof value !== 'object' || value === null) {
     return null;
   }
   const { status, gaps } = value as { status?: unknown; gaps?: unknown };
-  if (typeof status !== 'string' || !FORMATION_READY_STATUSES.has(status) || !Array.isArray(gaps)) {
+  if (typeof status !== 'string' || !FORMATION_READY_STATUSES.has(status)
+    || !Array.isArray(gaps) || !gaps.every(isFormationReadinessGap)) {
     return null;
   }
-  return {
-    status: status as FormationReadyStatus,
-    gaps: gaps.filter((gap: unknown): gap is FormationReadinessGap => typeof gap === 'string' && FORMATION_READINESS_GAPS.has(gap))
-  };
+  return { status: status as FormationReadyStatus, gaps };
+}
+
+function isFormationReadinessGap(value: unknown): value is FormationReadinessGap {
+  return typeof value === 'string' && FORMATION_READINESS_GAPS.has(value);
 }

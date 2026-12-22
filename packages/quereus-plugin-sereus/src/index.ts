@@ -38,7 +38,7 @@ export { cohortOutOfSpaceOf } from './write-errors.js';
 // hands back. A type, not the class — apps ask the finder, never `instanceof`, since the error
 // arrives wrapped.
 export type { CohortOutOfSpaceError } from '@optimystic/db-core';
-export { createEmptyCollections, type CollectionRegistrySource } from './empty-collections.js';
+export { createEmptyCollections, declaredCollectionIds, type CollectionRegistrySource } from './empty-collections.js';
 // The file-path mode a strand's blob services are configured with. Exported because a host that
 // builds its own strand node (cadre-core does) configures one of those services itself.
 export { STRAND_BLOB_PATH_MODE } from './blob-paths.js';

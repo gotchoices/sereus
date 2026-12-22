@@ -20,6 +20,15 @@ export const CONTROL_SCHEMA_VERSION = 6;
  */
 export const CONTROL_SCHEMA_BASELINE_VERSION = 3;
 
+/**
+ * Tables a version after {@link CONTROL_SCHEMA_BASELINE_VERSION} added. A party founded before such a
+ * version was given no empty collection for the table, and nothing says which parties those are, so
+ * the collection cannot be expected of any party (`ControlDatabase.genesisCollectionIds`).
+ */
+export const CONTROL_TABLES_ADDED_SINCE_BASELINE: readonly string[] = [
+  'CadreControl.PendingStrandPartyKey', 'CadreControl.StrandPeer', 'CadreControl.Extension'
+];
+
 /** The `OwnerKey` table tag that records {@link CONTROL_SCHEMA_VERSION} in the schema and in every store. */
 export const CONTROL_SCHEMA_VERSION_TAG = 'sereus.controlSchemaVersion';
 

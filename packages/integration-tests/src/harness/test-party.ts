@@ -128,8 +128,8 @@ export async function createTestParty(options: CreatePartyOptions): Promise<Test
   await controlDatabase.initialize();
   log('ControlDatabase initialized for party %s', name);
 
-  // Bootstrap: insert the owner key
-  await controlDatabase.insertOwnerKey(ownerKey.publicKey);
+  // Genesis, as a founding node runs it: every control table's empty collection, then the owner key.
+  await controlDatabase.ensureOwnerKey(ownerKey.publicKey);
   log('Owner key inserted for party %s', name);
 
   return {

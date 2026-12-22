@@ -3453,12 +3453,14 @@ export interface FormationReadyRequest {
 }
 
 /**
- * One of the six things a machine can be missing before it could answer a redemption. They
+ * One of the seven things a machine can be missing before it could answer a redemption. They
  * are the steps of the inviting side's readiness, in the order a redemption reaches them, and
  * each corresponds to the rejection code a real redemption would get
  * (`docs/strands/formation.md` → "Whether a named machine can answer yet").
  *
  * - `invitation-record` — the invitation's own `FormationInvite` row has not replicated here.
+ * - `control-database` — this machine's storage lacks a block the control database was started
+ *   with, so it could not record the guest's consent, although it can read everything through others.
  * - `strand-record` — a bound invitation's `Strand` row has not replicated here.
  * - `approval-key` — the invitation demands an outside approval and no `ValidationKey` row has
  *   replicated here, so this machine would refuse every approval it is offered.
@@ -3471,6 +3473,7 @@ export interface FormationReadyRequest {
  */
 export type FormationReadinessGap =
   | 'invitation-record'
+  | 'control-database'
   | 'strand-record'
   | 'approval-key'
   | 'membership-key'

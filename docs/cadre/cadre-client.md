@@ -122,31 +122,21 @@ list is not signed: the responder checks only the token.
 
 ### Ready to hand out
 
-A cadron can answer a join through an invitation only once several things have reached it: the
-invitation's own record, the strand's record, the party's key for a members-only strand, and a
-running copy of the strand. A new strand's first sync comes from the founder, so a phone that mints
-an invitation and goes to the background at once can leave its cadron unable ever to answer.
+A new strand's first sync comes from its founder, so a phone that mints an invitation and goes to the background at once can leave its cadrons unable ever to let the guest in. cadre-core follows each published invitation as an action until another machine could ([Invitations](action-progress.md#invitations)). `readiness` takes the **encoded invitation** and puts that action in the invitation screen's terms:
 
-`readiness` takes the **encoded invitation** and reports cadre-core's answer to exactly that
-question ([Whether a named machine can answer yet](../strands/formation.md#whether-a-named-machine-can-answer-yet)):
-a live probe of each machine the invitation names. The encoded invitation rather than a strand id,
-because half of what it answers is whether that one invitation's record has reached the machine
-that would answer it. Four answers:
+| The action | `state` | What to tell the person |
+|---|---|---|
+| reached `answerable` | `ready` | They may close the app. |
+| `expired`, because it is used up or past its time | `spent` | Make a new invitation. |
+| waits on `no-other-machine` | `no-cadron` | Only this device can let the guest in: stay open, or add a cadron. |
+| anything else | `waiting` | Not yet. `missing` holds what the cadrons lack, each once. |
 
-- **`ready`** — another machine can answer a join through it now, so the person may close the app.
-- **`waiting`** — none can yet, and `missing` carries which of the five things they lack, so a
-  screen can say what it is waiting for rather than show a bare spinner. Empty there means no
-  machine answered the probe at all: one may be offline.
-- **`no-cadron`** — the invitation names no machine but this device, so only this device can ever
-  answer it. Settled, not a wait: the list cannot grow after minting.
-- **`spent`** — expired or used up, so no machine will answer it; the remedy is a new invitation.
+`missing` holds any of the [seven gaps](../strands/formation.md#whether-a-named-machine-can-answer-yet). It is empty while no machine has answered: one may be offline.
 
-The read is synchronous over a cache per token: the first read for a token starts the probe and
-answers `waiting`, and the invitations change signal fires when an answer differs from the one
-before. While an answer stays `waiting` the probe repeats on cadre-core's own ladder — this package
-adds no cadence of its own — and only while something is watching. Any other answer is final for
-the session: it is not probed again, and a cadron connecting does not reset it, so a screen that
-has told the person they may close the app never takes it back.
+- **It asks nothing.** The read is synchronous. cadre-core asks the machines whether or not a screen is open, and the answer survives a restart. `changes.invitations` fires when it may have changed.
+- **`ready` is never taken back**, not even once the invitation is used up.
+- **An invitation published on another of the person's devices** has no action here, so it reads `waiting` with nothing missing for as long as it lasts.
+- **The addresses matter.** `withBootstrap` and `rebootstrap` tell cadre-core the list they made, so `readiness` waits for the machines on that list. An app that edits a list itself calls `setInvitationBootstrap` on the node.
 
 ### Preferences
 

@@ -174,13 +174,13 @@ const ready = invitationReadinessStore(client, token);  // bind it beside the QR
   anywhere (preferred first, at most their `maxAddrs`). It never fails: on any problem it returns
   the invitation as it came.
 - **Readiness:** `invitationReadinessStore(client, token)` takes the encoded invitation and reports
-  whether another machine of the party can answer a join through it now, from cadre-core's probe of
-  the machines the invitation names. Show "ready to hand out" only on `ready`. On `waiting`, show
-  `missing` as the steps still outstanding ("being told about the conversation"), not a bare
-  spinner; it is the union over every machine the invitation names, so phrase it without naming one
-  machine, and an empty `missing` there means no machine answered at all. On `no-cadron` say only
-  this device can answer, and on `spent` that the invitation is expired or used up and the remedy is
-  a new one.
+  whether another machine of the party can answer a join through it. The invitation must be published
+  on this device. The answer is stored, so it is there at once when the app is opened again.
+- **Showing readiness:** say "ready to hand out" only on `ready`. On `waiting`, show `missing` as
+  the steps still outstanding ("being told about the conversation"), not a bare spinner; it is the
+  union over every machine the invitation names, so phrase it without naming one machine, and an
+  empty `missing` there means no machine has answered. On `no-cadron` say only this device can
+  answer, and on `spent` that the invitation is expired or used up and the remedy is a new one.
 - **The readable invitation:** `client.invitations.describe(token, link)`, behind a "What's in this
   invitation" control. Show `cadrons`: each machine as the cadre screen shows it (its label, its
   `presence` dot, "your machine" or, when `yours` is false, "not one of your machines"), with its

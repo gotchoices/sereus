@@ -86,7 +86,7 @@ await client.invitations.setPreferences({ preferred: [homePeerId], names: { [hom
 const inv = await node.createOpenInvitation(sAppId, validForMs);
 const token = node.encodeInvitation(await client.invitations.withBootstrap(inv));
 
-const ready = invitationReadinessStore(client, token);                      // { state, missing }: 'waiting' → 'ready'
+const ready = invitationReadinessStore(client, token);                      // { state, missing }: 'waiting' → 'ready', once published
 const words = await client.invitations.describe(token, link);               // per machine: presence, yours; per address: kind, host, port, included
 const edited = await client.invitations.rebootstrap(token, chosenAddrs);    // the same invitation, the person's own list
 const plan = await client.invitations.bootstrapPlan();                      // the list and its warnings, before minting

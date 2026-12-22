@@ -120,6 +120,8 @@ import type { ControlCommitListeners } from './control-commit-durability.js';
 import { ControlWriteProgress } from './control-write-progress.js';
 import { ExtensionWriteProgress } from './extension-write-progress.js';
 import { StrandFoundingProgress } from './strand-founding-progress.js';
+import { InvitationProgress, invitationActionId } from './invitation-progress.js';
+import { ControlGenesisHoldings } from './control-genesis.js';
 import { BlockHoldingsService, askBlockHoldings } from './block-holdings-protocol.js';
 import { BlockHoldingsProber, type ScopeMachines } from './block-holdings-prober.js';
 import { MemoryEnrolledMachineStore, type EnrolledMachineStore } from './enrolled-machine-store.js';
@@ -242,7 +244,6 @@ import { ControlFormationUsageRecorder } from './control-formation-recorder.js';
 import {
   FormationReadinessService,
   askFormationReadiness,
-  awaitFormationReadiness,
   decideFormationReadiness,
   formationReadinessReport,
   type FormationReadinessOutcome,
@@ -692,6 +693,8 @@ export class CadreNode implements SAppIdLookup {
   private extensionWrites: ExtensionWriteProgress | null = null;
   /** Follows the strands this machine founds in {@link actionTracker}'s records. One per {@link start}, like the tracker. */
   private strandFoundings: StrandFoundingProgress | null = null;
+  /** Follows the invitations this machine publishes in the same records, asking the machines they name. One per {@link start}. */
+  private invitationActions: InvitationProgress | null = null;
   /**
    * The subscription that closes an open extension whose `CadreControl.Extension` row the party
    * has tombstoned. `Revocation` is watched beside `Extension` because the tombstone is what a
@@ -816,6 +819,8 @@ export class CadreNode implements SAppIdLookup {
    * machine can answer yet").
    */
   private formationReadinessReader: ControlFormationUsageRecorder | null = null;
+  /** What {@link answerFormationReadiness} has seen of the control database's starting blocks here. Built on first use. */
+  private controlGenesis: ControlGenesisHoldings | null = null;
   /**
    * The responder's record-arrival hold ({@link armFormationHold}), which lets a redemption
    * arriving seconds before the records that authorize it wait for them instead of being
@@ -1959,6 +1964,7 @@ export class CadreNode implements SAppIdLookup {
         storageOf: (strandId) => this.strandManager.openBlockStorage(strandId),
         ownMachines: async (strandId) => (await this.readPartyStrandPeers(strandId)).live.map(({ strandPeerId }) => strandPeerId),
       });
+      this.invitationActions = this.newInvitationProgress(this.controlNode);
       // The extensions seam. The manager is built here — it reads everything it needs through
       // callbacks, so building it opens nothing and costs nothing — and the watch beside it is
       // what makes the party's withdrawal of an extension take effect on this machine: a
@@ -2141,6 +2147,7 @@ export class CadreNode implements SAppIdLookup {
 
       this.blockHoldingsProber = this.newBlockHoldingsProber(this.controlNode);
       this.blockHoldingsProber.start();
+      this.invitationActions.start();
 
       // Reserve the configured relays LAST, so every step above ran against a
       // cohort of one (see driveControlRelayReservation). Ahead of
@@ -2613,8 +2620,8 @@ export class CadreNode implements SAppIdLookup {
     }
     return {
       connectedMachines: () => [...this.identifiedControlPeers].filter((peerId) => this.isControlCohortMember(peerId)),
-      onCommitDurability: (commit, actionId) => {
-        progress.committed(commit.report, actionId);
+      onCommitDurability: (commit, actionIds) => {
+        progress.committed(commit.report, actionIds);
         this.emit('control:commit-durability', commit);
       },
       onCommitHeld: (held) => {
@@ -2633,6 +2640,17 @@ export class CadreNode implements SAppIdLookup {
       storageOf: (scope) => this.openBlockStorage(scope),
       machinesFor: (scope) => this.machinesStoring(scope),
       ask: (peerId, request) => askBlockHoldings(controlNode, peerId, request, timeoutMs),
+    });
+  }
+
+  private newInvitationProgress(controlNode: Libp2p): InvitationProgress {
+    const linkRoundTripMs = this.config.network?.linkRoundTripMs;
+    const selfPeerId = controlNode.peerId.toString();
+    return new InvitationProgress({
+      tracker: this.requireActionTracker('follow invitations'),
+      selfPeerId,
+      askSelf: async (token) => ({ peerId: selfPeerId, self: true, ...await this.localFormationReadiness(token) }),
+      ask: async (peerId, token) => ({ peerId, self: false, ...await askFormationReadiness(controlNode, { peerId }, token, { linkRoundTripMs }) }),
     });
   }
 
@@ -6271,6 +6289,7 @@ export class CadreNode implements SAppIdLookup {
     }
     this.identifiedControlPeers.add(id);
     this.updateControlSiblingReachability();
+    this.invitationActions?.machineOnline(id);
     this.onControlSiblingConnectionChange(id, 'open');
   }
 
@@ -6885,6 +6904,8 @@ export class CadreNode implements SAppIdLookup {
     this.actionTracker?.close();
     this.blockHoldingsProber?.stop();
     this.blockHoldingsProber = null;
+    this.invitationActions?.stop();
+    this.invitationActions = null;
 
     // Resolve + clear any in-flight wake windows first, so an in-flight check-in
     // or serviceWake unblocks and tears down cleanly rather than firing a stale
@@ -6924,6 +6945,7 @@ export class CadreNode implements SAppIdLookup {
     }
     // Dropped with it: a restarted node reads through a recorder over its new control database.
     this.formationReadinessReader = null;
+    this.controlGenesis = null;
 
     // Before the control scope's storage, which it reads, is released.
     if (this.blockHoldingsService) {
@@ -7894,7 +7916,7 @@ export class CadreNode implements SAppIdLookup {
     }
     log('Published strand %s (type %s) to control DB under owner %s', desired.Id, desired.Type, signer.publicKey);
     if (invite) {
-      this.registerPublishedInvitation(invite.token, invite.expiresAtMs);
+      this.invitationPublished(invite.token, invite.expiresAtMs);
     }
     return { strandRow: desired, partyKey };
   }
@@ -7916,22 +7938,22 @@ export class CadreNode implements SAppIdLookup {
   ): Promise<string | undefined> {
     const controlDatabase = this.controlDatabase!;
     const strand = { id: desired.Id, type: desired.Type, memberPrivateKey: desired.MemberPrivateKey ?? undefined };
-    // A plain `publishStrand` begins no such action, and the commit then counts toward none.
-    const options = { actionId: actionId('strand-founding', desired.Id) };
+    // A plain `publishStrand` begins no founding, and the commit then counts toward none.
+    const actionIds = [actionId('strand-founding', desired.Id), ...(invite ? [invitationActionId(invite)] : [])];
     if (desired.Type !== 'c') {
-      await controlDatabase.insertFoundingRows({ strand, formationInvite: invite }, signer.publicKey, sign, options);
+      await controlDatabase.insertFoundingRows({ strand, formationInvite: invite }, signer.publicKey, sign, { actionIds });
       return undefined;
     }
     const partyKey = await generateStrandMemberKey();
     try {
-      await controlDatabase.insertFoundingRows({ strand, partyKey, formationInvite: invite }, signer.publicKey, sign, options);
+      await controlDatabase.insertFoundingRows({ strand, partyKey, formationInvite: invite }, signer.publicKey, sign, { actionIds });
       return partyKey;
     } catch (error) {
       if (!isStrandIdConflict(error, 'StrandPartyKey')) {
         throw error;
       }
       log('publishStrand(%s): this party already holds a key for the id; publishing the row and adopting that key', desired.Id);
-      await controlDatabase.insertFoundingRows({ strand, formationInvite: invite }, signer.publicKey, sign, options);
+      await controlDatabase.insertFoundingRows({ strand, formationInvite: invite }, signer.publicKey, sign, { actionIds });
       return undefined;
     }
   }
@@ -7963,6 +7985,7 @@ export class CadreNode implements SAppIdLookup {
   private async publishFoundingInviteIfAbsent(strandId: string, invite: FoundingInvite, sign?: OwnerSign): Promise<void> {
     if ((await this.controlDatabase!.queryFormationInvite(invite.token))?.strandId === strandId) {
       log('foundStrand(%s): the invitation is already published', strandId);
+      this.invitationPublished(invite.token, invite.expiresAtMs);
       return;
     }
     const { token, sAppId, ...options } = invite;
@@ -8094,12 +8117,18 @@ export class CadreNode implements SAppIdLookup {
   ): Promise<FoundingWrite> {
     const signer = this.requireOwnerSigner(`publish strand ${strandId}`);
     const desired = this.founderStrandRow(strandId, type, memberPrivateKey, signer);
-    // Before the commit, which is counted toward the action as it lands.
+    // Before the commit, which is counted toward the actions as it lands.
     this.strandFoundings?.begin(strandId);
+    if (invite) {
+      this.invitationActions?.begin(invite.token, invite.expiresAtMs);
+    }
     try {
       return await this.writeFoundingRows(desired, invite, signer);
     } catch (error) {
       this.strandFoundings?.withdraw(strandId);
+      if (invite) {
+        this.invitationActions?.withdraw(invite.token);
+      }
       throw error;
     }
   }
@@ -8447,18 +8476,53 @@ export class CadreNode implements SAppIdLookup {
    *   `strandId` (bind a closed/pre-existing host strand for provision-then-record).
    * @param sign - The `sign` of an owner approval the caller already holds; omitted, this
    *   asks for its own.
+   * @returns The id of the action that follows the invitation until another machine it names could
+   *   answer the guest (docs/cadre/action-progress.md → "Invitations"), for {@link actionProgress} and
+   *   {@link whenActionReaches}. {@link invitationActionId} gives the same id for an invitation.
    */
   async publishFormationInvite(
     token: string,
     sAppId: string,
     options: { expiresAtMs?: number; totalUses?: number; validationUrl?: string; strandId?: string } = {},
     sign?: OwnerSign
-  ): Promise<void> {
+  ): Promise<string> {
     const signer = this.requireOwnerSigner(`publish formation invite tag=${secretTag(token)}`);
     await withinOwnerApproval(signer, { partyId: this.partyId, action: `Publish an invitation to the app ${sAppId}` }, sign,
-      (approved) => this.controlDatabase!.insertFormationInvite(token, sAppId, signer.publicKey, approved, options));
-    this.registerPublishedInvitation(token, options.expiresAtMs);
+      async (approved) => {
+        // Before the commit, which is counted toward the action as it lands.
+        this.invitationActions?.begin(token, options.expiresAtMs);
+        try {
+          await this.controlDatabase!.insertFormationInvite(token, sAppId, signer.publicKey, approved, options,
+            { actionIds: [invitationActionId({ token })] });
+        } catch (error) {
+          this.invitationActions?.withdraw(token);
+          throw error;
+        }
+      });
+    this.invitationPublished(token, options.expiresAtMs);
     log('Published formation invite tag=%s (sApp %s) under owner %s', secretTag(token), sAppId, signer.publicKey);
+    return invitationActionId({ token });
+  }
+
+  /**
+   * Say which addresses an invitation is handed out with, when that is not the list
+   * {@link createOpenInvitation} gave it on this node since it started: an app that replaces the list,
+   * publishes an invitation minted elsewhere, or publishes one it minted before a restart. The
+   * published row does not carry the list, so without this the action asks the wrong machines, or takes
+   * the invitation to name this one alone. Before or after publishing; an action that finished on the
+   * word of a machine no longer named asks again.
+   */
+  setInvitationBootstrap(invitation: Pick<OpenInvitation, 'token' | 'bootstrap'>): void {
+    if (!this.invitationActions) {
+      throw new Error('CadreNode must be started to set an invitation\'s bootstrap list');
+    }
+    this.invitationActions.names(invitation);
+  }
+
+  /** The invitation's row is stored, written now or found there: open the gate for its guest, and follow it. */
+  private invitationPublished(token: string, expiresAtMs: number | undefined): void {
+    this.registerPublishedInvitation(token, expiresAtMs);
+    this.invitationActions?.published(token, expiresAtMs);
   }
 
   /**
@@ -13228,11 +13292,13 @@ export class CadreNode implements SAppIdLookup {
       throw new Error('No multiaddrs available for invitation');
     }
 
-    return await this.strandSolicitationService!.createOpenInvitation(
+    const invitation = await this.strandSolicitationService!.createOpenInvitation(
       sAppId,
       expirationMs,
       bootstrap
     );
+    this.invitationActions?.names(invitation);
+    return invitation;
   }
 
   /** This machine as an invitation's selection places it: `addrs` and its own class. */
@@ -13835,9 +13901,9 @@ export class CadreNode implements SAppIdLookup {
   /**
    * Whether this machine could answer a redemption of `token` right now
    * (`docs/strands/formation.md` → "Whether a named machine can answer yet"). The decision is
-   * {@link decideFormationReadiness}; this supplies the five reads it walks — the same reads a
-   * real redemption makes, from this node's own control database and strand manager rather
-   * than from an installed formation responder, which an embedder may have replaced.
+   * {@link decideFormationReadiness}; this supplies the six reads it walks, from this node's own
+   * control database, control storage and strand manager rather than from an installed formation
+   * responder, which an embedder may have replaced.
    *
    * Answered for this machine by {@link readInvitationReadiness} and for a sibling by the
    * {@link FormationReadinessService} handler, which turns a throw here into `'unavailable'`.
@@ -13847,8 +13913,8 @@ export class CadreNode implements SAppIdLookup {
   }
 
   /**
-   * The five reads the readiness walk takes, from this node's own control database and strand
-   * manager. Shared by the probe above and by the responder's record-arrival hold
+   * The six reads the readiness walk takes, from this node's own control database, control storage
+   * and strand manager. Shared by the probe above and by the responder's record-arrival hold
    * ({@link armFormationHold}), which is the point: the hold's idea of "not yet" is then the
    * same one the probe reports, and both predict the same issuance.
    *
@@ -13860,6 +13926,7 @@ export class CadreNode implements SAppIdLookup {
       this.formationReadinessReader ?? this.newFormationReadinessReader();
     return {
       readToken: (value) => reader().readToken(value),
+      holdsControlGenesis: async () => await (this.controlGenesis ?? this.newControlGenesisHoldings()).holdsAll(),
       resolveStrand: (read) => reader().resolveStrand(read),
       holdsApprovalKey: async () =>
         (await this.requireControlDatabase('read formation readiness').queryValidationKeys()).length > 0,
@@ -13919,6 +13986,16 @@ export class CadreNode implements SAppIdLookup {
     return hold;
   }
 
+  /** Throws on a node with no storage of its own: it cannot tell, and its answer to a probe is then `unavailable`. */
+  private newControlGenesisHoldings(): ControlGenesisHoldings {
+    const storage = this.openBlockStorage(controlStorageScope(this.config.controlNetwork.partyId));
+    if (!storage) {
+      throw new Error('This node has no storage configured, so it cannot tell which blocks of the control database it holds');
+    }
+    this.controlGenesis = new ControlGenesisHoldings(storage, this.requireControlDatabase('read formation readiness').genesisCollectionIds());
+    return this.controlGenesis;
+  }
+
   /** The reader {@link answerFormationReadiness} uses, built on first probe. */
   private newFormationReadinessReader(): ControlFormationUsageRecorder {
     this.formationReadinessReader = new ControlFormationUsageRecorder(this.requireControlDatabase('read formation readiness'));
@@ -13927,8 +14004,8 @@ export class CadreNode implements SAppIdLookup {
 
   /**
    * Whether each machine an `invitation` names could answer a redemption of it right now
-   * (`docs/strands/formation.md` → "Whether a named machine can answer yet"). One probe per
-   * machine, nothing written anywhere.
+   * (`docs/cadre/action-progress.md` → "How it asks"). One probe per machine, nothing written
+   * anywhere, and the invitation's action is left as it is.
    *
    * The machines are the ones the invitation's bootstrap list names, grouped by the peer id
    * each address ends in exactly as a joiner's dial groups them, and reported in the order the
@@ -13972,25 +14049,6 @@ export class CadreNode implements SAppIdLookup {
       log('readInvitationReadiness: this machine could not decide its own readiness (tag=%s): %o', secretTag(token), error);
       return { outcome: 'unavailable', gaps: [] };
     }
-  }
-
-  /**
-   * Wait until another machine of this party can answer a redemption of `invitation`, for a
-   * flow that hands the invitation out and then lets the app close.
-   *
-   * Probes {@link readInvitationReadiness} at once and then on a climbing ladder (a couple of
-   * seconds doubling to about fifteen), so a party whose always-on machine is already running
-   * resolves in seconds and a slow one costs a handful of requests a minute. Rejects with
-   * `InvitationNotAnswerableError` once `budgetMs` is out, carrying the last report taken so
-   * the app can say which machines it asked and which gaps stood.
-   *
-   * There is no default budget: how long an invitation screen may wait is the app's call.
-   */
-  async whenInvitationAnswerable(
-    invitation: OpenInvitation,
-    options: { budgetMs: number }
-  ): Promise<FormationReadinessReport> {
-    return await awaitFormationReadiness(() => this.readInvitationReadiness(invitation), options);
   }
 
   /**

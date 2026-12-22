@@ -89,3 +89,9 @@ Add it to the topology coverage map. No unit test for the listener.
 ## Note from `strand-founding-reported-as-an-action`
 
 - `ActionProgressTracker` can now `untrack` and `withdraw` an action, and `begin` takes `blocksDue` for one that names its blocks later.
+
+## Note from `invitation-reported-as-an-action`
+
+- `ControlWriteOptions.actionId` is now a list, `actionIds`, as is every parameter that carried it.
+- A write that another machine already holds when it commits now takes its action to `held` (`ActionProgressTracker.committedHeld`), where it used to stop at `local`. For `machine-added` that would finish the action on the `CadrePeer` row alone, so take only `local` from that commit.
+- `ControlDatabase.genesisCollectionIds()` gives the ids of the collections every party was founded with. Each is also the id of the collection's header block, and the header names two more, the first log block (`headId`) and the tree's root (`rootId`). `ControlGenesisHoldings` (`control-genesis.ts`) reads them from local storage. To ask the new machine, read the three ids of each collection from this machine's own store and pass them to `askBlockHoldings`.

@@ -8,11 +8,11 @@ import { digest, randomBytes } from '@optimystic/quereus-plugin-crypto';
 import { BearerTokenError, secretDigest, secretTag } from './secret-tag.js';
 import type { Libp2p } from '@libp2p/interface';
 import type { IRepo, WriteDurability } from '@optimystic/db-core';
-import { createEmptyCollections, registerPartyIdFunction } from '@serfab/quereus-plugin-sereus';
+import { createEmptyCollections, declaredCollectionIds, registerPartyIdFunction } from '@serfab/quereus-plugin-sereus';
 import type { CollectionRegistrySource, SereusPluginResult } from '@serfab/quereus-plugin-sereus';
 import { controlCommitDurability, type ControlCommitListeners } from './control-commit-durability.js';
 import type { StrandRow, StrandPeerRow, StrandPeerRole, PendingStrandPartyKeyRow, SealedPendingPartyKey, JoinRequestRow, JoinOutcome, PendingJoin, PeerAddressRecord, CadrePeerRow, OwnerKeyRow, RevocationRow, DeviceTokenRecord, DeviceTokenRow, PushPlatform, CadreInviteRow, CadreInviteUsageRow, CadreInviteRedemptionResult, CadreInviteStatus, OwnerGrantRow, OwnerGrantUsageRow, OwnerGrantRedemptionResult, OwnerGrantStatus, SeedPeer, MachineRemovalWrites, InstalledExtension, InstalledExtensions } from './types.js';
-import { APPLY_CONTROL_SCHEMA, CONTROL_SCHEMA_DECLARATION, CONTROL_SCHEMA_NAME, controlSchemaFileDeclaration } from './control-schema.js';
+import { APPLY_CONTROL_SCHEMA, CONTROL_SCHEMA_DECLARATION, CONTROL_SCHEMA_NAME, CONTROL_TABLES_ADDED_SINCE_BASELINE, controlSchemaFileDeclaration } from './control-schema.js';
 import { refuseIncompatibleControlStore } from './control-schema-version.js';
 import { decodeAlwaysOn } from './node-class.js';
 import type { PublishedProfile } from './node-class.js';
@@ -1418,10 +1418,10 @@ export interface ControlDatabaseConfig {
 /** How one local control write is made. */
 export interface ControlWriteOptions {
   /**
-   * The action (`action-progress.ts`) the write is made for: its commit counts toward that action
+   * The actions (`action-progress.ts`) the write is made for: its commit counts toward each of them
    * as well as toward the standing `control-writes`.
    */
-  actionId?: string;
+  actionIds?: readonly string[];
 }
 
 /**
@@ -1467,11 +1467,11 @@ export class ControlDatabase {
    */
   private runningWriteBodies = 0;
   /**
-   * The action the running write body was given ({@link ControlWriteOptions.actionId}). The plugin
+   * The actions the running write body was given ({@link ControlWriteOptions.actionIds}). The plugin
    * reports a commit before the statement that made it resolves, so a report that arrives during
    * the body belongs to it.
    */
-  private currentAction: string | undefined;
+  private currentActions: readonly string[] = [];
   private unsubscribeCommits: (() => void) | null = null;
   /**
    * Pacing seams for {@link lockedWithRetry}. Production leaves this empty (real backoff,
@@ -1679,7 +1679,7 @@ export class ControlDatabase {
 
   private subscribeToCommits(plugin: OptimysticPluginResult): void {
     const unsubscribeDurability = plugin.onCommitDurability(report => this.tellCommitListener('durability', listeners =>
-      listeners.onCommitDurability?.(controlCommitDurability(report, listeners.connectedMachines?.() ?? []), this.currentAction)));
+      listeners.onCommitDurability?.(controlCommitDurability(report, listeners.connectedMachines?.() ?? []), this.currentActions)));
     const unsubscribeHeld = plugin.onCommitFullyHeld(({ transactionId }) =>
       this.tellCommitListener('held', listeners => listeners.onCommitHeld?.({ transactionId })));
     this.unsubscribeCommits = () => {
@@ -2217,6 +2217,19 @@ export class ControlDatabase {
       }
     });
     log('Committed %d empty control collections in %dms', committed, Math.round(performance.now() - t0));
+  }
+
+  /**
+   * The collections every party was given empty when it was founded, by {@link ensureOwnerKey}. Worked
+   * out from the schema; reads no storage.
+   *
+   * NOTE: a party founded on 1.17.0, the one release that recorded a schema version and committed no
+   * empty collections, may lack some of these for good. Its machines would then never answer a
+   * readiness probe `answerable`. If one turns up, found it again.
+   */
+  genesisCollectionIds(): readonly string[] {
+    this.ensureInitialized();
+    return declaredCollectionIds(this.db!, [CONTROL_SCHEMA_NAME], CONTROL_TABLES_ADDED_SINCE_BASELINE);
   }
 
   /**
@@ -4930,10 +4943,10 @@ export class ControlDatabase {
    * body ({@link updateSelfPeerRecord}, {@link reauthorizeCadrePeer}, {@link deleteGuardedRow}
    * under {@link deleteCadrePeer}, {@link removeMachine}).
    */
-  async withWriteLock<T>(fn: () => Promise<T>, { actionId }: ControlWriteOptions = {}): Promise<T> {
+  async withWriteLock<T>(fn: () => Promise<T>, { actionIds = [] }: ControlWriteOptions = {}): Promise<T> {
     // Chain behind the current tail regardless of how it settled, then park a
     // swallowed copy as the new tail so one failed write never poisons the queue.
-    const body = () => this.runWriteBody(fn, actionId);
+    const body = () => this.runWriteBody(fn, actionIds);
     const run = this.writeQueue.then(body, body);
     this.writeQueue = run.then(() => undefined, () => undefined);
     return run;
@@ -4943,15 +4956,15 @@ export class ControlDatabase {
    * Run one locked body, counted in {@link runningWriteBodies} from the moment it takes
    * the lock until it settles — so an unlocked read routes around it even while its
    * first statement is still waiting for the database's exec mutex, before
-   * `getAutocommit()` can show it (see {@link readRowsOnce}). Its commits count toward `actionId`.
+   * `getAutocommit()` can show it (see {@link readRowsOnce}). Its commits count toward `actionIds`.
    */
-  private async runWriteBody<T>(fn: () => Promise<T>, actionId: string | undefined): Promise<T> {
+  private async runWriteBody<T>(fn: () => Promise<T>, actionIds: readonly string[]): Promise<T> {
     this.runningWriteBodies++;
-    this.currentAction = actionId;
+    this.currentActions = actionIds;
     try {
       return await fn();
     } finally {
-      this.currentAction = undefined;
+      this.currentActions = [];
       this.runningWriteBodies--;
     }
   }
@@ -5114,18 +5127,20 @@ export class ControlDatabase {
    *   returning a base64url signature — the same callback shape {@link insertStrand} uses
    * @param options - Optional `expiresAtMs` (epoch ms), `totalUses`, `validationUrl`,
    *   `strandId` (bind to a pre-existing host strand for provision-then-record)
+   * @param write - The actions the row's commit counts toward
    */
   async insertFormationInvite(
     token: string,
     sAppId: string,
     ownerKey: string,
     signMessage: ControlSign,
-    options: { expiresAtMs?: number; totalUses?: number; validationUrl?: string; strandId?: string } = {}
+    options: { expiresAtMs?: number; totalUses?: number; validationUrl?: string; strandId?: string } = {},
+    write?: ControlWriteOptions
   ): Promise<void> {
     this.ensureInitialized();
     log('Inserting formation invite: tag=%s', secretTag(token));
     const insert = await this.signFormationInviteInsert(token, sAppId, ownerKey, signMessage, options);
-    await this.execWrite(insert.sql, insert.params, 'formation-invite-insert');
+    await this.execWrite(insert.sql, insert.params, 'formation-invite-insert', write);
     log('Formation invite inserted: tag=%s', secretTag(token));
   }
 

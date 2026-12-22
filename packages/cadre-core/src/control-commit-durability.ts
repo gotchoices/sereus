@@ -43,8 +43,8 @@ export interface ControlCommitHeld {
  * the commit, with the write lock held, so none may write to the control database.
  */
 export interface ControlCommitListeners {
-	/** `actionId` is the action the write was made for (`ControlWriteOptions.actionId`), if any. */
-	onCommitDurability?: (commit: ControlCommitDurability, actionId: string | undefined) => void;
+	/** `actionIds` are the actions the write was made for (`ControlWriteOptions.actionIds`). */
+	onCommitDurability?: (commit: ControlCommitDurability, actionIds: readonly string[]) => void;
 	onCommitHeld?: (event: ControlCommitHeld) => void;
 	/**
 	 * The empty collections committed when the party is founded, one answer each. They are committed

@@ -40,12 +40,12 @@ describe('FormationHold', () => {
   });
 
   it('re-walks on a wake, so one allowance covers a second gap and lifts the token clamp', async () => {
-    // The walk ADVANCES: a session that held for the invitation's own row and whose host-strand
-    // row is then still missing is one session on one allowance, not two refusals. And the
+    // The walk ADVANCES: a session that held for the invitation's own row, on a machine then still
+    // without the control database's starting blocks, is one session on one allowance, not two refusals. And the
     // token clamp has to lift with it — once the invitation's row is here the connection was
     // admitted outright and carries no provisional deadline, so a bound still pinned to the
     // horizon would cut short a hold that nothing is about to cut.
-    const records = { ...allRecordsHeld(), invite: false, strand: false };
+    const records = { ...allRecordsHeld(), invite: false, controlGenesis: false };
     const { hold, clock, walks, landRecord } = holdHarness(records);
     const ended = trackHold(hold, { token: 'early', connectionOpenedAtMs: T0 - (HORIZON_MS - 1_000) }, clock.now);
     await settle();

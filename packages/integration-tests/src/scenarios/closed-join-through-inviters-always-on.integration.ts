@@ -24,8 +24,8 @@
  *
  * 1. The phone founds a CLOSED strand, publishes a formation invitation bound to it, and makes
  *    one app write.
- * 2. It waits until `whenInvitationAnswerable` says the always-on machine can answer the
- *    invitation — the signal an app reads (`@serfab/cadre-client`'s `invitationReadinessStore`).
+ * 2. It waits until the invitation's action is `answerable`: the always-on machine can answer it.
+ *    That is the signal an app reads (`@serfab/cadre-client`'s `invitationReadinessStore`).
  *    Beside it, as a baseline, it times the inference an app used to show: a commit of the strand
  *    held by another machine (`strand:commit-held`, or a commit reported `heldElsewhere`), which
  *    this file measured wrong in both directions. `INVITER_LINGER_MS` keeps the phone on longer.
@@ -53,7 +53,7 @@
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { generateKeyPair } from '@libp2p/crypto/keys';
 import { peerIdFromPrivateKey } from '@libp2p/peer-id';
-import { CadreNode, FormationRejectedError, FormationUnreachableError, describeThrown, generateStrandMemberKey } from '@serfab/cadre-core';
+import { CadreNode, FormationRejectedError, FormationUnreachableError, describeThrown, generateStrandMemberKey, invitationActionId } from '@serfab/cadre-core';
 import type { FormStrandResult, StrandRow } from '@serfab/cadre-core';
 import {
 	controlNodeConfig,
@@ -188,10 +188,10 @@ async function runClosedJoinThroughAlwaysOn(arm: Arm): Promise<void> {
 		log(`founded, invited and wrote after ${since(t0)}; the invitation names the always-on machine's ${alwaysOn.getMultiaddrs().length} address(es)`);
 
 		// ── 2. "Ready to hand out" ──
-		// Both signals on the same run: the phone goes when `whenInvitationAnswerable` (what an app
+		// Both signals on the same run: the phone goes when the invitation's action (what an app
 		// now reads) says the always-on machine can answer; the old commit-held inference is timed
 		// beside it as the baseline, and does not hold the phone back.
-		const named = { ...invitation, bootstrap: alwaysOn.getMultiaddrs().map(String) };
+		phone.setInvitationBootstrap({ token: invitation.token, bootstrap: alwaysOn.getMultiaddrs().map(String) });
 		const copyState = () => {
 			const copy = alwaysOn.getStrands().get(strandId);
 			return `${copy?.status ?? 'not running'}, database ${!!copy?.database}`;
@@ -201,7 +201,7 @@ async function runClosedJoinThroughAlwaysOn(arm: Arm): Promise<void> {
 			.then(() => { heldAt = since(t0); log(`baseline: a commit held elsewhere after ${heldAt}; the always-on machine's copy: ${copyState()}`); },
 				(err: unknown) => { log(`baseline: no commit held elsewhere within ${readyMs} ms: ${describeThrown(err)}`); });
 		try {
-			await phone.whenInvitationAnswerable(named, { budgetMs: readyMs });
+			await phone.whenActionReaches(invitationActionId(invitation), 'answerable', { budgetMs: readyMs });
 		} catch (err) {
 			log(`never answerable: the always-on machine has ${alwaysOn.getDiscoveredStrands().has(strandId) ? 'discovered' : 'not discovered'} the strand; `
 				+ `its copy: ${copyState()}; ${describeThrown(err)}`);

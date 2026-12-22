@@ -4,15 +4,13 @@ import { peerIdFromPrivateKey } from '@libp2p/peer-id';
 import { UnsupportedProtocolError, type Libp2p } from '@libp2p/interface';
 import {
   FormationReadinessService,
-  InvitationNotAnswerableError,
   askFormationReadiness,
-  awaitFormationReadiness,
   decideFormationReadiness,
   formationReadinessReport,
   type FormationReadinessReads,
   type HostStrandRuntimeKind
 } from '../src/formation-readiness-protocol.js';
-import type { FormationReadyResponse } from '../src/types.js';
+import type { FormationReadinessGap, FormationReadyResponse } from '../src/types.js';
 import type { FormationInviteFacts, FormationTokenRead } from '../src/formation-token.js';
 import type { ResolvedHostStrand } from '../src/strand-solicitation.js';
 import { duplexPair } from './wake-stream-helpers.js';
@@ -56,6 +54,7 @@ function approvalInvite(overrides: Partial<FormationInviteFacts> = {}): Formatio
 function reads(options: {
   invite: FormationInviteFacts | null;
   usesRecorded?: number | null;
+  controlGenesis?: boolean;
   host?: ResolvedHostStrand;
   approvalKey?: boolean;
   membershipKey?: boolean;
@@ -64,6 +63,7 @@ function reads(options: {
   return {
     readToken: async (token): Promise<FormationTokenRead> =>
       ({ token, invite: options.invite, usesRecorded: options.usesRecorded ?? null }),
+    holdsControlGenesis: async () => options.controlGenesis ?? true,
     resolveStrand: async () => options.host ?? BOUND_CLOSED_STRAND,
     holdsApprovalKey: async () => options.approvalKey ?? true,
     holdsMembershipKey: async () => options.membershipKey ?? true,
@@ -76,13 +76,15 @@ function reads(options: {
  * answering from `machineReads` over an in-memory stream pair, the way
  * `strand-addr-protocol.spec.ts` drives its exchange.
  */
-function probeNode(selfId: string, machineReads: FormationReadinessReads): Libp2p {
+function probeNode(
+  selfId: string,
+  machineReads: FormationReadinessReads,
+  answer = (token: string): Promise<FormationReadyResponse> => decideFormationReadiness(machineReads, token, Date.now())
+): Libp2p {
   return {
     peerId: { toString: () => selfId },
     dialProtocol: async () => {
-      const service = new FormationReadinessService({
-        answer: (token) => decideFormationReadiness(machineReads, token, Date.now())
-      });
+      const service = new FormationReadinessService({ answer });
       const { clientStream, serverStream } = duplexPair();
       void (service as unknown as { handleStream(s: unknown, p: string): Promise<void> })
         .handleStream(serverStream, selfId);
@@ -143,6 +145,13 @@ describe('askFormationReadiness', () => {
     expect(await askFormationReadiness(node, { peerId: machine }, 'invite-x'))
       .toEqual({ outcome: 'spent', gaps: [] });
   });
+
+  it('reads a reply naming a gap it does not know as no answer, from a machine it did reach', async () => {
+    const [self, machine] = await Promise.all([freshPeerId(), freshPeerId()]);
+    const node = probeNode(self, reads({ invite: liveInvite() }), async () => ({ status: 'gaps', gaps: ['a-later-gap' as FormationReadinessGap] }));
+
+    expect(await askFormationReadiness(node, { peerId: machine }, 'invite-x')).toEqual({ outcome: 'unavailable', gaps: [] });
+  });
 });
 
 describe('decideFormationReadiness', () => {
@@ -160,6 +169,10 @@ describe('decideFormationReadiness', () => {
       ['no invitation row here', { invite: null }, { status: 'gaps', gaps: ['invitation-record'] }],
       ['an unbound invitation', { invite: liveInvite({ strandId: null }), host: { kind: 'unbound' } },
         { status: 'answerable', gaps: [] }],
+      ['a spent invitation, on a machine without the control database\'s starting blocks',
+        { invite: liveInvite({ totalUses: 1 }), usesRecorded: 1, controlGenesis: false }, { status: 'spent', gaps: [] }],
+      ['a machine without those blocks, nor the strand row', { invite: liveInvite(), controlGenesis: false, host: { kind: 'missing', strandId: 'strand-1' } },
+        { status: 'gaps', gaps: ['control-database'] }],
       ['a bound invitation whose strand row is elsewhere', { invite: liveInvite(), host: { kind: 'missing', strandId: 'strand-1' } },
         { status: 'gaps', gaps: ['strand-record'] }],
       ['an invitation needing an approval with no key here', { invite: approvalInvite(), approvalKey: false, membershipKey: false, runtime: 'absent' },
@@ -186,20 +199,5 @@ describe('decideFormationReadiness', () => {
     for (const [what, options, expected] of cases) {
       expect(await decideFormationReadiness(reads(options), 'invite-x', Date.now()), what).toEqual(expected);
     }
-  });
-});
-
-describe('awaitFormationReadiness', () => {
-  it('gives up at once on an invitation a machine reports spent', async () => {
-    // Telling spent apart from a replication gap is what the status is for: waiting out the
-    // caller's whole budget would leave an app watching a replication that already happened.
-    const report = formationReadinessReport([{ peerId: 'other', self: false, outcome: 'spent', gaps: [] }]);
-    let probes = 0;
-    const thrown = await awaitFormationReadiness(async () => { probes++; return report; }, { budgetMs: 60_000 })
-      .then(() => null, (error: unknown) => error);
-
-    expect(probes).toBe(1);
-    expect(thrown).toBeInstanceOf(InvitationNotAnswerableError);
-    expect((thrown as InvitationNotAnswerableError).spent).toBe(true);
   });
 });

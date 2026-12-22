@@ -10,6 +10,7 @@
  *    `@serfab/cadre-core/action-progress-store-file`.
  *
  * Nothing here is trust-bearing: a record says what to tell a person and which blocks to ask about.
+ * An invitation's record also holds its token ({@link InvitationToAsk}).
  */
 import {
 	ACTION_KINDS,
@@ -38,6 +39,18 @@ export interface ExtensionQueue {
 	readonly failed: number;
 }
 
+/**
+ * What asking the machines an invitation names takes. The token is also in the clear in the
+ * replicated `FormationInvite` row; it is kept for as long as the record is, and never logged.
+ */
+export interface InvitationToAsk {
+	readonly token: string;
+	/** Control peer ids of the machines its bootstrap list names, this one left out. */
+	readonly machines: readonly string[];
+	/** When the invitation stops being redeemable. Absent: never. */
+	readonly expiresAtMs?: number;
+}
+
 /** What is kept for one action: what an app reads, and what the tracker needs to carry on after a restart. */
 export interface StoredAction {
 	readonly progress: ActionProgress;
@@ -61,6 +74,8 @@ export interface StoredAction {
 	 * open again. Empty once the action has ended.
 	 */
 	readonly queues?: readonly ExtensionQueue[];
+	/** On `invitation` only. */
+	readonly invitation?: InvitationToAsk;
 }
 
 export interface ActionProgressStore {
@@ -109,17 +124,20 @@ const ACTION_PROGRESS_SNAPSHOT: NodeLocalSnapshotSpec<StoredAction> = {
 	unusableEntry: 'drop-entry',
 	acceptEntry: (id, entry) => {
 		if (!isObject(entry)) return undefined;
-		const { progress, awaitedBlocks, untracedBlocks, blocksDue, queues } = entry;
+		const { progress, awaitedBlocks, untracedBlocks, blocksDue, queues, invitation } = entry;
 		if (!isProgress(progress) || progress.id !== id) return undefined;
 		// One bad block or queue costs the whole entry: without it the action could read `held` too early.
 		if (!Array.isArray(awaitedBlocks) || !awaitedBlocks.every(isAwaitedBlock)) return undefined;
 		if (!isOptional(untracedBlocks, isNumber) || !isOptional(blocksDue, isBoolean) || !isOptional(queues, isQueues)) return undefined;
+		// Without this an invitation could never be asked about, so it would wait for good.
+		if (!isOptional(invitation, isInvitationToAsk) || (progress.kind === 'invitation' && !invitation)) return undefined;
 		return {
 			progress: frozenProgress(progress),
 			awaitedBlocks,
 			...(untracedBlocks !== undefined && { untracedBlocks }),
 			...(blocksDue !== undefined && { blocksDue }),
-			...(queues !== undefined && { queues })
+			...(queues !== undefined && { queues }),
+			...(invitation !== undefined && { invitation })
 		};
 	}
 };
@@ -181,6 +199,11 @@ function isAwaitedBlock(value: unknown): value is AwaitedBlock {
 function isQueues(value: unknown): value is readonly ExtensionQueue[] {
 	return Array.isArray(value) && value.every((queue) => isObject(queue)
 		&& isString(queue.extensionId) && Array.isArray(queue.queued) && queue.queued.every(isString) && isNumber(queue.failed));
+}
+
+function isInvitationToAsk(value: unknown): value is InvitationToAsk {
+	return isObject(value) && isString(value.token)
+		&& Array.isArray(value.machines) && value.machines.every(isString) && isOptional(value.expiresAtMs, isNumber);
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

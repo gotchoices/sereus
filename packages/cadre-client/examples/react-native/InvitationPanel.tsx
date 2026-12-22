@@ -42,6 +42,7 @@ const READINESS: Record<InvitationReadiness['state'], string> = {
 // invitation names, not one machine's list.
 const MISSING: Record<FormationReadinessGap, string> = {
 	'invitation-record': 'being told about this invitation',
+	'control-database': 'its own copy of your list of machines and conversations',
 	'strand-record': 'being told about the conversation',
 	'approval-key': 'being told which approval service may sign your guest in',
 	'membership-key': 'a key for the conversation, to sign your guest in',

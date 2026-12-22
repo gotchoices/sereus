@@ -60,6 +60,8 @@ export function manualClock(): {
 export interface HeldRecords {
   /** The `FormationInvite` row: absent is the `invitation-record` gap (`token-unknown`). */
   invite: boolean;
+  /** The control database's starting blocks: absent is the `control-database` gap. */
+  controlGenesis: boolean;
   /** The bound host `Strand` row: absent is the `strand-record` gap (`host-strand-unknown`). */
   strand: boolean;
   /** This party's `StrandPartyKey` for it: absent is the `membership-key` gap. */
@@ -70,7 +72,7 @@ export interface HeldRecords {
 
 /** Everything present, so a walk over it answers `answerable`: flip one field per case. */
 export function allRecordsHeld(): HeldRecords {
-  return { invite: true, strand: true, partyKey: true, runtime: 'live' };
+  return { invite: true, controlGenesis: true, strand: true, partyKey: true, runtime: 'live' };
 }
 
 /**
@@ -95,6 +97,7 @@ export function stubReadinessReads(records: HeldRecords): { reads: FormationRead
           usesRecorded: null
         };
       },
+      holdsControlGenesis: async () => records.controlGenesis,
       resolveStrand: async () => records.strand
         ? { kind: 'bound', strandId: 'host-strand', strandType: 'c', strandStampId: 'stamp', memberPrivateKey: 'secret' }
         : { kind: 'missing', strandId: 'host-strand' },

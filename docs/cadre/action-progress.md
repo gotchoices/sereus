@@ -1,6 +1,6 @@
 # Action progress
 
-An app that says "safe to close" has to know whether the thing its user just did would survive this device going away. The node answers that with one stored record for each thing an app asked it to do, one event, and one way to read a record or wait on it. This document covers what a record says and promises. The code is `action-progress.ts` (the types and the tracker), `action-progress-store.ts`, `control-write-progress.ts`, `extension-write-progress.ts`, `strand-founding-progress.ts`, `block-holdings-prober.ts` and `block-holdings-protocol.ts` in `packages/cadre-core/src/`.
+An app that says "safe to close" has to know whether the thing its user just did would survive this device going away. The node answers that with one stored record for each thing an app asked it to do, one event, and one way to read a record or wait on it. This document covers what a record says and promises. The code is `action-progress.ts` (the types and the tracker), `action-progress-store.ts`, `control-write-progress.ts`, `extension-write-progress.ts`, `strand-founding-progress.ts`, `invitation-progress.ts`, `block-holdings-prober.ts` and `block-holdings-protocol.ts` in `packages/cadre-core/src/`.
 
 Related: [cadre-core API guide](../api.md#action-progress) · [Showing progress in an app](cadre-client.md#showing-progress) · [Node-local state](node.md#node-local-state) · [A commit's durability](../strands/writes.md#a-commits-durability) · [Control database replication](control-replication.md)
 
@@ -58,9 +58,9 @@ True means that something in the node is working toward the next milestone: a pu
 
 ## Settings writes
 
-A party's settings, machines, invitations and strand list are rows of the control database. The node counts each commit on it toward `control-writes`, and also toward the action the write was made for when the library names one (`ControlWriteOptions.actionId`).
+A party's settings, machines, invitations and strand list are rows of the control database. The node counts each commit on it toward `control-writes`, and also toward each action the library says the write was made for (`ControlWriteOptions.actionIds`).
 
-- **A commit another machine already holds** leaves nothing to wait for. An action is then at `local`, and whatever began it says when the whole of it is held.
+- **A commit another machine already holds** leaves nothing to wait for. An action with no other blocks to wait for or to name is `held` with it.
 - **Any other commit** makes the action wait for the blocks it wrote. A block stops being waited for when Optimystic announces that every machine assigned it holds it, or when a later commit of the same block is held by another machine.
 - **The collections created when a party is founded** count toward `control-writes`. They are committed outside any transaction, so no commit event is emitted for them, and a founder that is alone is the only machine holding them.
 
@@ -102,7 +102,7 @@ An extension acknowledges every write out of a queue on this device, and sends i
 
 `foundStrand` begins `strand-founding:<strand id>` and returns the id as `actionId`. An app sees none of the founding commits, so only the library can say when the whole new strand is on another of the party's machines. The action covers two sets of blocks:
 
-- **The control rows**: the `Strand` row, the party's key to a closed strand, and an invitation published with it. They are counted by their commit, as [settings writes](#settings-writes) are.
+- **The control rows**: the `Strand` row, the party's key to a closed strand, and [an invitation](#invitations) published with it. They are counted by their commit, as [settings writes](#settings-writes) are.
 - **Every block of the strand as founded**: its header, the founding member and manager, this machine's binding, the empty collections and the catalog. The node lists them from its own storage when the founder's setup of the strand has finished. An app write that lands before the listing is included. A later one is not part of the founding.
 
 **`local`** is reached when the control rows are committed. From then until the strand's blocks are listed, `blocks-unheld` counts them as one, so the action cannot finish on the control rows alone. If the device stops in between, the next launch of the strand lists them.
@@ -119,6 +119,40 @@ Optimystic also announces when a block has reached its whole cohort, but not who
 **When the party removes the strand**, the action ends as `abandoned` with reason `strand-removed`. The node reads that from the strand's row being gone and its removal recorded in `Revocation`, so it also notices a removal made by another machine or while it was off. Stopping or hibernating the strand ends nothing.
 
 **When this device stores no blocks of the strand**, because its `strandCohortMember` role is off or its storage cannot list blocks, the action ends as `untracked` with reason `blocks-unlisted`.
+
+## Invitations
+
+An app usually hands an invitation out and is then closed, in the expectation that an always-on machine will let the guest in. The action `invitation:<tag>` follows one invitation until some other machine could. Publishing the invitation's row begins it: `publishFormationInvite`, or `foundStrand` with a `formationInvite`. `createOpenInvitation` does not, because a token with no row cannot be redeemed. For an invitation the app holds, `invitationActionId(invitation)` is the action's id.
+
+- **`local`**: the row is committed. In `foundStrand` it is part of the founding transaction, which then counts toward both actions.
+- **`held`**: the row is on another machine, counted by its commit, as [settings writes](#settings-writes) are.
+- **`answerable`**: a machine the invitation names, other than this one, said that it could answer a redemption now. That can come before this device learns that the row is held. The action then finishes all the same, because the machine that answered has read the row.
+
+`answerable` says what one machine said once. It is not taken back when that machine goes off later or when the invitation is used up.
+
+### Which machines it waits for
+
+They are the ones in the invitation's bootstrap list. The published row does not carry that list, so the node keeps, with the action, the peer ids of the list `createOpenInvitation` minted. An app that hands the invitation out with another list calls `setInvitationBootstrap`, before or after publishing. `@serfab/cadre-client` does it for the lists it makes.
+
+- **A list that names no other machine** shows `no-other-machine`, and `pursuing` is false: only this device can let the guest in. An invitation whose list this node was never told reads the same way, so that it is never called ready by mistake.
+- **A new list that drops a machine** makes a finished action start again from `held`, because the machine that answered may be the one dropped.
+
+### How it asks
+
+The node asks each of those machines over `/sereus/formation-ready/1.0.0` on the control network, which only the party's machines may use. A machine answers by a dry run of the checks a redemption makes. The dry run writes nothing and wakes no strand. What it can find missing is listed under [Whether a named machine can answer yet](../strands/formation.md#whether-a-named-machine-can-answer-yet).
+
+- **When.** On publishing, then after 2 seconds, doubling to 15, for two minutes. After that the wait doubles up to 5 minutes, until the invitation ends. The waits start over when the node starts and when one of the named machines comes online. It asks whether or not an app is listening.
+- **How many at once.** One round at a time for each invitation, and 8 invitations at a time. The others wait their turn.
+- **What the record shows meanwhile.** The gaps of every machine, each with its `peerId`, and `machine-unreachable` for one that gave no answer. The machines are not averaged: one may have the invitation's row and lack the strand's, another the reverse.
+- **This machine is asked too**, but only whether the invitation is used up. It does not count toward `answerable`.
+
+`readInvitationReadiness(invitation)` asks the same question once, of every machine the invitation names, this one included. It stores nothing.
+
+### How it ends
+
+- **`finished`** at `answerable`.
+- **`expired`** with reason `spent`, once any machine says that the invitation is used up.
+- **`expired`** with reason `expired`, once its time is past. That is noticed at the next round and at node start, not by a timer.
 
 ## Checking with the other machines
 
@@ -144,7 +178,7 @@ A block that no commit report named has no id to ask about. When no other block 
 
 ## Storage and retention
 
-The records are [node-local state](node.md#node-local-state): kept per party, never replicated, in the store given as `CadreNodeConfig.actionProgress`. They hold no secret and grant nothing. Beside what an app reads, each keeps the list of blocks the action still waits for, by storage scope, block id and revision, which is how a restarted node knows what to ask its other machines about. A founding also keeps whether its strand's blocks are still to be listed, and a standing record the ids of the extension transactions still queued.
+The records are [node-local state](node.md#node-local-state): kept per party, never replicated, in the store given as `CadreNodeConfig.actionProgress`. They grant nothing. An invitation's record holds its token, which the party's control database already stores in the clear on every machine. Beside what an app reads, each keeps the list of blocks the action still waits for, by storage scope, block id and revision, which is how a restarted node knows what to ask its other machines about. A founding also keeps whether its strand's blocks are still to be listed, and a standing record the ids of the extension transactions still queued.
 
 - **An action that has not ended is kept** for as long as it takes.
 - **A standing record is kept** for as long as its subject lasts.
@@ -165,7 +199,10 @@ A record dropped by its retention or by `dismissAction` fires no event.
 
 ## Limits and accepted tradeoffs
 
-- **Invitations and added machines are not recorded yet** (tickets `invitation-reported-as-an-action` and `machine-added-reported-as-an-action`).
+- **Added machines are not recorded yet** (ticket `machine-added-reported-as-an-action`).
+- **An invitation is followed only by the machine that published it.** The party's other machines have no action for it.
+- **`answerable` says nothing about the guest's network.** Whether the guest can dial the machine that answered is decided on the guest's side ([How the joiner uses the list](../strands/formation.md#how-the-joiner-uses-the-list)).
+- **A machine that will never be able to answer is asked until the invitation ends.** It may have been removed from the cadre, or its strand filter may exclude the strand. The record names it as `machine-unreachable`, or by the same gap each time, with `pursuing` true.
 - **A founding can wait minutes for a machine that is running.** That machine can learn of the new strand as late as its strand watcher's next full read, every 5 minutes by default. Until it launches the strand, the action shows `blocks-unheld` with `pursuing` true.
 - **Only `foundStrand` is recorded as a founding.** An app that calls `publishStrand` and `addStrand` itself gets no action.
 - **A founding repeated after its record was dropped is followed afresh**, with all the blocks the strand has by then. A strand with more than the [block limit](#storage-and-retention) ends as `untracked`.

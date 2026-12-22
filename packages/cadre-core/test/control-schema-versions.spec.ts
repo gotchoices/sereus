@@ -8,6 +8,7 @@ import {
 	CONTROL_SCHEMA_DECLARATION,
 	CONTROL_SCHEMA_NAME,
 	CONTROL_SCHEMA_VERSION,
+	CONTROL_TABLES_ADDED_SINCE_BASELINE,
 	controlSchemaFileDeclaration
 } from '../src/control-schema.js';
 import { declaredControlSchemaVersion, pendingControlSchemaChanges, type PendingControlSchemaChange } from '../src/control-schema-version.js';
@@ -200,6 +201,16 @@ describe('control schema versions', () => {
 			const unmigratable = changes.filter((change) => change.kind === 'unmigratable').map((change) => change.ddl);
 			expect(unmigratable, `v${version - 1} → v${version} makes changes no control store can be migrated across; see ${DOCS_SECTION}`).toEqual([]);
 		}
+	});
+
+	it('expects no founding collection of what a later version than the baseline created', async () => {
+		const fixtures = await readFixtures();
+		const changes = await changesBetween(fixtureOf(fixtures, CONTROL_SCHEMA_BASELINE_VERSION), fixtureOf(fixtures, CONTROL_SCHEMA_VERSION));
+		// An index too: its collection is as absent from an older party as a table's is.
+		const createdOn = changes.flatMap(({ ddl }) => new Parser().parseAll(ddl))
+			.flatMap((statement) => (statement.type === 'createTable' || statement.type === 'createIndex' ? [`${CONTROL_SCHEMA_NAME}.${statement.table.name}`] : []));
+		expect([...new Set(createdOn)].sort(), 'add the table to CONTROL_TABLES_ADDED_SINCE_BASELINE, or a machine of a party founded '
+			+ 'earlier can never say it could answer an invitation').toEqual([...CONTROL_TABLES_ADDED_SINCE_BASELINE].sort());
 	});
 
 	it('classifies the changes of a synthetic next version', async () => {
