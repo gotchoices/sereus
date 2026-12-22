@@ -28,7 +28,7 @@ export type ActionMilestone = (typeof ACTION_MILESTONES)[number];
 export type ActionGap =
 	/** Blocks no other cadre machine is known to hold: at least `count` of them. */
 	| { readonly gap: 'blocks-unheld'; readonly count: number }
-	/** The cadre has no other machine to hold anything. */
+	/** The cadre has no other machine to hold anything. On an `invitation`: it names no other machine to answer the guest. */
 	| { readonly gap: 'no-other-machine' }
 	| { readonly gap: 'machine-unreachable'; readonly peerId: string }
 	/** What the machine `peerId`, which an invitation names, lacks before it could answer the guest. */
@@ -108,7 +108,7 @@ function describeNotReached({ id, reached, awaiting, outcome, reason }: ActionPr
 export const MAX_AWAITED_BLOCKS_PER_ACTION = 4_096;
 /** The most blocks all of a node's actions may await together. */
 export const MAX_AWAITED_BLOCKS = 16_384;
-/** How long an ended action's record is kept. */
+/** How long an ended action's record is kept. A finished invitation's is kept until the invitation expires, if that is later. */
 export const ENDED_ACTION_RETENTION_MS = 7 * 24 * 60 * 60 * 1_000;
 /** The most ended actions kept, oldest dropped first. */
 export const MAX_ENDED_ACTIONS = 256;
@@ -267,7 +267,7 @@ export class ActionProgressTracker {
 	setAwaiting(id: string, gaps: readonly ActionGap[], pursuing: boolean): void {
 		const action = this.live(id);
 		if (action) {
-			const awaiting = unheldCount(action) > 0 ? this.withMachineGap(gaps) : gaps;
+			const awaiting = unheldCount(action) > 0 ? this.withMachineGap(action, gaps) : gaps;
 			this.apply(action, { progress: { awaiting, pursuing } });
 		}
 	}
@@ -297,8 +297,7 @@ export class ActionProgressTracker {
 		} else if (progress.outcome !== undefined || (stillNamed && before.length === machines.length)) {
 			this.apply(action, { invitation });
 		} else {
-			const awaiting = unheldCount(action) > 0 ? this.withMachineGap([]) : [];
-			this.apply(action, { invitation, progress: { awaiting, pursuing: true } });
+			this.apply(action, { invitation, progress: { awaiting: [], pursuing: true } });
 		}
 	}
 
@@ -439,16 +438,17 @@ export class ActionProgressTracker {
 
 	/**
 	 * Whether the cadre has a machine besides this one. While it has none, every action that waits
-	 * for blocks shows `no-other-machine` and is not pursued; when it gains one, they wait for it.
+	 * for blocks shows `no-other-machine` and is not pursued; when it gains one, they wait for it. An
+	 * invitation is left out ({@link withMachineGap}).
 	 */
 	setHasOtherMachine(has: boolean): void {
 		this.hasOtherMachine = has;
 		for (const id of this.store.all().keys()) {
 			const action = this.store.get(id);
-			if (action && action.progress.outcome === undefined && unheldCount(action) > 0
+			if (action && !action.invitation && action.progress.outcome === undefined && unheldCount(action) > 0
 				&& namesNoOtherMachine(action.progress.awaiting) === has) {
 				const others = action.progress.awaiting.filter(({ gap }) => gap !== 'no-other-machine');
-				this.apply(action, { progress: { awaiting: this.withMachineGap(others), pursuing: has || this.isSending(action) } });
+				this.apply(action, { progress: { awaiting: this.withMachineGap(action, others), pursuing: has || this.isSending(action) } });
 			}
 		}
 	}
@@ -603,14 +603,18 @@ export class ActionProgressTracker {
 	/** What a record shows once blocks of its action are committed here and wait for another machine, which is pursued if there is one. */
 	private awaitingHeld(action: StoredAction): Pick<ActionProgress, 'reached' | 'awaiting' | 'pursuing'> {
 		this.followed.add(action.progress.id);
-		const awaiting = this.withMachineGap(action.progress.awaiting);
+		const awaiting = this.withMachineGap(action, action.progress.awaiting);
 		const pursuing = !namesNoOtherMachine(awaiting) || this.isSending(action);
 		return { reached: later(action.progress.reached, 'local'), awaiting, pursuing };
 	}
 
-	/** `gaps`, naming `no-other-machine` when the cadre has none. */
-	private withMachineGap(gaps: readonly ActionGap[]): readonly ActionGap[] {
-		return this.hasOtherMachine || namesNoOtherMachine(gaps) ? gaps : [...gaps, { gap: 'no-other-machine' }];
+	/**
+	 * `gaps`, naming `no-other-machine` when the cadre has none. Not for an invitation, whose own list
+	 * decides that ({@link gapsOf}): it may name a machine just claimed, which the cadre does not count
+	 * until its first record arrives, and that machine is being asked.
+	 */
+	private withMachineGap({ invitation }: StoredAction, gaps: readonly ActionGap[]): readonly ActionGap[] {
+		return this.hasOtherMachine || invitation || namesNoOtherMachine(gaps) ? gaps : [...gaps, { gap: 'no-other-machine' }];
 	}
 
 	/** Leave `action` waiting for `awaitedBlocks` and `untracedBlocks` alone; with neither, and none due, it is held. */
@@ -762,13 +766,13 @@ export class ActionProgressTracker {
 	/** Drop the ended actions past their retention. Run at start and when one ends, never on a timer. */
 	private dropExpired(): void {
 		const newestFirst = [...this.store.all().values()]
-			.map(({ progress }) => progress)
-			.filter(({ outcome }) => outcome !== undefined)
-			.sort((a, b) => b.updatedAt - a.updatedAt);
-		const cutoff = Date.now() - ENDED_ACTION_RETENTION_MS;
+			.filter(({ progress }) => progress.outcome !== undefined)
+			.sort((a, b) => b.progress.updatedAt - a.progress.updatedAt);
+		const now = Date.now();
 		this.drop(newestFirst
-			.filter(({ updatedAt }, index) => index >= MAX_ENDED_ACTIONS || updatedAt < cutoff)
-			.map(({ id }) => id));
+			.filter((action, index) => index >= MAX_ENDED_ACTIONS
+				|| (action.progress.updatedAt < now - ENDED_ACTION_RETENTION_MS && !isReadyInvitation(action, now)))
+			.map(({ progress }) => progress.id));
 	}
 
 	private drop(ids: readonly string[]): void {
@@ -907,6 +911,11 @@ function awaitsBlocksOf({ awaitedBlocks, untracedBlocks }: StoredAction, scope: 
 /** An invitation no other machine can ever answer, whatever machines the cadre has or gains. */
 function namesOnlyThisMachine({ invitation }: StoredAction): boolean {
 	return invitation?.machines.length === 0;
+}
+
+/** An invitation that is ready and has time left. Without its record an app would read it as not ready. */
+function isReadyInvitation({ progress, invitation }: StoredAction, now: number): boolean {
+	return progress.outcome === 'finished' && invitation !== undefined && (invitation.expiresAtMs ?? Infinity) > now;
 }
 
 function namesNoOtherMachine(gaps: readonly ActionGap[]): boolean {

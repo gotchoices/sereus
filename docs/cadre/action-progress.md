@@ -135,6 +135,7 @@ An app usually hands an invitation out and is then closed, in the expectation th
 They are the ones in the invitation's bootstrap list. The published row does not carry that list, so the node keeps, with the action, the peer ids of the list `createOpenInvitation` minted. An app that hands the invitation out with another list calls `setInvitationBootstrap`, before or after publishing. `@serfab/cadre-client` does it for the lists it makes.
 
 - **A list that names no other machine** shows `no-other-machine`, and `pursuing` is false: only this device can let the guest in. An invitation whose list this node was never told reads the same way, so that it is never called ready by mistake.
+- **A machine on the list that the cadre does not count yet**, as one just claimed, is asked like any other. For an invitation `no-other-machine` is about its list alone, not about the cadre.
 - **A new list that drops a machine** makes a finished action start again from `held`, because the machine that answered may be the one dropped.
 
 ### How it asks
@@ -183,6 +184,7 @@ The records are [node-local state](node.md#node-local-state): kept per party, ne
 - **An action that has not ended is kept** for as long as it takes.
 - **A standing record is kept** for as long as its subject lasts.
 - **An ended action is kept for 7 days**, and at most 256 of them, the oldest dropped first. The node applies both limits when it starts and when an action ends, not on a timer.
+- **An invitation that is ready is kept past the 7 days**, until it expires. Without its record it would read as not ready.
 - **An unusable record is dropped alone**, because each describes one action and says nothing about the others.
 - **At most 4,096 awaited blocks for one action and 16,384 for all of them.** An action that would pass either limit ends as `untracked` with reason `too-many-blocks`.
 

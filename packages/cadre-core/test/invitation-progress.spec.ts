@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ActionProgressTracker } from '../src/action-progress.js';
+import { ActionProgressTracker, ENDED_ACTION_RETENTION_MS } from '../src/action-progress.js';
 import { MemoryActionProgressStore } from '../src/action-progress-store.js';
 import type { FormationReadinessOutcome } from '../src/formation-readiness-protocol.js';
 import {
@@ -130,6 +130,33 @@ describe('InvitationProgress', () => {
 		expect(tracker.get(later)?.outcome).toBeUndefined();
 		start();
 		expect(tracker.get(later)).toMatchObject({ outcome: 'expired', reason: 'expired' });
+	});
+
+	it('waits for a machine it names that the cadre does not count yet, as one just claimed', async () => {
+		answers.set(SERVER, answer('gaps', 'invitation-record'));
+		invitations.names({ token: 't', bootstrap: [SELF, SERVER].map(addrOf) });
+		invitations.begin('t', undefined);
+		const id = invitationActionId({ token: 't' });
+		tracker.setHasOtherMachine(false);
+		tracker.awaitBlocks(id, [{ scope: 'control', blockId: 'row', rev: 1 }]);
+		tracker.setHasOtherMachine(false);
+		expect(tracker.get(id)).toMatchObject({ awaiting: [{ gap: 'blocks-unheld', count: 1 }], pursuing: true });
+		invitations.published('t', undefined);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(tracker.get(id)).toMatchObject({
+			awaiting: [{ gap: 'blocks-unheld', count: 1 }, { gap: 'invitation-record', peerId: SERVER }], pursuing: true
+		});
+	});
+
+	it('stays on record as ready for as long as it can be redeemed', async () => {
+		answers.set(SERVER, answer('answerable'));
+		const id = publish('t', [SERVER], Date.now() + 2 * ENDED_ACTION_RETENTION_MS);
+		await vi.advanceTimersByTimeAsync(ENDED_ACTION_RETENTION_MS + HOUR_MS);
+		start();
+		expect(tracker.get(id)?.outcome).toBe('finished');
+		await vi.advanceTimersByTimeAsync(ENDED_ACTION_RETENTION_MS);
+		start();
+		expect(tracker.get(id)).toBeUndefined();
 	});
 
 	it('asks about at most eight invitations at once', async () => {
