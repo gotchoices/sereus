@@ -60,7 +60,13 @@ export type BlockHoldingsAnswer = BlockHoldingsResponse | { readonly status: 'un
 
 type BlockLatest = Pick<NonNullable<Awaited<ReturnType<IRawStorage['getMetadata']>>>, 'latest'>;
 
-/** Which of `blocks` a machine holds, given what its storage has for them. A block with no committed revision is not held. */
+/**
+ * Which of `blocks` a machine holds, given what its storage has for them. A block with no committed
+ * revision is not held.
+ *
+ * Only revision numbers are compared, so a forked block, one the two machines took to the same
+ * revision with different content, is wrongly reported held (`bug-a-forked-write-reads-as-held`).
+ */
 export function decideHoldings(metadata: ReadonlyMap<string, BlockLatest | undefined>, blocks: readonly BlockAtRev[]): string[] {
 	return blocks
 		.filter(({ blockId, rev }) => (metadata.get(blockId)?.latest?.rev ?? -Infinity) >= rev)

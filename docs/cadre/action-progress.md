@@ -82,7 +82,7 @@ Optimystic announces a block's arrival once, so an action can be left waiting fo
 - **After a restart.** A block announced while the node was stopped was announced to nobody.
 - **After a commit reported with `followed` false.** Nothing will announce its blocks, for example because another node keeps the record of the missing copies, or because some blocks of one table were held at once and others were not.
 
-So while any action waits for a block, the node asks the party's other machines which of the awaited blocks they hold, over `/sereus/block-holdings/1.0.0` on the control network. A machine answers from its own storage, so the answer is exact. The action stops waiting for a block once any of them holds it at the awaited revision or a later one.
+So while any action waits for a block, the node asks the party's other machines which of the awaited blocks they hold, over `/sereus/block-holdings/1.0.0` on the control network. A machine answers from its own storage. The action stops waiting for a block once any of them holds it at the awaited revision or a later one.
 
 - **Who is asked.** For the control database, the cadre's machines that are connected. For a strand, the party's own machines that store it. Another party's machine is never asked, because its copy [does not count](#milestones).
 - **When.** At node start for whatever an earlier run left waiting, then at growing intervals while anything is awaited. The intervals start over when one of the party's machines comes online, since it may be the holder.
@@ -95,7 +95,7 @@ So while any action waits for a block, the node asks the party's other machines 
 
 ### Blocks that have no name
 
-A block that no commit report named has no id to ask about. When no other block of the control database is awaited, the node asks about every block in its own copy of that database instead. Once the other machines hold all of those, they hold the unnamed ones too. This is also how `control-writes` returns to `held` after passing the [block limits](#storage-and-retention).
+A block that no commit report named has no id to ask about. When no other block of the control database is awaited, the node asks about every block in its own copy of that database instead. Once the other machines hold all of those, they hold the unnamed ones too. A `torn` block was committed nowhere, so by then this device holds nothing that would be lost with it. This is also how `control-writes` returns to `held` after passing the [block limits](#storage-and-retention).
 
 ## Storage and retention
 
@@ -123,6 +123,7 @@ A record dropped by its retention or by `dismissAction` fires no event.
 - **A strand that none of the party's other machines runs** shows `blocks-unheld` with `pursuing` true, not `no-other-machine`. The node cannot tell a machine that has yet to start the strand from one that never will.
 - **A machine whose build has no `block-holdings` protocol** is named as `machine-unreachable`, though it may be connected.
 - **A node with no storage configured cannot be asked**, and cannot ask about blocks that have no name. An action with reason `blocks-unnamed` stays short of `held` there, although `pursuing` is true.
+- **A forked write reads as `held`.** When two machines of a cadre take a block to the same revision with different content while apart ([Writes made while alone](control-convergence.md#writes-made-while-alone)), each counts the other as holding its write, although it does not. Optimystic's announcement and the question to the other machines both compare revision numbers only (ticket `bug-a-forked-write-reads-as-held`).
 - **A removed machine's copies still count.** `held` says another machine took the blocks, not that one has them today, so removing the cadre's only other machine leaves `control-writes` at `held` until the next write.
 - **The control schema's own catalog is not counted.** Its commits are not reported, and every machine of the cadre writes the same catalog from the schema it ships with.
 - **An app's own commits on a strand are not actions.** There are too many of them for a stored record each. `strand:commit-durability` and `strand:commit-held` cover each commit ([A commit's durability](../strands/writes.md#a-commits-durability)), and the offline queue already stores the ones that have not been sent.

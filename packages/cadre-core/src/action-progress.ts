@@ -230,11 +230,7 @@ export class ActionProgressTracker {
 			this.loseTrack(action, awaitedBlocks.length);
 			return;
 		}
-		const awaiting = this.withMachineGap(action.progress.awaiting);
-		this.apply(action, {
-			awaitedBlocks,
-			progress: { reached: later(action.progress.reached, 'local'), awaiting, pursuing: !namesNoOtherMachine(awaiting) }
-		});
+		this.apply(action, { awaitedBlocks, progress: this.awaitingHeld(action) });
 	}
 
 	/**
@@ -248,15 +244,9 @@ export class ActionProgressTracker {
 		if (!action) {
 			return;
 		}
-		const awaiting = this.withMachineGap(action.progress.awaiting);
 		this.apply(action, {
 			untracedBlocks: (action.untracedBlocks ?? 0) + count,
-			progress: {
-				reached: later(action.progress.reached, 'local'),
-				awaiting,
-				pursuing: !namesNoOtherMachine(awaiting),
-				reason: BLOCKS_UNNAMED
-			}
+			progress: { ...this.awaitingHeld(action), reason: BLOCKS_UNNAMED }
 		});
 	}
 
@@ -424,6 +414,12 @@ export class ActionProgressTracker {
 		this.apply(action, { awaitedBlocks: [], progress: { outcome, reason, pursuing: false } });
 	}
 
+	/** What a record shows once blocks of its action are committed here and wait for another machine, which is pursued if there is one. */
+	private awaitingHeld({ progress }: StoredAction): Pick<ActionProgress, 'reached' | 'awaiting' | 'pursuing'> {
+		const awaiting = this.withMachineGap(progress.awaiting);
+		return { reached: later(progress.reached, 'local'), awaiting, pursuing: !namesNoOtherMachine(awaiting) };
+	}
+
 	/** `gaps`, naming `no-other-machine` when the cadre has none. */
 	private withMachineGap(gaps: readonly ActionGap[]): readonly ActionGap[] {
 		return this.hasOtherMachine || namesNoOtherMachine(gaps) ? gaps : [...gaps, { gap: 'no-other-machine' }];
@@ -444,10 +440,9 @@ export class ActionProgressTracker {
 	 * the number it dropped, which holds it at `local` until {@link untracedHeld} clears it.
 	 */
 	private loseTrack(action: StoredAction, blocks: number): void {
-		const { kind, reached } = action.progress;
-		const lost = { reached: later(reached, 'local'), reason: TOO_MANY_BLOCKS };
+		const lost = { ...this.awaitingHeld(action), reason: TOO_MANY_BLOCKS };
 		const untracedBlocks = (action.untracedBlocks ?? 0) + blocks;
-		if (isStanding(kind)) {
+		if (isStanding(action.progress.kind)) {
 			this.apply(action, { awaitedBlocks: [], untracedBlocks, progress: lost });
 			return;
 		}
