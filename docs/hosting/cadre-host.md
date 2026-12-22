@@ -72,7 +72,9 @@ A respawn keeps the code valid ([Respawn](#respawn-keeping-a-hosted-node-up)). T
 
 ### Which addresses the code carries
 
-A phone dials each address in the code in turn, each on its own timeout, so an address it cannot reach delays the claim. cadre-core's `selectNodeClaimAddresses` therefore keeps WebSocket and relay addresses only (a phone has no TCP transport), puts public names before raw public IPs, and keeps one LAN address, leaving out Docker bridges and VPN interfaces. The `claimAddresses` setting, read on every claim request, chooses the LAN address or replaces the whole list; the package README lists its values.
+A phone dials each address in the code in turn, each on its own timeout, so an address it cannot reach delays the claim. cadre-core's `selectNodeClaimAddresses` therefore keeps WebSocket and relay addresses only (a phone has no TCP transport), puts public names first, and keeps one LAN address, leaving out Docker bridges and VPN interfaces. It drops raw public IPs when some name is reached without TLS, because both then reach the same machine. A name reached over TLS may belong to a proxy that is down while the machine still answers, so with only such names the code carries the public IP too.
+
+The `claimAddresses` setting, read on every claim request, chooses the LAN address or replaces the whole list; the package README lists its values.
 
 ### Join by invitation
 

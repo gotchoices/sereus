@@ -47,6 +47,15 @@ describe('selectNodeClaimAddresses', () => {
 		expect(selectNodeClaimAddresses(bare, PEER, { lan: null })).toEqual([p2p('/ip4/203.0.113.7/tcp/4002/ws')]);
 	});
 
+	it('keeps a public IP beside a name reached over TLS, and drops it once a plain name is known too', () => {
+		// The TLS name belongs to a proxy, which may be down while the machine's own address answers.
+		const front = p2p('/dns4/node.example.org/tcp/443/tls/ws');
+		const plainName = p2p('/dns4/kjeib.com/tcp/4002/ws');
+		const publicIp = p2p('/ip4/203.0.113.7/tcp/4002/ws');
+		expect(selectNodeClaimAddresses([publicIp, front], PEER, { lan: null })).toEqual([front, publicIp]);
+		expect(selectNodeClaimAddresses([publicIp, front, plainName], PEER, { lan: null })).toEqual([front, plainName]);
+	});
+
 	it('keeps TCP with includeTcp, and relay addresses always, last', () => {
 		const relayed = `/dns4/relay.example.org/tcp/443/wss/p2p/${RELAY}/p2p-circuit/p2p/${PEER}`;
 		const reported = [relayed, p2p('/ip4/192.168.2.27/tcp/51233'), p2p('/ip4/192.168.2.27/tcp/51234/ws')];

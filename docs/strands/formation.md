@@ -188,7 +188,7 @@ An invitation's bootstrap list names several machines, so that a joiner can form
 `createOpenInvitation` names the minting machine and up to three other machines of the party, with at most four addresses for each other machine (`invitation-bootstrap.ts`). A cadre invitation names the same machines under smaller caps ([The bundle](../cadre/membership.md#the-bundle)).
 
 - **Source.** Another machine's addresses come from its signed `CadrePeer` address record, which must pass the signature, 15-minute freshness and trust checks. A machine whose record fails them is left out.
-- **Order.** The machine most likely to answer when the invitation is redeemed comes first ([The order of the machines](#the-order-of-the-machines)).
+- **Order.** The machine most likely to answer when the invitation is redeemed comes first ([The order of the machines](#the-order-of-the-machines)). Each machine's addresses are ranked by how widely they reach before the cut, and of two that reach equally far the one dialed over TLS comes first, because a page served over HTTPS can dial no other WebSocket.
 - **No address of its own.** A phone whose relay is down can still mint an invitation that names an always-on machine of its party.
 - **Disclosure.** Whoever holds the invitation learns the peer ids and addresses of the machines it names, before any token check. The party id and the rest of the cadre are disclosed only on approval.
 

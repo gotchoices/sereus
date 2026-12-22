@@ -9764,8 +9764,9 @@ export class CadreNode implements SAppIdLookup {
 
   /**
    * The local strand instance's dialable strand-network multiaddrs, ordered relayed-first
-   * and WebRTC last (reusing the control node's {@link orderRelayedFirst}) and narrowed to
-   * what `audience` may be told ({@link strandAddrsForAudience}). Returns `[]` when the
+   * and WebRTC last (reusing the control node's {@link orderRelayedFirst}), then narrowed to
+   * what `audience` may be told, and for another party reordered so the addresses dialable from
+   * anywhere lead ({@link strandAddrsForAudience}). Returns `[]` when the
    * strand is not running locally or has no live libp2p node (hibernating / quiescing /
    * never participated) — a node only answers for a strand it is actively meshing,
    * regardless of the strand's mode. A `bootstrap`-mode first node still has a

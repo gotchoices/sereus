@@ -2,14 +2,14 @@
  * Which of the inviting party's machines an invitation names, and in what order, so a joiner
  * can still form or join while the machine that minted it is offline: an open strand
  * invitation ({@link selectOpenInvitationBootstrap}) and a cadre invitation
- * ({@link selectCadreInvitationMembers}). Both rank the machines the same way and differ only in
- * their caps. Also how far a cadre invitation reaches once its minting machine is gone
- * ({@link cadreInvitationReach}). See `docs/strands/formation.md` → "Which machines an
- * invitation names".
+ * ({@link selectCadreInvitationMembers}). Both rank the machines the same way and differ in their
+ * caps and in where a plain TCP address ranks. Also how far a cadre invitation reaches once its
+ * minting machine is gone ({@link cadreInvitationReach}). See `docs/strands/formation.md` →
+ * "Which machines an invitation names".
  */
 
 import type { Connection } from '@libp2p/interface';
-import { classifyDialAddress, destinationPeerIdOf, type DialAddressKind } from './node-claim-payload.js';
+import { classifyDialAddress, destinationPeerIdOf, dialsOverTls, type DialAddressKind } from './node-claim-payload.js';
 import { addrKind } from './peer-dial.js';
 import type { CadreInvitationReach } from './types.js';
 
@@ -21,11 +21,10 @@ import type { CadreInvitationReach } from './types.js';
  * NOTE: a cadre invitation, which may be carried in a QR code, is capped harder
  * ({@link CADRE_INVITATION_MAX_ADDRS}); an open strand invitation keeps these caps. If open
  * invitations are ever carried in a QR code too, cap them the same way.
- * NOTE: for an open strand invitation the per-machine cap keeps the record's order (relayed
- * first, then direct addresses as the machine published them, loopback included, then any that
- * needs ICE after its relay hop — `orderRelayedFirst` in `peer-record.ts`); a cadre invitation
- * ranks them itself. If an open invitation's sibling is seen to have its reachable address cut,
- * rank the same way.
+ * NOTE: both kinds rank a machine's addresses by reach before cutting ({@link rankByReach}), but
+ * addresses of equal reach keep the record's order unless one dials over TLS. In an open
+ * invitation, which counts plain TCP, a machine with four public TCP addresses can therefore lose
+ * its plain public WebSocket one; if that is seen, take turns between transports within a rank.
  */
 export const INVITATION_SIBLING_MACHINES = 3;
 export const INVITATION_ADDRS_PER_SIBLING = 4;
@@ -38,7 +37,7 @@ export const INVITATION_ADDRS_PER_SIBLING = 4;
  * error-correction level M (2,953 at L). Each further address costs about 170 characters, each
  * further owner key about 60.
  *
- * What the cap drops first follows from {@link PHONE_DIAL_RANK}: a machine's WebRTC address
+ * What the cap drops first follows from {@link REACH_RANK}: a machine's WebRTC address
  * goes before its plain relayed one, because a WebRTC address connects only if ICE finds a path
  * between the two networks — the case an invitation exists to cover is the one where it does
  * not.
@@ -122,10 +121,10 @@ interface NamedMachine {
  * each survive, so a reachable address of a sibling can be cut. Size was weighed over
  * completeness, so the text fits a QR code; revisit if redemptions are seen failing for want of
  * a sibling address the record held. The decision stands; what has changed since it was taken
- * is which address the cap cuts — {@link PHONE_DIAL_RANK} now ranks a machine's WebRTC address
+ * is which address the cap cuts — {@link REACH_RANK} now ranks a machine's WebRTC address
  * below its plain relayed one, so the cap drops the WebRTC address first and a machine offering
  * WebRTC no longer fills half an invitation with addresses that connect only when ICE finds a
- * path.
+ * path, and an address dialed over TLS now goes ahead of others that reach as widely.
  *
  * NOTE: the ranking is per machine, and the machines keep the order {@link selectInvitationAddrs}
  * gives them, so a machine's WebRTC address can still sit ahead of the next machine's relayed
@@ -146,15 +145,17 @@ export function selectCadreInvitationMembers(self: InvitationSelf, siblings: rea
 /**
  * The bootstrap list of an open strand invitation, in {@link selectInvitationAddrs} order: all
  * of the minting machine's addresses when it is named first, at most
- * {@link INVITATION_ADDRS_PER_SIBLING} of each other machine's, each machine's in the order the
- * caller holds them.
+ * {@link INVITATION_ADDRS_PER_SIBLING} of each other machine's. Each machine's addresses are
+ * ranked by reach before they are cut ({@link rankByReach}), because libp2p lists bound loopback
+ * and private addresses ahead of public ones. Plain TCP counts by its host, since a joiner may be
+ * a machine that dials only TCP.
  */
 export function selectOpenInvitationBootstrap(self: InvitationSelf, siblings: readonly InvitationSibling[]): string[] {
 	return selectInvitationAddrs(self, siblings, {
 		ownAddrs: Infinity,
 		perSibling: INVITATION_ADDRS_PER_SIBLING,
 		total: Infinity,
-		orderAddrs: (addrs) => [...addrs],
+		orderAddrs: (addrs) => rankByReach(addrs, { includeTcp: true }),
 	});
 }
 
@@ -201,26 +202,38 @@ function compareSiblings(a: InvitationSibling, b: InvitationSibling): number {
 }
 
 /**
- * How widely a phone can reach an address: from anywhere, from anywhere when ICE finds a path,
- * on its own network, on that machine alone, not at all.
+ * How widely an address can be reached: from anywhere, from anywhere when ICE finds a path,
+ * on its own network, on that machine alone.
  *
  * `webrtc` sits between the kinds that reach from anywhere and the LAN-only ones on that one
  * axis: the relay carries its signalling from any network, but the connection opens only if ICE
  * finds a path between the two networks, which is less than always and more than one network
  * only. See `docs/network/relay.md` → "Direct connections over WebRTC".
  */
-const PHONE_DIAL_RANK: Record<DialAddressKind, number> = { relay: 0, name: 0, public: 0, webrtc: 1, private: 2, loopback: 3 };
+const REACH_RANK: Record<DialAddressKind, number> = { relay: 0, name: 0, public: 0, webrtc: 1, private: 2, loopback: 3 };
 
-/** Rank of an address no phone can dial at all (plain TCP), so it sorts behind every classified kind. */
-const PHONE_DIAL_RANK_UNREACHABLE = Math.max(...Object.values(PHONE_DIAL_RANK)) + 1;
+/** Rank of an address {@link classifyDialAddress} says cannot be dialed, so it sorts behind every classified kind. */
+const REACH_RANK_UNREACHABLE = Math.max(...Object.values(REACH_RANK)) + 1;
 
-/** `addrs` best first for a phone dialing them ({@link PHONE_DIAL_RANK}), ties in their given order; one a phone cannot dial (plain TCP) last. */
-function rankForPhone(addrs: readonly string[]): string[] {
+/**
+ * `addrs` widest reach first ({@link REACH_RANK}), with plain TCP counted by its host only when
+ * `includeTcp`. Of two that reach as widely, one dialed over TLS goes first: any app can dial it,
+ * and a page served over HTTPS can dial no other WebSocket. Remaining ties keep their given order.
+ */
+function rankByReach(addrs: readonly string[], options: { includeTcp: boolean }): string[] {
 	const rankOf = (addr: string): number => {
-		const kind = classifyDialAddress(addr);
-		return kind === undefined ? PHONE_DIAL_RANK_UNREACHABLE : PHONE_DIAL_RANK[kind];
+		const kind = classifyDialAddress(addr, options);
+		return kind === undefined ? REACH_RANK_UNREACHABLE : REACH_RANK[kind];
 	};
-	return addrs.map((addr) => ({ addr, rank: rankOf(addr) })).sort((a, b) => a.rank - b.rank).map(({ addr }) => addr);
+	return addrs
+		.map((addr) => ({ addr, rank: rankOf(addr), tls: dialsOverTls(addr) }))
+		.sort((a, b) => a.rank - b.rank || Number(b.tls) - Number(a.tls))
+		.map(({ addr }) => addr);
+}
+
+/** {@link rankByReach} for a phone, which cannot dial plain TCP, so those addresses go last. */
+function rankForPhone(addrs: readonly string[]): string[] {
+	return rankByReach(addrs, { includeTcp: false });
 }
 
 /**
@@ -232,7 +245,7 @@ function rankForPhone(addrs: readonly string[]): string[] {
  * The three answers are about network scope, so a WebRTC address counts as `anywhere` alongside
  * `relay`, `name` and `public`: it is not a local-network address, and its relay carries its
  * signalling from any network. Whether ICE then finds a path is a separate matter this does not
- * judge — and since {@link PHONE_DIAL_RANK} ranks a WebRTC address below the plain relayed one,
+ * judge — and since {@link REACH_RANK} ranks a WebRTC address below the plain relayed one,
  * such an address takes a slot only once every relayed address of that machine already has one.
  */
 export function cadreInvitationReach(members: readonly string[], issuerPeerId: string): CadreInvitationReach {

@@ -695,12 +695,17 @@ describe('FormationListener strandAddrs disclosure', () => {
     // circuit through this machine's own relay is not one of them — `127.0.0.1` is no more
     // dialable as a relay hop than it is as a destination.
     expect(await disclosedTo(JOINER_FROM.publicInternet)).toEqual([ADVERTISED.relayed, ADVERTISED.public]);
-    // A joiner on this very machine — every local scenario in this repo — still gets the lot.
-    expect(await disclosedTo(JOINER_FROM.loopback)).toEqual(ALL_ADVERTISED);
+    // A joiner on this very machine — every local scenario in this repo, and any joiner whose
+    // connection a proxy here forwards — still gets the lot, with the two addresses that work from
+    // anywhere moved to the front, where the cap on the list cannot cut them.
+    const allWidestFirst = [
+      ADVERTISED.relayed, ADVERTISED.public, ADVERTISED.relayedLocally, ADVERTISED.private, ADVERTISED.loopback
+    ];
+    expect(await disclosedTo(JOINER_FROM.loopback)).toEqual(allWidestFirst);
     // Relayed: the remote address names the RELAY's host, not the joiner's, so it is evidence
     // only when the relay itself is unreachable from off this machine's network.
     expect(await disclosedTo(JOINER_FROM.publicRelay)).toEqual([ADVERTISED.relayed, ADVERTISED.public]);
-    expect(await disclosedTo(JOINER_FROM.loopbackRelay)).toEqual(ALL_ADVERTISED);
+    expect(await disclosedTo(JOINER_FROM.loopbackRelay)).toEqual(allWidestFirst);
   });
 });
 

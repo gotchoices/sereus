@@ -184,6 +184,52 @@ describe('cadre invitation addresses', () => {
 		expect(bootstrap).toEqual([relayed(relay, server!), relayed(relay, connected!), relayed(relay, longest!)]);
 	});
 
+	it('keeps both public addresses of a hosted node behind a TLS front, and a TCP-only machine, in an open invitation', async () => {
+		// libp2p lists bound addresses first, so loopback and one LAN interface on two transports fill all four places.
+		const [issuer, hosted, tcpOnly] = await Promise.all([0, 1, 2].map(newPeerId));
+		const at = (peerId: string, addrs: string[]): string[] => addrs.map((addr) => `${addr}/p2p/${peerId}`);
+
+		const bootstrap = selectOpenInvitationBootstrap({ addrs: at(issuer!, ['/ip4/192.168.1.5/tcp/4001/ws']), alwaysOn: true }, [
+			sibling(hosted!, at(hosted!, [
+				'/ip4/127.0.0.1/tcp/4001',
+				'/ip4/192.168.1.20/tcp/4001',
+				'/ip4/127.0.0.1/tcp/4002/ws',
+				'/ip4/192.168.1.20/tcp/4002/ws',
+				'/dns4/home.example.org/tcp/4002/ws',
+				'/dns4/node.example.org/tcp/443/tls/ws',
+			]), { updatedAt: 2 }),
+			sibling(tcpOnly!, at(tcpOnly!, ['/ip4/127.0.0.1/tcp/4001', '/ip4/203.0.113.7/tcp/4001']), { updatedAt: 1 }),
+		]);
+
+		expect(bootstrap).toEqual([
+			...at(issuer!, ['/ip4/192.168.1.5/tcp/4001/ws']),
+			...at(hosted!, [
+				'/dns4/node.example.org/tcp/443/tls/ws',
+				'/dns4/home.example.org/tcp/4002/ws',
+				'/ip4/192.168.1.20/tcp/4001',
+				'/ip4/192.168.1.20/tcp/4002/ws',
+			]),
+			...at(tcpOnly!, ['/ip4/203.0.113.7/tcp/4001', '/ip4/127.0.0.1/tcp/4001']),
+		]);
+	});
+
+	it('keeps the TLS address among a sibling\'s two in a cadre invitation, behind a relayed one whose relay is dialed over TLS', async () => {
+		const [relay, issuer, other] = await Promise.all([0, 1, 2].map(newPeerId));
+		const publicIp = (peerId: string): string => `/ip4/203.0.113.7/tcp/4002/ws/p2p/${peerId}`;
+		const plainName = (peerId: string): string => `/dns4/home.example.org/tcp/4002/ws/p2p/${peerId}`;
+		const front = (peerId: string): string => `/dns4/node.example.org/tcp/443/wss/p2p/${peerId}`;
+
+		const members = selectCadreInvitationMembers(
+			{ addrs: [relayed(relay!, issuer!), publicIp(issuer!), front(issuer!)], alwaysOn: true },
+			[sibling(other!, [publicIp(other!), plainName(other!), front(other!)])]
+		);
+
+		expect(members).toEqual([
+			relayed(relay!, issuer!), front(issuer!), publicIp(issuer!),
+			front(other!), publicIp(other!),
+		]);
+	});
+
 	it('counts a WebRTC address as reaching from anywhere, since its relay carries signalling from any network', async () => {
 		const issuer = await newPeerId();
 		const other = await newPeerId();

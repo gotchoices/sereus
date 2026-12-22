@@ -32,6 +32,7 @@ import {
 	CODE_IP6ZONE,
 	CODE_P2P,
 	CODE_P2P_CIRCUIT,
+	CODE_TLS,
 	CODE_WS,
 	CODE_WSS,
 } from '@multiformats/multiaddr';
@@ -110,7 +111,9 @@ export interface NodeClaimAddressOptions {
  * - Each gains `/p2p/<peerId>` when it lacks a destination; loopback, unspecified and
  *   unparsable ones are dropped, and so is plain TCP unless `includeTcp`.
  * - Public names (`/dns*`) come first: they work away from home. Public IP addresses are
- *   kept only when there is no public name, since they reach the same machine.
+ *   dropped when some name is reached without TLS, since both then reach the same machine. A
+ *   name reached over TLS may belong to a proxy, which can be down or declared wrongly while
+ *   the machine's own address still answers, so it does not displace them.
  * - Private addresses follow, narrowed by {@link NodeClaimAddressOptions.lan}; then relay
  *   addresses, and last of all a relayed address that needs ICE after its hop (`webrtc`),
  *   which answers nothing for about 23 s when ICE cannot connect.
@@ -129,7 +132,8 @@ export function selectNodeClaimAddresses(reported: readonly string[], peerId: st
 		if (!classified) continue;
 		({ name: names, public: publicIps, private: privates, relay: relayed, webrtc })[classified.kind].push(classified.addr);
 	}
-	return [...new Set([...names, ...(names.length > 0 ? [] : publicIps), ...privates, ...relayed, ...webrtc])];
+	const namesThisMachine = names.some((addr) => !dialsOverTls(addr));
+	return [...new Set([...names, ...(namesThisMachine ? [] : publicIps), ...privates, ...relayed, ...webrtc])];
 }
 
 /**
@@ -174,6 +178,18 @@ export type DialAddressKind = 'relay' | 'webrtc' | 'name' | 'public' | 'private'
 export function classifyDialAddress(addr: string, options: { includeTcp?: boolean } = {}): DialAddressKind | undefined {
 	const components = componentsOf(addr);
 	return components ? classifyComponents(components, options.includeTcp ?? false)?.kind : undefined;
+}
+
+/**
+ * Whether dialing `addr` opens a TLS WebSocket (`/tls/ws`, or `/wss` in the older spelling), the
+ * only kind of WebSocket a page served over HTTPS may open. Of a relayed address only the leg to
+ * the first relay is dialed, so only that leg is read. False when `addr` does not parse.
+ */
+export function dialsOverTls(addr: string): boolean {
+	const components = componentsOf(addr) ?? [];
+	const circuit = components.findIndex((c) => c.code === CODE_P2P_CIRCUIT);
+	const dialed = new Set((circuit < 0 ? components : components.slice(0, circuit)).map((c) => c.code));
+	return dialed.has(CODE_WSS) || (dialed.has(CODE_TLS) && dialed.has(CODE_WS));
 }
 
 type AddressComponents = ReturnType<ReturnType<typeof multiaddr>['getComponents']>;

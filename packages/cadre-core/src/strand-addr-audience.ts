@@ -43,7 +43,7 @@ export const OWN_PARTY_AUDIENCE: StrandAddrAudience = { party: 'own' };
 
 /** What {@link strandAddrsForAudience} kept, and what it withheld, so the caller can log it. */
 export interface StrandAddrSelection {
-	/** The addresses this audience may be told, in the order they were given. */
+	/** The addresses this audience may be told, in the order {@link strandAddrsForAudience} gives. */
 	readonly addrs: string[];
 	/** One `<addr> (<how widely it can be dialed>)` line per withheld address; empty when none was. */
 	readonly withheld: readonly string[];
@@ -53,6 +53,14 @@ export interface StrandAddrSelection {
  * The audience for another party's machine that reached this node at `remoteAddr` — the
  * `remoteAddr` of the libp2p connection its formation request arrived over. `undefined` for a
  * caller that has no connection to read, which counts as no evidence of a shared network.
+ *
+ * NOTE: accepted tradeoff — a joiner arriving through a TLS proxy shows the proxy's address,
+ * usually loopback or on the LAN, so it is read as sharing this machine's network and told the
+ * private addresses too. That costs a remote joiner a few failed dials and discloses LAN addresses
+ * to someone holding a valid invitation. Reading every such connection as remote was declined: it
+ * would hide the LAN address from a joiner who really is on the network, who could then fail to
+ * connect where the router has no hairpin routing. Revisit if a proxy's connections can be told
+ * apart from local ones.
  */
 export function otherPartyAudience(remoteAddr: string | undefined): StrandAddrAudience {
 	return { party: 'other', reachedFrom: reachOf(remoteAddr) };
@@ -60,10 +68,13 @@ export function otherPartyAudience(remoteAddr: string | undefined): StrandAddrAu
 
 /**
  * Of `addrs` — one strand node's own advertised addresses — the ones `audience` may be told.
- * Order is preserved, so a relayed-first ordering survives.
  *
- * An `own` audience is told all of them. Across a party boundary an address crosses only when the
- * recipient is somewhere that address can be dialed from ({@link dialReachOf}):
+ * An `own` audience is told all of them, in the order given. For another party the addresses
+ * dialable from anywhere come first, each group keeping its given order, because the result is
+ * then cut to a fixed length (`MAX_STRAND_ADDRS` in `strand-formation-protocol.ts`) and a machine
+ * with many interfaces would otherwise lose the ones a remote joiner needs. Across a party
+ * boundary an address crosses only when the recipient is somewhere that address can be dialed
+ * from ({@link dialReachOf}):
  *
  * - one dialable from anywhere always crosses: that is what a machine elsewhere can reach;
  * - one dialable only on the network it names crosses when the recipient reached this node from
@@ -77,17 +88,18 @@ export function strandAddrsForAudience(addrs: readonly string[], audience: Stran
 	if (audience.party === 'own') {
 		return { addrs: [...addrs], withheld: [] };
 	}
-	const kept: string[] = [];
+	const fromAnywhere: string[] = [];
+	const nearby: string[] = [];
 	const withheld: string[] = [];
 	for (const addr of addrs) {
 		const reach = dialReachOf(addr);
 		if (crossesPartyBoundary(reach, audience.reachedFrom)) {
-			kept.push(addr);
+			(reach === 'anywhere' ? fromAnywhere : nearby).push(addr);
 		} else {
 			withheld.push(`${addr} (${reach})`);
 		}
 	}
-	return { addrs: kept, withheld };
+	return { addrs: [...fromAnywhere, ...nearby], withheld };
 }
 
 /** One address's verdict for {@link strandAddrsForAudience}. */
