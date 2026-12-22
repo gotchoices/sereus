@@ -558,14 +558,17 @@ export class HostProcessOrchestrator implements Orchestrator {
   }
 
   /**
-   * The two reach variables a child starts with — `CADRE_PUBLIC_HOSTS` and
-   * `CADRE_PUBLIC_PORTS` — or neither: hosts with no port in them, which each node the child
-   * runs expands against the port it bound itself, and the map saying which of those ports
-   * work and under which outside number. Naming no port is what makes the pair usable by a
+   * The reach variables a child starts with: `CADRE_PUBLIC_HOSTS`, hosts with no port in
+   * them, which each node the child runs expands against the port it bound itself, and
+   * `CADRE_PUBLIC_PORTS`, the map saying which of those ports work, under which outside
+   * number and behind which TLS front. Naming no port is what makes a host usable by a
    * STRAND node, whose WebSocket port is the child's shared one and whose TCP port the
-   * operating system picked. `NatService.publicReachFor` decides both, and never names a
-   * host without a port or a port without a host, so the two are set together or not at all
-   * (`docs/hosting/cadre-host-nat.md` → "Public addresses per node").
+   * operating system picked.
+   *
+   * Each is set when it has something to say. The map goes alone when TLS fronts are all that
+   * leads to the node; hosts never go alone, because `NatService.publicReachFor` names one
+   * only beside a port it reaches (`docs/hosting/cadre-host-nat.md` → "What each node is told
+   * it is reachable at").
    *
    * A child told neither reports an ABSENT port map on its `/status`, which cadre-core reads
    * as "no restriction" rather than as the empty map the manager means. `ReachWatch`
@@ -575,11 +578,11 @@ export class HostProcessOrchestrator implements Orchestrator {
    */
   private publicReachEnv(containerId: string, ports: NodePorts, strandWsPort?: number): NodeJS.ProcessEnv {
     const reach = this.askPublicReach(containerId, ports, strandWsPort);
+    const hosts = reach?.hosts ?? [];
     const reachablePorts = reach?.ports ?? {};
-    if (reach === undefined || reach.hosts.length === 0 || Object.keys(reachablePorts).length === 0) return {};
     return {
-      CADRE_PUBLIC_HOSTS: reach.hosts.join(','),
-      CADRE_PUBLIC_PORTS: JSON.stringify(reachablePorts),
+      ...(hosts.length > 0 && { CADRE_PUBLIC_HOSTS: hosts.join(',') }),
+      ...(Object.keys(reachablePorts).length > 0 && { CADRE_PUBLIC_PORTS: JSON.stringify(reachablePorts) }),
     };
   }
 
@@ -665,9 +668,9 @@ export class HostProcessOrchestrator implements Orchestrator {
       // node binds a WebSocket port the operating system picks and nothing outside the child
       // can open the number in advance.
       ...(opts.strandWsPort !== undefined ? { CADRE_STRAND_WS_PORT: String(opts.strandWsPort) } : {}),
-      // Where this node is reachable from outside, as a pair set together or not at all —
-      // see {@link publicReachEnv}, which also says why a child told neither still costs
-      // one corrective request once it is running.
+      // Where this node is reachable from outside: hosts, a port map, or neither — see
+      // {@link publicReachEnv}, which also says why a child told neither still costs one
+      // corrective request once it is running.
       ...this.publicReachEnv(containerId, ports, opts.strandWsPort),
       // Pin each child's node-local state (trusted-owner anchor, retained
       // cold-start dial targets) to its OWN workdir. This is the same value the

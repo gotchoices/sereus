@@ -17,8 +17,8 @@
  * work without: `CADRE_LISTEN_ADDRS`, because a child must be handed a WebSocket listener
  * beside its TCP one on the ports its handle holds or a phone cannot reach it;
  * `CADRE_STRAND_WS_PORT`, the one port the child publishes every strand it serves on; and
- * the `CADRE_PUBLIC_HOSTS` / `CADRE_PUBLIC_PORTS` pair, which together say where the node is
- * reachable from outside and are set together or not at all.
+ * `CADRE_PUBLIC_HOSTS` and `CADRE_PUBLIC_PORTS`, which say where the node is reachable from
+ * outside, each set only when it has something to say.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -212,9 +212,22 @@ describe('HostProcessOrchestrator child env scrub', () => {
     });
   });
 
-  // A host with no reachable port and a reachable port with no host both reach the child as
-  // neither variable: an absent port map means "no restriction" to cadre-core, which is the
-  // one thing a manager must never say.
+  // A TLS front leads to a port with no declared host, so the map has to reach the child alone.
+  it('sets the port map without the hosts when TLS fronts are all that leads to the node', async () => {
+    const rootDir = join(tmpRoot, 'g');
+    const tls = ['/dns4/node.example.org/tcp/443'];
+    const orch = makeOrchestrator(rootDir, { publicReach: (_id, ports) => ({ hosts: [], ports: { [ports.ws]: { tls } } }) });
+    await orch.init();
+
+    await orch.createContainer({ containerId: 'child-1', partyId: 'party-1', nodeClass: 'server' });
+
+    const seen = JSON.parse(await waitForFile(join(rootDir, 'child-1', 'env-seen.json')));
+    expect(seen.CADRE_PUBLIC_HOSTS).toBeNull();
+    expect(JSON.parse(seen.CADRE_PUBLIC_PORTS)).toEqual({ [orch.getNode('child-1')!.ports.ws]: { tls } });
+  });
+
+  // Neither variable, though the child then reads "no restriction" until the first correction
+  // reaches it: with no host and no front there is nothing for it to advertise either way.
   it('sets neither public-reach var when the reach is empty', async () => {
     const rootDir = join(tmpRoot, 'f');
     const orch = makeOrchestrator(rootDir, { publicReach: () => ({ hosts: [], ports: {} }) });

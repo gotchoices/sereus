@@ -10,6 +10,7 @@
  */
 
 import type { PortRoute } from './types.js';
+import type { TlsFront } from './tls-front.js';
 
 /** What {@link publicHost} needs: where the machine is reachable, with no port in it. */
 export interface PublicHostInput {
@@ -22,9 +23,24 @@ export interface PublicAddressInput extends PublicHostInput {
   cgnatDetected: boolean;
   tcp: PortRoute;
   ws: PortRoute | null;
+  /** The TLS front of the control WebSocket port; null when none is declared. */
+  wsTls: TlsFront | null;
 }
 
+/**
+ * The control ports' addresses at the machine's own host, then the TLS front's. The front
+ * needs no known host and holds under CGNAT, but has nothing to lead to without a WebSocket
+ * port.
+ */
 export function buildPublicAddresses(input: PublicAddressInput): string[] {
+  const out = hostAddresses(input);
+  // Spelled as the node announces it (cadre-core `tlsFrontAddrs`), or a claim code, which
+  // merges both lists, would carry the address twice.
+  if (input.ws && input.wsTls) out.push(`${tlsFrontAddress(input.wsTls)}/tls/ws`);
+  return out;
+}
+
+function hostAddresses(input: PublicAddressInput): string[] {
   const host = publicHost(input);
   if (!host) return [];
   const out: string[] = [];
@@ -33,6 +49,11 @@ export function buildPublicAddresses(input: PublicAddressInput): string[] {
   const wsPort = input.ws ? routedPort(input.ws, input.cgnatDetected) : null;
   if (wsPort !== null) out.push(`${host}/tcp/${wsPort}/ws`);
   return out;
+}
+
+/** A TLS front as cadre-core's port map takes it (`PortReach.tls`): no transport after the port. */
+export function tlsFrontAddress(front: TlsFront): string {
+  return `/dns4/${front.name}/tcp/${front.port}`;
 }
 
 /**

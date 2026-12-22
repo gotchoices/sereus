@@ -33,11 +33,13 @@ Every response carries `x-cadre-host: <version>`, including errors, the static m
 | `GET /nat/providers` | The DDNS providers and their fields | |
 | `PUT /nat/ddns` | Set a provider: `{ providerId, hostname, config }` | 400 `invalid_config`, `ddns_provider_unknown`, `ddns_credentials_missing` |
 | `PUT /nat/settings` | Change `network`, `upnpEnabled`, `strandRangeForwarded` or `ddns` | 400 `invalid_config` |
-| `PUT /nat/nodes/:nodeId/forward` | Record forwards: `{ tcp?, ws? }`; `null` clears a port | 404 `unknown_node`; 400 `invalid_config` |
+| `PUT /nat/nodes/:nodeId/forward` | Record forwards and [TLS fronts](cadre-host-nat.md#ports-reached-through-a-tls-front): `{ tcp?, ws?, wsTls?, strandTls? }` | 404 `unknown_node`; 400 `invalid_config` |
 | `GET /update`, `POST /update/apply` | The update state; apply the update | 400 `no_update_available`, `min_previous_version`; 409 `apply_in_progress`; 500 `apply_failed`, `rollback_failed` |
 | `GET`, `PUT /update/settings` | Read or change `autoApply` and `manifestUrl` | |
 
 `/api/nodes` is read-only because the supervisor would undo a stop issued outside `/api/hosted-nodes`. A handle's `partyId` stays at the placeholder `unclaimed` until the node's first respawn after its claim; the hosted-node record carries the real party. The claim route answers 503 until the child reports an address.
+
+In the forward route, `tcp` and `ws` are outside port numbers, and `wsTls` and `strandTls` are `name:port` strings, stored lower-cased. `null` clears a value and an absent key leaves it alone. The refusal is `invalid_config` for a port outside 1–65535, for a front that is not a DNS name with a port, and for a `wsTls` that another node already holds; the message names the field or that node. The NAT status reports both fronts per node, as a string or null.
 
 The extensions route **replaces** that node's list rather than merging with the host-wide one, and an empty list means the node runs no packages at all ([Extension packages](cadre-host.md#extension-packages)). It applies at the node's next spawn, not at once. The list belongs to the hosted-node record, so `POST /api/hosted-nodes/:id/reset` — which writes a fresh record — drops it and the new node takes the host-wide list.
 

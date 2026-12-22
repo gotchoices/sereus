@@ -129,6 +129,10 @@ export interface NodeReachability {
   strandWsPort: PortRoute | null;
   /** The port cadre-host assigned this node out of the host-wide range; null when the range had no room. */
   strandWsPortAssigned: number | null;
+  /** The declared TLS front of the control WebSocket port, as `name:port`; see {@link ManualForward.wsTls}. */
+  wsTls: string | null;
+  /** The declared TLS front of the shared strand port, as `name:port`. */
+  strandTls: string | null;
   /** Multiaddrs (no `/p2p/` suffix) through which the node is reachable from outside. */
   publicAddrs: string[];
 }
@@ -187,17 +191,25 @@ export interface NatDdnsStatus {
   lastError: string | null;
 }
 
-/** The external ports a user forwarded on their router for one node, per port kind. */
+/**
+ * What the operator says leads to one node from outside: the external port they forwarded on
+ * their router, per port kind, and the TLS fronts they run (`tls-front.ts`). Nothing here can
+ * be verified from inside the network.
+ */
 export interface ManualForward {
   tcp?: number;
   ws?: number;
+  /** `name:port` of the TLS front for the control WebSocket port. No two nodes share one. */
+  wsTls?: string;
+  /** `name:port` of the TLS front for the shared strand port. */
+  strandTls?: string;
 }
 
-/** Patch applied by `PUT /nat/nodes/:nodeId/forward`: `null` clears that port. */
-export interface ManualForwardPatch {
-  tcp?: number | null;
-  ws?: number | null;
-}
+/** The {@link ManualForward} keys that hold a TLS front rather than a port number. */
+export type TlsFrontKey = 'wsTls' | 'strandTls';
+
+/** Patch applied by `PUT /nat/nodes/:nodeId/forward`: `null` clears that value, an absent key leaves it. */
+export type ManualForwardPatch = { [K in keyof ManualForward]?: ManualForward[K] | null };
 
 /**
  * On-disk shape of `nat.json`. NEVER contains DDNS credentials — those live
@@ -217,7 +229,7 @@ export interface NatSettingsFile {
    * Default false. Absent in a file written before the setting existed.
    */
   strandRangeForwarded: boolean;
-  /** Per node id: the external port the user forwarded on their router, per port kind. */
+  /** Per node id: the ports the user forwarded on their router, and the TLS fronts they run. */
   forwards: Record<string, ManualForward>;
   ddns: NatDdnsSettings;
 }

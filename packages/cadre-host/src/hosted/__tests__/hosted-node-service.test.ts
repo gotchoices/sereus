@@ -266,6 +266,8 @@ describe('HostedNodeService.claimDetails', () => {
       ws: { internalPort: 4101, externalPort: 4101, source: 'upnp', leaseExpiresAt: null, error: null },
       strandWsPort: null,
       strandWsPortAssigned: null,
+      wsTls: null,
+      strandTls: null,
       publicAddrs: [],
     };
     const asked: Array<{ nodeId: string; ports: { p2p: number; ws?: number } }> = [];

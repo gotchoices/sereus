@@ -76,9 +76,10 @@ export interface HostProcessConfig {
   /**
    * Where the node about to spawn is reachable from outside (`CADRE_PUBLIC_HOSTS` and
    * `CADRE_PUBLIC_PORTS`): the port-less hosts this MACHINE answers at, plus the outside
-   * port number each of THIS node's ports is reached at. Every node the child runs — its
-   * strand nodes included — expands those hosts against the ports it bound itself, keeping
-   * only the ones the map names, so a port nothing on the router covers is not advertised.
+   * port number each of THIS node's ports is reached at and the TLS fronts that lead to it.
+   * Every node the child runs — its strand nodes included — expands those hosts against the
+   * ports it bound itself, keeping only the ones the map names, so a port nothing outside
+   * leads to is not advertised.
    *
    * Takes the container id, the ports just allocated and the shared strand port: the map
    * names this child's own numbers, which is what a port-less host prefix cannot carry.

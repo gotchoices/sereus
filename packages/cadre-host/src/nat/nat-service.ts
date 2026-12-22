@@ -1,6 +1,6 @@
 import debug from 'debug';
 
-import { describeThrown, type PublicReach } from '@serfab/cadre-core';
+import { describeThrown, type PortReach, type PublicReach } from '@serfab/cadre-core';
 import {
   NatError,
   type DdnsProviderInfo,
@@ -14,6 +14,7 @@ import {
   type NodeReachability,
   type NodeReportSource,
   type PortRoute,
+  type TlsFrontKey,
 } from './types.js';
 import { NatStore } from './nat-store.js';
 import { ExternalIpDetector, type ExternalIpResult } from './external-ip.js';
@@ -37,7 +38,8 @@ import {
 import { evaluateHostReachability, evaluateNodeReachability } from './reachability.js';
 import { DdnsUpdater } from './ddns/updater.js';
 import { getProvider, listProviders } from './ddns/index.js';
-import { buildPublicAddresses, isPublicIpv4, publicHost, routedPort } from './address-resolver.js';
+import { buildPublicAddresses, isPublicIpv4, publicHost, routedPort, tlsFrontAddress } from './address-resolver.js';
+import { TLS_FRONT_KEYS, TLS_FRONT_SHAPE, formatTlsFront, parseTlsFront, type TlsFront } from './tls-front.js';
 import { effectiveNetworkMode, publicInterfaceAddress } from './network-mode.js';
 import { createSecretsStore, ddnsAccount, type SecretsStore } from './secrets/index.js';
 import { ReachWatch } from './reach-watch.js';
@@ -119,8 +121,9 @@ export function noPublicReach(): PublicReach {
  *     no route yet.
  *   - `publicReachFor(nodeId, ports, strandWsPort)`: where one node should say it is
  *     reachable — the machine's port-less hosts plus which of that node's own ports
- *     work, and under which outside number. Handed to a node at spawn and written into
- *     it while it runs (`ReachWatch`), after every pass and every settings write.
+ *     work, under which outside number and behind which TLS front. Handed to a node at
+ *     spawn and written into it while it runs (`ReachWatch`), after every pass and every
+ *     settings write.
  *
  * The 5-minute probe is this file's own trigger: it re-reads the interfaces,
  * searches again for a router that had not answered, and re-detects the
@@ -307,69 +310,86 @@ export class NatService {
    * yet is predicted to land on the identity mapping when UPnP is enabled and
    * a gateway was discovered — callers ask at spawn time, before the mapping
    * for a brand-new node exists. A port whose mapping attempt failed is not
-   * predicted.
+   * predicted. The control port's TLS front comes last, when one is declared.
    */
   publicAddressesFor(nodeId: string, ports: { p2p: number; ws?: number }): string[] {
     const pair = portsOf(ports);
     const tcp = this.routeOrPrediction(nodeId, 'tcp', pair.tcp);
     const ws = pair.ws === null ? null : this.routeOrPrediction(nodeId, 'ws', pair.ws);
-    return this.addressesFor(tcp, ws);
+    return this.addressesFor(nodeId, tcp, ws);
   }
 
   /**
    * Where ONE node should say it is reachable from outside: the port-less hosts this machine
    * answers at, plus the outside port number each of that node's three ports is reached at —
-   * its two control ports and its one shared strand WebSocket port. Every node inside the
-   * child expands those hosts against the port it bound itself and keeps only the ports the
-   * map names, so nothing is advertised on a port no router rule covers.
+   * its two control ports and its one shared strand WebSocket port — and the TLS fronts the
+   * operator declared for the two WebSocket ones. Every node inside the child expands those
+   * hosts against the port it bound itself and keeps only the ports the map names, so nothing
+   * is advertised on a port that nothing outside leads to.
    *
    * Read from cached state, as {@link publicAddressesFor} is, so a spawn and a running node
    * are answered the same way. A port with no route yet is predicted; one whose mapping
    * failed, and one the node reported differently from its assignment, is not
    * ({@link routeOrPrediction}).
    *
-   * Canonical shape: a host with no reachable port and a reachable port with no host both
-   * answer `{ hosts: [], ports: {} }` — an empty map rather than an absent one, because an
-   * absent map means "no restriction" to `@serfab/cadre-core` and a node cadre-host runs is
-   * always told exactly which of its ports work.
+   * Canonical shape: `hosts` is filled only when some port has an outside number, and a port
+   * has one only when there is a host to reach it at. A TLS front needs neither, since it
+   * names its own host. The map is empty rather than absent when nothing is reachable,
+   * because an absent map means "no restriction" to `@serfab/cadre-core` and a node
+   * cadre-host runs is always told exactly which of its ports work.
    */
   publicReachFor(nodeId: string, ports: { p2p: number; ws?: number }, strandWsPort?: number): PublicReach {
     const host = publicHost({
       ddnsHostname: this.currentSettings.ddns.hostname,
       externalIp: this.publicIpv4(),
     });
-    if (host === null) return noPublicReach();
-    const reachable = this.reachablePortsOf(nodeId, ports, strandWsPort);
-    return Object.keys(reachable).length === 0 ? noPublicReach() : { hosts: [host], ports: reachable };
+    const reachable = this.reachablePortsOf(nodeId, ports, strandWsPort, host !== null);
+    const hostReachesOne = Object.values(reachable).some((entry) => typeof entry === 'number' || entry.port !== undefined);
+    return { hosts: host !== null && hostReachesOne ? [host] : [], ports: reachable };
   }
 
   /**
-   * One node's bound ports that work from outside, each mapped to the number it is reached
-   * at. The rule is `routedPort`'s, the same one {@link publicAddressesFor} builds its
-   * addresses with, so the two cannot disagree about a port.
+   * One node's bound ports that something outside leads to, each with the number it is
+   * reached at (none without a known host) and its TLS front. The rule for the number is
+   * `routedPort`'s, the same one {@link publicAddressesFor} builds its addresses with, so the
+   * two cannot disagree about a port.
    *
-   * The strand port has one difference: under a detected carrier-grade NAT it never counts,
-   * not even as the `manual` route a declared strand range produces. A per-node forward IS
-   * believed there, because the detection can misfire; believing a declared range would cost
+   * The strand port has one difference: under a detected carrier-grade NAT its number never
+   * counts, not even the `manual` route a declared strand range produces. A per-node
+   * statement — a forward, or either TLS front — IS believed there, because the detection can
+   * misfire and a proxy may run on another machine; believing a declared range would cost
    * every strand node of every node a dead address whenever the detection is right, which is
    * the usual case (`docs/hosting/cadre-host-nat.md` → "Limits and accepted tradeoffs").
    */
   private reachablePortsOf(
     nodeId: string,
     ports: { p2p: number; ws?: number },
-    strandWsPort?: number,
-  ): Record<number, number> {
+    strandWsPort: number | undefined,
+    hostKnown: boolean,
+  ): Record<number, number | PortReach> {
     const cgnatDetected = this.cgnatDetected();
     const pair = portsOf(ports);
-    const out: Record<number, number> = {};
-    const keep = (internalPort: number, slot: RouteSlot): void => {
-      const external = routedPort(this.routeOrPrediction(nodeId, slot, internalPort), cgnatDetected);
-      if (external !== null) out[internalPort] = external;
+    const outsideNumber = (internalPort: number, slot: RouteSlot): number | null =>
+      routedPort(this.routeOrPrediction(nodeId, slot, internalPort), cgnatDetected);
+    const out: Record<number, number | PortReach> = {};
+    const keep = (internalPort: number, external: number | null, front: TlsFront | null): void => {
+      const entry = portReachOf(external, front);
+      if (entry !== null) out[internalPort] = entry;
     };
-    keep(pair.tcp, 'tcp');
-    if (pair.ws !== null) keep(pair.ws, 'ws');
-    if (strandWsPort !== undefined && !cgnatDetected) keep(strandWsPort, 'strand');
+    keep(pair.tcp, hostKnown ? outsideNumber(pair.tcp, 'tcp') : null, null);
+    if (pair.ws !== null) {
+      keep(pair.ws, hostKnown ? outsideNumber(pair.ws, 'ws') : null, this.tlsFrontOf(nodeId, 'wsTls'));
+    }
+    if (strandWsPort !== undefined) {
+      const external = hostKnown && !cgnatDetected ? outsideNumber(strandWsPort, 'strand') : null;
+      keep(strandWsPort, external, this.tlsFrontOf(nodeId, 'strandTls'));
+    }
     return out;
+  }
+
+  /** The TLS front declared for one of a node's WebSocket ports, or null. */
+  private tlsFrontOf(nodeId: string, key: TlsFrontKey): TlsFront | null {
+    return parseTlsFront(this.currentSettings.forwards[nodeId]?.[key]);
   }
 
   /**
@@ -533,19 +553,37 @@ export class NatService {
   }
 
   /**
-   * Record the external ports the user forwarded by hand for one node (`null`
-   * clears a port). A port that became manual releases its UPnP mapping; a
-   * port whose entry was cleared is re-requested over UPnP.
+   * Record the external ports the user forwarded by hand for one node, and the
+   * TLS fronts they run for it (`null` clears a value). A port that became
+   * manual releases its UPnP mapping; a port whose entry was cleared is
+   * re-requested over UPnP. A front is added to whatever else leads to its port.
    */
   async putForward(nodeId: string, patch: ManualForwardPatch): Promise<NatStatusSnapshot> {
-    validateForwardPatch(patch);
+    const checked = checkedForwardPatch(patch);
     if (!this.nodeSource.listNodes().some((n) => n.id === nodeId)) {
       throw new NatError('unknown_node', `no hosted node with id "${nodeId}"`);
     }
-    this.currentSettings = this.store.setForward(nodeId, patch);
+    if (checked.wsTls) this.refuseSharedControlFront(nodeId, checked.wsTls);
+    this.currentSettings = this.store.setForward(nodeId, checked);
     if (this.started) await this.reconcile();
     this.publish();
     return this.getStatus();
+  }
+
+  /**
+   * Every control connection uses the path `/`, so a proxy answering one name and port for
+   * two nodes cannot tell them apart, and one of the two would announce an address that
+   * leads to the other. Strand paths carry a peer id, so `strandTls` may be shared.
+   */
+  private refuseSharedControlFront(nodeId: string, wsTls: string): void {
+    const holder = this.nodeSource.listNodes()
+      .find((n) => n.id !== nodeId && this.currentSettings.forwards[n.id]?.wsTls === wsTls);
+    if (!holder) return;
+    throw new NatError(
+      'invalid_config',
+      `wsTls ${wsTls} is already declared for node ${holder.id}. Every node's control connection uses the path "/", `
+      + 'so a proxy cannot tell two nodes apart at one name and port; give this node another name or port',
+    );
   }
 
   /**
@@ -656,12 +694,15 @@ export class NatService {
 
   private describeNode(routes: NodeRoutes, cgnatDetected: boolean): NodeReachability {
     const { tcp, ws, strandWsPort, strandWsPortAssigned, strandWsPortConfirmed } = routes;
+    const { wsTls = null, strandTls = null } = this.currentSettings.forwards[routes.nodeId] ?? {};
     const { verdict, reason } = evaluateNodeReachability({
       tcp,
       ws,
       strandWsPort,
       strandWsPortAssigned,
       strandWsPortConfirmed,
+      wsTls,
+      strandTls,
       strandRange: this.nodeSource.strandPortRange(),
       hostKnown: this.hostKnown(),
       cgnatDetected,
@@ -678,7 +719,9 @@ export class NatService {
       ws,
       strandWsPort,
       strandWsPortAssigned,
-      publicAddrs: this.addressesFor(tcp, ws),
+      wsTls,
+      strandTls,
+      publicAddrs: this.addressesFor(routes.nodeId, tcp, ws),
     };
   }
 
@@ -686,13 +729,14 @@ export class NatService {
     return this.currentSettings.ddns.hostname !== null || this.publicIpv4() !== null;
   }
 
-  private addressesFor(tcp: PortRoute, ws: PortRoute | null): string[] {
+  private addressesFor(nodeId: string, tcp: PortRoute, ws: PortRoute | null): string[] {
     return buildPublicAddresses({
       ddnsHostname: this.currentSettings.ddns.hostname,
       externalIp: this.publicIpv4(),
       cgnatDetected: this.cgnatDetected(),
       tcp,
       ws,
+      wsTls: this.tlsFrontOf(nodeId, 'wsTls'),
     });
   }
 
@@ -779,6 +823,8 @@ function signatureOf(s: NatStatusSnapshot): string {
       ws: n.ws ? routeSignature(n.ws) : null,
       strandWsPort: n.strandWsPort ? routeSignature(n.strandWsPort) : null,
       strandWsPortAssigned: n.strandWsPortAssigned,
+      wsTls: n.wsTls,
+      strandTls: n.strandTls,
       publicAddrs: n.publicAddrs,
     })),
   });
@@ -788,9 +834,16 @@ function routeSignature(r: PortRoute): Omit<PortRoute, 'leaseExpiresAt'> {
   return { internalPort: r.internalPort, externalPort: r.externalPort, source: r.source, error: r.error };
 }
 
-function validateForwardPatch(patch: ManualForwardPatch): void {
+/** One port's entry in a reach: a bare number without a front, null when nothing leads to the port. */
+function portReachOf(external: number | null, front: TlsFront | null): number | PortReach | null {
+  if (front === null) return external;
+  return { ...(external !== null && { port: external }), tls: [tlsFrontAddress(front)] };
+}
+
+/** `patch`, refused unless every value is acceptable, with its TLS fronts in their stored spelling. */
+function checkedForwardPatch(patch: ManualForwardPatch): ManualForwardPatch {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
-    throw new NatError('invalid_config', 'a forward patch must be an object with tcp and/or ws');
+    throw new NatError('invalid_config', 'a forward patch must be an object with any of tcp, ws, wsTls and strandTls');
   }
   for (const kind of PORT_KINDS) {
     const value = patch[kind];
@@ -799,6 +852,15 @@ function validateForwardPatch(patch: ManualForwardPatch): void {
       throw new NatError('invalid_config', `${kind} must be an integer 1-65535 or null, got ${String(value)}`);
     }
   }
+  const checked = { ...patch };
+  for (const key of TLS_FRONT_KEYS) {
+    const value = patch[key];
+    if (value === undefined || value === null) continue;
+    const front = parseTlsFront(value);
+    if (!front) throw new NatError('invalid_config', `${key} must be ${TLS_FRONT_SHAPE}, or null, got ${JSON.stringify(value)}`);
+    checked[key] = formatTlsFront(front);
+  }
+  return checked;
 }
 
 /**

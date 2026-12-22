@@ -23,7 +23,7 @@ export interface ClaimDetails {
 
 /** The NAT layer's answers the claim details need. `NatService` satisfies this. */
 export interface HostedNodeAddressSource {
-  /** The node's public multiaddrs (no `/p2p/` suffix), TCP then WebSocket. */
+  /** The node's public multiaddrs (no `/p2p/` suffix): TCP, WebSocket, then its TLS front's. */
   publicAddressesFor(nodeId: string, ports: { p2p: number; ws?: number }): string[];
   /**
    * `gateway.lanAddress` is this machine's address on the router's subnet, when a UPnP gateway
@@ -96,8 +96,9 @@ export async function claimLanAddress(
  */
 function dialAddressesFor({ id, status, ports, addresses, exactAddrs, lan }: ClaimDetailsInput): string[] {
   // NOTE: `claimAddresses.addrs` is host-wide, so every hosted node's code carries the same
-  // addresses with its own peer id; that reaches each node only if they route per node (one
-  // node, or a port per node). If several nodes behind one proxy is reported, make it per node.
+  // addresses with its own peer id, which suits a host with one node. Several nodes behind a
+  // proxy declare a TLS front each instead, and `publicAddressesFor` answers it per node
+  // (`docs/hosting/cadre-host-nat.md` → "Ports reached through a TLS front").
   if (exactAddrs && exactAddrs.length > 0) return [...new Set(exactAddrs.map((a) => withClaimDestination(a, status.peerId)))];
   const publicAddrs = ports ? addresses.publicAddressesFor(id, ports) : [];
   return selectNodeClaimAddresses([...publicAddrs, ...status.multiaddrs], status.peerId, { lan });

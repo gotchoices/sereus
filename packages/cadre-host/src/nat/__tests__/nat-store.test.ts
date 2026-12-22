@@ -87,13 +87,24 @@ describe('NatStore', () => {
     expect(s.ddns.intervalMs).toBe(60_000);
   });
 
-  it('setForward sets, clears and removes per-port entries', () => {
+  it('setForward sets, clears and removes each value of an entry on its own', () => {
     const store = new NatStore(tmpRoot);
     expect(store.setForward('a', { tcp: 40000, ws: 40001 }).forwards).toEqual({ a: { tcp: 40000, ws: 40001 } });
     expect(store.setForward('a', { tcp: null }).forwards).toEqual({ a: { ws: 40001 } });
     expect(store.setForward('a', { ws: 40002 }).forwards).toEqual({ a: { ws: 40002 } });
-    expect(store.setForward('a', { ws: null }).forwards).toEqual({});
+    expect(store.setForward('a', { wsTls: 'a.example.org:443', strandTls: 'a.example.org:8443' }).forwards)
+      .toEqual({ a: { ws: 40002, wsTls: 'a.example.org:443', strandTls: 'a.example.org:8443' } });
+    expect(store.setForward('a', { ws: null, wsTls: null }).forwards).toEqual({ a: { strandTls: 'a.example.org:8443' } });
+    expect(new NatStore(tmpRoot).load().forwards).toEqual({ a: { strandTls: 'a.example.org:8443' } });
+    expect(store.setForward('a', { strandTls: null }).forwards).toEqual({});
     expect(new NatStore(tmpRoot).load().forwards).toEqual({});
+  });
+
+  it('refuses a file whose TLS front is not a name and a port', () => {
+    const store = new NatStore(tmpRoot);
+    store.setForward('a', { wsTls: 'a.example.org:443' });
+    writeFileSync(store.filePath(), JSON.stringify({ ...rawFile(), forwards: { a: { wsTls: 'a.example.org' } } }), 'utf8');
+    expect(() => new NatStore(tmpRoot).load()).toThrow(expect.objectContaining({ code: 'storage_error' }));
   });
 
   it('deleteForward drops one node and leaves the rest', () => {

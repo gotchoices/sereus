@@ -19,6 +19,7 @@ const BASE: PublicAddressInput = {
   cgnatDetected: false,
   tcp: upnp(10003),
   ws: upnp(10004),
+  wsTls: null,
 };
 
 describe('buildPublicAddresses', () => {

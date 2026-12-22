@@ -223,7 +223,8 @@ function permanentRefusal(nodeId: string, err: PublicReachRequestError): string 
   }
   if (err.status === 400) {
     return `${lead} The child refused the value as malformed, so it keeps whatever reach it started with. `
-      + 'Check the dynamic-DNS hostname and the forwarded ports in `cadre-host nat status`; this is a bug if they look right.';
+      + 'Check the dynamic-DNS hostname, the forwarded ports and any TLS front declared for it in `cadre-host nat status`. '
+      + 'A node started by an older cadre-host refuses every TLS front until it next starts. If neither explains it, this is a bug.';
   }
   return null;
 }

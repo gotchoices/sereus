@@ -19,6 +19,8 @@ const BASE: NodeVerdictInput = {
   strandWsPort: upnp(21000),
   strandWsPortAssigned: 21000,
   strandWsPortConfirmed: true,
+  wsTls: null,
+  strandTls: null,
   strandRange: { start: 21000, end: 21255 },
   hostKnown: true,
   cgnatDetected: false,
@@ -79,6 +81,33 @@ describe('evaluateNodeReachability', () => {
     const refused = evaluateNodeReachability({ ...BASE, cgnatDetected: true, ws: none(10004, 'mapping table is full') });
     expect(refused.reason).not.toContain('Forward port');
     expect(evaluateNodeReachability({ ...BASE, cgnatDetected: true, tcp: manual(10003), ws: manual(10004) }).verdict).toBe('manual');
+  });
+
+  it('a TLS front makes a node its own ports leave unreachable manual, and keeps the explanation of those ports', () => {
+    const unreachable: NodeVerdictInput = { ...BASE, tcp: none(10003), ws: none(10004), strandWsPort: none(21000), upnpEnabled: false };
+    const own = evaluateNodeReachability(unreachable);
+    expect(own.verdict).toBe('unreachable');
+
+    const fronted = { ...unreachable, wsTls: 'node.example.org:443', strandTls: 'node.example.org:443' };
+    expect(evaluateNodeReachability(fronted)).toEqual({
+      verdict: 'manual',
+      reason: `Reached from outside only through the TLS front at node.example.org:443. ${own.reason}`,
+    });
+    // The node is dialable now, so strands with no front of their own are worth a sentence.
+    expect(evaluateNodeReachability({ ...fronted, strandTls: null }).reason).toContain('answer on port 21000, which is not reachable');
+    // Nothing for the proxy to pass a control connection to.
+    expect(evaluateNodeReachability({ ...fronted, ws: null }).verdict).toBe('unreachable');
+  });
+
+  it('a strand TLS front stands in for a port the router has not opened, not for one the node has not bound', () => {
+    const unopened: NodeVerdictInput = { ...BASE, strandWsPort: none(21000, 'mapping table is full') };
+    expect(evaluateNodeReachability(unopened).reason).toContain('mapping table is full');
+
+    const strandTls = 'node.example.org:443';
+    expect(evaluateNodeReachability({ ...unopened, strandTls }).reason).toBeNull();
+    expect(evaluateNodeReachability({ ...unopened, strandTls, strandWsPortConfirmed: false }).reason).toContain('not reachable from outside');
+    expect(evaluateNodeReachability({ ...unopened, strandTls, strandWsPort: null, strandWsPortAssigned: null }).reason)
+      .toContain('no shared strand port');
   });
 });
 

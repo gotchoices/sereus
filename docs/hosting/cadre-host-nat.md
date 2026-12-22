@@ -50,14 +50,16 @@ Each node in the NAT status has a verdict and a plain-language `reason`: for `un
 
 | Condition | Verdict |
 |---|---|
-| No DDNS hostname and no public IPv4 is known; or either control port has no route; or a control port's only route is UPnP while CGNAT is detected | `unreachable` |
+| No DDNS hostname and no public IPv4 is known; or either control port has no route; or a control port's only route is UPnP while CGNAT is detected | `manual` when a [TLS front](#ports-reached-through-a-tls-front) is declared for the control WebSocket port, else `unreachable` |
 | Either control port is forwarded by hand | `manual` |
 | Either control port is reached as-is (public mode) | `direct` |
 | Otherwise | `mapped` |
 
-The verdict is about the node's own two ports, which are what make it dialable. Its shared strand port can be unreachable while they are not, and that shortfall is a sentence appended to the `reason` instead of a changed verdict: what is missing and what to do about it. A node whose control ports already failed carries their remedy and no strand sentence, which would repeat it.
+The verdict is about the node's own two ports, which are what make it dialable. Its shared strand port can be unreachable while they are not, and that shortfall is a sentence appended to the `reason` instead of a changed verdict: what is missing and what to do about it. An `unreachable` node carries the remedy for its control ports and no strand sentence, which would repeat it. A node that only a TLS front makes `manual` says so in its `reason`, names the front, and then explains its own ports as an `unreachable` node does.
 
 Which remedy the strand sentence names follows where the shortfall is. A port the router has not opened gets the router remedy — forward the strand range, turn UPnP on, or that carrier-grade NAT needs a relay. A port the node itself has not confirmed binding gets no router remedy at all, because no router rule opens a port nothing is listening on: the sentence says how the node's report disagrees with the assignment and sends the operator to that node's configuration and log. A node with no assignment at all is told to widen the range.
+
+A TLS front declared for the strand port answers only the first of these shortfalls. With the other two, the proxy has nothing behind it.
 
 The host-level `directReachability` summarises the running nodes' verdicts as `reachable`, `unreachable`, `cgnat` or `unknown`; it is about this machine's route to the internet, which the strand ports do not change. Both rules are in `src/nat/reachability.ts`.
 
@@ -83,9 +85,9 @@ A hostname given for a provider is stored as that provider's full name (`foo` be
 
 ## Public addresses per node
 
-`NatService.publicAddressesFor` builds the addresses through which one node is reachable from outside: `<host>/tcp/<externalPort>` and `<host>/tcp/<externalPort>/ws`, one per routed **control** port. The host part is `/dns4/<hostname>` when a DDNS hostname is set and otherwise `/ip4/<ip>`: the interface's public address in public mode, else the detected external IP. With neither, the list is empty. A strand node's address is not here: it is produced inside the node, from the reach below.
+`NatService.publicAddressesFor` builds the addresses through which one node is reachable from outside: `<host>/tcp/<externalPort>` and `<host>/tcp/<externalPort>/ws`, one per routed **control** port, then `/dns4/<name>/tcp/<port>/tls/ws` when the control WebSocket port has a TLS front. The host part is `/dns4/<hostname>` when a DDNS hostname is set and otherwise `/ip4/<ip>`: the interface's public address in public mode, else the detected external IP. With neither, only the TLS front's address is left. A strand node's address is not here: it is produced inside the node, from the reach below.
 
-The node is not told this list. Two readers are: the NAT status an operator reads, as each node's `publicAddrs`, and the claim code a phone scans, which carries them beside the addresses the node reports itself ([Claiming](cadre-host.md#join-a-cadre)). The node's control node arrives at the same two addresses on its own, out of the reach below — both are built from one rule for "this port works from outside, under this number" — which is why the operator's view and the node's own cannot disagree about a port.
+The node is not told this list. Two readers are: the NAT status an operator reads, as each node's `publicAddrs`, and the claim code a phone scans, which carries them beside the addresses the node reports itself ([Claiming](cadre-host.md#join-a-cadre)). The node's control node arrives at the same addresses on its own, out of the reach below — both are built from one rule for "this port works from outside, under this number" — which is why the operator's view and the node's own cannot disagree about a port.
 
 - **Under CGNAT** a UPnP route produces nothing, since the router's mapping is on a carrier-private address. A manual route still produces an address.
 - **Prediction at spawn.** When UPnP is on and a router was found, a port with no route yet is assumed to map to the same external number, so a node spawned before its mapping exists is given the addresses it will most likely have.
@@ -95,24 +97,34 @@ The node is not told this list. Two readers are: the NAT status an operator read
 `NatService.publicReachFor` answers, for one node, the pair of values every node inside that child vouches for itself with — its control node and each of its strand nodes alike:
 
 - **The hosts**, port-less: the same host part as above, with no port in it. Naming no port is what makes the value usable by a node whose port the operating system chose.
-- **The port map**: each of THAT node's three ports — its two control ports and its one shared strand port — against the number it is reached at from outside, for those that are reachable at all. The two numbers differ whenever the router granted a port under another number. A port with no route is left out, so nothing is advertised on a port no router rule covers.
+- **The port map**: each of THAT node's three ports — its two control ports and its one shared strand port — against the number it is reached at from outside, the TLS front that leads to it, or both. The two numbers differ whenever the router granted a port under another number. A port with neither is left out, so nothing is advertised on a port that nothing outside leads to.
 
 Each node expands the hosts against the ports it bound itself and keeps only the ones the map names, which is how a strand node produces its own address ([A node's own public address](../network/strand-addressing.md#a-nodes-own-public-address)). A strand node's direct TCP port is never in the map and so is never advertised.
 
-The two are inseparable: a host with no reachable port and a reachable port with no host both answer as the empty reach, and a node told the empty reach advertises no declared host at all. An empty port map is not the same as no port map — no map means "every bound port, at its own number", which is what a standalone `cadre-cli` gets and what a manager must never say.
+A host is named only beside a port it reaches, and a port has an outside number only when there is a host to reach it at. A TLS front names its own host, so a machine that knows no public host of its own still gives its nodes a map of fronts. When nothing leads to any port the reach is empty, and the node advertises no declared address at all. An empty port map is not the same as no port map — no map means "every bound port, at its own number", which is what a standalone `cadre-cli` gets and what a manager must never say.
+
+### Ports reached through a TLS front
+
+A browser on an HTTPS page can dial only `wss`. cadre-host does not terminate TLS and holds no certificates. An operator who runs a TLS reverse proxy in front of a node declares, per node and per port, the DNS name and outside port the proxy answers on: one declaration for the node's control WebSocket port, one for its strand port. Each is recorded in `nat.json` beside the manual forwards.
+
+The two may name the same name and port when the proxy routes by path, because the control connection uses the path `/` and each strand node its own `/<peer id>`. For the same reason two nodes may share a strand declaration but never a control one: every node's control connection uses `/`, so a proxy could not tell them apart, and the second is refused.
+
+A declaration is part of the node's public reach, so it reaches a running node without a restart, exactly as a forward does. The control node announces `/dns4/<name>/tcp/<port>/tls/ws`, and each strand node the same followed by its `/http-path/<peer id>`. The declaration is **added** to the port's existing routes: the plain `/ws` address from UPnP or a manual forward stays, because phones and other native nodes use it and need no proxy. The claim code carries the declared address like any other public one, so `claimAddresses.addrs` is no longer needed for a host with several nodes.
+
+Like a manual forward, a declaration is the operator's assertion and is not verified from inside the network. A wrong one costs an address that fails to dial. Both declarations are believed under a detected carrier-grade NAT, the strand one included, because the proxy may run on a machine outside.
 
 ## Public addresses reach the node
 
-The reach is the one address-shaped thing a node is given, and it is replaceable while the node runs. So nothing restarts for a changed mapping, forward, dynamic-DNS name, external IP or network mode.
+The reach is the one address-shaped thing a node is given, and it is replaceable while the node runs. So nothing restarts for a changed mapping, forward, TLS front, dynamic-DNS name, external IP or network mode.
 
-- **At spawn** the orchestrator passes it as `CADRE_PUBLIC_HOSTS` and `CADRE_PUBLIC_PORTS`. The two are set together or not at all, and a child told neither advertises no declared host — one on the open internet still publishes the public address its own interface holds. cadre-core applies the value before the node can form a connection, so the first peer it meets, its first `CadrePeer` row and its own `/status` carry its public addresses.
+- **At spawn** the orchestrator passes it as `CADRE_PUBLIC_HOSTS` and `CADRE_PUBLIC_PORTS`. Each is set when it has something to say: the map goes alone when TLS fronts are all that leads to the node, and a child told neither advertises no declared host — one on the open internet still publishes the public address its own interface holds. cadre-core applies the value before the node can form a connection, so the first peer it meets, its first `CadrePeer` row and its own `/status` carry its public addresses.
 - **While the node runs** cadre-host corrects it. After every NAT pass and settings change, `NatService` compares each running node's reported reach — read from its own `/status` — with the one it should hold, and writes the difference to the child through `PUT /public-reach` on its health port, authenticated with the startup token that spawn generated. One request at a time per node; cadre-host then re-reads that node's `/status`, so its report catches up and the comparison settles. A failed request is retried by the next pass, and the backstop pass runs every 60 seconds.
 
 A replaced reach re-signs the node's own address record, which raises libp2p's `self:peer:update`; cadre-core republishes the node's `CadrePeer` row on it, so the party's other machines learn the new addresses ([A node's own public address](../network/strand-addressing.md#a-nodes-own-public-address)).
 
 A node that has not answered `/status` yet holds whatever its environment gave it and is left alone; its first answer is what brings on the comparison.
 
-A child that refuses the value outright — it holds a different startup token, or the value is one the node's own validation rejects — is still asked again on every pass, since a respawn or a settings edit can clear the cause. What is said about such a child is said once per child process rather than once per pass, so the 60-second cadence cannot flood the log.
+A child that refuses the value outright — it holds a different startup token, or the value is one the node's own validation rejects — is still asked again on every pass, since a respawn or a settings edit can clear the cause. What is said about such a child is said once per child process rather than once per pass, so the 60-second cadence cannot flood the log. A child that an older cadre-host started refuses any reach naming a TLS front in this way, and keeps the reach it holds until it next starts.
 
 ### The one node that is restarted
 
@@ -131,9 +143,11 @@ Hosted children are detached and outlive an update of the manager, so a running 
 | An interface holds a public IPv4 (a VPS), firewall permitting | Yes — each node vouches for its own public address, no setting needed |
 | Reached at a DNS name, or at an address no interface holds (one-to-one NAT, as on EC2) | Yes, with `network` set to `public` so the host declares it |
 | Behind a router, with the strand range forwarded or mapped by UPnP | Yes — one router entry per node, whatever strands come and go |
-| Behind carrier-grade NAT | No |
+| Behind carrier-grade NAT | No, unless a TLS front outside it leads to the strand port |
 
-The last row needs a circuit relay reservation per strand node, which cadre-host does not take out (`feat-cadre-host-children-reserve-on-a-relay`).
+A [TLS front](#ports-reached-through-a-tls-front) for the strand port makes a node's strands joinable in every row, and it is the only thing here that makes them joinable from a web page served over HTTPS.
+
+Without one, the last row needs a circuit relay reservation per strand node, which cadre-host does not take out (`feat-cadre-host-children-reserve-on-a-relay`).
 
 ## Limits and accepted tradeoffs
 
@@ -141,7 +155,9 @@ The last row needs a circuit relay reservation per strand node, which cadre-host
 - **A node keeps the last reach it was given while cadre-host is down.** Children are detached and keep running across a restart of the manager, so a router mapping that expires in that window is still advertised — a dial that fails — until cadre-host comes back and corrects the node. The same holds for a changed external IP. Bounded by how long the manager stays down, and the alternative (a node that forgets where it is reachable the moment its manager stops answering) would cost every hosted node its public address on every manager update.
 - **One mechanism rather than two.** A node's public addresses reach it only as a reach, which cadre-core applies through libp2p's address manager — reached past the public `Libp2p` interface and feature-checked (`cadre-core/src/public-address.ts`). An appended announce address would be plain libp2p configuration, but it is readable only at node start and so would cost a restart on every change. The tradeoff: were a future libp2p to remove that access, a hosted node would log one line and advertise no public address at all, where a node configured both ways would lose only its strand addresses. `cadre-core/test/public-address.spec.ts` runs a real libp2p node and fails on such an upgrade; revisit if that guard ever goes.
 - **A forward is trusted, never verified.** Neither a per-node forward nor `strandRangeForwarded` can be tested from inside the network, so a wrong assertion costs addresses that fail to dial rather than an error anyone sees.
-- **A wrongly detected CGNAT cannot be overridden for strands.** A per-node forward is believed under a detected CGNAT, because the detection can misfire; a declared strand range is not — the strand port is left out of every node's reach, so the strands of every node stay unjoinable until the detection clears. Keeping the two consistent would mean believing an assertion that is usually wrong under real CGNAT, which costs every strand node a dead address instead of none.
+- **A wrongly detected CGNAT cannot be overridden for the strand range.** A per-node forward or TLS front is believed under a detected CGNAT, because the detection can misfire; a declared strand range is not — the strand port is left out of every node's reach, so the strands of every node without a TLS front stay unjoinable until the detection clears. Keeping the two consistent would mean believing an assertion that is usually wrong under real CGNAT, which costs every strand node a dead address instead of none.
+- **Connections through a TLS front share one inbound allowance.** Each arrives from the proxy's address, and `inboundConnectionThreshold` is libp2p's limit on new connections per second from one address. An operator with many browser users raises it under `connectionCounts` in `host.config.json`.
+- **Connections through a TLS front look local.** The proxy usually has a loopback or private address, so a joiner from another party is also told the machine's private strand addresses. That costs the joiner failed dials and shows LAN addresses to someone holding a valid invitation.
 - **UPnP only.** NAT-PMP is not implemented (ticket `feat-cadre-host-nat-pmp-mapping`). UPnP 1.0 and 2.0 gateways are both supported.
 - **A stale mapping is deleted only when its port is released.** Releasing a port deletes the router's mapping for it, whichever host process made it. A mapping for a port no node uses any more is never released, so it lasts until its one-hour lease ends, or, on a router that keeps only permanent mappings, until the router restarts.
 - **The reachability verdict is a heuristic.** Nothing dials the node from outside, and a node with both control ports forwarded by hand reads `manual` whether or not the router rule exists.

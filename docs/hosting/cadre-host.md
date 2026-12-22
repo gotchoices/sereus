@@ -217,7 +217,7 @@ DDNS tokens and push credentials go to the OS keychain through the optional `key
 
 ## NAT and DDNS
 
-Making the nodes it runs reachable from outside the home network is cadre-host's largest concern and has its own document: [cadre-host NAT, DDNS and reachability](cadre-host-nat.md) — the network mode, the router mappings for each node's two control ports and its one shared strand port, external-IP detection and the carrier-grade-NAT flag, dynamic DNS, the per-node forward and the strand-range forward, the reachability verdict, and the addresses each node publishes.
+Making the nodes it runs reachable from outside the home network is cadre-host's largest concern and has its own document: [cadre-host NAT, DDNS and reachability](cadre-host-nat.md) — the network mode, the router mappings for each node's two control ports and its one shared strand port, external-IP detection and the carrier-grade-NAT flag, dynamic DNS, the per-node forward, the strand-range forward and the TLS fronts, the reachability verdict, and the addresses each node publishes.
 
 ## Updates
 
@@ -274,7 +274,7 @@ The limits of making nodes reachable — relays, UPnP, the verdict's accuracy, w
 - **The runtime record is a hint, not state the host depends on.** A host that cannot write `host.runtime.json` — a user running `cadre-host start` beside the Windows service owns neither that file nor the right to replace it — says so and serves anyway, leaving the commands to fall back on `uiPort`. Refusing to run over an unwritable hint file would be the worse failure.
 - **On Windows the service does not run as the installing user.** `service/install-service.ps1` sets no service account, so NSSM's default, LocalSystem, applies. "The cadre-host user" is then LocalSystem, and a keychain entry written by a command run as the user is in a different vault from the one the service reads.
 - **An owner's removal is heard only if it arrives.** A node that the cadre stops talking to before the removal reaches it stays `joined` with `connected` false until the admin removes it.
-- **`claimAddresses.addrs` is host-wide.** Every node's code carries the same addresses, which works only with one node or a port per node.
+- **`claimAddresses.addrs` is host-wide.** Every node's code carries the same addresses, which suits a host with one node. Several nodes behind a TLS proxy declare a [front per node](cadre-host-nat.md#ports-reached-through-a-tls-front) instead, and each code carries its own.
 - **Push credentials are shared.** An FCM service account or APNs key belongs to one app's publisher, and every hosted node receives the same set, whichever app its cadre uses.
 - **A per-spawn setting cannot be applied on demand.** The push credentials and the extension packages are read as a node is spawned, and nothing asks a running node to restart: Reset makes a new node that has to be claimed again, and a cadre-host restart re-attaches to the children rather than respawning them. An admin who changes one waits for the node's next start. (ticket `feat-cadre-host-restart-a-hosted-node`)
 - **No storage quota per node.** A hosted node replicates every strand of its party without a limit.

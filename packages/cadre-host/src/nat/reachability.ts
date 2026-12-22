@@ -22,6 +22,10 @@ export interface NodeVerdictInput {
   strandWsPortAssigned: number | null;
   /** Whether the node's own `/status` confirmed it bound that port — see `NodeRoutes`. */
   strandWsPortConfirmed: boolean;
+  /** `name:port` of the TLS front declared for the control WebSocket port; null when none is. */
+  wsTls: string | null;
+  /** `name:port` of the TLS front declared for the shared strand port; null when none is. */
+  strandTls: string | null;
   /** The host-wide strand port range — what an operator forwards, rather than the port in use. */
   strandRange: { start: number; end: number };
   /** Whether a public host part exists: a DDNS hostname, or a public IPv4. */
@@ -39,11 +43,11 @@ export interface NodeVerdictResult {
 }
 
 /**
- * `unreachable` when either CONTROL port has no usable route or the host part is
- * unknown; otherwise `manual` when either is forwarded by hand, `direct`
- * when they are reached as-is (public mode, with the firewall reminder as
- * the reason), else `mapped`. A UPnP route under CGNAT is not usable: the
- * router's mapping is on a carrier-private address.
+ * The verdict of the node's own ports ({@link evaluateOwnPorts}), except that a node they
+ * leave `unreachable` reads `manual` when a TLS front is declared for its control WebSocket
+ * port. The front is the operator's assertion, as a manual forward is, and is believed under
+ * CGNAT too, since the proxy may run on a machine outside. The reason keeps the ordinary
+ * explanation of the ports, because other devices still cannot dial them directly.
  *
  * The verdict is about the node's own two ports only. Its shared strand WebSocket port
  * can be unreachable while they are not, and that shortfall is reported as a clause
@@ -52,6 +56,20 @@ export interface NodeVerdictResult {
  * question with a separate remedy.
  */
 export function evaluateNodeReachability(input: NodeVerdictInput): NodeVerdictResult {
+  const own = evaluateOwnPorts(input);
+  if (own.verdict !== 'unreachable' || input.wsTls === null || input.ws === null) return own;
+  const lead = `Reached from outside only through the TLS front at ${input.wsTls}.`;
+  return { verdict: 'manual', reason: join(join(lead, own.reason), strandShortfall(input)) };
+}
+
+/**
+ * `unreachable` when either CONTROL port has no usable route or the host part is
+ * unknown; otherwise `manual` when either is forwarded by hand, `direct`
+ * when they are reached as-is (public mode, with the firewall reminder as
+ * the reason), else `mapped`. A UPnP route under CGNAT is not usable: the
+ * router's mapping is on a carrier-private address.
+ */
+function evaluateOwnPorts(input: NodeVerdictInput): NodeVerdictResult {
   const ports = portRoutes(input);
   const failing = ports.filter(({ route }) => !usable(route, input.cgnatDetected));
   if (!input.hostKnown) {
@@ -156,9 +174,12 @@ function firewallReminder(ports: PortEntry[]): string {
 
 /**
  * One sentence about the node's shared strand WebSocket port when it is NOT reachable
- * while the node's own two ports are, else null. Only that case: a node whose control
- * ports already failed carries the remedy for them, and repeating it for the strand port
- * would add words and no information.
+ * while the node itself is, else null. Only that case: an `unreachable` node carries the
+ * remedy for its control ports, and repeating it for the strand port would add words and no
+ * information.
+ *
+ * A TLS front declared for the strand port stands in for a port the router has not opened,
+ * but not for one the node has not bound: the proxy then has nothing behind it.
  *
  * The remedy names the host-wide strand port RANGE rather than the one port in use. A node
  * added later takes another port out of the same range, and an operator should not have to
@@ -173,7 +194,7 @@ function strandShortfall(input: NodeVerdictInput): string | null {
       + 'started, so the strands it serves cannot be reached from outside. Widen the range and restart the node.';
   }
   if (!input.strandWsPortConfirmed) return unconfirmedStrand(input.strandWsPortAssigned, route);
-  if (route === null || usable(route, input.cgnatDetected)) return null;
+  if (route === null || input.strandTls !== null || usable(route, input.cgnatDetected)) return null;
   const lead = `The strands this node serves answer on port ${route.internalPort}, which is not reachable from outside`;
   if (route.error) return `${lead} (${route.error}). ${strandRemedy(input)}`;
   return `${lead}. ${strandRemedy(input)}`;

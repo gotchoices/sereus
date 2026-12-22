@@ -89,7 +89,7 @@ The owner step is bounded and does not fail the start (`runOwnerGenesis`, 60 sec
 
 A tab has WebSocket, circuit-relay and WebRTC transports and no TCP. It can dial any node that publishes a `/ws` or `/wss` address, a WebRTC-direct address, or a `/p2p-circuit` address on a relay it can reach. Two restrictions come from the browser, not from Sereus:
 
-- **A page served over HTTPS cannot open a `ws://` connection to another host.** Browsers block it as mixed content. A deployed app needs relay and bootstrap addresses that are reachable over `/wss`; a node behind a TLS proxy announces one once told of it ([A node's own public address](../network/strand-addressing.md#a-nodes-own-public-address)).
+- **A page served over HTTPS cannot open a `ws://` connection to another host.** Browsers block it as mixed content. A deployed app needs relay and bootstrap addresses that are reachable over `/wss`; a node behind a TLS proxy announces one once told of it ([A node's own public address](../network/strand-addressing.md#a-nodes-own-public-address)). For a node that cadre-host runs, the operator [declares the proxy per node](../hosting/cadre-host-nat.md#ports-reached-through-a-tls-front).
 - **libp2p's browser build refuses plain `ws://`, loopback and private addresses by default.** The edge node lifts that restriction (`EdgeNodePlatform.allowPrivateDial`, default `true`), because a home machine on the same network, a development drone on `127.0.0.1` and a self-run relay without TLS are all such addresses. Only the dial is permitted: the connection is still encrypted with Noise, the peer id in the address decides which machine may answer, and cadre membership is still checked.
 
 ### Becoming reachable

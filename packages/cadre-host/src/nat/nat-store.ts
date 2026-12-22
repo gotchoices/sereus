@@ -12,6 +12,7 @@ import {
   type PortKind,
 } from './types.js';
 import { isDnsHostname } from './address-resolver.js';
+import { TLS_FRONT_KEYS, TLS_FRONT_SHAPE, formatTlsFront, parseTlsFront } from './tls-front.js';
 
 const log = debug('cadre:host:nat-store');
 
@@ -109,9 +110,9 @@ export class NatStore {
   }
 
   /**
-   * Apply a manual-forward patch for one node: a number sets that port's
-   * external port, `null` clears it, an absent key leaves it alone. An entry
-   * with no ports left is removed.
+   * Apply a manual-forward patch for one node: a value sets that key, `null`
+   * clears it, an absent key leaves it alone. An entry with nothing left is
+   * removed.
    */
   setForward(nodeId: string, patch: ManualForwardPatch): NatSettingsFile {
     const current = this.load();
@@ -121,6 +122,12 @@ export class NatStore {
       if (value === undefined) continue;
       if (value === null) delete next[kind];
       else next[kind] = value;
+    }
+    for (const key of TLS_FRONT_KEYS) {
+      const value = patch[key];
+      if (value === undefined) continue;
+      if (value === null) delete next[key];
+      else next[key] = value;
     }
     const forwards = { ...current.forwards };
     if (Object.keys(next).length === 0) delete forwards[nodeId];
@@ -214,6 +221,12 @@ function parseForwards(v: unknown): Record<string, ManualForward> | null {
       if (typeof rec[kind] !== 'number') return null;
       forward[kind] = rec[kind];
     }
+    for (const key of TLS_FRONT_KEYS) {
+      if (rec[key] === undefined) continue;
+      const front = parseTlsFront(rec[key]);
+      if (!front) return null;
+      forward[key] = formatTlsFront(front);
+    }
     out[nodeId] = forward;
   }
   return out;
@@ -239,6 +252,11 @@ function validate(s: NatSettingsFile): void {
       if (port === undefined) continue;
       if (!Number.isInteger(port) || port < 1 || port > 65535) {
         throw new NatError('invalid_config', `${kind} forward for ${nodeId} must be 1-65535, got ${port}`);
+      }
+    }
+    for (const key of TLS_FRONT_KEYS) {
+      if (forward[key] !== undefined && !parseTlsFront(forward[key])) {
+        throw new NatError('invalid_config', `${key} for ${nodeId} must be ${TLS_FRONT_SHAPE}, got "${forward[key]}"`);
       }
     }
   }

@@ -833,6 +833,60 @@ describe('NatService — the reach each node is told', () => {
     await noRouter.svc.putSettings({ upnpEnabled: false, strandRangeForwarded: true });
     expect(noRouter.reach()).toEqual({ hosts: ['/ip4/203.0.113.10'], ports: { 21000: 21000 } });
   });
+
+  const WS_TLS = 'node.example.org:443';
+  const STRAND_TLS = 'node.example.org:8443';
+  const wsFront = '/dns4/node.example.org/tcp/443';
+  const strandFront = '/dns4/node.example.org/tcp/8443';
+
+  it('with no host to declare, a TLS front is the whole reach and the only public address', async () => {
+    const { svc, reach } = await reachOf({ detector: makeDetector({ router: null, pub: null }) });
+    const snap = await svc.putForward('a', { wsTls: ' Node.Example.org:443 ' });
+
+    expect(reach()).toEqual({ hosts: [], ports: { 10004: { tls: [wsFront] } } });
+    expect(snap.nodes[0]).toMatchObject({ verdict: 'manual', wsTls: WS_TLS, strandTls: null, publicAddrs: [`${wsFront}/tls/ws`] });
+    expect(svc.publicAddressesFor('a', PORTS)).toEqual([`${wsFront}/tls/ws`]);
+  });
+
+  // A front is a per-node statement, so unlike the declared strand range it is believed here.
+  it('under carrier-grade NAT keeps both TLS fronts and leaves the UPnP numbers out', async () => {
+    const { svc, reach } = await reachOf({ detector: makeDetector({ router: '100.64.0.5', pub: '203.0.113.10' }) });
+    await svc.putForward('a', { wsTls: WS_TLS, strandTls: STRAND_TLS });
+    expect(svc.getStatus()).toMatchObject({ cgnatDetected: true, directReachability: 'reachable' });
+    expect(reach()).toEqual({ hosts: [], ports: { 10004: { tls: [wsFront] }, 21000: { tls: [strandFront] } } });
+  });
+
+  it('in public mode adds a TLS front beside the port\'s own number', async () => {
+    const { svc, reach } = await reachOf({ publicInterfaceIp: '198.51.100.7' });
+    await svc.putForward('a', { wsTls: WS_TLS });
+    expect(reach()).toEqual({
+      hosts: ['/ip4/198.51.100.7'],
+      ports: { 10003: 10003, 10004: { port: 10004, tls: [wsFront] }, 21000: 21000 },
+    });
+    expect(node(svc, 'a')).toMatchObject({
+      verdict: 'direct',
+      publicAddrs: ['/ip4/198.51.100.7/tcp/10003', '/ip4/198.51.100.7/tcp/10004/ws', `${wsFront}/tls/ws`],
+    });
+  });
+
+  it('refuses a malformed TLS front, and a control one another node holds; strand ones may be shared', async () => {
+    const { svc, nodes } = await reachOf();
+    nodes.add('b', { p2p: 10005, ws: 10006 }, 'running', 21001);
+    await svc.putForward('a', { wsTls: WS_TLS, strandTls: STRAND_TLS });
+
+    await expect(svc.putForward('b', { strandTls: 'node.example.org' }))
+      .rejects.toMatchObject({ code: 'invalid_config', message: expect.stringContaining('strandTls') });
+    await expect(svc.putForward('b', { wsTls: 'NODE.example.org:443' }))
+      .rejects.toMatchObject({ code: 'invalid_config', message: expect.stringContaining('node a') });
+    // Saving a node's own front again is not a clash with itself.
+    await svc.putForward('a', { wsTls: WS_TLS });
+    await svc.putForward('b', { strandTls: STRAND_TLS });
+    expect(node(svc, 'b')).toMatchObject({ wsTls: null, strandTls: STRAND_TLS });
+
+    nodes.remove('a');
+    await svc.putForward('b', { wsTls: WS_TLS });
+    expect(node(svc, 'b').wsTls).toBe(WS_TLS);
+  });
 });
 
 describe('NatService — correcting a running node', () => {

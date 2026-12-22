@@ -56,10 +56,11 @@ export function registerNatRoutes(app: FastifyInstance, opts: NatRoutesOptions):
     return snap;
   });
 
-  // The ports the user forwarded on their router for one node. `null` clears a
-  // port; both cleared removes the entry. Unknown node → 404 unknown_node; a
-  // body that is not an object, or a port outside 1–65535 → 400 invalid_config
-  // (all from the service, which reads only `tcp` and `ws`).
+  // The ports the user forwarded on their router for one node (`tcp`, `ws`) and
+  // the TLS fronts they run for it (`wsTls`, `strandTls`). `null` clears a value;
+  // all cleared removes the entry. Unknown node → 404 unknown_node; a body that is
+  // not an object, a malformed value, or a `wsTls` another node holds → 400
+  // invalid_config (all from the service, which reads only those four keys).
   app.put<{ Params: { nodeId: string } }>('/nat/nodes/:nodeId/forward', async (request) => {
     const snap = await handlers.putForward(request.params.nodeId, (request.body ?? {}) as ManualForwardPatch);
     publishConnectivity(events, snap);
