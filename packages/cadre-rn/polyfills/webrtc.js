@@ -33,6 +33,10 @@
 // autolinks only an app's direct dependencies), and needs a native rebuild (EAS Build /
 // expo run:*) to link it; Expo Go cannot load it. Media (camera/mic) is unused — Sereus
 // uses data channels only.
+//
+// NOTE: the kit's peer range for react-native-webrtc has no upper bound, so an app can
+// move to a new major before we have tried it. If one stops exporting registerGlobals(),
+// the call below throws at startup; cap the range in package.json then.
 import { registerGlobals } from 'react-native-webrtc';
 import { markPolyfilled } from './registry';
 
