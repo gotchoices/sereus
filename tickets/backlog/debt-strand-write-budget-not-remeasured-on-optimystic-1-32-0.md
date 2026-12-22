@@ -23,3 +23,7 @@ Both the implement and the review pass of `adopt-optimystic-1-32-0` tried. The s
 Run the spec. It is two-sided with headroom already, so a figure that drifted slightly still passes.
 
 **Do not widen a budget.** If a figure moved, that is a provenance edit — the `BASELINE_UPSTREAM` and `MEASURED_ON` constants and the prose explaining them — not a budget edit. The spec states the convention in its own comments: a constant stays at the run that last *moved* it, so a measurement that comes back unchanged means no edit at all. The review of `adopt-optimystic-1-31-0` already had to undo one re-dating of figures that had not moved; that history is in `complete/adopt-optimystic-1-31-0`.
+
+## Measured on Optimystic 1.35.0 (2026-12-21)
+
+The review of `adopt-optimystic-1-35-0` ran the spec against linked Optimystic 1.35.0 and Quereus 6.4.0: launch 424 operations over 42 blocks, insert 88 over 2, select 0. Every figure equals its recorded baseline, so by the spec's own convention there is nothing to edit. Nothing is left to do here; this ticket can be closed.
