@@ -103,6 +103,35 @@ describe('the notifier backend, to cadrons', () => {
 		expect(heard.slice(2).map((h) => [h.peer, h.request.kind === 'presence' && h.request.present])).toEqual([['cadron-a', false], ['cadron-b', false]]);
 	});
 
+	it('acknowledges every write refused on its way, and reports the ones that may have been a registration', async () => {
+		const refused = (transactionId: string, ...changedTables: string[]) => ({ kind: 'failed', transactionId, reason: 'rejected', changedTables });
+		let settle: (status: unknown) => void = () => undefined;
+		const acknowledged: string[] = [];
+		const handle = {
+			database: { eval: async function* () { /* no notices sent */ } },
+			offline: {
+				onStatus: (listener: typeof settle) => { settle = listener; },
+				outcomes: () => [refused('while-closed', 'notifier.Registration'), { kind: 'committed', transactionId: 'landed' }],
+				acknowledge: (id: string) => { acknowledged.push(id); },
+			},
+		};
+		const { node } = fakeNode(() => 'no-protocol');
+		Object.assign(node, { openExtension: async () => handle });
+		const backend = createExtensionNotifierBackend({ node: () => node, sAppId: 'chat', notice, log: { warn: () => undefined } });
+		const reported = vi.fn();
+		backend.onChangeRefused!(reported);
+
+		await Promise.all([backend.delivery(), backend.delivery()]);
+		expect(acknowledged, 'once, though two opens ran').toEqual(['while-closed']);
+		expect(reported).toHaveBeenCalledTimes(1);
+
+		settle(refused('mark', 'notifier.Seen'));
+		expect(reported, 'a presence mark is nobody\'s change').toHaveBeenCalledTimes(1);
+		settle(refused('restored'));
+		expect(reported, 'one that names no table could be').toHaveBeenCalledTimes(2);
+		expect(acknowledged).toEqual(['while-closed', 'mark', 'restored']);
+	});
+
 	it('sends a test through a cadron that runs the package, and leaves it to the device when none does', async () => {
 		const settings = { provider: 'ntfy', config: 'ntfys://ntfy.sh/sereus-test' };
 		const running = fakeNode((peer) => (peer === 'plain' ? 'no-protocol' : { ok: true, value: undefined }));

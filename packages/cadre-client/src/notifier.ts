@@ -27,6 +27,13 @@ export interface NotifierStatus {
 	/** The last notice that could not be sent, if after the last one sent. */
 	lastFailure: { at: number; message: string } | null;
 	/**
+	 * The last change made here (notices turned on, changed or off) is still on its way to the person's
+	 * other machines, which act on the one before until it arrives. False when they hold it, or nothing says.
+	 */
+	saving: boolean;
+	/** The last change made here was refused on its way, so those machines still act on the one before: it has to be made again. */
+	saveFailed: boolean;
+	/**
 	 * Whether any machine of the person's cadre that stays awake is up to send notices: `true`,
 	 * `false` (none, or none heard from lately), or null while unknown.
 	 */

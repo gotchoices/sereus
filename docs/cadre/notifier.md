@@ -52,6 +52,15 @@ token, a webhook URL), which are never logged. They are not private to the devic
 replicates to every machine of the party, including an always-on node a third party hosts for it,
 which keeps a copy on its disk.
 
+A change to the registration is a queued write, and a cadron acts on the registration it already has
+until the change arrives. The status that cadre-client reports says so. `saving` is true until another
+machine of the party holds the change, read from the extension's
+[`extension-writes` record](action-progress.md#extension-writes); a presence mark counts toward the same
+record, so one written meanwhile can prolong it, and one written alone does not show. `saveFailed` is
+true when the change was refused on its way and has to be made again. cadre-client acknowledges each
+refused write of this extension itself, because only it holds the handle, and one left unacknowledged
+would keep the party's settings from ever reading saved.
+
 Two registrations with the same `Config` get one notice: the person subscribed one address on two
 devices.
 

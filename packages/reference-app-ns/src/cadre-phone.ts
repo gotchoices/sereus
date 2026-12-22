@@ -10,12 +10,17 @@
  * `@optimystic/rn-leveldb`.
  */
 
+import { unfinishedActionsStore } from '@serfab/cadre-client';
+import { createCadreClient, edgeNodeHost } from '@serfab/cadre-client/sereus';
 import type { CadreNode } from '@serfab/cadre-core';
 import type { EdgeNode } from '@serfab/cadre-core/edge-node';
 import { multiaddr } from '@multiformats/multiaddr';
 import { createNsEdgeNode } from './ns-edge-platform';
 
 export const edge: EdgeNode = createNsEdgeNode();
+
+/** Everything this phone was asked to do that the cadre's other machines do not hold yet, from which the strand list marks a new strand. */
+export const unfinishedActions = unfinishedActionsStore(createCadreClient(edgeNodeHost(edge)));
 
 /** The running node: `edge.node` is null unless the edge node reports it running. */
 function runningNode(): CadreNode {

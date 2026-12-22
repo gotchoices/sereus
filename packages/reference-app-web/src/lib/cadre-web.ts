@@ -25,6 +25,8 @@
  * and owner key in the node-local database, origin-scoped (`node-local-slots.ts`).
  */
 
+import { unfinishedActionsStore } from '@serfab/cadre-client';
+import { createCadreClient, edgeNodeHost } from '@serfab/cadre-client/sereus';
 import { generateStrandMemberKey, controlStorageScope, describeThrown } from '@serfab/cadre-core';
 import type {
 	CadreNode,
@@ -62,6 +64,9 @@ import { QueuedMessageRecord } from './queued-messages.js';
 
 /** The tab's edge node. One per tab: a development reload re-runs this module, which replaces a stopped one. */
 export const edgeNode: EdgeNode = createWebEdgeNode();
+
+/** Everything this tab was asked to do that the cadre's other machines do not hold yet, from which the strand list marks a new strand. */
+export const unfinishedActions = unfinishedActionsStore(createCadreClient(edgeNodeHost(edgeNode)));
 
 /**
  * How the start settled this tab's owner key (`EdgeNodeStatus.owner`): `enrolled` when a key

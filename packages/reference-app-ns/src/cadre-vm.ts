@@ -11,6 +11,7 @@
  */
 
 import { Observable, type EventData } from '@nativescript/core';
+import { subjectsOf } from '@serfab/cadre-client';
 import { decodeCadreInvitation, describeThrown } from '@serfab/cadre-core';
 import type {
 	CadreInvitation,
@@ -21,7 +22,7 @@ import type {
 	StrandInstance,
 } from '@serfab/cadre-core';
 import type { EdgeNodeOptions, EdgeNodeStatus, JoinCadreResult, OwnerGenesisResult, SavedStart } from '@serfab/cadre-core/edge-node';
-import { edge, dialPeer as dialPeerImpl } from './cadre-phone';
+import { edge, dialPeer as dialPeerImpl, unfinishedActions } from './cadre-phone';
 import { createChatStrand } from './chat-strand';
 
 export type CadreStatus = 'idle' | 'connecting' | 'connected' | 'error';
@@ -54,6 +55,7 @@ export class CadreViewModel extends Observable {
 		// The status now, then every change: a view model built while the node runs adopts it.
 		this.applyStatus(edge.status);
 		edge.onStatus((status) => this.applyStatus(status));
+		unfinishedActions.subscribe(() => this.notifyPropertyChange('strandItems', this.strandItems));
 	}
 
 	// ── Raw observable props ────────────────────────────────────────────────
@@ -133,11 +135,13 @@ export class CadreViewModel extends Observable {
 		return `${this._strands.size} strand(s)`;
 	}
 
+	/** One founded here says so until it has reached the cadre's other machines. */
 	get strandItems(): StrandItem[] {
+		const unarrived = subjectsOf(unfinishedActions.get(), 'strand-founding');
 		return [...this._strands.entries()].map(([id, s]) => ({
 			id,
 			title: id.slice(0, 8),
-			status: s.status,
+			status: unarrived.has(id) ? `${s.status} · not yet on your machines` : s.status,
 		}));
 	}
 

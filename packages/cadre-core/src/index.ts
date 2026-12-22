@@ -244,6 +244,7 @@ export {
 export {
   actionId,
   ActionNotReachedError,
+  matchesActionFilter,
   type ActionGap,
   type ActionKind,
   type ActionMilestone,

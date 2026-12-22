@@ -7,8 +7,10 @@
  * mock, or no sApp id given), this device only, where nothing is sent on its own and `test` still
  * works end to end.
  */
+import { writesHeld, type ActionProgress } from './actions.js';
 import type { CadreMachine } from './model.js';
 import { cadronPresence } from './model.js';
+import type { Readable } from './store.js';
 import {
 	describeNotifier, notifierHandover, notifierSettings, NOTIFIER_PROVIDERS, sendNotice,
 	type Notice, type NotifierModel, type NotifierOffer, type NotifierSettings, type NotifierStatus,
@@ -29,6 +31,8 @@ export interface NotifierBackend {
 	 * null when none can be asked (then the device sends it itself).
 	 */
 	test?(settings: NotifierSettings, notice: Notice): Promise<CadreResult<void> | null>;
+	/** Call `listener` when a `register` or `unregister` that had succeeded here is refused on its way to the party's machines. */
+	onChangeRefused?(listener: () => void): void;
 	/** What the senders last did for this device, when the backend knows. */
 	delivery(): Promise<{ lastSentAt: number | null; lastFailure: { at: number; message: string } | null }>;
 }
@@ -47,6 +51,8 @@ type State = {
 	seenAt?: number;
 	offers?: Partial<Record<NotifierOffer, number>>;
 	lastTest?: { at: number; ok: boolean; message?: string };
+	/** How the last change to the registration stands with the party's machines; absent once they hold it. */
+	change?: 'saving' | 'refused';
 };
 
 export interface NotifierModelOptions {
@@ -58,6 +64,11 @@ export interface NotifierModelOptions {
 	machines?: () => Promise<CadreMachine[] | null>;
 	/** Where the registration goes; the local one (this device's slot) when absent. */
 	backend?: NotifierBackend;
+	/**
+	 * The record the backend's writes count toward (its extension's `extension-writes`), which `status`
+	 * reads `saving` from. Absent: a change is saved once the backend has taken it.
+	 */
+	writes?: Readable<ActionProgress | undefined>;
 	/** Presence marks are written at most this often while present (ms). */
 	presenceEveryMs?: number;
 	onChange?: () => void;
@@ -67,25 +78,32 @@ export interface NotifierModelOptions {
 
 export function createNotifierModel(opts: NotifierModelOptions): NotifierModel {
 	const log = opts.log ?? console;
-	let cached: State | null = null;
+	let state: State = {};
+	let loading: Promise<void> | null = null;
 	let memory = '';
 	const slot: NotifierSlot = opts.slot ?? { load: async () => memory || undefined, save: async (t) => { memory = t; } };
-	const read = async (): Promise<State> => {
-		if (cached) return cached;
+	const load = async (): Promise<void> => {
 		try {
-			cached = JSON.parse((await slot.load()) ?? '{}') as State;
+			state = JSON.parse((await slot.load()) ?? '{}') as State;
 		} catch (err) {
 			log.warn('[notifier] saved state unreadable, starting afresh:', err);
-			cached = {};
 		}
-		return cached;
 	};
-	const write = async (change: (s: State) => void): Promise<void> => {
-		const s = { ...(await read()) };
+	const read = async (): Promise<State> => {
+		await (loading ??= load());
+		return state;
+	};
+	/** Change the state, already read. It stands changed when this returns; the promise covers saving it. */
+	const keep = async (change: (s: State) => void): Promise<void> => {
+		const s = { ...state };
 		change(s);
-		cached = s;
+		state = s;
 		await slot.save(JSON.stringify(s));
 		opts.onChange?.();
+	};
+	const write = async (change: (s: State) => void): Promise<void> => {
+		await read();
+		await keep(change);
 	};
 	const backend: NotifierBackend = opts.backend ?? {
 		register: async (settings) => { await write((s) => { s.settings = settings; }); return cadreOk(); },
@@ -93,6 +111,23 @@ export function createNotifierModel(opts: NotifierModelOptions): NotifierModel {
 		seen: async (at) => { await write((s) => { s.seenAt = at; }); },
 		delivery: async () => ({ lastSentAt: null, lastFailure: null }),
 	};
+	/** Keep a change the backend has taken. */
+	const changed = async (change: (s: State) => void): Promise<void> => {
+		if (opts.backend) await write((s) => { change(s); s.change = 'saving'; });
+	};
+	/** The change on its way has moved, if there is one: presence marks move the same record every few minutes. */
+	const changeMoved = async (to: State['change']): Promise<void> => {
+		await read();
+		// Read and replaced with no wait between: a refused write is acknowledged next, and then its record reads held.
+		if (state.change !== 'saving') return;
+		if (to === 'saving') opts.onChange?.();
+		else await keep((s) => { s.change = to; });
+	};
+	const follow = (to: State['change']): void => {
+		void changeMoved(to).catch((err: unknown) => log.warn('[notifier] how far a change has got was not kept:', err));
+	};
+	opts.writes?.subscribe((record) => follow(writesHeld(record) ? undefined : 'saving'));
+	opts.backend?.onChangeRefused?.(() => follow('refused'));
 	const presenceEveryMs = opts.presenceEveryMs ?? 2 * 60_000;
 	let presentSince: number | null = null;
 	let lastMark = 0;
@@ -121,16 +156,16 @@ export function createNotifierModel(opts: NotifierModelOptions): NotifierModel {
 		},
 		async save(settings) {
 			const done = await backend.register(settings);
-			if (done.ok && opts.backend) await write((s) => { s.settings = settings; });
+			if (done.ok) await changed((s) => { s.settings = settings; });
 			return done;
 		},
 		async clear() {
 			const done = await backend.unregister();
-			if (done.ok && opts.backend) await write((s) => { delete s.settings; });
+			if (done.ok) await changed((s) => { delete s.settings; });
 			return done;
 		},
 		async status(): Promise<CadreResult<NotifierStatus>> {
-			const s = await read();
+			await read();
 			// What the senders did is a read of the party's tables, which can be slow while the device
 			// catches up: the screen shows the registration at once and the rest when it is known.
 			const unknown = { lastSentAt: null, lastFailure: null };
@@ -151,12 +186,15 @@ export function createNotifierModel(opts: NotifierModelOptions): NotifierModel {
 			}
 			const lastFailure = delivery.lastFailure && (!delivery.lastSentAt || delivery.lastFailure.at > delivery.lastSentAt)
 				? delivery.lastFailure : null;
+			const s = state; // as it stands now, not before the waits above
 			return cadreOk({
 				enabled: !!s.settings,
 				provider: s.settings?.provider ?? null,
 				description: s.settings ? describeNotifier(s.settings) : null,
 				lastSentAt: delivery.lastSentAt,
 				lastFailure,
+				saving: s.change === 'saving' && writesHeld(opts.writes?.get()) === false,
+				saveFailed: s.change === 'refused',
 				machineAwake,
 			});
 		},

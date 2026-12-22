@@ -176,6 +176,24 @@ and `https` link; and `notifierSAppId`, the app's sApp id. With `notifierSAppId`
 goes into the party's `notifier` extension, where cadrons send for it; without, it stays on this
 device and only a test is ever sent.
 
+## Showing progress
+
+`CadreClient.actions` holds cadre-core's [action records](action-progress.md) as a screen reads them: one for each thing this device was asked to do that has to reach the person's other machines, whatever its kind. Reads are synchronous, and `changes.actions` reports a change. Three stores cover what a screen shows:
+
+- **`settingsSavedStore(view, extensionId)`**: a "saved" mark for one feature whose settings are in an extension. Without an id it covers everything this device wrote to its cadre, extensions included.
+- **`actionProgressStore(view, id)`**: one action's record, for example a new strand's, by the `actionId` that `foundStrand` returns.
+- **`unfinishedActionsStore(view)`**: everything still on its way, for one "do not close yet" indicator. `subjectsOf(actions, 'strand-founding')` picks out the strands, so a strand list can mark each one founded here that no other machine holds yet.
+
+While the node is stopped or restarting they show what was last known. The records are read again when a node comes up, and dropped when an owner removes this device from its cadre.
+
+What a screen has to allow for:
+
+- **Not known is not saved.** Before the node first starts there are no records, an extension never opened on this device has none, and an uninstalled extension's has ended. The saved mark is false for all three. The unfinished list is empty for all three, so it means nothing until the node has run.
+- **A refused write needs its own message.** A write that an extension's queue gave up is a `write-failed` gap on that extension's record and on `control-writes`. Neither reads saved again until the app has told the person and called `handle.offline.acknowledge(transactionId)`.
+- **`pursuing` belongs to one record.** Whether a feature's settings are being worked on now is in its extension's own record. `control-writes` can be `pursuing` for other blocks while that extension's queue waits for a machine.
+- **A cadre of one machine never reads saved.** The gap is `no-other-machine`, so the screen offers to add a cadron instead of showing a wait.
+- **The node writes for itself too.** Its address record and the notifier's presence mark, each renewed every few minutes, can turn the cadre-wide mark and the unfinished list for a moment. A screen showing either waits a few seconds before it reacts.
+
 ## What re-reads a store
 
 `cadreStore` re-reads on every change that has an event: this node starting or stopping, a cadron

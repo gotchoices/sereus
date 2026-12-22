@@ -127,6 +127,7 @@ const host: CadreHost = {
 | Show one cadron in full (a detail view, loaded when opened) | `cadre.detail(peerId)`: its addresses and their reach, how it came in, live connections, what it announced (software, whether it relays), the strands it serves | re-read on `client.changes.cadre` while open |
 | Relays | `client.relays.get()` / `set(addrs)` | |
 | Whether anybody can reach this device | `client.reachability.get()` | `reachabilityStore(client)` |
+| Whether settings, a new strand, or anything at all has yet to reach another machine | `client.actions.list({ unfinished: true })` | `settingsSavedStore(client, extensionId)`, `actionProgressStore(client, actionId)`, `unfinishedActionsStore(client)`; see [Showing progress](https://github.com/gotchoices/sereus/blob/master/docs/cadre/cadre-client.md#showing-progress) |
 | Preferred cadrons, their names, addresses per invitation | `client.invitations.preferences()` / `setPreferences(changes)` | re-read on `client.changes.invitations` |
 
 Rules for the screen:

@@ -26,6 +26,7 @@
  */
 
 import type { Database } from '@quereus/quereus';
+import { writable, type ActionProgress } from '@serfab/cadre-client';
 import { encodeCadreInvitation } from '@serfab/cadre-core';
 import type {
 	ApplySeedResult,
@@ -381,7 +382,7 @@ async function createChatStrand(node: unknown, strandId: string): Promise<Strand
 
 /** Replacement module shape for `src/cadre-phone`. */
 export function phoneNodeMock(): Record<string, unknown> {
-	return { edge, dialPeer };
+	return { edge, dialPeer, unfinishedActions: writable<ActionProgress[]>([]) };
 }
 
 /** Replacement module shape for `src/chat-strand`. */

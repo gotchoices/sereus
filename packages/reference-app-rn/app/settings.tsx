@@ -5,7 +5,7 @@
  * what this app shows after an owner removed it.
  */
 
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import {
   Modal,
   Pressable,
@@ -16,17 +16,19 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { decodeCadreJoinRequest, describeThrown, type CadreJoinRequest, type RelayReservationStatus } from '@serfab/cadre-core';
+import { subjectsOf } from '@serfab/cadre-client';
 import type { SereusApp } from '@serfab/cadre-rn/app-link';
 import type { NoiseCryptoMode } from '@serfab/cadre-rn/noise-crypto';
 import { AddDeviceSection } from '../src/add-device-section';
 import { AddNodeSection } from '../src/add-node-section';
 import { useCadre } from '../src/cadre-context';
+import { unfinishedActions } from '../src/cadre-phone';
 import { MachinesSection } from '../src/machines-section';
 import { OfflineModeSwitch } from '../src/offline-mode-switch';
 import { OwnerKeysSection } from '../src/owner-keys-section';
 import { ownerFingerprint } from '../src/node-claim';
 import { PROVIDERS, ProviderStoreSection } from '../src/provider-store-section';
-import type { RemovedFrom } from '../src/use-cadre';
+import type { RemovedFrom, UseCadreResult } from '../src/use-cadre';
 import { askOwnerAppOrAlert, JoinCadreSection } from '../src/join-cadre-section';
 import { answerJoinRequest, isAnswerable, joinResponseAlert } from '../src/join-link';
 import type { JoinResponseOutcome } from '../src/use-link-request';
@@ -475,9 +477,7 @@ export default function SettingsScreen() {
       {/* Strand */}
       {connected && (
         <Section title="Strands">
-          {[...cadre.strands.entries()].map(([id, s]) => (
-            <InfoRow key={id} label={id.slice(0, 8)} value={s.status} />
-          ))}
+          <StrandRows strands={cadre.strands} />
           <Btn
             label={founding?.kind === 'open' ? pendingLabel(foundingElapsedMs) : 'Create Chat Strand'}
             onPress={handleCreateStrand}
@@ -647,6 +647,14 @@ function RecommendedJoinPrompt({ app, onJoin, onNotNow }: {
       </View>
     </Modal>
   );
+}
+
+/** Each strand's status, and whether one founded here has yet to reach the cadre's other machines. */
+function StrandRows({ strands }: { strands: UseCadreResult['strands'] }) {
+  const unarrived = subjectsOf(useSyncExternalStore(unfinishedActions.subscribe, unfinishedActions.get), 'strand-founding');
+  return [...strands.entries()].map(([id, s]) => (
+    <InfoRow key={id} label={id.slice(0, 8)} value={unarrived.has(id) ? `${s.status} · not yet on your machines` : s.status} />
+  ));
 }
 
 function InfoRow({ label, value, color, onPress, testID }: { label: string; value: string; color?: string; onPress?: () => void; testID?: string }) {

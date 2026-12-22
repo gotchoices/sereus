@@ -56,6 +56,8 @@ function fakeHost(opts: {
 		listMachines: () => (opts.hang ? never : Promise.resolve(opts.machines ?? [])),
 		listMembers: () => Promise.resolve([]),
 		getOwnerSigner: () => null,
+		listActionProgress: () => [],
+		removedFromCadre: () => null,
 		removePeer: () => { throw new Error('removePeer must not be used: it leaves invitations and closed-strand keys'); },
 		...opts.extra,
 	} as unknown as CadreNode;

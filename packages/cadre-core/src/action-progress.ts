@@ -70,6 +70,12 @@ export interface ActionProgressFilter {
 	readonly unfinished?: boolean;
 }
 
+/** Whether `filter` selects `progress`, as `CadreNode.listActionProgress` applies it: for a reader holding records of its own. */
+export function matchesActionFilter(progress: ActionProgress, { kind, unfinished }: ActionProgressFilter = {}): boolean {
+	return (kind === undefined || progress.kind === kind)
+		&& (unfinished === undefined || isUnfinished(progress) === unfinished);
+}
+
 /** The id of the action of `kind` on `subject`. `control-writes` is one record, so its subject is not in its id. */
 export function actionId(kind: ActionKind, subject: string): string {
 	return kind === 'control-writes' ? kind : `${kind}:${subject}`;
@@ -185,11 +191,10 @@ export class ActionProgressTracker {
 		return this.store.get(id)?.progress;
 	}
 
-	list({ kind, unfinished }: ActionProgressFilter = {}): ActionProgress[] {
+	list(filter?: ActionProgressFilter): ActionProgress[] {
 		return [...this.store.all().values()]
 			.map(({ progress }) => progress)
-			.filter((progress) => (kind === undefined || progress.kind === kind)
-				&& (unfinished === undefined || isUnfinished(progress) === unfinished));
+			.filter((progress) => matchesActionFilter(progress, filter));
 	}
 
 	/**

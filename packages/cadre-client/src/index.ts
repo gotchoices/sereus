@@ -5,6 +5,7 @@
  */
 export * from './result.js';
 export * from './model.js';
+export * from './actions.js';
 export * from './node-code-text.js';
 export * from './inbox.js';
 export * from './address.js';

@@ -20,12 +20,13 @@ yarn add @serfab/cadre-client @serfab/cadre-core
 ## Entry points
 
 - **`@serfab/cadre-client`** loads no cadre-core code. Types (`Cadron`, `CadreStatus`,
-  `Reachability`, `CadronPreferences`, `BootstrapPlan`, `InvitationText`, …), results
+  `Reachability`, `CadronPreferences`, `BootstrapPlan`, `InvitationText`, `ActionProgress`, …), results
   (`CadreResult`, `cadreOk`, `cadreFail`), node-code text (`isNodeCode`, `nodeCodeFromUrl`) and the
   one-slot `nodeCodeInbox`,
   address judgement (`addressKind`, `nodeReach`), the pure planner (`planBootstrap`,
   `describeInvitation`) and stores (`cadreStore`, `reachabilityStore`,
-  `invitationReadinessStore`, `writable`, `loader`; `cadreStore(view, { pollMs })`).
+  `invitationReadinessStore`, `settingsSavedStore`, `actionProgressStore`, `unfinishedActionsStore`,
+  `writable`, `loader`; `cadreStore(view, { pollMs })`).
 - **`@serfab/cadre-client/sereus`** works over a running node: `createCadreClient(host)`,
   `edgeNodeHost(edge, options)`, `readNodeCode`, `classifyClaimFailure`.
 - **`@serfab/cadre-client/app-link`**: two Sereus apps on one device handing a join request and its
@@ -94,6 +95,19 @@ const plan = await client.invitations.bootstrapPlan();                      // t
 `CadronPreferences`: `preferred` (peer ids, in order), `names`, `maxAddrs` (1–8, default 2),
 `thisDevice` (`'fallback'` default, `'always'`, `'never'`), `allowPrivate` (default false).
 
+### Showing what is still on its way
+
+```ts
+const saved = settingsSavedStore(client, 'my-extension');  // boolean: another machine holds that extension's settings
+const all = settingsSavedStore(client);                    // the same for everything this device wrote to its cadre
+const founding = actionProgressStore(client, actionId);    // `actionId` from `node.foundStrand`: { reached, awaiting, pursuing, … }
+const unfinished = unfinishedActionsStore(client);         // every action not there yet: "do not close"
+unfinished.subscribe(actions => mark(subjectsOf(actions, 'strand-founding')));  // the strand ids to mark in a list
+```
+
+False and empty also mean "not known", and a refused write needs a message of its own:
+[Showing progress](https://github.com/gotchoices/sereus/blob/master/docs/cadre/cadre-client.md#showing-progress).
+`client.notifier.status()` carries `saving` and `saveFailed` for the notifier's own registration.
 
 ### Binding a store
 

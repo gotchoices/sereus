@@ -20,13 +20,15 @@
  * an outsider may complete the join and still not sync. A machine with a public address
  * and open ports (a server, a rented node) is the case this is for.
  */
-import { MachineRemovalRefusedError, readOwnerPrivateKey, type CadreNode, type ClaimNodeResult } from '@serfab/cadre-core';
+import { actionId, MachineRemovalRefusedError, readOwnerPrivateKey, type CadreNode, type ClaimNodeResult } from '@serfab/cadre-core';
+import { NOTIFIER_EXTENSION_ID } from '@serfab/cadre-notifier';
 import { toString as uint8ArrayToString } from 'uint8arrays';
 import type {
 	CadreMachine, CadreModel, CadreStatus, CadreView, CadronAdmission, CadronDetail, CadronIdentity, InvitationsModel, InvitationsView,
 	Reachability, ReachabilityModel, ReachabilityView, ReachedVia, RelaysModel,
 } from '../model.js';
 import { ownerFingerprint } from '../model.js';
+import type { ActionsModel, ActionsView } from '../actions.js';
 import { addressComponents, nodeReach } from '../address.js';
 import { destinationPeerId } from '../invitation-text.js';
 import {
@@ -34,10 +36,12 @@ import {
 } from '../result.js';
 import { classifyClaimFailure, readNodeCode } from './node-code.js';
 import type { CadreHost } from './host.js';
+import { createActions } from './actions.js';
 import { createInvitations } from './invitations.js';
 import { createNotifierModel } from '../notifier-model.js';
 import { createExtensionNotifierBackend } from './notifier-backend.js';
 import type { Notice, NotifierModel, NotifierView } from '../notifier.js';
+import { actionProgressStore } from '../stores.js';
 
 /** The protocol a node offering a circuit relay announces (`@libp2p/circuit-relay-v2`'s hop). */
 const RELAY_HOP_PROTOCOL = '/libp2p/circuit/relay/0.2.0/hop';
@@ -77,7 +81,7 @@ export interface CadreClientOptions {
 	notifierSAppId?: string;
 }
 
-export interface CadreClient extends CadreView, ReachabilityView, InvitationsView, NotifierView {
+export interface CadreClient extends CadreView, ReachabilityView, InvitationsView, NotifierView, ActionsView {
 	cadre: CadreModel;
 	reachability: ReachabilityModel;
 	relays: RelaysModel;
@@ -85,9 +89,13 @@ export interface CadreClient extends CadreView, ReachabilityView, InvitationsVie
 	invitations: InvitationsModel;
 	/** Being told when something arrives, through a notification service of the person's (per device). */
 	notifier: NotifierModel;
+	/** How far what this device was asked to do has got toward the person's other machines. */
+	actions: ActionsModel;
 	changes: {
-		/** This device's notifier registration, a test, or an offer changed. */
+		/** This device's notifier registration, how far it has got, a test, or an offer changed. */
 		notifier(onChange: () => void): () => void;
+		/** An action's record changed, appeared or went. */
+		actions(onChange: () => void): () => void;
 		/** Cadron preferences changed, or an invitation's readiness did (a probe answered differently). */
 		invitations(onChange: () => void): () => void;
 		/**
@@ -130,6 +138,7 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 	const log = opts.log ?? console;
 	let claiming = false;
 	let ownMachine: { node: CadreNode; at: number; answers: boolean } | null = null;
+	const { actions, onChange: onActions } = createActions(host.node);
 	const { invitations, onChange: onInvitations } = createInvitations({
 		host, controlReadMs, log,
 		machines: async () => { const s = await cadre.status(); return s.ok ? s.value.machines : []; },
@@ -533,7 +542,10 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 	const notifier = createNotifierModel({
 		...(host.notifierState ? { slot: host.notifierState } : {}),
 		notice,
-		...(notifierBackend ? { backend: notifierBackend } : {}),
+		...(notifierBackend ? {
+			backend: notifierBackend,
+			writes: actionProgressStore({ actions, changes: { actions: onActions } }, actionId('extension-writes', NOTIFIER_EXTENSION_ID)),
+		} : {}),
 		machines: async () => { const st = await cadre.status(); return st.ok ? st.value.machines : null; },
 		onChange: () => { for (const l of [...notifierListeners]) l(); },
 		log,
@@ -545,11 +557,13 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 		relays,
 		invitations,
 		notifier,
+		actions,
 		changes: {
 			notifier(onChange) {
 				notifierListeners.add(onChange);
 				return () => { notifierListeners.delete(onChange); };
 			},
+			actions: onActions,
 			cadre: onChange => {
 				const offControl = onControl(onChange);
 				const offPeers = onPeers(onChange); // `connected` in the machine list

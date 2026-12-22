@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-	createNotifierModel, type CadreMachine, type NotifierSettings,
+	createNotifierModel, writable, type ActionProgress, type CadreMachine, type NotifierSettings,
 } from '../src/index.js';
 
 const notice = { title: 'Sereus Chat', text: 'New messages in Sereus Chat', link: 'https://sereus.org/chat/open' };
@@ -64,6 +64,47 @@ describe('createNotifierModel', () => {
 		expect(seen).toHaveLength(4);
 		await vi.advanceTimersByTimeAsync(5000);
 		expect(seen).toHaveLength(4);
+	});
+
+	it('a change is saving until the record it counts toward is held, or was refused; a presence mark is neither', async () => {
+		const at = (reached: 'local' | 'held'): ActionProgress => ({
+			id: 'extension-writes:notifier', kind: 'extension-writes', subject: 'notifier',
+			startedAt: 1, updatedAt: 1, reached, target: 'held', awaiting: [], pursuing: reached === 'local',
+		});
+		const writes = writable<ActionProgress | undefined>(at('held'));
+		let refuse = () => {};
+		const done = async () => ({ ok: true, value: undefined }) as const;
+		const changes = vi.fn();
+		const model = createNotifierModel({
+			notice, writes, onChange: changes,
+			backend: {
+				register: done, unregister: done, seen: async () => undefined,
+				onChangeRefused: (listener) => { refuse = listener; },
+				delivery: async () => ({ lastSentAt: null, lastFailure: null }),
+			},
+		});
+		const marks = async () => { const s = value(await model.status()); return [s.saving, s.saveFailed]; };
+
+		writes.set(at('local'));
+		expect(await marks(), 'a presence mark').toEqual([false, false]);
+		writes.set(at('held'));
+
+		await model.save(value(model.prepare('ntfy')));
+		changes.mockClear();
+		writes.set(at('local'));
+		expect(await marks()).toEqual([true, false]);
+		expect(changes, 'a screen reads the status again').toHaveBeenCalled();
+		writes.set(at('held'));
+		expect(await marks()).toEqual([false, false]);
+		writes.set(at('local'));
+		expect(await marks(), 'a presence mark after it').toEqual([false, false]);
+
+		await model.clear();
+		refuse();
+		writes.set(at('held')); // the refused write is acknowledged
+		expect(await marks()).toEqual([false, true]);
+		await model.clear();
+		expect((await marks())[1], 'made again').toBe(false);
 	});
 
 	it('test sends a test notice straight to the service, and reports a refusal', async () => {

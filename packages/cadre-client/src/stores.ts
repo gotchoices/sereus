@@ -3,6 +3,7 @@
  * `ReachabilityView`), so it works over the Sereus client, an app's mock, or an app's
  * whole model when that has the same two members.
  */
+import { writesHeld, type ActionProgress, type ActionsView } from './actions.js';
 import type { CadreStatus, CadreView, InvitationReadiness, InvitationsView, Reachability, ReachabilityView } from './model.js';
 import { writable, type Readable } from './store.js';
 import { cadreOk } from './result.js';
@@ -54,9 +55,47 @@ export function reachabilityStore(view: ReachabilityView, opts: StoreOptions = {
  * answer is still `waiting`; this store re-reads each time one lands.
  */
 export function invitationReadinessStore(view: InvitationsView, token: string): Readable<InvitationReadiness> {
-	const read = () => view.invitations.readiness(token);
-	return writable<InvitationReadiness>(read(), set => {
-		set(read());
-		return view.changes.invitations(() => set(read()));
+	return live(() => view.invitations.readiness(token), onChange => view.changes.invitations(onChange));
+}
+
+/** One action's record, by its `ActionProgress.id`; undefined while there is none. */
+export function actionProgressStore(view: ActionsView, id: string): Readable<ActionProgress | undefined> {
+	return live(() => view.actions.get(id), onChange => view.changes.actions(onChange));
+}
+
+/**
+ * Everything still on its way to the person's other machines, for one "do not close yet" indicator.
+ * Empty before the node has first come up, which is not the same as everything having arrived.
+ */
+export function unfinishedActionsStore(view: ActionsView): Readable<ActionProgress[]> {
+	return live(() => view.actions.list({ unfinished: true }), onChange => view.changes.actions(onChange), sameItems);
+}
+
+/**
+ * Whether another machine of the person's holds every setting saved on this device: those in the
+ * extension `extensionId`, or, with no id, everything this device wrote to its cadre, extensions
+ * included. False too while nothing says so (`writesHeld`), and for as long as a write the
+ * extension's queue gave up is not acknowledged (docs/cadre/cadre-client.md → "Showing progress").
+ */
+export function settingsSavedStore(view: ActionsView, extensionId?: string): Readable<boolean> {
+	const record = () => extensionId === undefined
+		? view.actions.forSubject('control-writes', 'control')
+		: view.actions.forSubject('extension-writes', extensionId);
+	return live(() => writesHeld(record()) === true, onChange => view.changes.actions(onChange));
+}
+
+/** A store over a synchronous read, taken again when it is first subscribed to and at each change. A value the `same` as the one held does not replace it. */
+function live<T>(read: () => T, changes: (onChange: () => void) => () => void, same: (held: T, now: T) => boolean = Object.is): Readable<T> {
+	return writable<T>(read(), (_set, update) => {
+		const refresh = () => update(held => {
+			const now = read();
+			return same(held, now) ? held : now;
+		});
+		refresh();
+		return changes(refresh);
 	});
+}
+
+function sameItems<T>(a: readonly T[], b: readonly T[]): boolean {
+	return a.length === b.length && a.every((item, i) => item === b[i]);
 }

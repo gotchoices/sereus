@@ -2,7 +2,7 @@
 
 An app that says "safe to close" has to know whether the thing its user just did would survive this device going away. The node answers that with one stored record for each thing an app asked it to do, one event, and one way to read a record or wait on it. This document covers what a record says and promises. The code is `action-progress.ts` (the types and the tracker), `action-progress-store.ts`, `control-write-progress.ts`, `extension-write-progress.ts`, `strand-founding-progress.ts`, `block-holdings-prober.ts` and `block-holdings-protocol.ts` in `packages/cadre-core/src/`.
 
-Related: [cadre-core API guide](../api.md#action-progress) · [Node-local state](node.md#node-local-state) · [A commit's durability](../strands/writes.md#a-commits-durability) · [Control database replication](control-replication.md)
+Related: [cadre-core API guide](../api.md#action-progress) · [Showing progress in an app](cadre-client.md#showing-progress) · [Node-local state](node.md#node-local-state) · [A commit's durability](../strands/writes.md#a-commits-durability) · [Control database replication](control-replication.md)
 
 ## The model
 

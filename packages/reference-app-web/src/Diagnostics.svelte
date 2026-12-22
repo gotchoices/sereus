@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { subjectsOf } from '@serfab/cadre-client';
+	import { unfinishedActions } from './lib/cadre-web.js';
 	import {
 		diagnosticsState,
 		startDiagnostics,
@@ -14,6 +16,7 @@
 	import Copyable from './lib/Copyable.svelte';
 
 	const diag = diagnosticsState();
+	const unarrivedStrands = $derived(subjectsOf($unfinishedActions, 'strand-founding'));
 
 	let gateBusy = $state(false);
 
@@ -217,6 +220,9 @@
 								<span class="muted">
 									· {s.hasMemberKey ? 'member key ✓' : 'no member key'}
 								</span>
+								{#if unarrivedStrands.has(s.id)}
+									<span class="muted" data-testid="diag-strand-unarrived">· not yet on your machines</span>
+								{/if}
 							</li>
 						{/each}
 					</ul>

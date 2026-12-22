@@ -43,6 +43,7 @@ import { assertUppercaseDriveLetter } from '../../../test-harness/working-direct
  */
 export const TARGETS: BuildTarget[] = [
 	{ packageName: '@serfab/cadre-core', distEntry: 'dist/index.js', location: 'workspace' },
+	{ packageName: '@serfab/cadre-client', distEntry: 'dist/index.js', location: 'workspace' },
 	// No spec here loads it: `src/cadre-phone.ts` and `src/noise-crypto-config.ts` import
 	// `/noise-crypto`, which loads react-native-quick-crypto and so cannot run under Node,
 	// and specs reach those files only through mocks. Listed because build-targets.spec.ts

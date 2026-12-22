@@ -22,6 +22,8 @@ import type { NotifierBackend } from '../notifier-model.js';
 import { cadreFail, cadreOk, CadreFailure, type CadreResult } from '../result.js';
 import { callExtension, connectedMachines } from './extension-call.js';
 
+type QueuedStatus = Parameters<Parameters<ExtensionHandle['offline']['onStatus']>[0]>[0];
+
 /** How long a presence message waits for a cadron's answer: short, a phone leaving has seconds. */
 const PRESENCE_CALL_MS = 4_000;
 /** How long opening the extension may take before a read gives up (it is tried again next time). */
@@ -66,6 +68,24 @@ export interface ExtensionNotifierBackend extends NotifierBackend {
 export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOptions): ExtensionNotifierBackend {
 	const log = opts.log ?? console;
 	let opened: { node: CadreNode; handle: ExtensionHandle } | null = null;
+	const refusedListeners = new Set<() => void>();
+
+	/**
+	 * A write the queue gives up keeps the party's settings from ever reading saved until it is
+	 * acknowledged, and only this backend holds the extension's handle: so each is acknowledged here,
+	 * once the model has been told of one that was not a presence mark. One discarded was withdrawn
+	 * by an uninstall, and holds nothing up.
+	 */
+	const followRefusals = ({ offline }: ExtensionHandle): void => {
+		const settled = (status: QueuedStatus): void => {
+			if (status.kind !== 'failed' || status.reason === 'discarded') return;
+			log.warn('[notifier] a write was refused on its way to the party:', status.reason, status.changedTables.join(', '));
+			if (!isPresenceMark(status.changedTables)) for (const l of [...refusedListeners]) l();
+			offline.acknowledge(status.transactionId);
+		};
+		offline.onStatus(settled);
+		offline.outcomes().forEach(settled); // while no handle was open
+	};
 
 	const requireNode = (): CadreNode => {
 		const node = opts.node();
@@ -97,6 +117,7 @@ export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOpt
 		})();
 		try {
 			const h = await withTimeout(attempt, install ? INSTALL_MS : OPEN_MS);
+			if (opened?.handle !== h) followRefusals(h); // two opens at once answer the same handle
 			opened = { node, handle: h };
 			return h;
 		} catch (err) {
@@ -212,6 +233,7 @@ export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOpt
 			if (!replies.length) return null;
 			return replies.find((r) => r.ok) ?? replies[0]!;
 		},
+		onChangeRefused(listener) { refusedListeners.add(listener); },
 		resendPresence: () => tellPresence(),
 		async delivery() {
 			try {
@@ -234,6 +256,11 @@ export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOpt
 		},
 	};
 
+}
+
+/** Every table the write changed is the presence one. A write put back after a restart may name none, and could be either. */
+function isPresenceMark(changedTables: readonly string[]): boolean {
+	return changedTables.length > 0 && changedTables.every((table) => table === 'notifier.Seen');
 }
 
 /** The party has not installed the notifier extension (`explain`'s `not-installed`). */

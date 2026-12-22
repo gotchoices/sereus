@@ -67,6 +67,8 @@ import {
 import { buildNoiseCrypto, type NoiseCryptoMode } from '@serfab/cadre-rn/noise-crypto';
 import { AppRecommendationStore, LinkRequestStore, type SereusApp } from '@serfab/cadre-rn/app-link';
 import { providerTokensSlot, rentalStore, type ProviderTokensSlot } from '@serfab/cadre-rn/provider';
+import { unfinishedActionsStore } from '@serfab/cadre-client';
+import { createCadreClient, edgeNodeHost } from '@serfab/cadre-client/sereus';
 import { defaultNoiseCryptoMode } from './noise-crypto-config';
 import { NODE_LOCAL_DB_NAME, NODE_LOCAL_KV_PREFIX, START_OPTIONS_KV_KEY, STORAGE_PREFIX } from './node-local-names';
 import { QueuedMessageRecord } from './queued-messages';
@@ -278,6 +280,9 @@ export const rentals = rentalStore(phone.nodeLocalRecords());
  * the node-local database so the chat marks them again after a restart. One per app.
  */
 export const queuedMessages = new QueuedMessageRecord(phone.nodeLocalRecords());
+
+/** Everything this phone was asked to do that the cadre's other machines do not hold yet, from which the strand list marks a new strand. */
+export const unfinishedActions = unfinishedActionsStore(createCadreClient(edgeNodeHost(phone)));
 
 /**
  * Where this app keeps its tokens for the provider `providerId`: the secure store, ungated, with the
