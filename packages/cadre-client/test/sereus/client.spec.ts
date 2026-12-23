@@ -464,3 +464,55 @@ describe('one cadron in detail', () => {
 		expect(result.ok ? null : result.error.kind).toBe('not-found');
 	});
 });
+
+describe('a slow read of the cadron list', () => {
+	it('keeps the cadrons it last read, and reports none removed', async () => {
+		let slow = false;
+		const never = new Promise<never>(() => {});
+		const removed: string[] = [];
+		const client = createCadreClient(fakeHost({
+			extra: {
+				listMembers: () => (slow ? never : Promise.resolve([{ peerId: 'server', multiaddr: '/dns4/home.example/tcp/4002/ws/p2p/server' }])),
+				listMachines: () => (slow ? never : Promise.resolve([server])),
+			},
+		}), { controlReadMs: 30, log: { info: () => {}, warn: () => {} } });
+		client.changes.removed(id => removed.push(id));
+
+		const first = await client.cadre.status();
+		expect(first.ok && first.value.machines.map(m => m.peerId)).toEqual(['self', 'server']);
+		slow = true;
+		for (let i = 0; i < 3; i++) {
+			const again = await client.cadre.status();
+			expect(again.ok && again.value.machines.map(m => m.peerId)).toEqual(['self', 'server']);
+		}
+		expect(removed).toEqual([]);
+	});
+});
+
+describe('the addresses in a detail view', () => {
+	it('come most useful first: public, relayed, unjudged, then home network and loopback', async () => {
+		const addrs = [
+			'/ip4/127.0.0.1/tcp/4002/ws/p2p/server',
+			'/ip4/192.168.1.20/tcp/4002/ws/p2p/server',
+			'/dns4/relay.example/tcp/443/wss/p2p/R/p2p-circuit/p2p/server',
+			'/dns4/home.example/tcp/4002/ws/p2p/server',
+			'/ip4/8.8.8.8/tcp/4002/ws/p2p/server',
+		];
+		const client = createCadreClient(fakeHost({
+			machines: [server],
+			extra: {
+				listMembers: () => Promise.resolve([{ peerId: 'server', multiaddr: addrs.join(',') }]),
+				getConnectionPaths: () => ({ paths: [] }),
+				getControlDatabase: () => null,
+			},
+		}));
+		const result = await client.cadre.detail!('server');
+		expect(result.ok && result.value.addresses.map(a => a.address)).toEqual([
+			'/dns4/home.example/tcp/4002/ws/p2p/server',
+			'/ip4/8.8.8.8/tcp/4002/ws/p2p/server',
+			'/dns4/relay.example/tcp/443/wss/p2p/R/p2p-circuit/p2p/server',
+			'/ip4/192.168.1.20/tcp/4002/ws/p2p/server',
+			'/ip4/127.0.0.1/tcp/4002/ws/p2p/server',
+		]);
+	});
+});

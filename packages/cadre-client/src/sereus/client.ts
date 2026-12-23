@@ -29,7 +29,7 @@ import type {
 } from '../model.js';
 import { ownerFingerprint } from '../model.js';
 import type { ActionsModel, ActionsView } from '../actions.js';
-import { addressComponents, nodeReach } from '../address.js';
+import { ADDRESS_KIND_RANK, addressComponents, addressKind, nodeReach } from '../address.js';
 import { destinationPeerId } from '../invitation-text.js';
 import {
 	cadreAttempt, CadreFailure, cadreFail, cadreOk, describeThrown, withTimeout, type CadreResult,
@@ -42,6 +42,17 @@ import { createNotifierModel } from '../notifier-model.js';
 import { createExtensionNotifierBackend } from './notifier-backend.js';
 import type { Notice, NotifierModel, NotifierView } from '../notifier.js';
 import { actionProgressStore } from '../stores.js';
+
+/**
+ * Where an address sorts in a detail view: the kinds `ADDRESS_KIND_RANK` orders (reachable from
+ * anywhere, then relayed, then WebRTC), then one this package cannot judge, then the home network
+ * and loopback last.
+ */
+function addressRank(address: string): number {
+	const kind = addressKind(address);
+	if (kind === null) return 2.5;
+	return ADDRESS_KIND_RANK[kind];
+}
 
 /** The protocol a node offering a circuit relay announces (`@libp2p/circuit-relay-v2`'s hop). */
 const RELAY_HOP_PROTOCOL = '/libp2p/circuit/relay/0.2.0/hop';
@@ -150,6 +161,68 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 		return node;
 	};
 
+	type MemberRow = Awaited<ReturnType<CadreNode['listMembers']>>[number];
+	type MachineRecord = Awaited<ReturnType<CadreNode['listMachines']>>[number];
+	/**
+	 * The last answer to each of the two reads behind the cadron list, for the node that gave it.
+	 * A read that times out (a cold control database, or one busy with other reads) falls back to
+	 * it, so a slow read never looks like "no cadrons": the list keeps what it last knew.
+	 */
+	let lastRead: { node: CadreNode; members: MemberRow[] | null; records: MachineRecord[] | null } | null = null;
+	let fellBack = false;
+
+	/**
+	 * Both reads, bounded. `complete` is false when either fell back to its last answer (or to
+	 * nothing, before a first answer): such a read is shown, but compares nothing for removals.
+	 */
+	async function readCadre(node: CadreNode): Promise<{ members: MemberRow[]; records: MachineRecord[]; complete: boolean }> {
+		if (lastRead?.node !== node) lastRead = { node, members: null, records: null };
+		const last = lastRead;
+		let complete = true;
+		const [members, records] = await Promise.all([
+			withTimeout(node.listMembers(), controlReadMs, 'listMembers')
+				.then(v => { last.members = v; return v; }, () => { complete = false; return last.members ?? []; }),
+			withTimeout(node.listMachines(), controlReadMs, 'listMachines')
+				.then(v => { last.records = v; return v; }, () => { complete = false; return last.records ?? []; }),
+		]);
+		if (!complete && !fellBack) log.warn('[cadre-client] a read of the cadron list timed out; showing what it last read');
+		fellBack = !complete;
+		return { members, records, complete };
+	}
+
+	/** One cadron's summary from the two reads; `addresses` from its member row, else its signed record. */
+	async function machineOf(node: CadreNode, id: string, members: MemberRow[], records: MachineRecord[], connected: ReadonlySet<string>): Promise<CadreMachine> {
+		const row = members.find(m => m.peerId === id);
+		const r = records.find(m => m.peerId === id);
+		// Stored comma-joined. The machine list is the authority on who is a cadron (`trusted`).
+		let addresses = row?.multiaddr ? row.multiaddr.split(',').map(a => a.trim()).filter(Boolean) : [];
+		// No row addresses: its signed record's, so an app can show which machine it is.
+		if (addresses.length === 0) {
+			addresses = (await withTimeout(Promise.resolve().then(() => node.resolvePeerAddrs(id)), controlReadMs, 'resolvePeerAddrs')
+				.catch(() => [])).map(a => a.toString());
+		}
+		return {
+			peerId: id, thisDevice: false, addresses,
+			alwaysOn: r?.alwaysOn ?? null,
+			lastSeenAt: r?.lastPublishedAt ?? null,
+			connected: connected.has(id),
+			trusted: r ? r.trusted : null,
+			publicKey: r?.publicKey ?? null,
+		};
+	}
+
+	const connectedPeers = (node: CadreNode): Set<string> =>
+		new Set(node.getControlNode()?.getConnections().map(c => c.remotePeer.toString()) ?? []);
+
+	/** The person's own names and preferred cadrons, onto each summary. */
+	async function withPreferences(machines: CadreMachine[]): Promise<void> {
+		const { names, preferred } = await invitations.preferences();
+		for (const m of machines) {
+			m.name = names[m.peerId]?.trim() || null;
+			m.preferred = preferred.includes(m.peerId);
+		}
+	}
+
 	/**
 	 * One of the party's always-on machines has a public address an invitation would name,
 	 * so it can answer for this device. Best effort and bounded: a read that fails or hangs
@@ -202,36 +275,13 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 				: [];
 			let complete = true;
 			if (node) {
-				// Best effort and bounded: the list fills in when the control network answers.
-				const partial = <T>(): T[] => { complete = false; return []; };
-				const [members, records] = await Promise.all([
-					withTimeout(node.listMembers(), controlReadMs, 'listMembers').catch(() => partial<Awaited<ReturnType<CadreNode['listMembers']>>[number]>()),
-					withTimeout(node.listMachines(), controlReadMs, 'listMachines').catch(() => partial<Awaited<ReturnType<CadreNode['listMachines']>>[number]>()),
-				]);
-				// Addresses from each member row (stored comma-joined); the machine list is the
-				// authority on who is a cadron (`trusted`: this node's membership check).
-				const rowAddrs = new Map(members.map(m => [m.peerId, m.multiaddr ? m.multiaddr.split(',').map(a => a.trim()).filter(Boolean) : []]));
-				const record = new Map(records.map(r => [r.peerId, r]));
-				const connected = new Set(node.getControlNode()?.getConnections().map(c => c.remotePeer.toString()) ?? []);
-				const ids = [...new Set([...records.filter(r => !r.isSelf).map(r => r.peerId), ...members.map(m => m.peerId)])].filter(id => id !== peerId);
-				const others = await Promise.all(ids.map(async (id): Promise<CadreMachine> => {
-					const r = record.get(id);
-					let addresses = rowAddrs.get(id) ?? [];
-					// No row addresses: its signed record's, so an app can show which machine it is.
-					if (addresses.length === 0) {
-						addresses = (await withTimeout(Promise.resolve().then(() => node.resolvePeerAddrs(id)), controlReadMs, 'resolvePeerAddrs')
-							.catch(() => [])).map(a => a.toString());
-					}
-					return {
-						peerId: id, thisDevice: false, addresses,
-						alwaysOn: r?.alwaysOn ?? null,
-						lastSeenAt: r?.lastPublishedAt ?? null,
-						connected: connected.has(id),
-						trusted: r ? r.trusted : null,
-						publicKey: r?.publicKey ?? null,
-					};
-				}));
-				machines.push(...others);
+				// Best effort and bounded: a read that times out keeps what it last read (`readCadre`).
+				const read = await readCadre(node);
+				complete = read.complete;
+				const connected = connectedPeers(node);
+				const ids = [...new Set([...read.records.filter(r => !r.isSelf).map(r => r.peerId), ...read.members.map(m => m.peerId)])]
+					.filter(id => id !== peerId);
+				machines.push(...await Promise.all(ids.map(id => machineOf(node, id, read.members, read.records, connected))));
 			}
 			// A cadron gone from two complete reads in a row was removed (here or on another device).
 			// One short read (the control database still replicating after a restart) reports nothing;
@@ -247,12 +297,7 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 				}
 				knownCadrons = now;
 			}
-			// The person's own names and preferred cadrons.
-			const { names, preferred } = await invitations.preferences();
-			for (const m of machines) {
-				m.name = names[m.peerId]?.trim() || null;
-				m.preferred = preferred.includes(m.peerId);
-			}
+			await withPreferences(machines);
 			return {
 				running: !!node,
 				partyId: host.node.partyId(),
@@ -410,23 +455,26 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 
 		detail: peerId => cadreAttempt(async (): Promise<CadronDetail> => {
 			const node = requireNode();
-			// The summary first: the same record the list shows, so the two never disagree.
-			const status = await cadre.status();
-			if (!status.ok) throw new CadreFailure(status.error.kind, status.error.message, { reason: status.error.reason, cause: status.error.cause });
-			const machine = status.value.machines.find(m => m.peerId === peerId);
-			if (!machine) throw new CadreFailure('not-found', 'No cadron of this cadre has that id.');
-			const self = machine.thisDevice;
+			// The summary from the same reads the list uses (one of each, falling back to the last
+			// answer), not a second `status()`: a detail view must not crowd out the list's refresh.
+			const self = peerId === node.peerId?.toString();
+			const { members, records } = await readCadre(node);
+			const known = self || members.some(m => m.peerId === peerId) || records.some(r => r.peerId === peerId && !r.isSelf);
+			if (!known) throw new CadreFailure('not-found', 'No cadron of this cadre has that id.');
+			const machine: CadreMachine = self
+				? { peerId, thisDevice: true, addresses: [], alwaysOn: null, lastSeenAt: null, connected: node.running === true }
+				: await machineOf(node, peerId, members, records, connectedPeers(node));
+			await withPreferences([machine]);
 
+			// Most useful first: reachable from anywhere, then through a relay, then what this
+			// package cannot judge, then the home network and the machine itself.
 			const addresses = (self ? node.getMultiaddrs().map(a => a.toString()) : machine.addresses)
-				.map(address => ({ address, reach: nodeReach([address]), relayed: address.includes('/p2p-circuit') }));
+				.map(address => ({ address, reach: nodeReach([address]), relayed: address.includes('/p2p-circuit') }))
+				.sort((a, b) => addressRank(a.address) - addressRank(b.address));
 
 			// How it came in: the owner key that vouched it, or the invitation it redeemed.
 			let admission: CadronAdmission | null = null;
 			if (!self) {
-				const [members, records] = await Promise.all([
-					withTimeout(node.listMembers(), controlReadMs, 'listMembers').catch(() => []),
-					withTimeout(node.listMachines(), controlReadMs, 'listMachines').catch(() => []),
-				]);
 				const row = members.find(m => m.peerId === peerId);
 				const voucher = records.find(r => r.peerId === peerId)?.vouchedBy ?? row?.vouchOwner ?? null;
 				if (row?.vouchUsage) admission = { kind: 'invitation', issuerFingerprint: voucher ? ownerFingerprint(voucher) : null };
@@ -452,19 +500,21 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 				} catch { /* not identified yet: no identity */ }
 			}
 
-			// The party's strands it takes part in: one read per strand, so only here, on demand.
+			// The party's strands it takes part in: one read per strand, so only here, on demand, and
+			// one at a time within an overall bound, so they never hold the control database long.
 			let strands: CadronDetail['strands'] = null;
 			const db = node.getControlDatabase();
 			if (db) {
 				try {
-					const rows = await withTimeout(db.queryStrands(), controlReadMs, 'queryStrands');
-					const peers = await withTimeout(Promise.all(rows.map(r => db.queryStrandPeers(r.Id))), controlReadMs * 2, 'queryStrandPeers');
+					const deadline = Date.now() + controlReadMs * 2;
+					const left = () => Math.max(1, deadline - Date.now());
+					const rows = await withTimeout(db.queryStrands(), left(), 'queryStrands');
 					const serves: string[] = [];
 					const reads: string[] = [];
-					peers.forEach((list, i) => {
-						const entry = list.find(p => p.peerId === peerId);
-						if (entry) (entry.role === 'client' ? reads : serves).push(rows[i]!.Id);
-					});
+					for (const row of rows) {
+						const entry = (await withTimeout(db.queryStrandPeers(row.Id), left(), 'queryStrandPeers')).find(p => p.peerId === peerId);
+						if (entry) (entry.role === 'client' ? reads : serves).push(row.Id);
+					}
 					strands = { serves, reads, total: rows.length };
 				} catch { strands = null; }
 			}
