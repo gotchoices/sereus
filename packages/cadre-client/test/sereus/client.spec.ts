@@ -490,13 +490,13 @@ describe('a slow read of the cadron list', () => {
 });
 
 describe('the addresses in a detail view', () => {
-	it('come most useful first: public, relayed, unjudged, then home network and loopback', async () => {
+	it('come most useful first: a name, public, relayed, unjudged, then home network and loopback', async () => {
 		const addrs = [
 			'/ip4/127.0.0.1/tcp/4002/ws/p2p/server',
 			'/ip4/192.168.1.20/tcp/4002/ws/p2p/server',
 			'/dns4/relay.example/tcp/443/wss/p2p/R/p2p-circuit/p2p/server',
-			'/dns4/home.example/tcp/4002/ws/p2p/server',
 			'/ip4/8.8.8.8/tcp/4002/ws/p2p/server',
+			'/dns4/home.example/tcp/4002/ws/p2p/server',
 		];
 		const client = createCadreClient(fakeHost({
 			machines: [server],

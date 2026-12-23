@@ -46,12 +46,13 @@ import { actionProgressStore } from '../stores.js';
 /**
  * Where an address sorts in a detail view: the kinds `ADDRESS_KIND_RANK` orders (reachable from
  * anywhere, then relayed, then WebRTC), then one this package cannot judge, then the home network
- * and loopback last.
+ * and loopback last. A name goes ahead of a bare IP of the same rank: it is what the person set up,
+ * and it outlives the IP.
  */
 function addressRank(address: string): number {
 	const kind = addressKind(address);
 	if (kind === null) return 2.5;
-	return ADDRESS_KIND_RANK[kind];
+	return ADDRESS_KIND_RANK[kind] - (kind === 'name' ? 0.5 : 0);
 }
 
 /** The protocol a node offering a circuit relay announces (`@libp2p/circuit-relay-v2`'s hop). */
