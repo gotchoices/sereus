@@ -1610,6 +1610,7 @@ export class CadreNode implements SAppIdLookup {
         modules: config.extensions.modules,
         extensions: () => this.extensions,
         controlNode: () => this.controlNode,
+        peerId: () => this.controlNode?.peerId.toString(),
         nodeLocalStore: async () => (await this.resolveControlStorage())?.storage.kv,
         subscribeStrandActivity: (listener) => this.subscribeExtensionStrandActivity(listener),
         onInstalled: (id) => this.emit('extension:installed', { id }),

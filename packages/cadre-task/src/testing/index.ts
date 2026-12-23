@@ -4,28 +4,139 @@
  * types, and this package's.
  */
 import type { TaskStore } from '../store.js';
+import type { AttemptRow, DoneRow, TaskRow, WorkerRow } from '../schema.js';
 import type { Clock } from '../types.js';
 
 /**
- * Rows shared by every runner given a view of it. A view may be held back from seeing the others'
- * writes, to stand for machines that cannot reach each other or replication that is slow.
+ * Rows shared by every runner given a view of it. A machine may be cut off, to stand for a
+ * machine the others cannot reach: it sees only its own writes, and the others see none of them,
+ * until it is joined again.
  */
 export interface MemoryTaskStore {
 	/** The store one machine's runner uses. */
 	view(machine: string): TaskStore;
-	/** Whether `machine` sees writes made by machines other than itself. */
+	/** Cut `machine` off from the others, or join it again. */
 	partition(machine: string, isolated: boolean): void;
+	/** Every result row written, by any machine, in write order. */
+	readonly allResults: readonly DoneRow[];
+}
+
+interface Written<R> {
+	readonly writer: string;
+	readonly row: R;
+}
+
+/** One table: rows by key, each remembering which machine wrote it. A later write of a key replaces the earlier. */
+class Table<R> {
+	private readonly rows = new Map<string, Written<R>>();
+	constructor(private readonly keyOf: (row: R) => string) {}
+	put(writer: string, row: R): void {
+		this.rows.set(this.keyOf(row), { writer, row });
+	}
+	visible(sees: (writer: string) => boolean): R[] {
+		return [...this.rows.values()].filter((w) => sees(w.writer)).map((w) => ({ ...w.row }));
+	}
 }
 
 export function createMemoryTaskStore(): MemoryTaskStore {
-	throw new Error('cadre-task: createMemoryTaskStore is not implemented yet');
+	const isolated = new Set<string>();
+	const listeners = new Set<() => void>();
+	const workers = new Table<WorkerRow>((r) => r.Machine);
+	const tasks = new Table<TaskRow>((r) => r.Key);
+	const attempts = new Table<AttemptRow>((r) => `${r.Key}\u0000${r.Machine}`);
+	const results = new Table<DoneRow>((r) => `${r.Key}\u0000${r.Machine}`);
+	const allResults: DoneRow[] = [];
+	const changed = (): void => { for (const l of [...listeners]) l(); };
+	const seesFor = (machine: string) => (writer: string): boolean =>
+		writer === machine || (!isolated.has(machine) && !isolated.has(writer));
+	const view = (machine: string): TaskStore => {
+		const sees = seesFor(machine);
+		const write = <R>(table: Table<R>, row: R): Promise<void> => {
+			table.put(machine, row);
+			changed();
+			return Promise.resolve();
+		};
+		return {
+			workers: async () => workers.visible(sees),
+			putWorker: (row) => write(workers, row),
+			openTasks: async () => {
+				const settled = new Set(results.visible(sees).filter((r) => r.Outcome !== 'failed').map((r) => r.Key));
+				return tasks.visible(sees).filter((t) => !settled.has(t.Key));
+			},
+			putTask: (row) => write(tasks, row),
+			attempts: async (key) => attempts.visible(sees).filter((r) => r.Key === key),
+			putAttempt: (row) => write(attempts, row),
+			results: async (key) => results.visible(sees).filter((r) => r.Key === key),
+			putResult: (row) => {
+				allResults.push({ ...row });
+				return write(results, row);
+			},
+			watch: (onChange) => {
+				listeners.add(onChange);
+				return () => listeners.delete(onChange);
+			},
+		};
+	};
+	return {
+		view,
+		partition: (machine, cut) => {
+			if (cut) {
+				isolated.add(machine);
+			} else {
+				isolated.delete(machine);
+			}
+			changed();
+		},
+		allResults,
+	};
 }
 
-/** A clock that moves only when told to, firing timers in order. */
+/** A clock that moves only when told to, firing timers in time order. */
 export interface VirtualClock extends Clock {
+	/** Move time forward, firing each timer that falls due and letting the work it starts settle. */
 	advance(ms: number): Promise<void>;
 }
 
-export function createVirtualClock(_startMs?: number): VirtualClock {
-	throw new Error('cadre-task: createVirtualClock is not implemented yet');
+interface Timer {
+	readonly at: number;
+	readonly seq: number;
+	readonly fire: () => void;
+}
+
+export function createVirtualClock(startMs = 0): VirtualClock {
+	let now = startMs;
+	let seq = 0;
+	const timers = new Map<number, Timer>();
+	return {
+		now: () => now,
+		setTimer: (ms, fire) => {
+			const id = ++seq;
+			timers.set(id, { at: now + Math.max(0, ms), seq: id, fire });
+			return id;
+		},
+		clearTimer: (handle) => { timers.delete(handle as number); },
+		advance: async (ms) => {
+			const until = now + ms;
+			await settle();
+			for (;;) {
+				const next = [...timers.values()].filter((t) => t.at <= until).sort((a, b) => a.at - b.at || a.seq - b.seq)[0];
+				if (!next) {
+					break;
+				}
+				timers.delete(next.seq);
+				now = next.at;
+				next.fire();
+				await settle();
+			}
+			now = until;
+			await settle();
+		},
+	};
+}
+
+/** Lets promise chains started by a timer run to their next real wait. */
+async function settle(): Promise<void> {
+	for (let i = 0; i < 3; i++) {
+		await new Promise<void>((resolve) => setTimeout(resolve, 0));
+	}
 }

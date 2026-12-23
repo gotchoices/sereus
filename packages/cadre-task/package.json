@@ -55,9 +55,6 @@
 	"peerDependenciesMeta": {
 		"@quereus/quereus": {
 			"optional": true
-		},
-		"@serfab/cadre-core": {
-			"optional": true
 		}
 	},
 	"devDependencies": {

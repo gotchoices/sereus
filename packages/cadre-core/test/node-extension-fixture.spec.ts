@@ -171,6 +171,7 @@ describe('an extension package loaded into a node', () => {
 			modules: [fixture.entry],
 			extensions: () => manager,
 			controlNode: () => node,
+			peerId: () => node.peerId.toString(),
 			nodeLocalStore: async () => storage.kv,
 			subscribeStrandActivity: () => () => undefined,
 			onInstalled: (id) => installed.push(id),

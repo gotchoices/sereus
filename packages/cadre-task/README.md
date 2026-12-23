@@ -6,7 +6,7 @@ The model is in [Cadre tasks](https://github.com/gotchoices/sereus/blob/master/d
 
 ## Entry points
 
-- **`@serfab/cadre-task`**: what an app and a cadron share. It loads nothing of the stack:
+- **`@serfab/cadre-task`**: what an app and a cadron share, on every platform:
   - task types, specs and results;
   - the task tables, which an app places in its own extension's schema;
   - the order of machines for a task (`rankMachines`);
