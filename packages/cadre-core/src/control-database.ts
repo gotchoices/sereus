@@ -23,7 +23,8 @@ import { requireEd25519PublicKeyB64 } from './ed25519-key.js';
 import { strandMemberKeyPair } from './strand-member-key.js';
 import { verifyCadreInviteRow, verifyOwnerGrantRow, verifyStrandPeerRow } from './peer-authorization.js';
 import { OWNER_KEY_MAX_LABEL } from './owner-key-export.js';
-import { retryControlWrite, LOST_UPDATE_RETRY_POLICY, SCHEMA_INIT_RETRY_POLICY } from './control-write-retry.js';
+import { retryControlWrite, LOST_UPDATE_RETRY_POLICY, OWNER_REMOVAL_RETRY_POLICY, SCHEMA_INIT_RETRY_POLICY } from './control-write-retry.js';
+import { nextOwnerRemovalStamp, OwnerKeyRemovalRefusedError } from './owner-keys.js';
 import type { ControlWriteRetryOptions } from './control-write-retry.js';
 import { isCohortUnreachableRead, retryControlRead } from './control-read-retry.js';
 import type { ControlReadRetryOptions } from './control-read-retry.js';
@@ -2148,6 +2149,8 @@ export class ControlDatabase {
    * written. A failure propagates with nothing inserted.
    *
    * @param label - the user's name for the key ({@link insertOwnerKey}).
+   * @throws when this node holds a retired owner key and no live one: the party had an owner, so it
+   *   is not a fresh party to found, and the schema refuses the insert too.
    */
   async ensureOwnerKey(key: string, label?: string): Promise<boolean> {
     this.ensureInitialized();
@@ -2155,6 +2158,9 @@ export class ControlDatabase {
     if (await this.hasOwnerKey()) {
       log('Owner key already present; skipping genesis insert');
       return false;
+    }
+    if ((await this.queryRevokedStamps('OwnerKey')).size > 0) {
+      throw new Error(`Cannot found party ${this.config.partyId} again: every owner key it had was removed, and only an owner can add another`);
     }
     // Two locked steps one after the other: the lock is not re-entrant, and the insert takes it itself.
     await this.commitEmptyControlCollections();
@@ -2279,8 +2285,13 @@ export class ControlDatabase {
   async queryOwnerKeyRows(retry = true, retired?: ReadonlySet<string>): Promise<OwnerKeyRow[]> {
     this.ensureInitialized();
     const revoked = retired ?? await this.queryRevokedStamps('OwnerKey', retry);
+    return this.liveOwnerKeyRows(await this.readMembershipRows(this.ownerKeyView, retry), revoked);
+  }
+
+  /** The `OwnerKey` rows of `stored` that carry a stamp not in `revoked`; the filter of {@link queryOwnerKeyRows}. */
+  private liveOwnerKeyRows(stored: readonly Record<string, SqlValue>[], revoked: ReadonlySet<string>): OwnerKeyRow[] {
     const rows: OwnerKeyRow[] = [];
-    for (const row of await this.readMembershipRows(this.ownerKeyView, retry)) {
+    for (const row of stored) {
       const stampId = (row.StampId as string | null) ?? null;
       if (stampId === null) {
         log('queryOwnerKeyRows: dropping OwnerKey row %s with no StampId', row.Key);
@@ -2977,18 +2988,32 @@ export class ControlDatabase {
    * Owner-signed removal of one `OwnerKey` row plus the `Revocation` tombstone retiring its
    * stamp, notifying the membership listener once it has committed. The remove branch of
    * `OwnerKey.Authorized` requires a signer other than the removed key, and `MinOneOwner`
-   * keeps the table from emptying; both are refused by name here first, read from this
-   * node's live owners ({@link getOwnerKeys}), so a caller gets a clear error rather than a
-   * constraint failure. The schema stays the authority: a concurrent removal elsewhere can
-   * make the local count wrong in either direction, and then `MinOneOwner` or the tombstone's
-   * primary key decides (see the NOTE on {@link deleteGuardedRow}).
+   * keeps the table from emptying; both are refused by name here first, so a caller gets a clear
+   * error rather than a constraint failure.
+   *
+   * Both rules count this node's rows, and two machines each removing the other's key would both
+   * pass them. So every removal also files a second signed `Revocation` row under the next removal
+   * number ({@link nextOwnerRemovalStamp}). Two removals made from the same state claim the same
+   * number, the one that commits second is refused with nothing stored, and
+   * {@link OWNER_REMOVAL_RETRY_POLICY} runs this body again over the first one's result. The
+   * number and the tombstone are rows of one collection, so whoever sees the number taken also
+   * sees which owner went. The number names no row's stamp: to every reader of tombstones it is a
+   * second tombstone of the same key.
+   *
+   * NOTE: three races remain. A release before control schema version 7 claims no number; two
+   * machines that cannot reach each other both commit; and a commit that lands in `OwnerKey` but
+   * is refused in `Revocation` (a `CoordinatorPartialCommitError`, possible only when the cohort
+   * could not commit the collections as one request) leaves the delete standing without its number.
    *
    * Through {@link mutateCadrePeer}, the membership hub, which notifies whenever the body
    * resolves, the absent-key answer included.
    *
    * @returns `true` when the row was removed, `false` when `key` is not a live owner here
    *   (nothing written, no tombstone).
-   * @throws when `key` is `ownerKey`, or is the only live owner.
+   * @throws when `key` is `ownerKey`.
+   * @throws {OwnerKeyRemovalRefusedError} `'not-an-owner'` when `ownerKey` is no longer an owner,
+   *   `'last-owner'` when `key` is the only one; either can be another machine's doing since the
+   *   caller planned.
    */
   async deleteOwnerKey(
     key: string,
@@ -2999,17 +3024,32 @@ export class ControlDatabase {
       throw new Error(`Cannot remove owner key ${key}: an owner cannot remove itself`);
     }
     return await this.mutateCadrePeer('owner-key-remove', async () => {
-      // retry: false — inside the locked write body (see queryStampId's NOTE).
-      const owners = await this.getOwnerKeys(false);
+      // Both through storage, not the views: a re-run must see the removal that beat it. The
+      // tombstones first, so a re-vouch landing between the two reads cannot make an owner look
+      // removed. retry: false — inside the locked write body (see queryStampId's NOTE).
+      const retired = (await this.readRevocationRowsOrNone(false, 'fresh'))
+        .filter(row => row.TableName === 'OwnerKey')
+        .map(row => row.StampId as string);
+      const owners = new Set(this.liveOwnerKeyRows(await this.ownerKeyView.readThrough(false), new Set(retired)).map(row => row.key));
       if (!owners.has(key)) {
         log('deleteOwnerKey: %s is not a live owner here (already absent)', key);
         return false;
       }
       if (owners.size <= 1) {
-        throw new Error(`Cannot remove owner key ${key}: cannot remove the last owner`);
+        throw new OwnerKeyRemovalRefusedError(key, 'last-owner');
       }
-      return await this.deleteGuardedRow('OwnerKey', key, ownerKey, signMessage);
-    });
+      if (!owners.has(ownerKey)) {
+        throw new OwnerKeyRemovalRefusedError(key, 'not-an-owner');
+      }
+      const claim: RevokedRowRef = { tableName: 'OwnerKey', rowKey: key, stampId: nextOwnerRemovalStamp(retired) };
+      const claimSignature = await signMessage(revocationTombstoneMessage(this.config.partyId, claim));
+      const removed = await this.deleteGuardedRow('OwnerKey', key, ownerKey, signMessage,
+        () => this.execTombstone(claim, claimSignature, ownerKey));
+      if (removed) {
+        this.notifyGuardedDelete(claim);
+      }
+      return removed;
+    }, OWNER_REMOVAL_RETRY_POLICY);
   }
 
   /**
@@ -4888,7 +4928,8 @@ export class ControlDatabase {
    * @param reason - Label for the log line only (e.g. `'peer-insert'`).
    * @param policy - The retry policy, default unless the body has earned a wider one: the three
    *   `CadrePeer` writers whose bodies re-read the row and decide inside pass
-   *   `LOST_UPDATE_RETRY_POLICY` (its `NOTE:` names them and the rule).
+   *   `LOST_UPDATE_RETRY_POLICY` (its `NOTE:` names them and the rule), and
+   *   {@link deleteOwnerKey} passes `OWNER_REMOVAL_RETRY_POLICY`.
    */
   async mutateCadrePeer<T>(
     reason: string,
@@ -4993,8 +5034,8 @@ export class ControlDatabase {
    * necessarily empty at that point, so the lock is uncontended there; it is taken anyway
    * rather than carving out a lockless path.
    *
-   * Two policies reach here besides the default: `SCHEMA_INIT_RETRY_POLICY` from that one
-   * call site, and `LOST_UPDATE_RETRY_POLICY` from the `CadrePeer` writers that re-read the
+   * Three policies reach here besides the default: `SCHEMA_INIT_RETRY_POLICY` from that one
+   * call site, `OWNER_REMOVAL_RETRY_POLICY` from {@link deleteOwnerKey}, and `LOST_UPDATE_RETRY_POLICY` from the `CadrePeer` writers that re-read the
    * row inside their body ({@link updateSelfPeerRecord} directly; {@link reauthorizeCadrePeer},
    * {@link deleteCadrePeer} and {@link removeMachine} through {@link mutateCadrePeer}'s
    * policy parameter). Everything else takes the default, whose classifier and attempt count

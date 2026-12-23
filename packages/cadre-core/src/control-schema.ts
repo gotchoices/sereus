@@ -10,7 +10,7 @@ import { Parser } from '@quereus/quereus';
  * docs/cadre/control-schema.md → "Schema versions and migrations", enforced by
  * `control-schema-versions.spec.ts`.
  */
-export const CONTROL_SCHEMA_VERSION = 6;
+export const CONTROL_SCHEMA_VERSION = 7;
 
 /**
  * The first control schema version whose fixture is kept, and the oldest a store can be
@@ -112,8 +112,10 @@ declare schema CadreControl {
             exists (select 1 from Revocation R where R.TableName = 'OwnerKey' and R.StampId = old.StampId and R.RowKey = old.Key)
         ),
         -- Every other table's checks require an owner, so an empty table is a permanent denial of
-        -- the party's control plane. Counted post-delete, on this node's rows only: two partitioned
-        -- nodes removing different owners can still converge to zero.
+        -- the party's control plane. Counted post-delete, on this node's rows only, so it cannot see
+        -- a removal another machine is committing: ControlDatabase.deleteOwnerKey claims a removal
+        -- number in Revocation, which makes two concurrent removals conflict. Two partitioned nodes
+        -- removing different owners can still converge to zero.
         constraint MinOneOwner check on delete (
             (select count(1) from OwnerKey) >= 1
         ),
@@ -127,7 +129,9 @@ declare schema CadreControl {
         -- count keeps a same-transaction swap of the sole owner off that branch. That count is
         -- deliberately raw, the one owner read here that ignores Revocation: a machine holding only
         -- a retired owner row must still be refused a second genesis, or a removed device could
-        -- re-found the party on its own copy. An owner cannot sign its own removal.
+        -- re-found the party on its own copy. A retired owner stamp closes the branch as well: a
+        -- removal deletes the row, so a party left with no owner would otherwise take an unsigned
+        -- founding row from any member machine. An owner cannot sign its own removal.
         -- The consent branch seats an owner with no signature at all: an OwnerGrantUsage row
         -- written in the same transaction names this exact row (Key and stamp), and the grant
         -- it redeemed was issued by the stored VouchOwner and carries the row's label (the
@@ -136,6 +140,7 @@ declare schema CadreControl {
         -- row carries the liveness conditions.
         constraint Authorized check on insert, delete (
             (old.Key is null and (select count(1) from committed.OwnerKey) = 0
+                and not exists (select 1 from Revocation R where R.TableName = 'OwnerKey')
                 and new.VouchOwner is null and new.VouchSig is null and new.VouchUsage is null)
                 or (old.Key is null and exists (select 1 from committed.OwnerKey A where A.Key = context.OwnerKey and not exists (select 1 from Revocation R where R.TableName = 'OwnerKey' and R.StampId = A.StampId) and verify(digest('CadreControl.OwnerKey', 'add', party_id(), new.Key, coalesce(new.Label, ''), new.StampId), context.Signature, A.Key, 'ed25519'))
                     and coalesce(new.VouchOwner, '') = context.OwnerKey
@@ -1049,7 +1054,9 @@ declare schema CadreControl {
                                     -- 'DeviceToken' | 'Extension' | 'CadreInvite' | 'OwnerGrant', or
                                     -- 'Revocation' for an older party's marker
         RowKey text,                -- primary key of the removed row
-        StampId text,               -- the retired stamp
+        StampId text,               -- the retired stamp; on an 'OwnerKey' row also 'removal:<n>', the number a
+                                    -- removal of an owner key claims (ControlDatabase.deleteOwnerKey), which
+                                    -- names no row's stamp
         ReissuedAt integer default 0,   -- bumped by an owner-signed re-issue so a tombstone committed while the
                                         -- node was alone can be re-written and so re-broadcast; nothing reads it
         SignerKey text null,        -- the owner that filed the tombstone (== insert context.OwnerKey)

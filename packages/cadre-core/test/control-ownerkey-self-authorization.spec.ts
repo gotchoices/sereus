@@ -1,4 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import debug from 'debug';
 import {
   generatePrivateKey,
@@ -11,6 +14,8 @@ import { CadreNode } from '../src/cadre-node.js';
 import { buildAuthorizationMessage } from '../src/control-database.js';
 import type { ControlDatabase } from '../src/control-database.js';
 import { expectConstraintFailure } from './control-constraint-helpers.js';
+import { CONTROL_SCHEMA } from '../src/control-schema.js';
+import { replaceOnce, writeSchemaFile } from '../../../test-harness/control-schema-releases.js';
 
 /**
  * Escalation and destruction coverage for `CadreControl.OwnerKey`.
@@ -178,11 +183,12 @@ describe('OwnerKey self-authorization and unauthorized deletion', () => {
   }
 
   /** Boot a brand-new node onto a unique party, leaving its OwnerKey table empty. */
-  async function bootFreshParty(): Promise<void> {
+  async function bootFreshParty(schemaPath?: string): Promise<void> {
     node = new CadreNode({
       controlNetwork: {
         partyId: 'ownerkey-authz-' + Math.random().toString(36).slice(2),
         bootstrapNodes: [],
+        ...(schemaPath === undefined ? {} : { schemaPath }),
       },
       nodeClass: 'device',
     });
@@ -229,6 +235,27 @@ describe('OwnerKey self-authorization and unauthorized deletion', () => {
     });
 
     expect(await ownerKeys()).toEqual([founder.publicKey, coFounder.publicKey].sort());
+  }, 60_000);
+
+  it('rejects: founding again a party whose every owner was removed', async () => {
+    // Two machines that cannot reach each other can still remove each other's owner key, and one
+    // machine cannot build what they converge to: no owner row, only retired stamps. The schema
+    // here differs from the shipped one in accepting an unsigned tombstone, to seat that state.
+    await node.stop();
+    const dir = await mkdtemp(join(tmpdir(), 'ownerless-party-'));
+    try {
+      const signedTombstone = "constraint Authorized check on insert (\n            exists (select 1 from OwnerKey A where A.Key = context.OwnerKey and not exists (select 1 from Revocation R where R.TableName = 'OwnerKey' and R.StampId = A.StampId) and verify(digest('CadreControl.Revocation', 'remove'";
+      const unsigned = replaceOnce(CONTROL_SCHEMA, signedTombstone, signedTombstone.replace('exists (', 'true or exists ('));
+      await bootFreshParty(await writeSchemaFile(dir, 'unsigned-tombstones', unsigned));
+      await tombstoneOwnerKeyStamp(founder.publicKey, freshStamp());
+
+      await expect(db.ensureOwnerKey(founder.publicKey)).rejects.toThrow(/Cannot found party .* again/);
+      await expectConstraintFailure(rawInsertOwnerKey(null, null, founder.publicKey, freshStamp()), 'Authorized');
+      expect(await ownerKeys()).toEqual([]);
+    } finally {
+      await node.stop();
+      await rm(dir, { recursive: true, force: true });
+    }
   }, 60_000);
 
   it('accepts: a pre-existing owner enrolls a second owner with a row-bound signature', async () => {

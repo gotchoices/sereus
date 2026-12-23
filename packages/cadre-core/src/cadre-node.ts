@@ -11440,7 +11440,9 @@ export class CadreNode implements SAppIdLookup {
    * @param ownerPublicKeyB64 - the owner's ed25519 public key (base64url).
    * @returns what was written ({@link OwnerKeyRemovalResult}).
    * @throws {OwnerKeyRemovalRefusedError} `'not-an-owner'`, `'unknown'`, `'last-owner'`,
-   *   `'self'` or `'alone'`, before any write.
+   *   `'self'` or `'alone'`, before any write. `'not-an-owner'` and `'last-owner'` can also come
+   *   later, when another machine removes an owner during the call: the key is then still an owner
+   *   unless that machine removed it, and re-vouches already made stay.
    */
   async removeOwner(ownerPublicKeyB64: string, options: RemoveOwnerOptions = {}): Promise<OwnerKeyRemovalResult> {
     const service = this.seedBootstrapService;
@@ -11465,9 +11467,31 @@ export class CadreNode implements SAppIdLookup {
     const removed = await signer.approve({ partyId: this.partyId, action }, async (sign) => {
       await this.revouchDependents(service, revouch, sign);
       return await service.removeOwner(key, sign);
+    }).catch(async (error: unknown) => {
+      throw await this.ownerRemovalFailure(key, error);
     });
     log('removeOwner(%s): removed=%s revouched owners=%d peers=%d', key, removed, revouch.owners.length, revouch.peers.length);
     return { removed, revouched: revouch };
+  }
+
+  /**
+   * `error` from {@link removeOwner}'s writes, or the refusal it amounts to: when another machine
+   * removed this node's owner key during the call, a re-vouch fails on a schema check that names no
+   * rule an app knows. Only the two refusals a concurrent removal causes are reported this way.
+   */
+  private async ownerRemovalFailure(key: string, error: unknown): Promise<unknown> {
+    if (error instanceof OwnerKeyRemovalRefusedError || !this.controlDatabase) {
+      return error;
+    }
+    try {
+      const { refusal } = await this.planOwnerKeyRemovalWith(this.controlDatabase, key);
+      return refusal === 'not-an-owner' || refusal === 'last-owner'
+        ? new OwnerKeyRemovalRefusedError(key, refusal, { cause: error })
+        : error;
+    } catch (planError) {
+      log('removeOwner(%s): could not re-read the owners after a failure: %o', key, planError);
+      return error;
+    }
   }
 
   /** {@link planOwnerKeyRemoval} over `controlDatabase`, for a caller that already holds it. */

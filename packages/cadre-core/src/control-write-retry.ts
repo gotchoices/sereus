@@ -38,12 +38,13 @@ import type { ControlRetryOptions } from './control-retry.js';
  * machines. A veto rather than an omission from the matcher list, because the phase-level claim
  * above would otherwise re-admit one arriving inside a promise-phase aggregate.
  *
- * THREE policies ship from here, and the split is deliberate: the default
+ * FOUR policies ship from here, and the split is deliberate: the default
  * ({@link isRetriableControlWriteFailure}, {@link CONTROL_WRITE_ATTEMPTS}) sits under every
  * control write; {@link SCHEMA_INIT_RETRY_POLICY} is opted into by
  * `ControlDatabase.applyControlSchema` alone; {@link LOST_UPDATE_RETRY_POLICY} is opted into by
- * the `CadrePeer` writers whose bodies re-read the row and decide again. Each widened one absorbs
- * one extra failure class whose re-run safety holds for its opted-in bodies and NOT for writes in
+ * the `CadrePeer` writers whose bodies re-read the row and decide again, and
+ * {@link OWNER_REMOVAL_RETRY_POLICY} by `ControlDatabase.deleteOwnerKey` alone. Each widened one absorbs
+ * an extra failure class whose re-run safety holds for its opted-in bodies and NOT for writes in
  * general; anything added to the default list must be safe for all ~19 callers.
  *
  * Lives outside `control-database.ts` so a spec can drive the classifier against real engine
@@ -607,6 +608,21 @@ export const SCHEMA_INIT_RETRY_POLICY: Readonly<ControlWriteRetryOptions> = {
  */
 export const LOST_UPDATE_RETRY_POLICY: Readonly<ControlWriteRetryOptions> = {
 	isRetriable: isRetriableLostUpdateFailure,
+};
+
+/** A `Revocation` row another machine filed first: the removal number, or the tombstone of the same key. */
+const REVOCATION_KEY_TAKEN = /UNIQUE constraint failed: Revocation\b/;
+
+/**
+ * The owner-removal policy, for `ControlDatabase.deleteOwnerKey` alone: the lost-update policy
+ * plus a primary key taken in `Revocation`, which is how a removal learns that another machine
+ * removed an owner at the same moment. That body reads the owners and the last removal number
+ * through storage on every attempt and signs inside, so its re-run decides again over the rival's
+ * removal. Every veto still runs first, so a refusal inside a partial commit is not retried.
+ */
+export const OWNER_REMOVAL_RETRY_POLICY: Readonly<ControlWriteRetryOptions> = {
+	isRetriable: (error) => matchesRetriableFailure(
+		error, [...RETRIABLE_CONTROL_WRITE_MATCHERS, (message) => REVOCATION_KEY_TAKEN.test(message)], isLostUpdate),
 };
 
 /**

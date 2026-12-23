@@ -40,15 +40,15 @@ const OWNER_KEY_ADD_REFUSAL_REASON: Record<OwnerKeyAddRefusal, string> = {
 };
 
 /**
- * `CadreNode.removeOwner` refused by name, before any write. `code` says which rule
+ * `CadreNode.removeOwner` refused by name; the owner key was not removed. `code` says which rule
  * ({@link OwnerKeyRemovalRefusal}), for an app to switch on; the message is for a log.
  */
 export class OwnerKeyRemovalRefusedError extends Error {
 	readonly code: OwnerKeyRemovalRefusal;
 	readonly key: string;
 
-	constructor(key: string, code: OwnerKeyRemovalRefusal) {
-		super(`Cannot remove owner key ${key}: ${OWNER_KEY_REMOVAL_REFUSAL_REASON[code]}`);
+	constructor(key: string, code: OwnerKeyRemovalRefusal, options?: ErrorOptions) {
+		super(`Cannot remove owner key ${key}: ${OWNER_KEY_REMOVAL_REFUSAL_REASON[code]}`, options);
 		this.name = 'OwnerKeyRemovalRefusedError';
 		this.code = code;
 		this.key = key;
@@ -62,6 +62,25 @@ const OWNER_KEY_REMOVAL_REFUSAL_REASON: Record<OwnerKeyRemovalRefusal, string> =
 	'self': 'it is the owner key of this node, and an owner key cannot sign its own removal; ask another owner key',
 	'alone': 'this node has no connection to the rest of the cadre, and a device or owner key re-vouched now might not reach the other machines; try again once connected',
 };
+
+const OWNER_REMOVAL_STAMP = /^removal:(\d{1,15})$/;
+
+/**
+ * The `Revocation` stamp the next owner-key removal claims, `removal:<n>`, given the retired
+ * `OwnerKey` stamps held here: one above the highest number already claimed. Machines holding the
+ * same removals answer the same stamp, which is what makes two concurrent removals collide
+ * (`ControlDatabase.deleteOwnerKey`).
+ */
+export function nextOwnerRemovalStamp(retiredStamps: Iterable<string>): string {
+	let last = 0;
+	for (const stamp of retiredStamps) {
+		const claimed = OWNER_REMOVAL_STAMP.exec(stamp);
+		if (claimed) {
+			last = Math.max(last, Number(claimed[1]));
+		}
+	}
+	return `removal:${last + 1}`;
+}
 
 /** An owner key as an approval prompt names it: `"label" (key)`, or the key alone when it has no label. */
 export function namedOwnerKey(key: string, label: string | null): string {
@@ -104,8 +123,8 @@ export interface OwnerKeyRemovalPlanInput {
  * of `self` so a sole owner asking to remove its own key hears the rule no other owner could
  * get past either; and this node's own key, since the schema's remove branch wants a signer
  * other than the removed key. With this node enrolled, a different live key always leaves two
- * owners in one read, so `last-owner` reaches only that case, and concurrent removals elsewhere
- * leave the schema to decide.
+ * owners in one read, so `last-owner` reaches only that case. A removal another machine makes
+ * after this read is caught by the write (`ControlDatabase.deleteOwnerKey`).
  *
  * `dependents` are the rows the key vouched, which every reader judges against its anchor
  * through `VouchOwner`: once the key is removed they stop passing the membership predicate on

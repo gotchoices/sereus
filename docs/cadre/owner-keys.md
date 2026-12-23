@@ -203,6 +203,8 @@ The plan also lists the live owner grants the key issued (`grants`). A redemptio
 
 `removeOwner` throws `OwnerKeyRemovalRefusedError` before any write. The plan's `refusal` carries the same code, except `alone`, which is decided at call time.
 
+`not-an-owner` and `last-owner` can also arrive after the re-vouches, when another machine removes an owner during the call ([Two removals at once](#two-removals-at-once)). The re-vouches then stay, which is harmless.
+
 | Code | Meaning |
 | --- | --- |
 | `not-an-owner` | This node holds no enrolled owner key. |
@@ -213,11 +215,17 @@ The plan also lists the live owner grants the key issued (`grants`). A redemptio
 
 A removal with nothing to re-vouch still commits while alone, and its tombstone is re-issued when another machine connects ([Deletes made while alone](control-convergence.md#deletes-made-while-alone)). A re-vouch also commits alone once the party has no other members. That is how a device whose only other machine is a lost phone proceeds: remove that machine, then its key.
 
+### Two removals at once
+
+Two owners on two machines can each remove the other's key at the same moment, and each machine still counts two owners. So every removal also claims the next removal number, a second signed `Revocation` row with the stamp `removal:<n>`. Two removals made from the same state claim the same number. The machines that store the control database accept only one, and the other is refused with nothing removed. It then reads the owners again and either goes ahead under the next number or is refused by name. [Limits](#limits-and-accepted-tradeoffs) lists the cases this does not cover.
+
+If a party does lose every owner key, it stays without one. The schema refuses an unsigned founding row on a machine that holds a retired owner key. The check runs on the machine that writes the row, so it does not bind a machine on an older release or one that has not received the tombstones. No other machine comes to trust a founding row that arrives that way.
+
 ## Limits and accepted tradeoffs
 
 - **An owner-key add or re-vouch made while alone would be lost.** A committed `OwnerKey` row has no re-issue path ([Writes made while alone](control-convergence.md#writes-made-while-alone)), and a `CadrePeer` re-vouch written alone can fork its collection, leaving the other machines with the removal's tombstone and no new voucher. `addOwner`, the local redemption path and any re-vouch are therefore refused `alone`. The check runs before the approval, so a connection that drops while the user approves can still commit alone; that case is logged and not rolled back.
 - **Two holders can both redeem a single-use grant.** The use cap counts committed usage, so two holders redeeming at two machines at once may both be seated, and both rows stand after the machines merge. Serializing would need cross-machine coordination the control database does not have. The mitigations are the defaults (one use, 15 minutes) and the owner seeing the extra key in the owner-key list and removing it. Recorded at `OwnerGrantUsage.Authorized` in `schemas/control.qsql`.
-- **Mutual removal can leave no owners.** Two owners removing each other while partitioned both commit locally. `MinOneOwner` counts only the rows a node holds and is not re-checked on merge, so the table can converge to zero owners. Each machine's anchor refuses the removal that would empty it, but no owner-signed write is possible afterwards. Recovery from that state is undecided (ticket `decide-owner-recovery`).
+- **Mutual removal can still leave no owners** in three cases: the two machines cannot reach each other; either runs a release before control schema version 7, which claims no removal number; or a removal's commit is stored only in part. Removing a key while alone is allowed because a lost phone's key must be removable. Each machine's anchor refuses the removal that would empty it, but no owner-signed write is possible afterwards. Recovery from that state is undecided (ticket `decide-owner-recovery`).
 - **A removed key may not be re-seatable everywhere at once.** A machine that holds a removed key's tombstone without the row's delete (a removal committed while the remover was alone) refuses a signed add or a grant that re-seats that key.
 - **The reply check does not detect a forged member.** It catches an answer for the wrong party or the wrong row. A machine that forges an acceptance is exposed only when the holder's control store syncs and its anchor judges the rows.
 - **A holder whose redemption fails keeps a copy of the control store.** The member pushes its store before the write. Accepted, as for a cadre invitation: the holder is someone an owner chose to make an owner.
