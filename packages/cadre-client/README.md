@@ -82,7 +82,7 @@ app that keeps the owner key its own way.
 ### Invitations
 
 ```ts
-await client.invitations.setPreferences({ preferred: [homePeerId], names: { [homePeerId]: 'home' }, maxAddrs: 2 });
+await client.invitations.setPreferences({ preferred: [homePeerId], names: { [homePeerId]: 'home' }, maxAddrs: 4 });
 
 const inv = await node.createOpenInvitation(sAppId, validForMs);
 const token = node.encodeInvitation(await client.invitations.withBootstrap(inv));
@@ -93,7 +93,7 @@ const edited = await client.invitations.rebootstrap(token, chosenAddrs);    // t
 const plan = await client.invitations.bootstrapPlan();                      // the list and its warnings, before minting
 ```
 
-`CadronPreferences`: `preferred` (peer ids, in order), `names`, `maxAddrs` (1–8, default 2),
+`CadronPreferences`: `preferred` (peer ids, in order), `names`, `maxAddrs` (1–8, default 4),
 `thisDevice` (`'fallback'` default, `'always'`, `'never'`), `allowPrivate` (default false).
 
 ### Showing what is still on its way

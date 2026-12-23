@@ -115,7 +115,7 @@ list is not signed: the responder checks only the token.
   page served over HTTPS can dial no other WebSocket. Private addresses only when the person
   allows them. Never loopback, plain TCP, or a relay reached over plain TCP: no phone can dial those.
 - **The cap:** one address per cadron before any cadron gets a second, at most the person's
-  `maxAddrs` (two by default). Fewer addresses make a shorter link and a sparser QR code.
+  `maxAddrs` (four by default). Fewer addresses make a shorter link and a sparser QR code.
 - **This device's own addresses** (a phone's relayed address) go in only when no cadron reaches from
   anywhere, unless the person chose always or never.
 

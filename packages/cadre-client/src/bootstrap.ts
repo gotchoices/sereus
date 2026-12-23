@@ -53,7 +53,7 @@ export interface CadronPreferences {
 }
 
 export const DEFAULT_CADRON_PREFERENCES: CadronPreferences = {
-	preferred: [], names: {}, maxAddrs: 2, thisDevice: 'fallback', allowPrivate: false,
+	preferred: [], names: {}, maxAddrs: 4, thisDevice: 'fallback', allowPrivate: false,
 };
 export const MAX_BOOTSTRAP_ADDRS = 8;
 /**
