@@ -13,6 +13,7 @@ import { assertUppercaseDriveLetter } from '../../../test-harness/working-direct
 /** Every package this suite runs compiled code from. */
 export const TARGETS: BuildTarget[] = [
 	{ packageName: '@serfab/cadre-core', distEntry: 'dist/index.js', location: 'workspace' },
+	{ packageName: '@serfab/cadre-task', distEntry: 'dist/index.js', location: 'workspace' },
 ];
 
 export default function setup(): void {

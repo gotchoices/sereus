@@ -44,7 +44,7 @@ consent and needs an owner key. Each row has one writer, so nothing conflicts:
 |---|---|---|
 | `Registration` | the device | `Device` (its peer id), `SAppId`, `Provider`, `Config`, `Title`, `Body`, `Link`, `At` |
 | `Seen` | the device | `Device`, `SAppId`, `At` (last in the app), `Present` (in the app now) |
-| `Sent` | each sending machine | `Sender`, `Device`, `SAppId`, `At`, `Ok`, `Error` |
+| the [task](tasks.md#tables) tables | the party's machines | each notice as a task: who sent it, when, and whether it went |
 
 `Config` is the provider's settings as one [Apprise](https://github.com/caronc/apprise)-style string
 (`ntfys://[token@]host/<topic>`, `jsons://host/path` for a webhook). It holds secrets (a topic, a
@@ -125,8 +125,8 @@ strand arrivals and applies `planNotices`:
      device could not say it left is told at most about 5 minutes later.
 3. An arrival within 15 s after a device's last mark is taken as that device's own write (a write
    made just before leaving reaches the machine after the leave mark).
-4. A device is told only if the arrival is newer than its last visit and nothing was sent to it
-   since that visit: **once, then not again until it has been back.**
+4. A device is told only if the arrival is newer than its last visit, and only once for that
+   visit: **once, then not again until it has been back** ([exactly one sender](#exactly-one-sender)).
 
 The app reports presence through cadre-client's notifier model (`present(true|false)`), which
 sends the messages and writes `Seen`.
@@ -137,14 +137,27 @@ connected or none running the package, the device sends the test itself.
 
 ## Exactly one sender
 
-A party may have one cadron or a hundred; the person should get one notice. Each machine waits its
-own delay before sending to a device (a stable hash of machine and device, up to `graceMs`, 8 s),
-then re-reads `Sent`. If another machine has recorded the notice, it does not send. The sender
-records `Sent` for every registration sharing the address, and records failures there too, where
-the app shows them; a failed notice is tried again on the next arrival.
+A party may have one cadron or a hundred; the person should get one notice. Each notice is a
+[cadre task](tasks.md) that every machine derives with the same key, so one machine sends it and the
+others see that it has:
 
-Two machines that cannot see each other's `Sent` rows in time can both send. That duplicate is
-accepted, since the extension database has no atomic claim (below).
+- **The key** is a hash of the notification address, the app, the latest `Seen` mark among the
+  registrations sharing that address (or when they registered), and a round. Only replicated rows
+  go into it, so every machine computes the same key. A visit changes the key, which is what "once,
+  then not again until it has been back" rests on.
+- **The machine whose turn it is plans again before sending,** since the person may have come back
+  in the meantime, and records a notice no longer needed as done, with the reason.
+- **A failed notice** is tried by the next machine at once. Once every machine has failed it, it is
+  given up, and the next arrival starts a new round with a new key, so it is tried again then.
+- **The device reads the outcome** from the task rows under its address's key prefix: when a notice
+  last went, and the last failure (`noticeDelivery`).
+
+Two machines that cannot see each other's task rows in time can both send. That duplicate is
+accepted ([what "once" means](tasks.md#what-once-means)).
+
+The extension's version 1 recorded sends in a `Sent` table. Version 2 no longer writes it, and keeps
+it declared, because a later version of a schema cannot drop a table
+([what a new version may change](control-schema.md#what-a-new-version-may-change)).
 
 ## Where it runs
 
@@ -153,7 +166,8 @@ accepted, since the extension database has no atomic claim (below).
     sending (`service.ts`); where a notice may go (`address.ts`); the extension's tables
     (`extension.ts`); the protocol (`protocol.ts`);
   - `@serfab/cadre-notifier/node`, the package a cadron loads: the rule (`plan.ts`), presence held
-    in memory, name resolution for the address check, and the runner that sends.
+    in memory, name resolution for the address check, and the notice task, run by a
+    `@serfab/cadre-task` runner, that sends.
 - **cadre-client**, the app's side, depending on cadre-notifier's shared entry and re-exporting it:
   the per-device model (`notifier-model.ts`), its backend over the extension and the protocol
   (`sereus/notifier-backend.ts`), and the caller's half of an extension protocol
@@ -197,8 +211,8 @@ accepted, since the extension database has no atomic claim (below).
   (sereus#95).
 - **No writer identity on an arrival.** Without it, "not your own write" is approximated by
   presence, and an arrival while the person is in the app on another device tells nobody.
-- **No atomic claim.** The extension database has no conditional write, so "exactly one sender"
-  is a staggered delay plus a re-read, and partitioned machines can both send.
+- **No atomic claim.** A notice is a task done at least once, not at most once, so partitioned
+  machines can both send ([cadre tasks](tasks.md#limits-and-accepted-tradeoffs)).
 - **No client-side call to a package's protocol in cadre-core.** `extensionProtocolId` is
   exported, but the caller's half is not; cadre-client has its own (`sereus/extension-call.ts`).
 - **No connect/disconnect events in a package's context.** A cadron that saw a device's connection

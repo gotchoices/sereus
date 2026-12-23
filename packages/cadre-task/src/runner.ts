@@ -1,7 +1,7 @@
 /**
  * The runner: one per app per machine. It publishes this machine's worker row, takes tasks as
  * they are derived or recorded, waits each one's turn, and runs the handler when the turn comes
- * and nobody has done the task (docs/design/cadre-task.md → "Doing a task").
+ * and nobody has done the task (docs/cadre/tasks.md → "Doing a task").
  */
 import { describeThrown } from '@serfab/cadre-core';
 import { rankMachines } from './rank.js';

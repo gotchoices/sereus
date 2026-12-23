@@ -41,6 +41,10 @@
 		"test": "vitest run",
 		"dev:test": "vitest"
 	},
+	"dependencies": {
+		"@noble/hashes": "^2.0.0",
+		"@serfab/cadre-task": "workspace:^"
+	},
 	"peerDependencies": {
 		"@serfab/cadre-core": "workspace:^"
 	},

@@ -1,6 +1,6 @@
 /**
  * What one machine should do about one task now, from what the party's records say
- * (docs/design/cadre-task.md → "Doing a task"). Pure, so every rule is testable without a store
+ * (docs/cadre/tasks.md → "When a machine does not finish"). Pure, so every rule is testable without a store
  * or a clock.
  */
 import { turnDelay } from './rank.js';

@@ -1,4 +1,4 @@
-/** The runner's defaults (docs/design/cadre-task.md → "Who does a task"). */
+/** The runner's defaults (docs/cadre/tasks.md → "Who does a task"). */
 export const TASK_DEFAULTS = {
 	/**
 	 * The wait per rank: long enough for one machine's attempt row to reach the others before the

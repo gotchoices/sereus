@@ -1,6 +1,6 @@
 /**
  * The tables the runner keeps, as table declarations an app places inside its own extension's
- * `declare schema <id> { … }` (docs/design/cadre-task.md → "Tables"). They live in the app's
+ * `declare schema <id> { … }` (docs/cadre/tasks.md → "Tables"). They live in the app's
  * extension rather than one of their own, so a party installs one extension per app, and one
  * app's tasks are not visible to another.
  *
@@ -53,9 +53,9 @@ export const TASK_TABLES = `
 		Key text,
 		Machine text,
 		At integer not null,
-		Outcome text not null,
+		Outcome text,
 		Detail text null,
-		primary key (Key, Machine)
+		primary key (Key, Machine, Outcome)
 	);
 `;
 
@@ -86,7 +86,7 @@ export interface AttemptRow {
 	Until: number;
 }
 export type DoneOutcome = 'done' | 'failed' | 'abandoned';
-/** One machine's result for a task, written by that machine. */
+/** One machine's result for a task, written by that machine: one row per outcome, so recording a task given up keeps the failure before it. */
 export interface DoneRow {
 	Key: string;
 	Machine: string;

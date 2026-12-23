@@ -12,18 +12,24 @@
  *   and whether it is in the app now. A durable mark every cadron reads; a cadron the device is
  *   connected to also hears it arrive and leave at once, by message (`./protocol.ts`), and the
  *   newer of the two counts.
- * - `Sent` — one row per sending machine, device and app, written only by that machine: when it
- *   last sent that device a notice, and whether it went.
+ * - The task tables (`@serfab/cadre-task`): each notice is a task, so one of the party's always-on
+ *   machines sends it, and its `TaskDone` rows are where a device reads whether its notices went
+ *   ({@link noticeTaskKey}, {@link noticeDelivery}).
+ * - `Sent` — no longer written. Version 1 recorded sends there; a later version cannot drop a table
+ *   (sereus `docs/cadre/control-schema.md` → "What a new version may change").
  *
  * Nothing is written by two machines, so nothing conflicts (extensions.md → "Give each row one
- * writer"). Readers combine rows: the last notice a device was sent is the latest over all senders.
+ * writer").
  */
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
+import { TASK_TABLES, type DoneRow } from '@serfab/cadre-task/schema';
 import type { Notice, NotifierProviderId, NotifierSettings } from './service.js';
 
 /** The extension id: its Quereus schema name. */
 export const NOTIFIER_EXTENSION_ID = 'notifier';
 /** Raised with every change to {@link NOTIFIER_EXTENSION_SCHEMA}. */
-export const NOTIFIER_EXTENSION_SCHEMA_VERSION = 1;
+export const NOTIFIER_EXTENSION_SCHEMA_VERSION = 2;
 /**
  * cadre-core's `EXTENSION_SCHEMA_VERSION_TAG`, repeated so this module loads no cadre-core; a
  * test pins the two equal.
@@ -59,6 +65,7 @@ declare schema notifier {
 		Error text null,
 		primary key (Sender, Device, SAppId)
 	);
+	${TASK_TABLES}
 }
 `;
 
@@ -99,5 +106,47 @@ export function registrationNotice(row: RegistrationRow): { settings: NotifierSe
 	return {
 		settings: { provider: row.Provider, config: row.Config },
 		notice: { title: row.Title, text: row.Body, link: row.Link },
+	};
+}
+
+/** A notice task's result row, as a device reads it. */
+export type { DoneRow };
+
+/** The notice task's type name. */
+export const NOTICE_TASK_TYPE = 'notice';
+
+const encoder = new TextEncoder();
+
+/**
+ * Every notice to one address for one app shares this prefix. The address is hashed: it is a
+ * secret, and a key is written in more places than the registration that holds it.
+ */
+export function noticeTaskPrefix(config: string, sAppId: string): string {
+	return `notice:${bytesToHex(sha256(encoder.encode(config))).slice(0, 32)}:${sAppId}:`;
+}
+
+/**
+ * The key of the notice for one address, app and visit. Every machine of the party computes the
+ * same key from the replicated rows, so one machine sends it. A new visit gives a new key, which is
+ * what "once, then not again until it has been back" rests on. `round` counts the notices for this
+ * visit that every machine gave up on, so a failed notice is tried again on a later arrival.
+ */
+export function noticeTaskKey(config: string, sAppId: string, visit: number, round: number): string {
+	return `${noticeTaskPrefix(config, sAppId)}${visit}:${round}`;
+}
+
+/** What a notice task's handler records when the notice was no longer needed by its turn. */
+export const NOTICE_NOT_NEEDED = 'not needed';
+
+/**
+ * Whether notices to one address went, from the `TaskDone` rows under its prefix: the last one
+ * sent, and the last failure.
+ */
+export function noticeDelivery(rows: readonly DoneRow[]): { lastSentAt: number | null; lastFailure: { at: number; message: string } | null } {
+	const sent = rows.filter((r) => r.Outcome === 'done' && !r.Detail?.startsWith(NOTICE_NOT_NEEDED));
+	const failed = rows.filter((r) => r.Outcome !== 'done').sort((a, b) => b.At - a.At)[0];
+	return {
+		lastSentAt: sent.reduce<number | null>((m, r) => (m === null || r.At > m ? r.At : m), null),
+		lastFailure: failed ? { at: failed.At, message: failed.Detail ?? 'not sent' } : null,
 	};
 }

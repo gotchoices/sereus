@@ -6,12 +6,13 @@
  * the extension mechanism's own concern (cadre-core `node-extension-fixture.spec.ts`).
  *
  * What it protects: one notice per arrival burst, none while a device is in the app, a device told
- * once until it has been back, and every send (or failure) recorded where the devices read it.
+ * once until it has been back, and every send (or failure) recorded in the notice task's row,
+ * where the devices read it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Database } from '@quereus/quereus';
 import type { NodeExtensionContext, NodeExtensionStrandActivity } from '@serfab/cadre-core';
-import { decodeNotifierReply, encodeNotifierMessage, NOTIFIER_EXTENSION, NOTIFIER_PROTOCOL, type NotifierRequest, type SentRow } from '../src/index.js';
+import { decodeNotifierReply, encodeNotifierMessage, NOTIFIER_EXTENSION, NOTIFIER_PROTOCOL, noticeDelivery, type DoneRow, type NotifierRequest } from '../src/index.js';
 import * as pkg from '../src/node/index.js';
 
 // Every name resolves to a public documentation address (TEST-NET-3).
@@ -63,7 +64,8 @@ function context(db: Database, options: Record<string, number> = {}): { ctx: Nod
 	const ctx = {
 		extensionId: 'notifier',
 		partyId: 'party',
-		options: { graceMs: 0, debounceMs: 50, ...options },
+		peerId: '12D3KooWcadron',
+		options: { slotMs: 0, debounceMs: 50, ...options },
 		database: db,
 		// Only the read the package makes: whether the last read was served from this machine's own view.
 		offline: { queueState: () => ({ readsServedLocally: false }) },
@@ -97,11 +99,11 @@ async function register(db: Database, device: string, config: string, at: number
 async function seen(db: Database, device: string, at: number, present: boolean) {
 	await db.exec('insert or replace into notifier.Seen (Device, SAppId, At, Present) values (?, ?, ?, ?)', [device, 'chat', at, present ? 1 : 0]);
 }
-/** The sent records, once there are `count` (the service hears a notice before it is recorded). */
-async function sent(db: Database, count = 1): Promise<SentRow[]> {
+/** The notice tasks' result rows, once there are `count` (the service hears a notice before it is recorded). */
+async function sent(db: Database, count = 1): Promise<DoneRow[]> {
 	for (let i = 0; ; i++) {
-		const out: SentRow[] = [];
-		for await (const r of db.eval('select * from notifier.Sent')) out.push(r as unknown as SentRow);
+		const out: DoneRow[] = [];
+		for await (const r of db.eval('select * from notifier.TaskDone')) out.push({ ...(r as unknown as DoneRow), At: Number(r.At) });
 		if (out.length >= count || i > 50) return out;
 		await settle(20);
 	}
@@ -124,8 +126,8 @@ describe('the notifier package', () => {
 		expect(received[0]!.body).toBe('Something new arrived');
 		const rows = await sent(db);
 		expect(rows).toHaveLength(1);
-		expect(rows[0]).toMatchObject({ Device: 'phone', SAppId: 'chat', Error: null });
-		expect(Number(rows[0]!.Ok)).toBe(1);
+		expect(rows[0]).toMatchObject({ Machine: '12D3KooWcadron', Outcome: 'done', Detail: null });
+		expect(noticeDelivery(rows).lastSentAt).toBe(rows[0]!.At);
 
 		// Not again until the device has been back.
 		arrive({});
@@ -228,9 +230,9 @@ describe('the notifier package', () => {
 		await pkg.start(ctx);
 		arrive({});
 		await settle();
-		const rows = await sent(db);
-		expect(Number(rows[0]!.Ok)).toBe(0);
-		expect(rows[0]!.Error).toBeTruthy();
+		const rows = await sent(db, 2);
+		expect(rows.map((r) => r.Outcome).sort(), 'the only machine failed it, then gave it up').toEqual(['abandoned', 'failed']);
+		expect(noticeDelivery(rows).lastFailure?.message).toBeTruthy();
 		expect(logs.some((l) => l.startsWith('WARN'))).toBe(true);
 		arrive({});
 		await settle();

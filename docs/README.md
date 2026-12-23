@@ -32,6 +32,7 @@ An index of the documentation by task and by folder. Every reader starts with [C
 - [How a party's machines converge](cadre/control-convergence.md): auto-connect, writes made while alone, change subscriptions.
 - [Control database extensions](cadre/extensions.md): a party's own private tables on its control network, installing and opening one, the trust boundary.
 - [Action progress](cadre/action-progress.md): how far each thing an app asked for has got, what "held by another of my machines" means, how long a record is kept.
+- [Cadre tasks](cadre/tasks.md): which of a party's machines does a piece of work, chosen without messages, and handing it on when that machine does not finish.
 - [Notifiers](cadre/notifier.md): a party's always-on machines telling a person something arrived, through a notification service they chose; where a notice may be sent.
 - [Who a node trusts and admits](cadre/control-security.md): the anchor, seed trust, the connection gate, the protocol guard.
 - [Owner keys](cadre/owner-keys.md): the signer, export and import, owner grants, removal.
@@ -94,7 +95,7 @@ An index of the documentation by task and by folder. Every reader starts with [C
 [`design/`](design/) holds designs that are not built. Each begins with a banner saying so, and nothing in them describes shipped behaviour.
 
 - [Cadre control consistency model](design/control-consistency.md): committing control changes locally and replicating afterwards.
-- [Cadre tasks](design/cadre-task.md): choosing which of a party's machines does a piece of work, without coordination, and handing it on when that machine does not finish.
+- [Cadre tasks: what is not built](design/cadre-task.md): messages that speed up the hand-off, a claim that prevents duplicates, and running app code a machine's operator did not install.
 - [Sereus push network](design/push-network.md): waking phones without giving each node an app's push credentials.
 - [Strand contracts](design/strand-contracts.md): human agreements attached to strands.
 

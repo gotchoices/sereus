@@ -23,7 +23,7 @@ Apps don't use this package directly: cadre-client's notifier model re-exports t
   ```yaml
   extensions:
     - module: "@serfab/cadre-notifier/node"
-      options: { graceMs: 8000, debounceMs: 2000 }   # optional
+      options: { slotMs: 4000, debounceMs: 2000 }   # optional
   ```
 
 It does nothing for a cadre until one of its owner devices turns notices on, which installs the `notifier` extension. It needs outbound HTTPS to the notification services, and sends only to https addresses on public hosts ([Where a notice may go](https://github.com/gotchoices/sereus/blob/master/docs/cadre/notifier.md#where-a-notice-may-go)).

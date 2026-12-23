@@ -16,7 +16,7 @@ import type { CadreNode, ExtensionHandle } from '@serfab/cadre-core';
 import { describeThrown } from '@serfab/cadre-core';
 import {
 	decodeNotifierReply, encodeNotifierMessage, NOTIFIER_EXTENSION, NOTIFIER_EXTENSION_ID, NOTIFIER_PROTOCOL,
-	type Notice, type NotifierRequest, type SentRow,
+	type DoneRow, type Notice, type NotifierRequest, noticeDelivery, noticeTaskPrefix,
 } from '@serfab/cadre-notifier';
 import type { NotifierBackend } from '../notifier-model.js';
 import { cadreFail, cadreOk, CadreFailure, type CadreResult } from '../result.js';
@@ -238,17 +238,20 @@ export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOpt
 		async delivery() {
 			try {
 				const h = await handle(false);
-				const rows: SentRow[] = [];
+				let config: string | undefined;
 				for await (const row of h.database.eval(
-					'select Sender, Device, SAppId, At, Ok, Error from notifier.Sent where Device = ? and SAppId = ?',
+					'select Config from notifier.Registration where Device = ? and SAppId = ?',
 					[deviceId(requireNode()), opts.sAppId],
-				)) rows.push(row as unknown as SentRow);
-				const okAt = rows.filter((r) => r.Ok).reduce((m, r) => Math.max(m, Number(r.At)), 0);
-				const failed = rows.filter((r) => !r.Ok).sort((a, b) => Number(b.At) - Number(a.At))[0];
-				return {
-					lastSentAt: okAt || null,
-					lastFailure: failed ? { at: Number(failed.At), message: failed.Error ?? 'not sent' } : null,
-				};
+				)) config = String(row.Config);
+				if (config === undefined) return { lastSentAt: null, lastFailure: null };
+				// Every notice to this address for this app is a task under one key prefix.
+				const prefix = noticeTaskPrefix(config, opts.sAppId);
+				const rows: DoneRow[] = [];
+				for await (const row of h.database.eval(
+					'select Key, Machine, At, Outcome, Detail from notifier.TaskDone where substr(Key, 1, ?) = ?',
+					[prefix.length, prefix],
+				)) rows.push({ ...(row as unknown as DoneRow), At: Number(row.At) });
+				return noticeDelivery(rows);
 			} catch (err) {
 				if (!notInstalled(err)) log.warn('[notifier] delivery not read:', describeThrown(err));
 				return { lastSentAt: null, lastFailure: null };

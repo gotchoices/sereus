@@ -1,6 +1,6 @@
 {
 	"name": "@serfab/cadre-task",
-	"version": "2.5.0",
+	"version": "3.0.0",
 	"type": "module",
 	"description": "Work a Sereus party's machines share: which machine does each task, without coordination, and handing it to the next when one does not finish",
 	"main": "dist/index.js",
@@ -9,12 +9,17 @@
 		"src",
 		"dist",
 		"README.md",
+		"examples",
 		"!**/*.tsbuildinfo"
 	],
 	"exports": {
 		".": {
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
+		},
+		"./schema": {
+			"types": "./dist/schema.d.ts",
+			"import": "./dist/schema.js"
 		},
 		"./node": {
 			"types": "./dist/node/index.d.ts",

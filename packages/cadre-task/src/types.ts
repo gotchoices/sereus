@@ -1,6 +1,6 @@
 /**
  * What a task is, what a task type declares, and what a handler is handed (sereus
- * `docs/design/cadre-task.md`). Stack-free: an app's device and an always-on machine share these.
+ * `docs/cadre/tasks.md`). Stack-free: an app's device and an always-on machine share these.
  */
 
 /** Which of the party's machines may do a task of a type. */
@@ -27,7 +27,7 @@ export interface TaskSpec<P = unknown> {
 	readonly notBefore?: number;
 	/** Epoch ms after which the task is abandoned, done or not. */
 	readonly deadline: number;
-	/** The one machine that may do this task (docs/design/cadre-task.md → "Pinned tasks"). */
+	/** The one machine that may do this task (docs/cadre/tasks.md → "Pinned tasks"). */
 	readonly pinnedTo?: string;
 }
 

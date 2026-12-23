@@ -44,7 +44,7 @@ export function createMemoryTaskStore(): MemoryTaskStore {
 	const workers = new Table<WorkerRow>((r) => r.Machine);
 	const tasks = new Table<TaskRow>((r) => r.Key);
 	const attempts = new Table<AttemptRow>((r) => `${r.Key}\u0000${r.Machine}`);
-	const results = new Table<DoneRow>((r) => `${r.Key}\u0000${r.Machine}`);
+	const results = new Table<DoneRow>((r) => `${r.Key}\u0000${r.Machine}\u0000${r.Outcome}`);
 	const allResults: DoneRow[] = [];
 	const changed = (): void => { for (const l of [...listeners]) l(); };
 	const seesFor = (machine: string) => (writer: string): boolean =>

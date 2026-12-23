@@ -10,18 +10,19 @@
  *
  * It does nothing for a party until one of the party's owner devices turns notices on (installing
  * the `notifier` extension). It needs outbound HTTPS. Options, all optional:
- *   `{ "graceMs": 8000, "debounceMs": 2000 }`.
+ *   `{ "slotMs": 4000, "debounceMs": 2000 }`.
  *
  * ## What it does on an arrival
  *
  * 1. Waits `debounceMs` for more arrivals on strands of the same app, so a burst is one notice.
- * 2. Reads the party's registrations, presence marks and sent records, and plans (`planNotices`):
- *    nobody while one of the person's devices is in the app, a device once until it has been back.
- * 3. Before sending to a device, waits a delay of its own (up to `graceMs`, fixed per machine and
- *    device), then reads the sent records again: when the party has several always-on machines, the
- *    first to send records it and the others, seeing the record, do not send again. Two machines
+ * 2. Reads the party's registrations and presence marks, and plans (`planNotices`): nobody while
+ *    one of the person's devices is in the app, and only devices whose last visit is older than
+ *    the arrival.
+ * 3. Hands each notice to the party's task runner (`@serfab/cadre-task`) as a task every machine
+ *    derives with the same key (`noticeTaskKey`), so one machine sends it. The key changes only
+ *    when the device visits again, so a device is told once until it has been back. Two machines
  *    that cannot reach each other can both send; that duplicate is accepted.
- * 4. Sends, and records the notice (or the failure) for every registration with that address.
+ * 4. The machine whose turn it is plans again, sends, and records the outcome in the task's row.
  * 5. An arrival held back only because a device looked present is planned again once that
  *    presence goes stale, in case the device could not say it left.
  *
@@ -41,26 +42,32 @@ import {
 	type NodeExtensionContext,
 	type NodeExtensionStrandActivity,
 } from '@serfab/cadre-core';
+import type { DoneRow, TaskResult, TaskType } from '@serfab/cadre-task';
+import { startExtensionTaskRunner } from '@serfab/cadre-task/node';
 import {
+	NOTICE_NOT_NEEDED,
+	NOTICE_TASK_TYPE,
 	NOTIFIER_EXTENSION,
+	noticeTaskKey,
+	noticeTaskPrefix,
 	registrationNotice,
 	type RegistrationRow,
 	type SeenRow,
-	type SentRow,
 } from '../extension.js';
-import { NOTIFIER_PRESENT_TTL_MS, planNotices } from '../plan.js';
+import { NOTIFIER_PRESENT_TTL_MS, noticeVisit, planNotices } from '../plan.js';
 import { decodeNotifierRequest, encodeNotifierMessage, NOTIFIER_PROTOCOL } from '../protocol.js';
 import { sendNotice, type NotifierSettings, type Notice } from '../service.js';
 import { notifierFail, type NotifierError, type NotifierResult } from '../result.js';
 import { privateResolution } from './resolve.js';
 
-export { planNotices, NOTIFIER_PRESENT_TTL_MS, NOTIFIER_OWN_WRITE_MS, type NotifierPlan, type NotifierSkip } from '../plan.js';
+export { planNotices, noticeVisit, NOTIFIER_PRESENT_TTL_MS, NOTIFIER_OWN_WRITE_MS, type NotifierPlan, type NotifierSkip } from '../plan.js';
 
 export const hostApiVersion = NODE_EXTENSION_API_VERSION;
 export const definition: ExtensionDefinition = NOTIFIER_EXTENSION;
 
 interface Options {
-	graceMs: number;
+	/** The wait per rank among the party's machines before one sends (cadre-task's slot). */
+	slotMs: number;
 	debounceMs: number;
 	/** How long a presence mark counts; for tests (the app's mark cadence is fixed to the default). */
 	presentTtlMs: number;
@@ -69,18 +76,22 @@ interface Options {
 function readOptions(raw: unknown): Options {
 	const o = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof Options, unknown>>;
 	const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : d);
-	return { graceMs: num(o.graceMs, 8000), debounceMs: num(o.debounceMs, 2000), presentTtlMs: num(o.presentTtlMs, NOTIFIER_PRESENT_TTL_MS) };
-}
-
-/** A small stable hash, for this machine's own delay per device. */
-function spread(text: string, range: number): number {
-	let h = 2166136261;
-	for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
-	return range > 0 ? (h >>> 0) % range : 0;
+	return { slotMs: num(o.slotMs, 4000), debounceMs: num(o.debounceMs, 2000), presentTtlMs: num(o.presentTtlMs, NOTIFIER_PRESENT_TTL_MS) };
 }
 
 /** How long after a presence goes stale an arrival it held back is planned again. */
 const RECHECK_SLACK_MS = 5_000;
+/** How long one machine's send counts before the next machine may send instead: the send's own bound, with room. */
+const NOTICE_ATTEMPT_MS = 30_000;
+/** How long a notice is worth sending after the arrival it reports. */
+const NOTICE_DEADLINE_MS = 60 * 60_000;
+
+/** What a notice task carries: which registration it is for, and the arrival. */
+interface NoticePayload {
+	readonly device: string;
+	readonly sAppId: string;
+	readonly at: number;
+}
 
 /**
  * One run per context. Everything a run holds lives in this call and ends when `ctx.signal`
@@ -90,18 +101,12 @@ const RECHECK_SLACK_MS = 5_000;
  */
 export async function start(ctx: NodeExtensionContext): Promise<void> {
 	const options = readOptions(ctx.options);
-	const me = await senderId(ctx);
-	if (ctx.signal.aborted) return;
 	const db = ctx.database;
 	const timers = new Set<ReturnType<typeof setTimeout>>();
 	let stopped = false;
 	/** Send to a public host only, as resolved here, ending with the run. */
 	const send = (settings: NotifierSettings, notice: Notice) => sendNotice(settings, notice, { signal: ctx.signal, checkHost: privateResolution });
 
-	const sleep = (ms: number) => new Promise<void>((resolve) => {
-		const t = setTimeout(() => { timers.delete(t); resolve(); }, ms);
-		timers.add(t);
-	});
 	const rows = async <T>(sql: string, params: unknown[] = []): Promise<T[]> => {
 		const out: T[] = [];
 		for await (const row of db.eval(sql, params as never)) out.push(row as unknown as T);
@@ -112,8 +117,40 @@ export async function start(ctx: NodeExtensionContext): Promise<void> {
 	const read = async () => ({
 		registrations: (await rows<RegistrationRow>('select * from notifier.Registration')).map((r) => ({ ...r, At: Number(r.At) })),
 		seen: (await rows<SeenRow>('select * from notifier.Seen')).map((r) => ({ ...r, At: Number(r.At), Present: Number(r.Present) })),
-		sent: (await rows<SentRow>('select * from notifier.Sent')).map((r) => ({ ...r, At: Number(r.At), Ok: Number(r.Ok) })),
 	});
+	const plan = (state: Awaited<ReturnType<typeof read>>, sAppId: string | undefined, at: number) =>
+		planNotices({ ...state, reported: [...reported.values()], ...(sAppId !== undefined ? { sAppId } : {}), at, now: Date.now(), presentTtlMs: options.presentTtlMs });
+	/** The task rows of every notice to one address for one app. */
+	const noticeResults = async (config: string, sAppId: string): Promise<DoneRow[]> => {
+		const prefix = noticeTaskPrefix(config, sAppId);
+		return rows<DoneRow>('select * from notifier.TaskDone where substr(Key, 1, ?) = ?', [prefix.length, prefix]);
+	};
+
+	/** The machine whose turn it is: plan again, since the person may have come back meanwhile, then send. */
+	const handleNotice = async (payload: NoticePayload): Promise<TaskResult> => {
+		const state = await read();
+		const now = plan(state, payload.sAppId, payload.at);
+		const reg = now.notify.find((r) => r.Device === payload.device && r.SAppId === payload.sAppId);
+		if (!reg) {
+			const why = now.skipped.find((s) => s.device === payload.device && s.sAppId === payload.sAppId)?.why ?? 'unregistered';
+			return { outcome: 'done', detail: `${NOTICE_NOT_NEEDED}: ${why}` };
+		}
+		const { settings, notice } = registrationNotice(reg);
+		const result = await send(settings, notice);
+		if (result.ok) {
+			ctx.log('notice sent to %s (%s)', reg.Device.slice(-8), reg.SAppId);
+			return { outcome: 'done' };
+		}
+		ctx.warn('notice to %s failed: %s', reg.Device.slice(-8), failureDetail(result.error));
+		return { outcome: 'failed', detail: result.error.message };
+	};
+	const noticeType: TaskType<NoticePayload> = {
+		name: NOTICE_TASK_TYPE,
+		attemptMs: NOTICE_ATTEMPT_MS,
+		handle: (task) => handleNotice(task.payload),
+	};
+	const runner = await startExtensionTaskRunner(ctx, { types: [noticeType], slotMs: options.slotMs });
+	if (ctx.signal.aborted) return;
 
 	// An arrival held back while a device looked present, planned again when that presence goes
 	// stale: the device's "left" mark often arrives only at its next start.
@@ -132,6 +169,7 @@ export async function start(ctx: NodeExtensionContext): Promise<void> {
 		rechecks.set(key, timer);
 	};
 
+	/** Plan, and hand each notice due to the runner under the key every machine computes for it. */
 	const evaluate = async (sAppId: string | undefined, at: number): Promise<void> => {
 		const state = await read();
 		// What the decision saw. With the extension's gate closed (a party machine out of reach)
@@ -139,35 +177,21 @@ export async function start(ctx: NodeExtensionContext): Promise<void> {
 		// device wrote: say so, since an empty plan otherwise logs nothing at all (sereus#95).
 		ctx.log('evaluating an arrival: %d registration(s), reads served locally: %s',
 			state.registrations.length, ctx.offline.queueState().readsServedLocally);
-		const plan = planNotices({ ...state, reported: [...reported.values()], ...(sAppId !== undefined ? { sAppId } : {}), at, now: Date.now(), presentTtlMs: options.presentTtlMs });
-		for (const s of plan.skipped) ctx.log('notice skipped for %s (%s): %s', s.device.slice(-8), s.sAppId, s.why);
-		if (plan.recheckAt !== undefined) recheck(sAppId, at, plan.recheckAt);
-		await Promise.all(plan.notify.map(async (reg) => {
-			await sleep(spread(`${me}|${reg.Device}|${reg.SAppId}`, options.graceMs));
-			if (stopped) return;
-			// Another machine of the party may have sent it meanwhile.
-			const again = await read();
-			const replan = planNotices({ ...again, reported: [...reported.values()], sAppId: reg.SAppId, at, now: Date.now(), presentTtlMs: options.presentTtlMs });
-			if (!replan.notify.some((r) => r.Device === reg.Device && r.SAppId === reg.SAppId)) {
-				ctx.log('notice for %s already sent by another machine', reg.Device.slice(-8));
-				return;
+		const planned = plan(state, sAppId, at);
+		for (const s of planned.skipped) ctx.log('notice skipped for %s (%s): %s', s.device.slice(-8), s.sAppId, s.why);
+		if (planned.recheckAt !== undefined) recheck(sAppId, at, planned.recheckAt);
+		for (const reg of planned.notify) {
+			const visit = noticeVisit(reg, state.registrations, state.seen);
+			const visitPrefix = `${noticeTaskPrefix(reg.Config, reg.SAppId)}${visit}:`;
+			const forVisit = (await noticeResults(reg.Config, reg.SAppId)).filter((r) => r.Key.startsWith(visitPrefix));
+			if (forVisit.some((r) => r.Outcome === 'done')) {
+				ctx.log('notice for %s already sent since its last visit', reg.Device.slice(-8));
+				continue;
 			}
-			const { settings, notice } = registrationNotice(reg);
-			const result = await send(settings, notice);
-			if (stopped) return;
-			const when = Date.now();
-			const error = result.ok ? null : result.error.message;
-			if (result.ok) ctx.log('notice sent to %s (%s)', reg.Device.slice(-8), reg.SAppId);
-			else ctx.warn('notice to %s failed: %s', reg.Device.slice(-8), failureDetail(result.error));
-			// Recorded for every registration with this address: they were all told by this one notice.
-			const sharing = again.registrations.filter((r) => r.Config === reg.Config && r.SAppId === reg.SAppId);
-			for (const r of sharing) {
-				await db.exec(
-					'insert or replace into notifier.Sent (Sender, Device, SAppId, At, Ok, Error) values (?, ?, ?, ?, ?, ?)',
-					[me, r.Device, r.SAppId, when, result.ok ? 1 : 0, error],
-				);
-			}
-		}));
+			const round = new Set(forVisit.filter((r) => r.Outcome === 'abandoned').map((r) => r.Key)).size;
+			const key = noticeTaskKey(reg.Config, reg.SAppId, visit, round);
+			runner.derive({ type: NOTICE_TASK_TYPE, key, payload: { device: reg.Device, sAppId: reg.SAppId, at }, deadline: at + NOTICE_DEADLINE_MS });
+		}
 	};
 
 	// Arrivals close together, per app, become one evaluation.
@@ -222,16 +246,7 @@ export async function start(ctx: NodeExtensionContext): Promise<void> {
 		else ctx.warn('test notice for %s not sent: %s', from.peerId.slice(-8), failureDetail(result.error));
 		return encodeNotifierMessage(remoteTestReply(result));
 	});
-	if (!stopped) ctx.log('notifier running (sender %s)', me);
-}
-
-/** This machine's name in the `Sent` rows; not a secret, just distinct from the party's other machines. */
-async function senderId(ctx: NodeExtensionContext): Promise<string> {
-	const kept = await ctx.local.get('sender');
-	if (kept) return kept;
-	const made = `s${[...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
-	await ctx.local.set('sender', made);
-	return made;
+	if (!stopped) ctx.log('notifier running (machine %s)', ctx.peerId.slice(-8));
 }
 
 /** A failure for this machine's log: its message, and what was thrown when something was. */

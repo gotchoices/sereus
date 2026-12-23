@@ -1,5 +1,5 @@
 /**
- * The order of machines for a task, by rendezvous hashing (docs/design/cadre-task.md → "Who does a
+ * The order of machines for a task, by rendezvous hashing (docs/cadre/tasks.md → "Who does a
  * task"): each machine's score is a hash of the affinity key and the machine id, highest first.
  * Every machine computes the same order from the same inputs, with no messages.
  */

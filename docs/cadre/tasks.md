@@ -1,0 +1,139 @@
+# Cadre tasks
+
+Built as `@serfab/cadre-task`, on the [extension](extensions.md) mechanism. How an app uses it, with examples, is in [its README](../../packages/cadre-task/README.md).
+
+Some work belongs to a party rather than to one of its machines: telling a person that a message arrived while their phone is off, or answering a request another party sent while the person is away. One of the party's always-on machines should do each piece of such work, while any of them is up, without the machines spending effort agreeing on who does it. A **task** is one such piece of work. The package decides which machine does a task, lets the next one do it when the first does not finish, and records the outcome. Sereus defines what a task is and how it is assigned; the app defines what its tasks do.
+
+The [notifier](notifier.md) sends each notice as a task. Parts not built yet (a claim that prevents duplicates, messages that speed up the hand-off, and running an app's code on a machine whose operator did not install it) are in [the design](../design/cadre-task.md).
+
+## What it promises
+
+- **Any eligible machine that is up can do a task.** No machine is assigned in advance. If only two of a party's machines are up, one of those two does it.
+- **The machines choose without exchanging messages.** Each one works out the same order of machines for a task from data all of them hold, and acts when its turn comes.
+- **A task that one machine starts and does not finish is done by the next.**
+- **A task is done at least once** before its deadline, while one eligible machine is up for long enough. It is done once in the normal case; [what "once" means](#what-once-means) says when it can be done twice.
+
+## What a task is
+
+A task has:
+
+- **a type**, which names the app's handler;
+- **a key**, which identifies the task: two machines that mean the same task use the same key;
+- **an affinity key**, which decides the order of machines ([who does a task](#who-does-a-task)); it is the task key unless the app gives another;
+- **a payload**, which is the handler's own data;
+- **a not-before time and a deadline**: no machine acts before the first, and the task is given up after the second;
+- **an eligibility**: always-on machines (the default), any machine of the party that runs the handler, or one named machine ([pinned tasks](#pinned-tasks)).
+
+A task type also sets how long one machine's attempt counts, and how many machines may fail the task before it is given up (by default, every eligible machine once).
+
+### Derived and recorded tasks
+
+A task arises in one of two ways, and the runner treats them alike once it has them.
+
+- **Derived.** Every machine computes the task, with the same key, from data all of them hold: an arrival on a strand, a row in a replicated table. Nobody writes the task down. The notifier's tasks are derived.
+- **Recorded.** A machine or a device writes a `TaskRecord` row. A phone can leave work for the party's machines before it sleeps; a machine that received a request from outside can hand the work to whichever machine should do it.
+
+A recorded task costs a written row and the time it takes to replicate. A derived task costs neither, so an app derives a task when it can. A derived task with no not-before time counts its turns from when each machine derived it, so an app that can give one from the data, such as an arrival's time, makes the machines' turns line up more closely.
+
+## Who does a task
+
+Every machine ranks the eligible machines for a task by rendezvous hashing: each machine's score is a SHA-256 hash of the affinity key and the machine's peer id, and the machines are taken in descending order of score. Every machine computes the same order, because the inputs are the same everywhere.
+
+Each machine waits its turn before acting: the machine ranked `r`, counting from 0, waits `r` slots past the task's not-before time. A slot is 4 s unless the app or task type sets another. When its turn comes the machine reads what the others have recorded about the task ([doing a task](#doing-a-task)), and acts only if nobody has done the task and nobody is doing it.
+
+Because the affinity key differs from task to task, so does the order, and work spreads evenly over the party's machines. An app that wants related tasks done by one machine gives them one affinity key.
+
+### Why rendezvous hashing and not a ring
+
+A ring of machine addresses assigns each task to the machine whose address follows the task's hash. Rendezvous hashing does the same job better at a party's size, which is a few machines:
+
+- **The load is even.** With three machines on a ring, the gaps between addresses are uneven, and one machine can own most of the ring.
+- **The next machine is defined.** The order of every machine comes from one calculation, so the machine that takes over from the first is the second in that order.
+- **A change of membership moves only that machine's tasks.** Adding or removing a machine leaves the order of the others unchanged.
+
+Optimystic's own coordinator choice (`findCoordinator`) is not used: its view comes from routing, which is not authenticated, includes the party's phones, and can differ between two machines.
+
+### Which machines are counted
+
+The eligible machines are those with a `TaskWorker` row ([tables](#tables)) that runs the task's type and, for the default eligibility, declares itself always on. A machine always counts itself, whether or not its own row has replicated back to it.
+
+A machine does not know which of the others are up, so the order includes machines that are down, and each one ranked above the first machine that is up delays the task by one slot.
+
+## Tables
+
+An app places the task tables (`TASK_TABLES`) inside its own extension's schema, so every machine of the party reads them ([control database extensions](extensions.md)). Keeping them in the app's extension, rather than one of the package's own, keeps the party's consent per app and one app's tasks out of another's sight. A change to the task tables is a change to the app's schema, so the app raises its extension's version when `TASK_TABLES_VERSION` changes.
+
+| Table | Key | Written by | Holds |
+|---|---|---|---|
+| `TaskWorker` | machine | that machine | the task types it runs, whether it is always on, when it started |
+| `TaskRecord` | task key | whoever records the task | type, affinity key, payload, not-before, deadline, the machine it is pinned to |
+| `TaskAttempt` | task key, machine | the machine attempting | when it started, and until when the attempt counts |
+| `TaskDone` | task key, machine, outcome | that machine | when, the outcome (`done`, `failed` or `abandoned`), and a detail |
+
+Each row has one writer, as [give each row one writer](extensions.md#give-each-row-one-writer) recommends, except a `TaskRecord` row two machines record with the same key, which describes the same task either way. `TaskDone` is keyed by outcome as well, so a machine that records a task given up keeps the failure it recorded before.
+
+## Doing a task
+
+When a machine's turn comes:
+
+1. It reads the task's `TaskDone` rows. If one says the task was done or given up, it stops.
+2. It reads the task's `TaskAttempt` rows. If another machine's attempt still counts, it waits for that attempt to end and then decides again.
+3. It writes its own `TaskAttempt` row, runs the handler, and writes a `TaskDone` row with the outcome. A handler that throws has failed.
+
+The handler runs under an abort signal that fires when its attempt's time runs out or the runner stops.
+
+### When a machine does not finish
+
+- **A machine that dies during an attempt** leaves a row that stops counting when its time runs out. The machines that have not tried then take turns from that moment, in the same order.
+- **A machine that fails** records it, and the machines that have not tried take turns from that moment, without waiting out the failed attempt. A machine that failed a task does not try it again.
+- **A machine whose own attempt ran out**, because it restarted during it, may try again.
+- **A task given up**: once the allowed number of machines have failed it, or its deadline has passed, the machines record it `abandoned`, taking turns in the same order so that normally one row is written.
+
+A runner re-reads recorded tasks once a minute even when it heard no change, because a table watch can miss the first rows a table receives on a machine ([what it hears and does not hear](control-convergence.md#what-it-hears-and-does-not-hear)).
+
+### Pinned tasks
+
+Some work can be done by only one machine, because only that machine holds what it needs, such as a key. A pinned task names that machine as its only eligible one. Only that machine follows the task, so if it is down the task waits for it; nobody records the task given up until that machine comes back.
+
+An app that signs for the party can avoid needing a claim by giving each machine its own key:
+
+- the first step is a derived task, done by whichever machine's turn comes first, which signs with its own key;
+- if two machines both do it, the other parties see two alternatives from the party and use one;
+- the steps after it are pinned to the machine whose key was used;
+- work that needs no key, such as copying another party's signed facts or recording an outcome, stays unpinned, so any machine does it.
+
+If the pinned machine dies, nobody else signs for the party in that piece of work, and the app's protocol ends it the way it ends work with a silent participant.
+
+## What "once" means
+
+The runner promises that a task is done at least once. It does not promise at most once, because two things can produce a duplicate:
+
+- **Machines that cannot see each other's rows in time.** Two machines that cannot reach each other each see no `TaskAttempt` row, and each act. So can two that are connected, if a row takes longer than a slot to replicate.
+- **A machine that dies after the work and before its `TaskDone` row.** The next machine does the work again. For work outside the party's databases, such as an HTTPS request to a notification service, nothing can prevent this.
+
+So a handler is written so that doing its work twice is harmless:
+
+- **work in a database** is keyed by the task key, or by what it is, so that a second write collides with the first instead of adding a row;
+- **work outside the databases** is either harmless twice, like a second notice, or carries the task key so the receiver can discard the second.
+
+## Where a handler runs
+
+A handler receives the task and a context, and reaches nothing else: the context gives the machine's id, a clock, logging and the abort signal, and anything more is what the app gave the task type when it built it. The same handler therefore runs:
+
+- **on a cadron**, in the app's own [extension package](extensions.md#packages-an-operator-loads-on-a-machine), which starts a runner with `startExtensionTaskRunner` from its `start`. The machine is named by its control peer id and counted as always on, since only always-on machines load packages;
+- **in the app** on a device, with `createTaskRunner` over the app's extension handle (`createQuereusTaskStore`). A device declares itself not always on, so it does only tasks whose type allows any machine, and can still record tasks for the cadrons.
+
+## Limits and accepted tradeoffs
+
+- **A duplicate is possible.** When machines cannot see each other's rows within a slot, or one dies between its work and its `TaskDone` row, a task is done twice. Handlers are written to make that harmless. Revisit if a task type appears whose work cannot be made harmless twice: [an exclusive policy](../design/cadre-task.md#an-exclusive-policy) is the design for it.
+- **A machine that is down costs a slot.** The package context reports nothing about which of the party's other machines are reachable, so each one ranked above the first machine that is up delays a task. Revisit when the context reports reachability.
+- **A `TaskWorker` row outlives its machine.** A machine removed from the party, or one that stopped running the app's package, stays in the order and costs its slot. Revisit with reachability above, which would let the runner drop machines the party no longer authorizes.
+- **Every `TaskAttempt` and `TaskDone` row is a control-network commit,** which every machine of the party, phones included, stores. This suits tasks that happen a few times an hour, not many per second. Revisit if an app needs that rate.
+- **Rows are not removed.** Optimystic cannot drop a collection, and deleting old rows leaves tombstones, so the tables grow with the number of tasks.
+- **A pinned task waits for its machine,** and is recorded given up only once that machine comes back.
+
+## Open questions
+
+- Whether a short task needs a `TaskAttempt` row, or a `TaskDone` row read at the machine's turn is enough.
+- How long `TaskDone` rows are kept, and whether they are removed.
+- Whether a task type may give machines different weights, for example to favour a home server over a rented one.
