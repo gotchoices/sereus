@@ -94,6 +94,7 @@ An index of the documentation by task and by folder. Every reader starts with [C
 [`design/`](design/) holds designs that are not built. Each begins with a banner saying so, and nothing in them describes shipped behaviour.
 
 - [Cadre control consistency model](design/control-consistency.md): committing control changes locally and replicating afterwards.
+- [Cadre tasks](design/cadre-task.md): choosing which of a party's machines does a piece of work, without coordination, and handing it on when that machine does not finish.
 - [Sereus push network](design/push-network.md): waking phones without giving each node an app's push credentials.
 - [Strand contracts](design/strand-contracts.md): human agreements attached to strands.
 
