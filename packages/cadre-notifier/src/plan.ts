@@ -44,8 +44,8 @@ export interface NotifierPlan {
  *   write, and they are looking anyway. (An arrival carries no writer identity, so this is the
  *   stand-in for "not your own write".) `recheckAt` says when to plan it again.
  * - A device is told only of an arrival newer than its last visit. That it is told once per visit
- *   is the notice task's key ({@link noticeVisit}): the plan names who is due, and a machine that
- *   finds the task for that visit already done sends nothing.
+ *   is decided by the machine whose turn it is to send ({@link noticeVisit}): the plan names who is
+ *   due.
  * - An arrival just after a device's last mark is taken as that device's own write.
  * - Two registrations with one address get one notice.
  */
@@ -102,13 +102,24 @@ export function planNotices(input: {
 	return plan;
 }
 
+/** A device's mark of being in an app or leaving it, by the device's own clock. */
+export interface VisitMark {
+	Device: string;
+	SAppId: string;
+	At: number;
+}
+
 /**
- * The visit a notice for `registration` follows: the latest `Seen` mark among the registrations
- * sharing its address and app, or when they registered. Only replicated rows count, not what a
- * device told one machine directly, so every machine of the party computes the same visit and
- * hence the same notice task.
+ * The visit a notice for `registration` follows: the latest mark among the registrations sharing
+ * its address and app, or when they registered. `marks` are the `Seen` rows and what devices told
+ * this machine directly, all by the device's clock, so a visit compares with the one a notice was
+ * sent for (`noticeSentVisit`) without mixing clocks. Machines may disagree on it, since
+ * their views of `Seen` lag differently; it is not part of the notice task's key for that reason.
  */
-export function noticeVisit(registration: RegistrationRow, registrations: readonly RegistrationRow[], seen: readonly SeenRow[]): number {
+export function noticeVisit(registration: RegistrationRow, registrations: readonly RegistrationRow[], marks: readonly VisitMark[]): number {
 	const sharing = registrations.filter((r) => r.Config === registration.Config && r.SAppId === registration.SAppId);
-	return Math.max(...sharing.map((r) => seen.find((s) => s.Device === r.Device && s.SAppId === r.SAppId)?.At ?? r.At));
+	const latest = (r: RegistrationRow) => marks
+		.filter((m) => m.Device === r.Device && m.SAppId === r.SAppId)
+		.reduce((at, m) => Math.max(at, m.At), r.At);
+	return Math.max(...sharing.map(latest));
 }

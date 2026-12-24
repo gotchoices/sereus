@@ -4,9 +4,10 @@
  * the party's own machines can open it, and the cadron knows the caller by its peer id, so a
  * request never names its device.
  *
- * - `presence`: the device came to the app or left it. Held in memory by the cadron, newer than
- *   the durable `Seen` mark the device could not write in time (a phone leaving is suspended
- *   before a queued write goes out). One round trip, so it fits in the moments a phone has.
+ * - `presence`: the device came to the app or left it, and when by its own clock (`at`, the time
+ *   its `Seen` row carries). Held in memory by the cadron, newer than the durable `Seen` mark the
+ *   device could not write in time (a phone leaving is suspended before a queued write goes out).
+ *   One round trip, so it fits in the moments a phone has.
  * - `test`: send a test notice through this cadron, to settings not yet saved: proves the cadron
  *   can reach the service, not only the device.
  *
@@ -19,7 +20,7 @@ import type { NotifierError, NotifierResult } from './result.js';
 export const NOTIFIER_PROTOCOL = 'notifier/1.0.0';
 
 export type NotifierRequest =
-	| { kind: 'presence'; sAppId: string; present: boolean }
+	| { kind: 'presence'; sAppId: string; present: boolean; at: number }
 	| { kind: 'test'; settings: NotifierSettings; notice: Notice };
 
 /** The reply: done, or why not (an error without its cause, which does not cross the wire). */
@@ -43,8 +44,8 @@ export function decodeNotifierRequest(bytes: Uint8Array): NotifierRequest | null
 	let m: Record<string, unknown>;
 	try { m = JSON.parse(decoder.decode(bytes)) as Record<string, unknown>; } catch { return null; }
 	if (!m || typeof m !== 'object') return null;
-	if (m.kind === 'presence' && text(m.sAppId, 200) && typeof m.present === 'boolean') {
-		return { kind: 'presence', sAppId: m.sAppId, present: m.present };
+	if (m.kind === 'presence' && text(m.sAppId, 200) && typeof m.present === 'boolean' && typeof m.at === 'number' && Number.isFinite(m.at)) {
+		return { kind: 'presence', sAppId: m.sAppId, present: m.present, at: m.at };
 	}
 	if (m.kind === 'test') {
 		const s = m.settings as Record<string, unknown> | undefined;

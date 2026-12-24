@@ -126,31 +126,51 @@ export function noticeTaskPrefix(config: string, sAppId: string): string {
 }
 
 /**
- * The key of the notice for one address, app and visit. Every machine of the party computes the
- * same key from the replicated rows, so one machine sends it. A new visit gives a new key, which is
- * what "once, then not again until it has been back" rests on. `round` is {@link noticeRound}.
+ * The key of the next notice to one address for one app: its prefix and a round. A cadron's view
+ * of the device's `Seen` row can lag the others' by the whole time the device is away, so the
+ * visit is not in the key; only the task rows cadrons write are ({@link noticeRound}). Whether the
+ * notice is still due for the device's last visit is decided by the machine whose turn it is
+ * ({@link noticeSentVisit}).
  */
-export function noticeTaskKey(config: string, sAppId: string, visit: number, round: number): string {
-	return `${noticeTaskPrefix(config, sAppId)}${visit}:${round}`;
+export function noticeTaskKey(config: string, sAppId: string, round: number): string {
+	return `${noticeTaskPrefix(config, sAppId)}${round}`;
 }
 
 /** What a notice task's handler records when the notice was no longer needed by its turn. */
 export const NOTICE_NOT_NEEDED = 'not needed';
+/** What a sent notice's row records, followed by the device visit it follows (the device's clock). */
+export const NOTICE_SENT_FOR_VISIT = 'sent for visit ';
 
 function wasSent(row: DoneRow): boolean {
 	return row.Outcome === 'done' && !row.Detail?.startsWith(NOTICE_NOT_NEEDED);
 }
 
+/** The detail a sent notice records: the visit it follows. */
+export function noticeSentDetail(visit: number): string {
+	return `${NOTICE_SENT_FOR_VISIT}${visit}`;
+}
+
 /**
- * The round of the next notice for one visit, from the `TaskDone` rows under its address's prefix,
- * or undefined when a notice for that visit already went. Each task that ended without a notice,
- * given up or not needed by its turn, uses up a round, so a later arrival gets a key of its own.
+ * The round of the next notice to one address, from the `TaskDone` rows under its prefix: how many
+ * of its tasks are settled, sent or not. Only cadrons write those rows, so cadrons that can reach
+ * each other agree on it.
  */
-export function noticeRound(rows: readonly DoneRow[], config: string, sAppId: string, visit: number): number | undefined {
-	const visitPrefix = `${noticeTaskPrefix(config, sAppId)}${visit}:`;
-	const forVisit = rows.filter((r) => r.Key.startsWith(visitPrefix));
-	if (forVisit.some(wasSent)) return undefined;
-	return new Set(forVisit.filter((r) => r.Outcome !== 'failed').map((r) => r.Key)).size;
+export function noticeRound(rows: readonly DoneRow[]): number {
+	return new Set(rows.filter((r) => r.Outcome !== 'failed').map((r) => r.Key)).size;
+}
+
+/**
+ * The latest device visit a notice was sent for, from the `TaskDone` rows under one address's
+ * prefix, or undefined when none records one. A device whose last visit is no later has been told.
+ */
+export function noticeSentVisit(rows: readonly DoneRow[]): number | undefined {
+	let latest: number | undefined;
+	for (const r of rows) {
+		if (r.Outcome !== 'done' || !r.Detail?.startsWith(NOTICE_SENT_FOR_VISIT)) continue;
+		const visit = Number(r.Detail.slice(NOTICE_SENT_FOR_VISIT.length));
+		if (Number.isFinite(visit) && (latest === undefined || visit > latest)) latest = visit;
+	}
+	return latest;
 }
 
 /**

@@ -7,12 +7,12 @@
  *
  * What it protects: one notice per arrival burst, none while a device is in the app, a device told
  * once until it has been back, and every send (or failure) recorded in the notice task's row,
- * where the devices read it.
+ * where the devices read it. Two cadrons whose views differ: `two-cadrons.spec.ts`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Database } from '@quereus/quereus';
 import type { NodeExtensionContext, NodeExtensionStrandActivity } from '@serfab/cadre-core';
-import { decodeNotifierReply, encodeNotifierMessage, NOTIFIER_EXTENSION, NOTIFIER_PROTOCOL, noticeDelivery, type DoneRow, type NotifierRequest } from '../src/index.js';
+import { decodeNotifierReply, encodeNotifierMessage, NOTIFIER_EXTENSION, NOTIFIER_PROTOCOL, noticeDelivery, noticeSentDetail, type DoneRow, type NotifierRequest } from '../src/index.js';
 import * as pkg from '../src/node/index.js';
 
 // Every name resolves to a public documentation address (TEST-NET-3).
@@ -121,8 +121,9 @@ describe('the notifier package', () => {
 		const { base, received } = service();
 		const db = await extensionDb();
 		const { ctx, arrive } = context(db);
-		await register(db, 'phone', `ntfys://${base}/sereus-topic`, Date.now() - 60_000);
-		await seen(db, 'phone', Date.now() - 60_000, false);
+		const visit = Date.now() - 60_000;
+		await register(db, 'phone', `ntfys://${base}/sereus-topic`, visit);
+		await seen(db, 'phone', visit, false);
 		await pkg.start(ctx);
 
 		arrive({}); arrive({}); arrive({});
@@ -133,7 +134,7 @@ describe('the notifier package', () => {
 		expect(received[0]!.body).toBe('Something new arrived');
 		const rows = await sent(db);
 		expect(rows).toHaveLength(1);
-		expect(rows[0]).toMatchObject({ Machine: '12D3KooWcadron', Outcome: 'done', Detail: null });
+		expect(rows[0]).toMatchObject({ Machine: '12D3KooWcadron', Outcome: 'done', Detail: noticeSentDetail(visit) });
 		expect(noticeDelivery(rows).lastSentAt).toBe(rows[0]!.At);
 
 		// Not again until the device has been back.
@@ -184,7 +185,7 @@ describe('the notifier package', () => {
 		const reads: string[] = [];
 		const evalSql = db.eval.bind(db);
 		db.eval = ((sql: string, ...rest: unknown[]) => { reads.push(sql); return (evalSql as (...a: unknown[]) => unknown)(sql, ...rest); }) as typeof db.eval;
-		await call({ kind: 'presence', sAppId: 'chat', present: true }, 'phone');
+		await call({ kind: 'presence', sAppId: 'chat', present: true, at: Date.now() }, 'phone');
 		await settle(50);
 		expect(reads.some((sql) => /from notifier\.Registration/.test(sql))).toBe(true);
 	});
@@ -196,7 +197,7 @@ describe('the notifier package', () => {
 		await register(db, 'phone', `ntfys://${base}/a`, Date.now() - 60_000);
 		await seen(db, 'phone', Date.now() - 60_000, true);
 		await pkg.start(ctx);
-		expect(await call({ kind: 'presence', sAppId: 'chat', present: false }, 'phone')).toEqual({ ok: true, value: undefined });
+		expect(await call({ kind: 'presence', sAppId: 'chat', present: false, at: Date.now() }, 'phone')).toEqual({ ok: true, value: undefined });
 		arrive({ at: new Date(Date.now() + 20_000) });
 		await settle();
 		expect(received).toHaveLength(1);
@@ -209,7 +210,7 @@ describe('the notifier package', () => {
 		await register(db, 'phone', `ntfys://${base}/a`, Date.now() - 60_000);
 		await seen(db, 'phone', Date.now() - 60_000, false);
 		await pkg.start(ctx);
-		await call({ kind: 'presence', sAppId: 'chat', present: true }, 'tablet');
+		await call({ kind: 'presence', sAppId: 'chat', present: true, at: Date.now() }, 'tablet');
 		arrive({ at: new Date(Date.now() + 20_000) });
 		await settle();
 		expect(received).toEqual([]);
@@ -255,10 +256,10 @@ describe('the notifier package', () => {
 		await pkg.start(ctx);
 		arrive({ at: new Date(Date.now() + 20_000) });
 		await settle(70);
-		await call({ kind: 'presence', sAppId: 'chat', present: true }, 'tablet');
+		await call({ kind: 'presence', sAppId: 'chat', present: true, at: Date.now() }, 'tablet');
 		await settle(2_500);
 		expect(received).toEqual([]);
-		await call({ kind: 'presence', sAppId: 'chat', present: false }, 'tablet');
+		await call({ kind: 'presence', sAppId: 'chat', present: false, at: Date.now() }, 'tablet');
 		arrive({ at: new Date(Date.now() + 60_000) });
 		await settle(2_700);
 		expect(received).toHaveLength(1);

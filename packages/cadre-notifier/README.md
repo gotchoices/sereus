@@ -26,6 +26,8 @@ Apps don't use this package directly: cadre-client's notifier model re-exports t
       options: { slotMs: 4000, debounceMs: 2000 }   # optional
   ```
 
+  `slotMs` is how long each cadron waits for the one ranked above it before sending itself. Keep it at the default on a real party: under 2 s, one cadron's attempt may not reach another in time, and both send (the package warns of it at start).
+
 It does nothing for a cadre until one of its owner devices turns notices on, which installs the `notifier` extension. It needs outbound HTTPS to the notification services, and sends only to https addresses on public hosts ([Where a notice may go](https://github.com/gotchoices/sereus/blob/master/docs/cadre/notifier.md#where-a-notice-may-go)).
 
 The package logs its decisions under `DEBUG=sereus:cadre:node-extension-host` (who was told, who was skipped and why) and its failures as warnings.

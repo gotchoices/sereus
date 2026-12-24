@@ -89,9 +89,10 @@ describe('the notifier backend, to cadrons', () => {
 		const { node, peers, heard } = fakeNode(() => ({ ok: true, value: undefined }));
 		const backend = createExtensionNotifierBackend({ node: () => node, sAppId: 'chat', notice, log: { warn: () => undefined } });
 		peers.push('cadron-a');
-		await backend.seen(Date.now(), true);
+		const at = Date.now() - 1_000;
+		await backend.seen(at, true);
 		await settle();
-		expect(heard).toEqual([{ peer: 'cadron-a', request: { kind: 'presence', sAppId: 'chat', present: true } }]);
+		expect(heard, 'with the time the Seen row carries').toEqual([{ peer: 'cadron-a', request: { kind: 'presence', sAppId: 'chat', present: true, at } }]);
 
 		peers.push('cadron-b');
 		backend.resendPresence();
