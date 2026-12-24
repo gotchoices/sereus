@@ -212,8 +212,8 @@ it declared, because a later version of a schema cannot drop a table
   `debt-notifier-follow-ups`.
 - **A cadron that reaches no other machine of the party reads its own view.** An extension's
   database is always in offline mode, and its gate is closed while this machine reaches none of the
-  party's other machines, so a read then is served from this machine's view without a refresh. With
-  the device away, that is a cadron whose sibling cadrons are down or out of reach. A registration
+  party's other machines, so a read then is served from this machine's view without a refresh:
+  with the device away, a cadron whose sibling cadrons are down. A registration
   the device wrote is seen only once a read has refreshed after it landed: the package reads on
   every presence message, which arrives only while the device is reachable. A cadron that starts,
   or restarts, in that state, and has not refreshed since the registration, sends nothing until the
