@@ -56,7 +56,7 @@ import type { ExtensionDefinition, ExtensionHandle } from './extension-manager.j
  * {@link NodeExtensionModule.hostApiVersion}; anything else is refused at load, because a package
  * built against another release's context would read fields that are not there.
  */
-export const NODE_EXTENSION_API_VERSION = 1;
+export const NODE_EXTENSION_API_VERSION = 2;
 
 /** What a loaded extension package's module must export. */
 export interface NodeExtensionModule {
@@ -125,6 +125,27 @@ export interface NodeExtensionContext {
 	 * version, as in `notify/1.0.0`.
 	 */
 	registerProtocol(name: string, handler: NodeExtensionRequestHandler): Promise<void>;
+	/**
+	 * The party's other machines this one can reach now, by control peer id: connected, identified
+	 * as serving the party's control database, and members of the party. Phones are among them
+	 * while they are connected; a machine this one cannot reach is not.
+	 */
+	siblings(): readonly string[];
+	/**
+	 * Called with the new {@link siblings} whenever a machine joins or leaves them. Returns an
+	 * unsubscribe; every listener is dropped when the package is stopped. A listener that throws
+	 * disables this package, as an {@link onStrandActivity} listener's throw does.
+	 */
+	onSiblingsChanged(listener: (siblings: readonly string[]) => void): () => void;
+	/**
+	 * Send one request to this extension's `name` protocol on `peerId`, one of {@link siblings},
+	 * and return its reply (docs/cadre/extensions.md → "One request/response protocol per name").
+	 * Throws when `peerId` is not a sibling, does not run this package, the handler there throws,
+	 * or no reply arrives within `timeoutMs`. That defaults to two round trips at the node's
+	 * declared link round trip, which leaves the handler there no time of its own: a handler that
+	 * does work before answering needs a longer `timeoutMs`.
+	 */
+	call(peerId: string, name: string, request: Uint8Array, options?: { readonly timeoutMs?: number }): Promise<Uint8Array>;
 	log(message: string, ...args: unknown[]): void;
 	warn(message: string, ...args: unknown[]): void;
 	/** Aborted when the package is being stopped, before {@link NodeExtensionModule.stop} is called. */

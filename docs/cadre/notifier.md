@@ -172,8 +172,8 @@ it declared, because a later version of a schema cannot drop a table
     `@serfab/cadre-task` runner, that sends.
 - **cadre-client**, the app's side, depending on cadre-notifier's shared entry and re-exporting it:
   the per-device model (`notifier-model.ts`), its backend over the extension and the protocol
-  (`sereus/notifier-backend.ts`), and the caller's half of an extension protocol
-  (`sereus/extension-call.ts`). An app turns it on by passing `notice` and `notifierSAppId` to
+  (`sereus/notifier-backend.ts`), and calls to the package on a cadron
+  (`sereus/extension-call.ts`, over cadre-core's `callExtensionProtocol`). An app turns it on by passing `notice` and `notifierSAppId` to
   `createCadreClient` ([the cadre client](cadre-client.md#notices)).
 - **cadre-core:** nothing notifier-specific; the 2.3 extension mechanism and node packages.
 - **cadre-host:** depends on cadre-notifier and loads it on every node by default
@@ -218,10 +218,10 @@ it declared, because a later version of a schema cannot drop a table
 - **Notice records grow.** Each notice adds task rows that every machine of the party stores and
   nothing removes ([cadre tasks](tasks.md#limits-and-accepted-tradeoffs)). Finding the ones for an
   address reads the whole `TaskDone` table. Revisit when old task rows can be removed.
-- **No client-side call to a package's protocol in cadre-core.** `extensionProtocolId` is
-  exported, but the caller's half is not; cadre-client has its own (`sereus/extension-call.ts`).
-- **No connect/disconnect events in a package's context.** A cadron that saw a device's connection
-  close could take it as having left, which would cover a phone killed before it could say so.
+- **A device that disconnects is not taken as having left.** The package context reports the party's
+  machines joining and leaving reach ([the party's other machines](extensions.md#the-partys-other-machines)),
+  devices included, and the notifier does not use it yet. Using it would cover a phone killed before
+  it could say it left.
 - **Provider-hosted nodes cannot load packages,** so a person whose only always-on machine is a
   provider's gets no notices.
 - **A party of servers alone cannot install** (installing needs an owner key, which only devices

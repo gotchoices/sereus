@@ -174,6 +174,8 @@ describe('an extension package loaded into a node', () => {
 			peerId: () => node.peerId.toString(),
 			nodeLocalStore: async () => storage.kv,
 			subscribeStrandActivity: () => () => undefined,
+			siblings: () => [],
+			callSibling: async () => { throw new Error('a party of one has no other machine to call'); },
 			onInstalled: (id) => installed.push(id),
 		});
 		cleanups.push(() => host.stop());

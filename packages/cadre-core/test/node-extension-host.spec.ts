@@ -37,6 +37,9 @@ import {
  *    would serve the party's members a package nothing is running, for the life of the node.
  *  - **An arrival listener that throws disables its own package only.** The third way a package can
  *    fail, and the one that arrives on a path no peer triggers.
+ *  - **A package hears the party's reachable machines once per change, and calls only them.** A
+ *    node reports many edges that leave the set as it was, and a call to a peer outside it would
+ *    let a package reach a relay or a stranger the node is connected to.
  *  - **Two modules claiming one extension id are refused before the node starts.** At the
  *    activation pass one of them would silently win.
  *
@@ -76,6 +79,10 @@ interface FakeNode {
 	holdHandle(hold: () => Promise<void>): void;
 	/** Raise one arrival on the node's activity feed, as the strand activity detector does. */
 	arrive(activity: NodeExtensionStrandActivity): void;
+	/** The party's machines the node reaches; a case sets it, then tells the host. */
+	siblings: string[];
+	/** Every call a package made to another machine, as the node was asked to send it. */
+	readonly calls: Array<{ readonly peerId: string; readonly protocolId: string; readonly timeoutMs: number | undefined }>;
 	host(entries: readonly NodeExtensionEntry[]): NodeExtensionHost;
 }
 
@@ -114,8 +121,10 @@ function fakeNode(): FakeNode {
 		},
 	};
 
-	return {
-		rows, manager, order, installed, keys,
+	const calls: FakeNode['calls'] = [];
+	const fake: FakeNode = {
+		rows, manager, order, installed, keys, calls,
+		siblings: [],
 		holdHandle(next) { hold = next; },
 		arrive(activity) { for (const listener of [...arrivals]) listener(activity); },
 		async tombstone(id) {
@@ -140,10 +149,16 @@ function fakeNode(): FakeNode {
 					arrivals.add(listener);
 					return () => arrivals.delete(listener);
 				},
+				siblings: () => fake.siblings,
+				callSibling: async (peerId, protocolId, request, timeoutMs) => {
+					calls.push({ peerId, protocolId, timeoutMs });
+					return new Uint8Array([...request].reverse());
+				},
 				onInstalled: (id) => installed.push(id),
 			});
 		},
 	};
+	return fake;
 }
 
 /** Run `body` with `console.warn` silenced — the host warns on every package it disables. */
@@ -372,10 +387,74 @@ describe('when a loaded extension package may act for the party', () => {
 		});
 	});
 
+	it('tells a package when the party\'s reachable machines change, and calls only those machines', async () => {
+		const node = fakeNode();
+		node.rows.add('notes');
+		const heard: string[][] = [];
+		let context: NodeExtensionContext | undefined;
+		const host = node.host([fakeEntry('notes', {
+			start: (started) => {
+				context = started;
+				started.onSiblingsChanged((siblings) => heard.push([...siblings]));
+			},
+		})]);
+		host.arm();
+		await host.runActivationPass('spec');
+
+		node.siblings = ['machine-b'];
+		host.notifySiblingsChanged();
+		// The node reports every connection, identify and membership edge; most change nothing.
+		host.notifySiblingsChanged();
+		node.siblings = ['machine-c', 'machine-b'];
+		host.notifySiblingsChanged();
+		expect(heard, 'once per change, sorted').toEqual([['machine-b'], ['machine-b', 'machine-c']]);
+		expect(context!.siblings()).toEqual(['machine-c', 'machine-b']);
+
+		// A call goes to the extension's own protocol on the named machine, and returns its reply.
+		const reply = await context!.call('machine-b', 'ping/1.0.0', new Uint8Array([1, 2, 3]));
+		expect([...reply]).toEqual([3, 2, 1]);
+		expect(node.calls).toEqual([{ peerId: 'machine-b', protocolId: '/sereus/ext/notes/ping/1.0.0', timeoutMs: undefined }]);
+		// Never to a peer the node reaches for another reason, such as a relay.
+		await expect(context!.call('a-relay', 'ping/1.0.0', new Uint8Array())).rejects.toThrow(/not one of the party's machines/);
+		expect(node.calls).toHaveLength(1);
+
+		// A stopped package hears nothing more and calls nobody.
+		await node.tombstone('notes');
+		node.siblings = [];
+		host.notifySiblingsChanged();
+		expect(heard).toHaveLength(2);
+		await expect(context!.call('machine-b', 'ping/1.0.0', new Uint8Array())).rejects.toThrow(/being stopped/);
+
+		await host.stop();
+	});
+
 	it('refuses two packages that claim one extension id, naming both modules', () => {
 		const node = fakeNode();
 		const second: NodeExtensionEntry = { ...fakeEntry('notes'), module: '@example/other-notes' };
 		expect(() => node.host([fakeEntry('notes'), second]))
 			.toThrow(/@example\/notes.*@example\/other-notes.*"notes"/s);
+	});
+
+	it('hears a machine again after the node restarts, though it is the one last reported', async () => {
+		const node = fakeNode();
+		node.rows.add('notes');
+		const heard: string[][] = [];
+		const host = node.host([fakeEntry('notes', {
+			start: (context) => { context.onSiblingsChanged((siblings) => heard.push([...siblings])); },
+		})]);
+		host.arm();
+		await host.runActivationPass('the node started');
+		node.siblings = ['tablet'];
+		host.notifySiblingsChanged();
+
+		await host.stop();
+		node.siblings = [];
+		host.arm();
+		await host.runActivationPass('the node started again');
+		node.siblings = ['tablet'];
+		host.notifySiblingsChanged();
+		await host.stop();
+
+		expect(heard).toEqual([['tablet'], ['tablet']]);
 	});
 });

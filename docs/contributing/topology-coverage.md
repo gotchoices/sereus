@@ -51,6 +51,7 @@ Terms used in the rows:
 | One machine inserts a unique-column value its sibling has already committed | `control-cross-machine-unique-column.integration.ts` | The same-tick race (`control-concurrent-unique-column-race.integration.ts`) |
 | Two machines on file-backed storage; one installs a control database extension and writes its rows, the other opens it and reads them; a row written while alone is held, survives the writer's restart and drains when the sibling returns | `extension-rows-converge.integration.ts` | The two refusals, an install and a machine's first open while alone (cadre-core unit spec); forming the cohort after the restart: the test hand-dials |
 | Three machines run one extension package with a cadre task; all up, the first-ranked one failing, then the first-ranked one stopped | `cadre-task-one-machine-acts.integration.ts` | Machines that cannot reach each other, and a hung handler (cadre-task unit spec); a recorded task; the notifier's own tasks |
+| Two machines run one extension package; each sees the other as a sibling, one calls the other's package, then hears it leave when it stops | `extension-package-calls-sibling.integration.ts` | The refusals before any stream and the caller's deadline (cadre-core unit spec); a sibling reached over a relay |
 
 ## One party: forming the control cohort
 

@@ -357,13 +357,16 @@ export {
 // The protocol id an extension's own request/response protocol is served on, and what a name that
 // cannot be part of one is refused with. The id is built by the node, never supplied by a package;
 // this is exported so a CLIENT — another machine of the party dialing the package — can name the
-// same id without hand-typing the prefix.
+// same id without hand-typing the prefix, and call it with the same framing the node serves.
 export {
   EXTENSION_PROTOCOL_PREFIX,
   extensionProtocolId,
   isValidExtensionProtocolName,
   InvalidExtensionProtocolNameError,
-  MAX_EXTENSION_REQUEST_BYTES
+  MAX_EXTENSION_REQUEST_BYTES,
+  MAX_EXTENSION_REPLY_BYTES,
+  callExtensionProtocol,
+  type ExtensionCallNode
 } from './node-extension-protocol.js';
 // The supervisor itself, exported for an embedder that drives it directly; a `CadreNode` builds its
 // own from `CadreNodeConfig.extensions` and arms it once `start()` resolves.
