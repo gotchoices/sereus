@@ -51,14 +51,29 @@ The manifest says what the code may reach, and the host grants nothing else:
 - **Its task types,** and the triggers that derive them. A trigger is data, not code, such as "rows landing in strand table T derive a task of type Y keyed by the row's primary key". A row's key is the same on every machine, so it makes a good task key ([choosing keys](../../packages/cadre-task/README.md#choosing-keys)). Tasks a device records need no trigger.
 - **The app id,** which says whose strands the code may reach.
 - **The strand tables it may read and write.**
-- **The kinds of signature it may ask for.**
+- **The signers it uses,** from those the host offers ([signing](#signing)).
 
 ### What the code can reach
 
 - **A database holding only the manifest's tables.** The host builds a Quereus database whose catalog lists only the strand tables the manifest names, as an extension's database is built without the control tables. A table that is not there cannot be named, so nothing is parsed or rewritten. Writes go to the real strand, as this machine, and the strand's own schema checks apply. The control database is not reachable, beyond the app's own extension tables if the manifest names them.
-- **Signing, of the kinds the manifest names.** The host signs; a private key never enters the sandbox.
+- **Signing, by the signers the manifest names** ([signing](#signing)).
 - **No network.** The code communicates by committing rows to the strand. Any exception would be a named set of messages to named recipients, decided when a need appears.
 - **No coordination.** Hand-off and any messages that speed it up are the runner's.
+
+### Signing
+
+Apps will need keys Sereus cannot list in advance, so the host offers a set of **signers**, and the code asks for one by name. Every signer works the same way:
+
+- **The host signs; a private key never enters the sandbox.** The code passes bytes and gets a signature and the public key back.
+- **Every signature is domain-separated** by the extension id and the signer, so a signature made for one app cannot be passed off as another app's or as a control-database approval.
+- **The manifest names the signers the code uses,** and the host refuses the others.
+- **The set is cadre-task's, and grows.** A signer is added to cadre-task when an app needs one. A machine whose cadre-task lacks a signer the manifest names advertises none of that code's task types, so it is never ranked for them.
+
+The signers foreseen:
+
+- **The machine's identity key,** from which the machine's control peer id is derived. Other parties can check it against the machine's peer id. Taleus will use this one first.
+- **Keys the code asks to have made.** The code asks the host for a new key under a name it chooses, and later signs with it by that name. The key is made and kept on this machine only, in its key store, so the code's later step must run here too: a [pinned task](../cadre/tasks.md#pinned-tasks). The code can ask for the key to be deleted.
+- **The party's membership key for a strand** ([closed-strand member key handling](../strands/keys.md#closed-strand-member-key-handling)), to sign as the party in that strand. Only for strands of the manifest's app.
 
 ### What cadre-core would provide
 
@@ -66,10 +81,10 @@ The package context withholds three things on purpose (`node-extension.ts`), and
 
 - **A package that serves other apps' extensions.** Today a package defines one extension and starts only while that extension's `Extension` row is live. The host needs to start for every live extension whose rows declare sandboxed tasks, with a context for each. The package has no schema text for those, so the node would open an extension at the version the network's catalog holds, which `ExtensionManager.open` cannot do today.
 - **A strand database limited to named tables,** for strands of the app the manifest names. Today a package hears only that a strand had activity.
-- **Signing for a package,** under a domain that names the extension and the kind of signature.
+- **The keys a signer uses.** The machine's identity key, the key store that holds made keys, and the strands' membership keys are all the node's; a package reaches none of them today. Each would be exposed as a signing function, never as key bytes.
 
 ## Open questions for app code
 
-- **Which key signs.** The machine's own key needs no new key handling, and is enough if the app's protocol accepts a signature from one of the party's machines. A key the party grants the machine, limited to the app's kinds, needs a design for issuing, holding and revoking it, and is needed if a signature must count as the party's own. The answer depends on what a taleus lift must prove.
+- **Keys shared among the party's machines.** A made key lives on one machine, so a step that must sign with it waits for that machine. A key every machine of the party can use would need its private part replicated or wrapped for each machine, with revocation. Revisit when an app's step cannot wait for one machine.
 - **Read-only tables.** Leaving a table out of the catalog hides it. Letting the code read a table and not write it needs an authorization hook, which Quereus does not have, or a wrapper that refuses writes.
 - **Blobs on the control network,** for a bundle too large for a row. Not needed until a bundle is.
