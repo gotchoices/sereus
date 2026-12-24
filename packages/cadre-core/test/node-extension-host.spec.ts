@@ -434,4 +434,27 @@ describe('when a loaded extension package may act for the party', () => {
 		expect(() => node.host([fakeEntry('notes'), second]))
 			.toThrow(/@example\/notes.*@example\/other-notes.*"notes"/s);
 	});
+
+	it('hears a machine again after the node restarts, though it is the one last reported', async () => {
+		const node = fakeNode();
+		node.rows.add('notes');
+		const heard: string[][] = [];
+		const host = node.host([fakeEntry('notes', {
+			start: (context) => { context.onSiblingsChanged((siblings) => heard.push([...siblings])); },
+		})]);
+		host.arm();
+		await host.runActivationPass('the node started');
+		node.siblings = ['tablet'];
+		host.notifySiblingsChanged();
+
+		await host.stop();
+		node.siblings = [];
+		host.arm();
+		await host.runActivationPass('the node started again');
+		node.siblings = ['tablet'];
+		host.notifySiblingsChanged();
+		await host.stop();
+
+		expect(heard).toEqual([['tablet'], ['tablet']]);
+	});
 });

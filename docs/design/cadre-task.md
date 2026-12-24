@@ -16,7 +16,7 @@ A machine could also tell the party's reachable machines directly, over the exte
 
 A message arrives in one round trip, so the slot could be shorter, about the time a message takes. The rows stay the record: a machine that missed a message, or was offline, still learns from them, so a lost message makes a duplicate more likely and changes nothing else.
 
-**What it needs from cadre-core.** A package can serve a protocol but cannot call one on another machine; cadre-client has its own caller (`sereus/extension-call.ts`). The package context would need a call to a sibling's package protocol, and the list of the party's machines it can reach now, with events when that changes. The second also removes the slot a machine that is down costs today.
+**What it builds on.** The package context lists the party's machines this one can reach, says when that changes, and calls the same package on them ([the party's other machines](../cadre/extensions.md#the-partys-other-machines)). The runner uses none of this yet. Reading the list would also remove the slot a machine that is down costs today.
 
 ## An exclusive policy
 

@@ -298,6 +298,9 @@ export class NodeExtensionHost {
 			const failure = await this.deactivate(supervised, 'the node is stopping');
 			this.settleAfterDeactivation(supervised, failure, 'the node is stopping');
 		}
+		// The next run's packages start with nobody reachable, so the machines this run last
+		// reported are news to them when they reconnect.
+		this.lastSiblings = '';
 	}
 
 	/**
