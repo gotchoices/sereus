@@ -47,7 +47,7 @@
     "@serfab/cadre-provider": "workspace:*",
     "@serfab/cadre-task": "workspace:*",
     "debug": "^4.4.3",
-    "libp2p": "^3.5.4",
+    "libp2p": "^3.6.0",
     "uint8arrays": "^6.1.1"
   }
 }
