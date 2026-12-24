@@ -206,7 +206,7 @@ export async function start(ctx: NodeExtensionContext): Promise<void> {
 	 */
 	const evaluate = async (sAppId: string | undefined, at: number): Promise<void> => {
 		const state = await read();
-		// What the decision saw. With the extension's gate closed (a party machine out of reach)
+		// What the decision saw. With the extension's gate closed (no other party machine in reach)
 		// a read is served from this machine's own view without a refresh, and can miss a row the
 		// device wrote: say so, since an empty plan otherwise logs nothing at all (sereus#95).
 		ctx.log('evaluating an arrival: %d registration(s), reads served locally: %s',

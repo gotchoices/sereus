@@ -210,13 +210,14 @@ it declared, because a later version of a schema cannot drop a table
 - **Smaller costs and races** (presence written every 2 minutes, a second install on retry, a slow
   send sent twice from one machine, the model's timers never disposed) are listed in ticket
   `debt-notifier-follow-ups`.
-- **A cadron reads its own view while the device is away.** An extension's database is always in
-  offline mode, and its gate is closed while any party machine is out of reach, so a read then is
-  served from this machine's view without a refresh. A registration the device wrote is seen only
-  once a read has refreshed after it landed: the package reads on every presence message, which
-  arrives only while the device is reachable. A cadron that starts, or restarts, while the device
-  is away, and has not refreshed since the registration, sends nothing until the device is back
-  (sereus#95).
+- **A cadron that reaches no other machine of the party reads its own view.** An extension's
+  database is always in offline mode, and its gate is closed while this machine reaches none of the
+  party's other machines, so a read then is served from this machine's view without a refresh. With
+  the device away, that is a cadron whose sibling cadrons are down or out of reach. A registration
+  the device wrote is seen only once a read has refreshed after it landed: the package reads on
+  every presence message, which arrives only while the device is reachable. A cadron that starts,
+  or restarts, in that state, and has not refreshed since the registration, sends nothing until the
+  device is back (sereus#95).
 - **Visits are compared by the device's clock.** A device whose clock is set back gets no notice
   until its clock passes the visit the last notice went for. Comparing by one clock avoids the skew
   between devices and cadrons. Revisit if a device counts its visits instead.

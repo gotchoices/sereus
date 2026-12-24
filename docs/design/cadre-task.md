@@ -74,6 +74,14 @@ The signers foreseen:
 - **The machine's identity key,** from which the machine's control peer id is derived. Other parties can check it against the machine's peer id. Taleus will use this one first.
 - **Keys the code asks to have made.** The code asks the host for a new key under a name it chooses, and later signs with it by that name. The key is made and kept on this machine only, in its key store, so the code's later step must run here too: a [pinned task](../cadre/tasks.md#pinned-tasks). The code can ask for the key to be deleted.
 - **The party's membership key for a strand** ([closed-strand member key handling](../strands/keys.md#closed-strand-member-key-handling)), to sign as the party in that strand. Only for strands of the manifest's app.
+- **An owner's approval,** for a step that only the person may authorize. An owner key never leaves the person's device, so this signer cannot answer at once; it is described [below](#an-owners-approval).
+
+#### An owner's approval
+
+- **The code asks, and the task ends.** The host writes an approval request into the app's extension, in a table cadre-task supplies: what is to be signed, why, and until when it may be answered. The handler then returns, and nothing waits in memory.
+- **The person's device shows the request.** The app's own code on the device watches that table and asks the person, in the app's own words. On approval the device signs with `signOwner` and writes the answer; on refusal it writes a refusal.
+- **The answer starts the next step.** A trigger in the manifest derives a task from an answer row, keyed by the request, so whichever machine's turn comes picks up from there with the signature.
+- **The person may not be looking.** A notice can tell them a request is waiting ([notifiers](../cadre/notifier.md)). A request past its time is answered by no one, and the app's protocol treats it as refused.
 
 ### What cadre-core would provide
 
