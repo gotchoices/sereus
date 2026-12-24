@@ -217,6 +217,13 @@ it declared, because a later version of a schema cannot drop a table
   arrives only while the device is reachable. A cadron that starts, or restarts, while the device
   is away, and has not refreshed since the registration, sends nothing until the device is back
   (sereus#95).
+- **Visits are compared by the device's clock.** A device whose clock is set back gets no notice
+  until its clock passes the visit the last notice went for. Comparing by one clock avoids the skew
+  between devices and cadrons. Revisit if a device counts its visits instead.
+- **A visit no cadron heard of is not a visit.** A cadron learns of one from the device's message,
+  which only cadrons connected to the device receive, or from `Seen`, which may not reach it while
+  the device is away (sereus#95). If neither reached any cadron, the device is taken as not back
+  and is not told again until a cadron learns of a later visit.
 - **No writer identity on an arrival.** Without it, "not your own write" is approximated by
   presence, and an arrival while the person is in the app on another device tells nobody.
 - **No atomic claim.** A notice is a task done at least once, not at most once, so partitioned
@@ -245,7 +252,7 @@ it declared, because a later version of a schema cannot drop a table
 
 ## Open questions
 
-- The grace period and debounce defaults.
+- The slot (4 s) and debounce (2 s) defaults.
 - iOS: the ntfy app on iOS delivers notices from ntfy.sh (which forwards through its own APNs). A
   self-hosted ntfy server must be configured to forward through ntfy.sh for iOS.
 - Whether presence writes from a busy app need batching (they are queued extension writes).

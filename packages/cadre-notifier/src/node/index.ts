@@ -154,13 +154,16 @@ export async function start(ctx: NodeExtensionContext): Promise<void> {
 		const state = await read();
 		const now = plan(state, payload.sAppId, payload.at);
 		const reg = now.notify.find((r) => r.Device === payload.device && r.SAppId === payload.sAppId);
-		if (!reg) {
-			const why = now.skipped.find((s) => s.device === payload.device && s.sAppId === payload.sAppId)?.why ?? 'unregistered';
+		const notNeeded = (why: string): TaskResult => {
+			ctx.log('notice skipped for %s (%s) at its turn: %s', payload.device.slice(-8), payload.sAppId, why);
 			return { outcome: 'done', detail: `${NOTICE_NOT_NEEDED}: ${why}` };
+		};
+		if (!reg) {
+			return notNeeded(now.skipped.find((s) => s.device === payload.device && s.sAppId === payload.sAppId)?.why ?? 'unregistered');
 		}
 		const visit = visitOf(reg, state);
 		if (toldSinceVisit(await noticeResults(reg.Config, reg.SAppId), visit)) {
-			return { outcome: 'done', detail: `${NOTICE_NOT_NEEDED}: already-notified` };
+			return notNeeded('already-notified');
 		}
 		const { settings, notice } = registrationNotice(reg);
 		const result = await send(settings, notice);

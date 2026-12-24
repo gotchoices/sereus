@@ -35,7 +35,7 @@ A task arises in one of two ways, and the runner treats them alike once it has t
   The data must reach every machine before it derives the task. Machines that compute different keys for one piece of work do it once each, since each key's order has only its own machine's attempt. A row a device writes as it goes away can reach one machine long after another, so it belongs in the handler's check of whether the work is still needed, not in the key.
 - **Recorded.** A machine or a device writes a `TaskRecord` row. A phone can leave work for the party's machines before it sleeps; a machine that received a request from outside can hand the work to whichever machine should do it.
 
-A recorded task costs a written row and the time it takes to replicate. A derived task costs neither, so an app derives a task when it can. A derived task with no not-before time counts its turns from when each machine derived it, so an app that can give one from the data, such as an arrival's time, makes the machines' turns line up more closely.
+A recorded task costs a written row and the time it takes to replicate. A derived task costs neither, so an app derives a task when it can. A derived task with no not-before time counts its turns from when each machine derived it, so an app that can give one from replicated data, such as a time recorded in a row, makes the machines' turns line up more closely. A strand arrival's time is not such data: each machine reports the arrival when it detects it, by its own clock.
 
 ## Who does a task
 

@@ -39,7 +39,7 @@ yarn add @serfab/cadre-task
 - **Leave out data that reaches machines at different times.** A row a device writes just before it goes away (the notifier's `Seen`) can reach one machine minutes after another, or not until the device is back. Machines that compute different keys each do the task. Use such data in the handler instead: only the machine whose turn it is decides, from its own view, whether the work is still needed.
 - **A key is used once.** A task settled stays settled under its key. To do the same kind of work again later, derive a new key: the notifier counts its tasks already settled, which only the machines write, and adds one.
 - **The affinity decides the order of machines.** Leave it out and each task goes to whichever machine its key ranks first. Give related tasks one affinity to keep them on one machine.
-- **Give a not-before time from the data** when there is one, such as an arrival's time, so every machine counts its turn from the same moment.
+- **Give a not-before time from replicated data** when there is one, such as a time recorded in a row, so every machine counts its turn from the same moment. A strand arrival's `at` is each machine's own detection time, not shared data, so leave it out of both the key and the not-before time.
 
 ## Options
 
@@ -64,7 +64,7 @@ yarn add @serfab/cadre-task
 
 Each is run by this package's tests, so it stays in step with the API.
 
-- [`examples/package.ts`](https://github.com/gotchoices/sereus/blob/master/packages/cadre-task/examples/package.ts): an app's extension package for a cadron, with the task tables in its schema and a task derived from strand arrivals.
+- [`examples/package.ts`](https://github.com/gotchoices/sereus/blob/master/packages/cadre-task/examples/package.ts): an app's extension package for a cadron, with the task tables in its schema and a task derived from strand arrivals, keyed by the strand and a round counted from the task rows.
 - [`examples/recorded.ts`](https://github.com/gotchoices/sereus/blob/master/packages/cadre-task/examples/recorded.ts): a device records a task before it sleeps; one always-on machine does it.
 - [`examples/pinned.ts`](https://github.com/gotchoices/sereus/blob/master/packages/cadre-task/examples/pinned.ts): the first step is done by whichever machine's turn comes, with its own key; the step after it is pinned to that machine.
 

@@ -7,7 +7,7 @@
  * twice (docs/cadre/tasks.md → "What \"once\" means").
  */
 import { NODE_EXTENSION_API_VERSION, type ExtensionDefinition, type NodeExtensionContext } from '@serfab/cadre-core';
-import { TASK_TABLES, type TaskType } from '@serfab/cadre-task';
+import { TASK_TABLE, TASK_TABLES, type TaskRunner, type TaskType } from '@serfab/cadre-task';
 import { startExtensionTaskRunner } from '@serfab/cadre-task/node';
 
 export const hostApiVersion = NODE_EXTENSION_API_VERSION;
@@ -45,15 +45,28 @@ const tellSomeone: TaskType<ArrivalPayload> = {
 export async function start(context: NodeExtensionContext): Promise<void> {
 	const runner = await startExtensionTaskRunner(context, { types: [tellSomeone] });
 	context.onStrandActivity((activity) => {
-		// Every machine storing the strand sees the arrival and derives the same key from it, so one
-		// machine does the task. The arrival's own time lines the machines' turns up.
-		const at = activity.at.getTime();
-		runner.derive({
-			type: tellSomeone.name,
-			key: `arrival:${activity.strandId}:${Math.floor(at / 60_000)}`,
-			payload: { strandId: activity.strandId },
-			notBefore: at,
-			deadline: at + 60 * 60_000,
-		});
+		void deriveFor(context, runner, activity.strandId).catch((err: unknown) => context.warn('arrival not handled: %s', String(err)));
+	});
+}
+
+/**
+ * Every machine storing the strand sees the arrival, but each at its own time, by its own clock:
+ * neither is fit for the key. What every machine holds alike is the task rows the machines wrote,
+ * so the key is the strand and a round, the count of its tasks already settled. Arrivals while a
+ * task is under way derive the same key and fold into it; the first arrival after it settles
+ * starts the next round (README → "Choosing keys").
+ */
+async function deriveFor(context: NodeExtensionContext, runner: TaskRunner, strandId: string): Promise<void> {
+	const prefix = `arrival:${strandId}:`;
+	let round = 0;
+	for await (const row of context.database.eval(
+		`select count(distinct Key) as Settled from example.${TASK_TABLE.done} where substr(Key, 1, ?) = ? and Outcome <> 'failed'`,
+		[prefix.length, prefix],
+	)) round = Number(row.Settled);
+	runner.derive({
+		type: tellSomeone.name,
+		key: `${prefix}${round}`,
+		payload: { strandId },
+		deadline: Date.now() + 60 * 60_000,
 	});
 }
