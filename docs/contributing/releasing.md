@@ -6,7 +6,7 @@ Related: [testing.md](testing.md) (the commands a release depends on), [gates.md
 
 ## Packages and versions
 
-Nine workspaces are published. The scripts in the root `package.json` are the list of record. The release guard and `yarn smoke:published` cover every package that has a `pub:<name>` script, and the registry wait covers the packages the `pub` chain names. A new publishable package needs both: its own `pub:<name>` script and a place in `pub`.
+Ten workspaces are published. The scripts in the root `package.json` are the list of record. The release guard and `yarn smoke:published` cover every package that has a `pub:<name>` script, and the registry wait covers the packages the `pub` chain names. A new publishable package needs both: its own `pub:<name>` script and a place in `pub`.
 
 `yarn pub` publishes in dependency order: `config-check`, `quereus-plugin-sereus`, `cadre-core`, `cadre-cli`, `cadre-provider`, `cadre-task`, `cadre-notifier`, `cadre-host`, `cadre-client`, `cadre-rn`.
 

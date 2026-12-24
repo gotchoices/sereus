@@ -216,6 +216,9 @@ class Runner implements TaskRunner {
 			return;
 		}
 		const decision = await this.decide(f);
+		if (this.stopping.signal.aborted) {
+			return;
+		}
 		switch (decision.kind) {
 			case 'wait':
 				f.timer = this.options.clock.setTimer(Math.max(0, decision.at - this.now()), () => this.wake(f));
@@ -248,6 +251,7 @@ class Runner implements TaskRunner {
 			now: this.now(),
 			slotMs: f.type.slotMs ?? this.options.slotMs ?? TASK_DEFAULTS.slotMs,
 			maxFailures: f.type.maxFailures ?? order.length,
+			derived: f.task.origin === 'derived',
 			...(this.options.isUp ? { isUp: this.options.isUp } : {}),
 		});
 	}
@@ -270,6 +274,10 @@ class Runner implements TaskRunner {
 		const until = started + f.type.attemptMs;
 		await this.options.store.putAttempt({ Key: f.task.key, Machine: this.options.machine, At: started, Until: until });
 		const results = await this.options.store.results(f.task.key);
+		if (this.stopping.signal.aborted) {
+			// Stopped before the work began: the attempt runs out, as for a machine that died.
+			return;
+		}
 		const task: Task = { ...f.task, failures: results.filter((r) => r.Outcome === 'failed').length };
 		const result = await this.runHandler(f.type, task, until);
 		await this.writeResult(f, result.outcome, result.detail);
@@ -279,8 +287,8 @@ class Runner implements TaskRunner {
 			return;
 		}
 		this.log.warn('task %s failed here: %s', f.task.key, result.detail);
-		// Decide once more: this machine either drops the task or, if every allowed machine has
-		// now failed it, takes its turn at recording it given up.
+		// Decide once more: this machine drops a recorded task, and stays with a derived one until
+		// another machine settles it or it is this machine's turn to record it given up.
 		f.again = true;
 	}
 

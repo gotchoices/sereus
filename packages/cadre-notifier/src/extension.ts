@@ -128,8 +128,7 @@ export function noticeTaskPrefix(config: string, sAppId: string): string {
 /**
  * The key of the notice for one address, app and visit. Every machine of the party computes the
  * same key from the replicated rows, so one machine sends it. A new visit gives a new key, which is
- * what "once, then not again until it has been back" rests on. `round` counts the notices for this
- * visit that every machine gave up on, so a failed notice is tried again on a later arrival.
+ * what "once, then not again until it has been back" rests on. `round` is {@link noticeRound}.
  */
 export function noticeTaskKey(config: string, sAppId: string, visit: number, round: number): string {
 	return `${noticeTaskPrefix(config, sAppId)}${visit}:${round}`;
@@ -138,12 +137,28 @@ export function noticeTaskKey(config: string, sAppId: string, visit: number, rou
 /** What a notice task's handler records when the notice was no longer needed by its turn. */
 export const NOTICE_NOT_NEEDED = 'not needed';
 
+function wasSent(row: DoneRow): boolean {
+	return row.Outcome === 'done' && !row.Detail?.startsWith(NOTICE_NOT_NEEDED);
+}
+
+/**
+ * The round of the next notice for one visit, from the `TaskDone` rows under its address's prefix,
+ * or undefined when a notice for that visit already went. Each task that ended without a notice,
+ * given up or not needed by its turn, uses up a round, so a later arrival gets a key of its own.
+ */
+export function noticeRound(rows: readonly DoneRow[], config: string, sAppId: string, visit: number): number | undefined {
+	const visitPrefix = `${noticeTaskPrefix(config, sAppId)}${visit}:`;
+	const forVisit = rows.filter((r) => r.Key.startsWith(visitPrefix));
+	if (forVisit.some(wasSent)) return undefined;
+	return new Set(forVisit.filter((r) => r.Outcome !== 'failed').map((r) => r.Key)).size;
+}
+
 /**
  * Whether notices to one address went, from the `TaskDone` rows under its prefix: the last one
  * sent, and the last failure.
  */
 export function noticeDelivery(rows: readonly DoneRow[]): { lastSentAt: number | null; lastFailure: { at: number; message: string } | null } {
-	const sent = rows.filter((r) => r.Outcome === 'done' && !r.Detail?.startsWith(NOTICE_NOT_NEEDED));
+	const sent = rows.filter(wasSent);
 	const failed = rows.filter((r) => r.Outcome !== 'done').sort((a, b) => b.At - a.At)[0];
 	return {
 		lastSentAt: sent.reduce<number | null>((m, r) => (m === null || r.At > m ? r.At : m), null),

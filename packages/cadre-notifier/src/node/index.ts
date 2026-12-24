@@ -48,6 +48,7 @@ import {
 	NOTICE_NOT_NEEDED,
 	NOTICE_TASK_TYPE,
 	NOTIFIER_EXTENSION,
+	noticeRound,
 	noticeTaskKey,
 	noticeTaskPrefix,
 	registrationNotice,
@@ -182,13 +183,11 @@ export async function start(ctx: NodeExtensionContext): Promise<void> {
 		if (planned.recheckAt !== undefined) recheck(sAppId, at, planned.recheckAt);
 		for (const reg of planned.notify) {
 			const visit = noticeVisit(reg, state.registrations, state.seen);
-			const visitPrefix = `${noticeTaskPrefix(reg.Config, reg.SAppId)}${visit}:`;
-			const forVisit = (await noticeResults(reg.Config, reg.SAppId)).filter((r) => r.Key.startsWith(visitPrefix));
-			if (forVisit.some((r) => r.Outcome === 'done')) {
+			const round = noticeRound(await noticeResults(reg.Config, reg.SAppId), reg.Config, reg.SAppId, visit);
+			if (round === undefined) {
 				ctx.log('notice for %s already sent since its last visit', reg.Device.slice(-8));
 				continue;
 			}
-			const round = new Set(forVisit.filter((r) => r.Outcome === 'abandoned').map((r) => r.Key)).size;
 			const key = noticeTaskKey(reg.Config, reg.SAppId, visit, round);
 			runner.derive({ type: NOTICE_TASK_TYPE, key, payload: { device: reg.Device, sAppId: reg.SAppId, at }, deadline: at + NOTICE_DEADLINE_MS });
 		}

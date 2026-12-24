@@ -146,9 +146,11 @@ others see that it has:
   go into it, so every machine computes the same key. A visit changes the key, which is what "once,
   then not again until it has been back" rests on.
 - **The machine whose turn it is plans again before sending,** since the person may have come back
-  in the meantime, and records a notice no longer needed as done, with the reason.
-- **A failed notice** is tried by the next machine at once. Once every machine has failed it, it is
-  given up, and the next arrival starts a new round with a new key, so it is tried again then.
+  in the meantime, and records a notice no longer needed as done, with the reason. That does not
+  count as telling the device: the next arrival starts a new round.
+- **A failed notice** is tried by the next machine at once. Once every machine that is up has failed
+  it, it is given up, and the next arrival starts a new round with a new key, so it is tried again
+  then.
 - **The device reads the outcome** from the task rows under its address's key prefix: when a notice
   last went, and the last failure (`noticeDelivery`).
 
@@ -213,6 +215,9 @@ it declared, because a later version of a schema cannot drop a table
   presence, and an arrival while the person is in the app on another device tells nobody.
 - **No atomic claim.** A notice is a task done at least once, not at most once, so partitioned
   machines can both send ([cadre tasks](tasks.md#limits-and-accepted-tradeoffs)).
+- **Notice records grow.** Each notice adds task rows that every machine of the party stores and
+  nothing removes ([cadre tasks](tasks.md#limits-and-accepted-tradeoffs)). Finding the ones for an
+  address reads the whole `TaskDone` table. Revisit when old task rows can be removed.
 - **No client-side call to a package's protocol in cadre-core.** `extensionProtocolId` is
   exported, but the caller's half is not; cadre-client has its own (`sereus/extension-call.ts`).
 - **No connect/disconnect events in a package's context.** A cadron that saw a device's connection

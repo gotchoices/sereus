@@ -12,6 +12,7 @@ const base: TurnInput = {
 	now: 1000,
 	slotMs: 500,
 	maxFailures: 3,
+	derived: true,
 };
 const attempt = (machine: string, at: number, until: number): AttemptRow => ({ Key: 'k', Machine: machine, At: at, Until: until });
 const result = (machine: string, outcome: DoneRow['Outcome'], at: number): DoneRow => ({ Key: 'k', Machine: machine, At: at, Outcome: outcome, Detail: null });
@@ -41,8 +42,17 @@ describe('decideTurn', () => {
 		expect(decideTurn({ ...base, me: 'c', now: 2000, attempts, results })).toEqual({ kind: 'wait', at: 2500 });
 	});
 
-	it('does not try again on a machine that failed', () => {
-		expect(decideTurn({ ...base, results: [result('b', 'failed', 900)] }).kind).toBe('drop');
+	it('drops a recorded task this machine failed, which another can pick up until its deadline', () => {
+		expect(decideTurn({ ...base, derived: false, results: [result('b', 'failed', 900)] }).kind).toBe('drop');
+	});
+
+	it('gives up a derived task it failed once every other machine has let its turn pass', () => {
+		const results = [result('b', 'failed', 2000)];
+		// a and c each have a slot.
+		expect(decideTurn({ ...base, results, now: 2000 })).toEqual({ kind: 'wait', at: 3000 });
+		expect(decideTurn({ ...base, results, now: 3000 }).kind).toBe('abandon');
+		// One of them took it: wait for that attempt instead.
+		expect(decideTurn({ ...base, results, attempts: [attempt('c', 2500, 9000)], now: 3000 })).toEqual({ kind: 'wait', at: 9000 });
 	});
 
 	it('gives up after the allowed failures, one machine recording it', () => {

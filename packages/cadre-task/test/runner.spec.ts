@@ -155,6 +155,26 @@ describe('a machine that does not finish', () => {
 	});
 });
 
+describe('a derived task that fails while a machine is down', () => {
+	it('is given up once that machine has let its turn pass', async () => {
+		const p = await party(['m1', 'm2', 'm3'], { up: ['m1', 'm2'], behaviour: async () => ({ outcome: 'failed', detail: 'no' }) });
+		deriveEverywhere(p, spec());
+		await p.clock.advance(10 * SLOT);
+		expect([...p.ran].sort()).toEqual(['m1', 'm2']);
+		expect(p.store.allResults.map((r) => r.Outcome).sort()).toEqual(['abandoned', 'failed', 'failed']);
+	});
+});
+
+describe('stopping', () => {
+	it('starts no handler for a turn that was being decided', async () => {
+		const p = await party(['m1']);
+		const runner = p.runners.get('m1')!;
+		runner.derive(spec());
+		await runner.stop();
+		expect(p.ran).toEqual([]);
+	});
+});
+
 describe('a recorded task', () => {
 	it('recorded by a device is done by an always-on machine', async () => {
 		const p = await party(['phone', 'm1', 'm2'], { alwaysOn: (m) => m !== 'phone' });

@@ -109,6 +109,13 @@ async function sent(db: Database, count = 1): Promise<DoneRow[]> {
 	}
 }
 
+/** Worker rows of machines that are not running: a cadron switched off, or removed from the party. */
+async function deadCadrons(db: Database, count: number) {
+	for (let i = 0; i < count; i++) {
+		await db.exec('insert into notifier.TaskWorker (Machine, AlwaysOn, Types, At) values (?, 1, ?, 1)', [`dead${i}`, '["notice"]']);
+	}
+}
+
 describe('the notifier package', () => {
 	it('sends one notice for a burst, then none until the device has been back', async () => {
 		const { base, received } = service();
@@ -221,6 +228,41 @@ describe('the notifier package', () => {
 		expect(refused, 'the caller learns nothing of what answered').toMatchObject({ ok: false, error: { kind: 'notifier-unreachable', reason: 'not-accepted' } });
 		expect(await sent(db, 0), 'a test is not a notice').toEqual([]);
 	});
+
+	it('tries a failed notice again on the next arrival while another cadron is down', async () => {
+		const { base, received } = service(500);
+		const db = await extensionDb();
+		await deadCadrons(db, 1);
+		const { ctx, arrive } = context(db);
+		await register(db, 'phone', `ntfys://${base}/a`, Date.now() - 60_000);
+		await pkg.start(ctx);
+		arrive({});
+		expect((await sent(db, 2)).map((r) => r.Outcome).sort()).toEqual(['abandoned', 'failed']);
+		services.get(base)!.status = 200;
+		arrive({});
+		await settle();
+		expect(received).toHaveLength(2);
+		expect(noticeDelivery(await sent(db, 3)).lastSentAt).not.toBeNull();
+	});
+
+	it('a notice another device made unneeded does not use up the visit', async () => {
+		const { base, received } = service();
+		const db = await extensionDb();
+		// Enough machines ranked ahead that this one's turn comes after the tablet speaks up.
+		await deadCadrons(db, 40);
+		const { ctx, arrive, call } = context(db, { slotMs: 50 });
+		await register(db, 'phone', `ntfys://${base}/a`, Date.now() - 60_000);
+		await pkg.start(ctx);
+		arrive({ at: new Date(Date.now() + 20_000) });
+		await settle(70);
+		await call({ kind: 'presence', sAppId: 'chat', present: true }, 'tablet');
+		await settle(2_500);
+		expect(received).toEqual([]);
+		await call({ kind: 'presence', sAppId: 'chat', present: false }, 'tablet');
+		arrive({ at: new Date(Date.now() + 60_000) });
+		await settle(2_700);
+		expect(received).toHaveLength(1);
+	}, 15_000);
 
 	it('records a failed send where the device reads it, and tries again on the next arrival', async () => {
 		const { base, received } = service(500);

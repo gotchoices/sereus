@@ -87,6 +87,7 @@ The handler runs under an abort signal that fires when its attempt's time runs o
 - **A machine that dies during an attempt** leaves a row that stops counting when its time runs out. The machines that have not tried then take turns from that moment, in the same order.
 - **A machine that fails** records it, and the machines that have not tried take turns from that moment, without waiting out the failed attempt. A machine that failed a task does not try it again.
 - **A machine whose own attempt ran out**, because it restarted during it, may try again.
+- **A machine that failed a derived task** stays with it until the machines that have not tried have each let their turn pass. They are then taken as down, and the task is given up: no row describes a derived task, so they would not find it when they come back. A recorded task waits for them until its deadline.
 - **A task given up**: once the allowed number of machines have failed it, or its deadline has passed, the machines record it `abandoned`, taking turns in the same order so that normally one row is written.
 
 A runner re-reads recorded tasks once a minute even when it heard no change, because a table watch can miss the first rows a table receives on a machine ([what it hears and does not hear](control-convergence.md#what-it-hears-and-does-not-hear)).
