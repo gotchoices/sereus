@@ -1,6 +1,6 @@
 {
 	"name": "@serfab/cadre-task",
-	"version": "3.0.0",
+	"version": "3.0.1",
 	"type": "module",
 	"description": "Work a Sereus party's machines share: which machine does each task, without coordination, and handing it to the next when one does not finish",
 	"main": "dist/index.js",
