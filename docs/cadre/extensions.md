@@ -171,6 +171,14 @@ A package can subscribe to arrivals: data another machine wrote landing on a str
 
 Everything else is as it is for an application's handle: writes are queued on the same gate, a party above the control replication breadth replicates partially, and two machines can run different versions of one extension — see [writes are always queued](#writes-are-always-queued) and [versions](#versions).
 
+### The party's other machines
+
+**Which machines it can reach.** `siblings()` lists the party's machines this one can reach now, by control peer id: connected, identified as serving the party's control database, and authorized members. `onSiblingsChanged` tells a package each time a machine joins or leaves that list. A package uses it to skip work it would otherwise wait on a machine that is down for.
+
+**Calling the same package there.** `call(peerId, name, request)` sends one request to the same extension's protocol on one of those machines and returns its reply. The call goes over the connection the machines already hold and never dials, and it is refused for any peer not in `siblings()`, so a package cannot reach a relay or another peer the node is connected to for its own reasons. It fails when that machine does not run the package or does not answer in time.
+
+**How long a call waits.** Two round trips at the node's declared link round trip by default ([deadlines](../network/deadlines.md)). That leaves the other side's handler no time of its own, so a package whose handler works before answering passes a longer `timeoutMs`.
+
 ## Limits and accepted tradeoffs
 
 - **Uninstalling does not erase, and re-installing resumes.** Optimystic cannot drop a collection, so the tombstone hides the extension rather than deleting its rows, and collection ids are fixed by schema and table name — so installing the same id again reaches the same rows. That is what a user who uninstalled by mistake needs, and a surprise for one who expected the data to be gone. Revisit when Optimystic can drop a collection.

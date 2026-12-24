@@ -150,6 +150,10 @@ export interface NodeExtensionHostDeps {
 	readonly nodeLocalStore: () => Promise<IKVStore | undefined>;
 	/** Subscribe to arrivals on strands this machine stores; returns an unsubscribe. */
 	readonly subscribeStrandActivity: (listener: (activity: NodeExtensionStrandActivity) => void) => () => void;
+	/** The party's machines this one reaches now ({@link NodeExtensionContext.siblings}). */
+	readonly siblings: () => readonly string[];
+	/** Call `protocolId` on `peerId` over an open connection; `timeoutMs` undefined takes the node's default. */
+	readonly callSibling: (peerId: string, protocolId: string, request: Uint8Array, timeoutMs: number | undefined) => Promise<Uint8Array>;
 	/** A live `Extension` row appeared for an id this node had none for (`extension:installed`). */
 	readonly onInstalled: (id: string) => void;
 	readonly scheduler?: TimeoutScheduler;
@@ -166,6 +170,7 @@ interface ActivePackage {
 	/** Protocol ids registered on the control node, in registration order. */
 	readonly protocols: string[];
 	readonly activityListeners: Set<(activity: NodeExtensionStrandActivity) => void>;
+	readonly siblingListeners: Set<(siblings: readonly string[]) => void>;
 	unregisterRelease: () => void;
 }
 
@@ -192,6 +197,8 @@ export class NodeExtensionHost {
 	private readonly stopTimeoutMs: number;
 	/** True until {@link arm}: nothing activates on a node that has not started. */
 	private stopped = true;
+	/** The sibling set last reported to packages, sorted and joined, so a repeat is not reported. */
+	private lastSiblings = '';
 	private passInFlight: Promise<void> | null = null;
 	/** An edge that arrived while a pass was running; the pass runs again rather than missing it. */
 	private passQueued = false;
@@ -386,6 +393,7 @@ export class NodeExtensionHost {
 			abort: new AbortController(),
 			protocols: [],
 			activityListeners: new Set(),
+			siblingListeners: new Set(),
 			unregisterRelease: () => undefined,
 		};
 		supervised.active = active;
@@ -425,6 +433,12 @@ export class NodeExtensionHost {
 			local: namespacedLocalStore(store, id),
 			onStrandActivity: (listener) => this.addActivityListener(active, listener),
 			registerProtocol: (name, handler) => this.registerProtocol(supervised, active, name, handler),
+			siblings: () => this.deps.siblings(),
+			onSiblingsChanged: (listener) => {
+				active.siblingListeners.add(listener);
+				return () => active.siblingListeners.delete(listener);
+			},
+			call: (peerId, name, request, options) => this.callSibling(supervised, active, peerId, name, request, options?.timeoutMs),
 			log: (message, ...args) => log(`[${id}] ${message}`, ...args),
 			warn: (message, ...args) => console.warn(`[sereus] extension ${id}: ${message}`, ...args),
 			signal: active.abort.signal,
@@ -489,16 +503,36 @@ export class NodeExtensionHost {
 	 * handler's throw, which is one member's malformed request and leaves the package serving.
 	 */
 	private dispatchActivity(activity: NodeExtensionStrandActivity): void {
+		this.dispatch('onStrandActivity', (active) => active.activityListeners, activity);
+	}
+
+	/**
+	 * The node's reachable machines may have changed: tell every active package that asked, when
+	 * the set really did change. Called by the node on every connection, identify and membership
+	 * edge, most of which leave the set as it was.
+	 */
+	notifySiblingsChanged(): void {
+		const siblings = [...this.deps.siblings()].sort();
+		const key = siblings.join(',');
+		if (key === this.lastSiblings) {
+			return;
+		}
+		this.lastSiblings = key;
+		this.dispatch('onSiblingsChanged', (active) => active.siblingListeners, siblings);
+	}
+
+	/** One event to every listener of every active package; a listener that throws disables its package. */
+	private dispatch<T>(what: string, listeners: (active: ActivePackage) => Set<(event: T) => void>, event: T): void {
 		for (const supervised of this.packages) {
 			const active = supervised.active;
 			if (!active) {
 				continue;
 			}
-			for (const listener of [...active.activityListeners]) {
+			for (const listener of [...listeners(active)]) {
 				try {
-					listener(activity);
+					listener(event);
 				} catch (error) {
-					const detail = `an onStrandActivity listener threw: ${describeThrown(error)}`;
+					const detail = `an ${what} listener threw: ${describeThrown(error)}`;
 					log('%s: %s', supervised.extensionId, detail);
 					void this.fail(supervised, detail).catch((failure: unknown) =>
 						log('%s: disabling it after the listener threw failed: %s', supervised.extensionId, describeThrown(failure)));
@@ -506,6 +540,27 @@ export class NodeExtensionHost {
 				}
 			}
 		}
+	}
+
+	/** {@link NodeExtensionContext.call}: this extension's own protocol on one of the party's reachable machines. */
+	private async callSibling(
+		supervised: Supervised,
+		active: ActivePackage,
+		peerId: string,
+		name: string,
+		request: Uint8Array,
+		timeoutMs: number | undefined,
+	): Promise<Uint8Array> {
+		const protocolId = extensionProtocolId(supervised.extensionId, name);
+		if (active.abort.signal.aborted) {
+			throw new Error(`Cannot call ${protocolId}: this package is being stopped`);
+		}
+		// Only the party's own machines: a package must not be able to reach a peer the node is
+		// connected to for another reason, such as a relay.
+		if (!this.deps.siblings().includes(peerId)) {
+			throw new Error(`Cannot call ${protocolId} on ${peerId}: it is not one of the party's machines this one reaches`);
+		}
+		return await this.deps.callSibling(peerId, protocolId, request, timeoutMs);
 	}
 
 	/** Put one package's run down, in the order the module doc sets out. Returns how its `stop()` failed, if it did. */
@@ -518,6 +573,7 @@ export class NodeExtensionHost {
 		log('deactivating %s (%s)', supervised.extensionId, why);
 		await this.unregisterProtocols(supervised.extensionId, active.protocols);
 		active.activityListeners.clear();
+		active.siblingListeners.clear();
 		active.abort.abort(new Error(`extension package ${supervised.extensionId} is stopping: ${why}`));
 		const failure = await this.callStop(supervised);
 		active.unregisterRelease();

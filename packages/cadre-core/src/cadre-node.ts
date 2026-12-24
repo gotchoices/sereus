@@ -192,7 +192,7 @@ import {
   withoutWebrtcAddrs,
   type PeerDialBudget
 } from './peer-dial.js';
-import { ADMISSION_DECISION_TIMEOUT_MS, declaredCohortReadDeadlineMs, peerJoinPushBudget, relayReservationBudgetMs, relayedDialBudgetMs, relayedRequestBudgetMs, resolveLinkRoundTripMs, webrtcUpgradeDialBudgetMs } from './link-budget.js';
+import { ADMISSION_DECISION_TIMEOUT_MS, circuitRequestBudgetMs, declaredCohortReadDeadlineMs, peerJoinPushBudget, relayReservationBudgetMs, relayedDialBudgetMs, relayedRequestBudgetMs, resolveLinkRoundTripMs, webrtcUpgradeDialBudgetMs } from './link-budget.js';
 import { resolveNodeConnectionLimits } from './connection-limits.js';
 import { EnrollmentService } from './enrollment.js';
 import { HibernationManager, type HibernationCallbacks } from './hibernation-manager.js';
@@ -206,6 +206,7 @@ import {
   type OpenedExtension
 } from './extension-manager.js';
 import { NodeExtensionHost } from './node-extension-host.js';
+import { callExtensionProtocol } from './node-extension-protocol.js';
 import type { NodeExtensionStatus, NodeExtensionStrandActivity } from './node-extension.js';
 import {
   CadreInviteHandler,
@@ -1613,6 +1614,8 @@ export class CadreNode implements SAppIdLookup {
         peerId: () => this.controlNode?.peerId.toString(),
         nodeLocalStore: async () => (await this.resolveControlStorage())?.storage.kv,
         subscribeStrandActivity: (listener) => this.subscribeExtensionStrandActivity(listener),
+        siblings: () => this.controlSiblings(),
+        callSibling: (peerId, protocolId, request, timeoutMs) => this.callControlSibling(peerId, protocolId, request, timeoutMs),
         onInstalled: (id) => this.emit('extension:installed', { id }),
       })
       : null;
@@ -6291,6 +6294,7 @@ export class CadreNode implements SAppIdLookup {
       [...this.identifiedControlPeers].filter((peerId) => this.authorizedControlPeers.has(peerId)));
     this.extensionWrites?.machinesChanged();
     this.machineAdditions?.machinesChanged();
+    this.extensionHost?.notifySiblingsChanged();
     const reachable = this.hasReachableControlSibling();
     if (reachable === this.controlSiblingReachable) {
       return;
@@ -10522,6 +10526,30 @@ export class CadreNode implements SAppIdLookup {
       }
     }
     return false;
+  }
+
+  /**
+   * The party's machines a loaded package can reach now (`NodeExtensionContext.siblings`):
+   * connected, identified as serving the control database, and authorized members. Narrower than
+   * {@link hasReachableControlSibling}, which also counts a device whose admission this node is
+   * writing: a package's calls go only to the party's machines.
+   */
+  private controlSiblings(): string[] {
+    return [...this.identifiedControlPeers].filter((peerId) => this.authorizedControlPeers.has(peerId));
+  }
+
+  /**
+   * A loaded package's call to its own protocol on one of {@link controlSiblings}, over the open
+   * connection. With no `timeoutMs` from the package, the bound is one request on that connection
+   * at this node's declared link round trip.
+   */
+  private async callControlSibling(peerId: string, protocolId: string, request: Uint8Array, timeoutMs: number | undefined): Promise<Uint8Array> {
+    const node = this.controlNode;
+    if (!node) {
+      throw new Error(`Cannot call ${protocolId}: this node is not running`);
+    }
+    const bound = timeoutMs ?? circuitRequestBudgetMs(this.config.network?.linkRoundTripMs, 0);
+    return await callExtensionProtocol(node, peerId, protocolId, request, bound);
   }
 
   /**

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { pathToFileURL } from 'node:url';
+import { NODE_EXTENSION_API_VERSION } from '@serfab/cadre-core';
 
 import { defaultExtensions, hostNetworkSettings, readHostConfig, updateHostConfig, writeHostConfig, type HostConfigFile } from '../config.js';
 
@@ -149,6 +150,6 @@ describe('defaultExtensions', () => {
     expect(entry!.module).toMatch(/cadre-notifier[\\/]dist[\\/]node[\\/]index\.js$/);
     const mod = await import(pathToFileURL(entry!.module).href) as { hostApiVersion: number; definition: { id: string } };
     expect(mod.definition.id).toBe('notifier');
-    expect(mod.hostApiVersion).toBe(1);
+    expect(mod.hostApiVersion).toBe(NODE_EXTENSION_API_VERSION);
   });
 });

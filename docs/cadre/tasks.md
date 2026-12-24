@@ -126,7 +126,7 @@ A handler receives the task and a context, and reaches nothing else: the context
 ## Limits and accepted tradeoffs
 
 - **A duplicate is possible.** When machines cannot see each other's rows within a slot, or one dies between its work and its `TaskDone` row, a task is done twice. Handlers are written to make that harmless. Revisit if a task type appears whose work cannot be made harmless twice: [an exclusive policy](../design/cadre-task.md#an-exclusive-policy) is the design for it.
-- **A machine that is down costs a slot.** The package context reports nothing about which of the party's other machines are reachable, so each one ranked above the first machine that is up delays a task. Revisit when the context reports reachability.
+- **A machine that is down costs a slot.** The runner counts every machine with a `TaskWorker` row as up, so each one ranked above the first machine that is up delays a task. Revisit by having the runner read the package context's reachable machines ([the party's other machines](extensions.md#the-partys-other-machines)).
 - **A `TaskWorker` row outlives its machine.** A machine removed from the party, or one that stopped running the app's package, stays in the order and costs its slot. Revisit with reachability above, which would let the runner drop machines the party no longer authorizes.
 - **Every `TaskAttempt` and `TaskDone` row is a control-network commit,** which every machine of the party, phones included, stores. This suits tasks that happen a few times an hour, not many per second. Revisit if an app needs that rate.
 - **Rows are not removed.** Optimystic cannot drop a collection, and deleting old rows leaves tombstones, so the tables grow with the number of tasks.

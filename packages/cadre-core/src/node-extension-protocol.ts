@@ -31,8 +31,9 @@
  */
 
 import debug from 'debug';
+import type { Libp2p } from '@libp2p/interface';
 import { assertExtensionId } from '@serfab/quereus-plugin-sereus';
-import { type ControlStream, readStreamToEnd } from './control-stream.js';
+import { type ControlStream, readStreamToEnd, withDeadline } from './control-stream.js';
 import { describeThrown, toError } from './describe-thrown.js';
 import type { NodeExtensionRequestHandler } from './node-extension.js';
 
@@ -164,4 +165,53 @@ function resetStream(stream: ControlStream, protocolId: string, remotePeerId: st
 		// Already gone; the refusal stands either way.
 		log('%s: aborting the stream from %s failed: %s', protocolId, remotePeerId, describeThrown(error));
 	}
+}
+
+/** Cap on one reply a caller reads: the same as a request, since either side may carry a document. */
+export const MAX_EXTENSION_REPLY_BYTES = MAX_EXTENSION_REQUEST_BYTES;
+
+/** The libp2p surface {@link callExtensionProtocol} uses. */
+export type ExtensionCallNode = Pick<Libp2p, 'getConnections' | 'dialProtocol'>;
+
+/**
+ * The caller's half of {@link answerExtensionRequest}: send `request` on `protocolId` to `peerId`
+ * and return the reply, which ends at the remote's close.
+ *
+ * Over a connection that is already open, never a new dial, so a call cannot reach a peer this
+ * node did not already admit. Throws when `peerId` is not connected, does not serve the protocol,
+ * resets the stream, or does not answer within `timeoutMs`; the deadline holds even when a dial
+ * ignores its abort signal.
+ */
+export async function callExtensionProtocol(
+	node: ExtensionCallNode,
+	peerId: string,
+	protocolId: string,
+	request: Uint8Array,
+	timeoutMs: number,
+): Promise<Uint8Array> {
+	return await withDeadline(timeoutMs, `${protocolId} to ${peerId}`, async (signal) => {
+		const target = node.getConnections().find((c) => c.remotePeer.toString() === peerId)?.remotePeer;
+		if (!target) {
+			throw new Error(`Cannot call ${protocolId}: not connected to ${peerId}`);
+		}
+		// `runOnLimitedConnection`, as the serving side registers: a NAT'd sibling is reached over a
+		// circuit-relay connection, which libp2p marks limited.
+		const stream = await node.dialProtocol(target, protocolId, { signal, runOnLimitedConnection: true }) as unknown as ControlStream;
+		const onAbort = (): void => resetStream(stream, protocolId, peerId, new Error(`No answer from ${peerId} within ${timeoutMs} ms`));
+		if (signal.aborted) {
+			onAbort();
+		}
+		signal.addEventListener('abort', onAbort, { once: true });
+		try {
+			stream.send(request);
+			// Half-close: the end of the request. The reply follows, and the remote's close ends it.
+			await stream.close();
+			return await readStreamToEnd(stream, { maxBytes: MAX_EXTENSION_REPLY_BYTES, timeoutMs, label: protocolId });
+		} catch (error) {
+			resetStream(stream, protocolId, peerId, error);
+			throw error;
+		} finally {
+			signal.removeEventListener('abort', onAbort);
+		}
+	});
 }

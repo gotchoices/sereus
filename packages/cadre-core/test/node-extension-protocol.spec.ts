@@ -3,6 +3,8 @@ import type { ControlStream } from '../src/control-stream.js';
 import {
 	MAX_EXTENSION_REQUEST_BYTES,
 	answerExtensionRequest,
+	callExtensionProtocol,
+	type ExtensionCallNode,
 	extensionProtocolId,
 	isValidExtensionProtocolName,
 	InvalidExtensionProtocolNameError,
@@ -23,6 +25,11 @@ import {
  * would hang one of the party's own machines; and a request that is too large or a handler that
  * throws refuses that one stream WITHOUT disabling the package, because one malformed request from
  * one member is not a reason to stop serving the party.
+ *
+ * The caller's half is held to the same end: a call sends its request, half-closes, and returns
+ * the bytes before the remote's close. It goes over an open connection only, never a new dial, and
+ * it gives up at its deadline even when the dial or the reply never comes, since a package waiting
+ * on a sibling that has gone would otherwise wait forever.
  */
 
 const PROTOCOL = extensionProtocolId('notes', 'notify/1.0.0');
@@ -131,5 +138,62 @@ describe('the protocol id an extension package serves', () => {
 	])('refuses %j (%s)', (name) => {
 		expect(isValidExtensionProtocolName(name)).toBe(false);
 		expect(() => extensionProtocolId('notes', name)).toThrow(InvalidExtensionProtocolNameError);
+	});
+});
+
+/** A control node connected to `connected`, whose dial to it opens `stream` (or never settles). */
+function callNode(connected: string, stream: FakeStream | 'never'): ExtensionCallNode & { dials: string[] } {
+	const dials: string[] = [];
+	const node = {
+		dials,
+		getConnections: () => [{ remotePeer: { toString: () => connected } }],
+		dialProtocol: async (_peer: unknown, protocol: string) => {
+			dials.push(protocol);
+			return stream === 'never' ? await new Promise<never>(() => undefined) : stream;
+		},
+	};
+	return node as unknown as ExtensionCallNode & { dials: string[] };
+}
+
+/** A stream whose reply never ends. */
+class SilentStream extends FakeStream {
+	[Symbol.asyncIterator](): AsyncIterator<Uint8Array> {
+		return { next: () => new Promise<never>(() => undefined) };
+	}
+}
+
+describe('a call to the same package on another machine', () => {
+	it('sends the request, half-closes, and returns the reply', async () => {
+		const stream = new FakeStream([Uint8Array.of(7), Uint8Array.of(8)]);
+		const node = callNode(PEER, stream);
+
+		const reply = await callExtensionProtocol(node, PEER, PROTOCOL, Uint8Array.of(1, 2), 1_000);
+
+		expect(reply).toEqual(Uint8Array.of(7, 8));
+		expect(node.dials).toEqual([PROTOCOL]);
+		expect(stream.sent).toEqual([Uint8Array.of(1, 2)]);
+		expect(stream.closed, 'the half-close is the end of the request').toBe(true);
+		expect(stream.aborts).toEqual([]);
+	});
+
+	it('refuses a peer it holds no connection to, without dialing', async () => {
+		const node = callNode('12D3KooWsomeoneelse', new FakeStream([]));
+
+		await expect(callExtensionProtocol(node, PEER, PROTOCOL, Uint8Array.of(1), 1_000)).rejects.toThrow(/not connected/);
+		expect(node.dials).toEqual([]);
+	});
+
+	it('gives up at its deadline when the dial never settles', async () => {
+		const node = callNode(PEER, 'never');
+
+		await expect(callExtensionProtocol(node, PEER, PROTOCOL, Uint8Array.of(1), 50)).rejects.toThrow(/50/);
+	});
+
+	it('gives up at its deadline when the reply never ends, and resets the stream', async () => {
+		const stream = new SilentStream([]);
+		const node = callNode(PEER, stream);
+
+		await expect(callExtensionProtocol(node, PEER, PROTOCOL, Uint8Array.of(1), 50)).rejects.toThrow();
+		expect(stream.aborts.length, 'the stream is not left open').toBeGreaterThan(0);
 	});
 });
