@@ -10,6 +10,7 @@ import { ControlDatabase } from '../src/control-database.js';
 import {
 	ExtensionManager,
 	ExtensionInstallRefusedError,
+	ExtensionNotInstalledError,
 	ExtensionOpenRefusedError,
 	ExtensionQueueNotEmptyError,
 	type ExtensionDefinition,
@@ -40,6 +41,9 @@ import { createControlNode, freshPartyId, scopedWithin, unreadExtensionWrites } 
  *  - **An install survives a reconcile inside its own window.** Between the collections and the
  *    row the party has no live row for the id, which the reconcile must not read as consent
  *    withdrawn — it would close the install's own database under it.
+ *  - **An open inside an install's window is refused.** The handle is registered before the row,
+ *    and a loaded package's activation pass can open at any moment; handed the handle, the package
+ *    would write into collections the install has yet to commit empty.
  *  - **An uninstall respects the queue, then closes the handle.** Both arms, because refusing and
  *    discarding are the two halves of one decision the user makes.
  *  - **A row tombstoned elsewhere closes the handle here.** The diff `reconcileOpenExtensions`
@@ -275,6 +279,21 @@ describe('installing a control database extension', () => {
 		await within('insert', OP_TIMEOUT_MS, () => handle.database.exec("insert into notes.Note (Id, Body) values ('n1', 'kept')"));
 		expect(party.uninstalled, 'nothing was reported uninstalled').toEqual([]);
 		expect(await manager.list()).toEqual([{ id: 'notes', installedVersion: 1 }]);
+	}, CASE_TIMEOUT_MS);
+
+	it('refuses an open that runs inside its own window, and opens the same handle once installed', async () => {
+		const party = await startParty('extension-install-open');
+		// Driven through the owner signer, as the reconcile case above is, so the window is hit on
+		// every run rather than raced for.
+		const box: { manager?: ExtensionManager; refusal?: unknown } = {};
+		const manager = party.manager(approvingAfter(party.signer, async () => {
+			box.refusal = await box.manager!.open(NOTES).then(() => null, (error: unknown) => error);
+		}));
+		box.manager = manager;
+
+		const handle = await within('install', GENESIS_TIMEOUT_MS, () => manager.install(NOTES));
+		expect(box.refusal, 'the party has no row for it yet').toBeInstanceOf(ExtensionNotInstalledError);
+		expect(await within('open', OP_TIMEOUT_MS, () => manager.open(NOTES))).toBe(handle);
 	}, CASE_TIMEOUT_MS);
 });
 
