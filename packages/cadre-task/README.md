@@ -4,6 +4,14 @@ Work that belongs to a Sereus party rather than to one of its machines: one of t
 
 The model is in [Cadre tasks](https://github.com/gotchoices/sereus/blob/master/docs/cadre/tasks.md).
 
+## Install
+
+```sh
+yarn add @serfab/cadre-task
+```
+
+`@serfab/cadre-core` is a required peer. `@quereus/quereus` is an optional peer, needed for `createQuereusTaskStore`, which every app running on a real party uses.
+
 ## Entry points
 
 - **`@serfab/cadre-task`**: what an app and a cadron share, on every platform:
@@ -25,12 +33,38 @@ The model is in [Cadre tasks](https://github.com/gotchoices/sereus/blob/master/d
    - **Recorded:** one machine or device calls `runner.record(spec)`.
 5. **Read the outcome** with `runner.status(key)`.
 
+### Choosing keys
+
+- **The key names one piece of work.** Build it only from data every machine holds, so they all compute the same one: the notifier's key is the notification address, the app, the person's last visit and a round number.
+- **A key is used once.** A task given up stays given up under its key. To try the same work again later, derive a new key: the notifier counts the rounds already given up and adds one.
+- **The affinity decides the order of machines.** Leave it out and each task goes to whichever machine its key ranks first. Give related tasks one affinity to keep them on one machine.
+- **Give a not-before time from the data** when there is one, such as an arrival's time, so every machine counts its turn from the same moment.
+
+## Options
+
+**A task type** (`TaskType`):
+
+| Field | Default | Meaning |
+|---|---|---|
+| `name` | required | Unique within the app's extension. |
+| `eligibility` | `'always-on'` | `'always-on'`, or `'any'` to let a device do it too. |
+| `attemptMs` | required | How long one machine's attempt counts; must cover the handler's longest normal run. |
+| `maxFailures` | every eligible machine once | Failures before the task is given up. |
+| `slotMs` | the runner's | The wait per rank, for this type. |
+| `handle` | required | `(task, context) => Promise<TaskResult>`. A throw counts as a failure. |
+
+**A task** (`TaskSpec`): `type`, `key`, `payload` and `deadline` are required. `affinity` defaults to the key, `notBefore` to now, and `pinnedTo` names the one machine that may do it.
+
+**The runner** (`createTaskRunner`): `store`, `machine`, `alwaysOn`, `types` and `clock` are required. `slotMs` defaults to 4 s and `backstopMs`, how often recorded tasks are re-read with no change heard, to 60 s (`TASK_DEFAULTS`). `isUp` says whether another machine counts as up, and every machine does when it is absent. `log` takes a logger.
+
+**On a cadron** (`startExtensionTaskRunner(context, options)`): `types`, and optionally `slotMs` and `clock`. The machine is the context's peer id and counts as always on.
+
 ## Examples
 
 Each is run by this package's tests, so it stays in step with the API.
 
-- [`examples/package.ts`](examples/package.ts): an app's extension package for a cadron, with the task tables in its schema and a task derived from strand arrivals.
-- [`examples/recorded.ts`](examples/recorded.ts): a device records a task before it sleeps; one always-on machine does it.
-- [`examples/pinned.ts`](examples/pinned.ts): the first step is done by whichever machine's turn comes, with its own key; the step after it is pinned to that machine.
+- [`examples/package.ts`](https://github.com/gotchoices/sereus/blob/master/packages/cadre-task/examples/package.ts): an app's extension package for a cadron, with the task tables in its schema and a task derived from strand arrivals.
+- [`examples/recorded.ts`](https://github.com/gotchoices/sereus/blob/master/packages/cadre-task/examples/recorded.ts): a device records a task before it sleeps; one always-on machine does it.
+- [`examples/pinned.ts`](https://github.com/gotchoices/sereus/blob/master/packages/cadre-task/examples/pinned.ts): the first step is done by whichever machine's turn comes, with its own key; the step after it is pinned to that machine.
 
-The tests in [`test/runner.spec.ts`](test/runner.spec.ts) show the rest: two of four machines up, a machine that hangs, one that fails, and machines that cannot reach each other.
+The tests in [`test/runner.spec.ts`](https://github.com/gotchoices/sereus/blob/master/packages/cadre-task/test/runner.spec.ts) show the rest: two of four machines up, a machine that hangs, one that fails, and machines that cannot reach each other.

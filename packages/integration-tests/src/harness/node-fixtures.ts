@@ -24,6 +24,7 @@ import type {
   JoinedStrandStore,
   NodeClass,
   NodeRoles,
+  NodeExtensionEntry,
   SAppConfig,
   StorageConfig,
   StrandListenPortStore,
@@ -145,6 +146,13 @@ export interface ControlNodeOpts {
    * happened, so an unparked chain makes `status === 'active'` ambiguous.
    */
   hibernationTimeouts?: NonNullable<CadreNodeConfig['hibernation']>['customTimeouts'];
+  /**
+   * Becomes `extensions.modules` verbatim: packages the machine's operator loaded, each running
+   * only while the party's `CadreControl.Extension` row names its extension
+   * (`CadreNodeConfig.extensions`). An extension needs file-backed storage, so pair this with
+   * {@link storageProvider}.
+   */
+  extensions?: readonly NodeExtensionEntry[];
   /**
    * Becomes `push` verbatim — the platform-push seam the server fan-out delivers over
    * (`CadreNodeConfig.push`), with a test-held `PushNotifier` in place of FCM/APNs. Left
@@ -402,6 +410,7 @@ export function controlNodeConfig(opts: ControlNodeOpts): CadreNodeConfig {
     ...(opts.joinedStrandStore ? { joinedStrands: { store: opts.joinedStrandStore } } : {}),
     ...(opts.actionProgressStore ? { actionProgress: { store: opts.actionProgressStore } } : {}),
     ...(opts.push ? { push: opts.push } : {}),
+    ...(opts.extensions ? { extensions: { modules: opts.extensions } } : {}),
     hibernation: {
       enabled: opts.hibernation ?? false,
       ...(opts.hibernationTimeouts ? { customTimeouts: opts.hibernationTimeouts } : {}),

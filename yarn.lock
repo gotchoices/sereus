@@ -5285,7 +5285,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@serfab/cadre-task@workspace:^, @serfab/cadre-task@workspace:packages/cadre-task":
+"@serfab/cadre-task@workspace:*, @serfab/cadre-task@workspace:^, @serfab/cadre-task@workspace:packages/cadre-task":
   version: 0.0.0-use.local
   resolution: "@serfab/cadre-task@workspace:packages/cadre-task"
   dependencies:
@@ -5342,6 +5342,7 @@ __metadata:
     "@serfab/cadre-core": "workspace:*"
     "@serfab/cadre-host": "workspace:*"
     "@serfab/cadre-provider": "workspace:*"
+    "@serfab/cadre-task": "workspace:*"
     "@types/debug": "npm:^4.1.12"
     "@types/node": "npm:^25.0.10"
     "@vitest/coverage-v8": "npm:^4.0.17"
