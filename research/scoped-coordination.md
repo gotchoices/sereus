@@ -309,15 +309,33 @@ Someone still has to choose each policy, as with any business rule. The engine's
 
 ## Recommended order of work
 
-1. **Take the improvements that need no new model.** His team reports that a voter joining a network of 1,000 received 225 MB, because voters were pushed whole stores and the file store probed thousands of block versions. Two trial changes cut that join from 181 s to 24 s. Check whether current Sereus and Optimystic releases still behave this way. Also look for actions that use several commits where one would do.
+1. **Take the improvements that need no new model.** His team reports that a voter joining a network of 1,000 received 225 MB, because voters were pushed whole stores and the file store probed thousands of block versions. Two trial changes cut that join from 181 s to 24 s. The file-store half is still in Optimystic 1.36 (read in the source, not measured). The other half has an answer in Sereus, a node role that stores no strand blocks, but phones cannot select it yet. Also look for actions that use several commits where one would do.
 2. **Measure our baseline.** Time one insert, then 2, 4 and 8 concurrent writers, on a delayed link with the current version. This is the experiment missing from his post.
 3. **Prototype per-writer logs** on one insert-only table, and run the same test. If contention is not a problem in real use, stop here.
 4. **Settle receiver validation**, including storing signatures in rows. Sets depend on it, and strong tables benefit too.
 5. **Refine the classifier** with the four detection rules, including the check on who relies on a row's absence. Report which tables would qualify before changing any storage.
 6. **Build set tables behind the tag, and write the seal pattern**, starting with chat messages or audit records. Leave membership and control tables for later.
-7. **Improve views**: apply remote rows incrementally and keep views across restarts.
+7. **Improve views**: apply remote rows incrementally and keep views across restarts. Quereus already accepts incremental rows; Optimystic could not supply them because its log does not reliably carry the old row. Insert-only rows have none.
 
 Steps 1, 2 and 4 are worthwhile even if we reject the rest.
+
+### Where this is filed
+
+Filed 2026-12-24. Tickets marked "active" can run now. The rest wait on the measurement in step 2, on each other, or on another repository.
+
+| Step | Repository | Ticket |
+| --- | --- | --- |
+| 1 | Optimystic | `bug-file-store-reads-one-file-per-revision-number` (active) |
+| 1 | Sereus | `debt-cost-of-joining-a-large-strand-unmeasured` (active), `feat-edge-node-states-its-node-roles` |
+| 2, 3 | Optimystic | `debt-concurrent-writer-cost-is-unmeasured` (active) |
+| 1, 2 | Sereus | `debt-strand-commit-cost-not-remeasured-since-optimystic-1-8` (active) |
+| 4 | Sereus | `feat-chat-schema-stores-its-signatures` (active), `decide-whether-cluster-members-revalidate-writes` (needs a decision) |
+| 4 | Optimystic | `feat-set-rows-are-checked-on-arrival`, `feat-no-deployment-validates-transactions-at-pend` |
+| 4 | Quereus | `feat-a-host-checks-an-arriving-row-against-its-rules` |
+| 5 | Quereus | `feat-a-constraint-says-whether-it-needs-a-row-present-or-absent`, `feat-schema-reports-which-tables-only-ever-grow` |
+| 6 | Optimystic | `feat-set-collection-keeps-rows-without-an-order`, `feat-set-write-finishes-on-storage-receipts`, `feat-set-read-says-how-complete-it-is`, `feat-table-asks-for-set-storage-by-tag` |
+| 6 | Sereus | `feat-schema-guide-shows-how-to-close-a-set`, `strand-chat-messages-use-set-storage`, `feat-membership-judged-at-a-numbered-epoch` |
+| 7 | Optimystic | `feat-views-over-set-tables-apply-arriving-rows` |
 
 ## Questions for Risav
 

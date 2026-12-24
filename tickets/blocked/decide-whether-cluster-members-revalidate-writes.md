@@ -36,3 +36,12 @@ Only the writing machine runs a schema's checks. Optimystic re-checks a transact
 - **Do nothing.** App developers keep relying on a guarantee that does not exist.
 
 Reversibility: correcting the docs is free. Turning the validator on changes what a cluster accepts, so machines on mixed releases would disagree. It needs a release note, and probably a step in which every machine runs it before any refuses.
+
+## Added 2026-12-24: a narrower check that avoids the storage-replica problem
+
+An analysis of an insert-only design ([research/scoped-coordination.md](../../research/scoped-coordination.md)) suggests a third place to check, besides the writer and the machines that approve a commit: **the machine that reads the row**. It bears on this decision in two ways.
+
+- **Do now, whichever option is chosen:** store a row's signature in the row, so that any reader can verify it. Filed as `feat-chat-schema-stores-its-signatures`. This supports step 1 of the proposal, whose corrected text tells authors to do that.
+- **Later, for insert-only tables only:** Optimystic has a backlog ticket, `feat-set-rows-are-checked-on-arrival`, in which each machine checks arriving rows itself. A storage replica with no `App` schema then does no harm, because it only stores the row and vouches for nothing. This does not cover tables that update or delete, or rules that depend on a row being absent. Those still need the decision above.
+
+The recommendation does not change: correct the docs now, then plan re-checking for strands.

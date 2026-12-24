@@ -36,3 +36,7 @@ Expectations worth stating when this is designed:
 ## Not in scope
 
 Whether a phone *should* run as a client, or as a reactivity subscriber, is not this ticket. This is the field those questions need before either can be answered on a real device.
+
+## Evidence from a real deployment (added 2026-12-24)
+
+The `tradeoffs` line says nothing needs this until an app wants a non-default role on a phone. One does. VoteTorrent's team reported that a voter joining a network of 1,000 received 225 MB, because an always-on machine pushed its whole store to each new member. They patched cadre-core to switch storage off for voters, which is what `strandCohortMember: false` is for (https://risav.dev/vt, "A join at 1,000 voters", 21 December 2026). `debt-cost-of-joining-a-large-strand-unmeasured` measures whether that role avoids the cost.
