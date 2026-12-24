@@ -1,6 +1,6 @@
 {
   "name": "@serfab/cadre-provider",
-  "version": "3.0.1",
+  "version": "3.0.2",
   "type": "module",
   "description": "Reference provider service for hosting Sereus cadre nodes on behalf of users",
   "main": "dist/index.js",
