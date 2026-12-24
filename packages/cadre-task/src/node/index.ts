@@ -7,6 +7,7 @@ import type { NodeExtensionContext } from '@serfab/cadre-core';
 import { createQuereusTaskStore } from '../store.js';
 import { createTaskRunner, type TaskRunner } from '../runner.js';
 import { realClock } from '../clock.js';
+import { SHORT_SLOT_MS } from '../defaults.js';
 import type { Clock, TaskType } from '../types.js';
 
 export interface ExtensionTaskRunnerOptions {
@@ -24,6 +25,7 @@ export interface ExtensionTaskRunnerOptions {
  * signal aborts, which the node does before it calls the package's `stop`.
  */
 export async function startExtensionTaskRunner(context: NodeExtensionContext, options: ExtensionTaskRunnerOptions): Promise<TaskRunner> {
+	warnOfShortSlots(context, options);
 	const runner = createTaskRunner({
 		store: createQuereusTaskStore(context.database, context.extensionId),
 		machine: context.peerId,
@@ -36,4 +38,15 @@ export async function startExtensionTaskRunner(context: NodeExtensionContext, op
 	context.signal.addEventListener('abort', () => { void runner.stop(); }, { once: true });
 	await runner.start();
 	return runner;
+}
+
+/** Says so in the machine's log when a slot is short enough that machines will do tasks twice. */
+function warnOfShortSlots(context: NodeExtensionContext, options: ExtensionTaskRunnerOptions): void {
+	const slots = [
+		...(options.slotMs !== undefined ? [{ what: 'the runner', slotMs: options.slotMs }] : []),
+		...options.types.flatMap((t) => (t.slotMs !== undefined ? [{ what: `task type ${t.name}`, slotMs: t.slotMs }] : [])),
+	];
+	for (const { what, slotMs } of slots.filter((s) => s.slotMs < SHORT_SLOT_MS)) {
+		context.warn('cadre-task: %s has a %d ms slot; under %d ms, a machine\'s attempt may not reach the next one in time, and both do the task', what, slotMs, SHORT_SLOT_MS);
+	}
 }

@@ -35,8 +35,9 @@ yarn add @serfab/cadre-task
 
 ### Choosing keys
 
-- **The key names one piece of work.** Build it only from data every machine holds, so they all compute the same one: the notifier's key is the notification address, the app, the person's last visit and a round number.
-- **A key is used once.** A task given up stays given up under its key. To try the same work again later, derive a new key: the notifier counts the rounds already given up and adds one.
+- **The key names one piece of work.** Build it only from data every machine holds by the time it derives the task, so they all compute the same one: the notifier's key is the notification address, the app and a round number.
+- **Leave out data that reaches machines at different times.** A row a device writes just before it goes away (the notifier's `Seen`) can reach one machine minutes after another, or not until the device is back. Machines that compute different keys each do the task. Use such data in the handler instead: only the machine whose turn it is decides, from its own view, whether the work is still needed.
+- **A key is used once.** A task settled stays settled under its key. To do the same kind of work again later, derive a new key: the notifier counts its tasks already settled, which only the machines write, and adds one.
 - **The affinity decides the order of machines.** Leave it out and each task goes to whichever machine its key ranks first. Give related tasks one affinity to keep them on one machine.
 - **Give a not-before time from the data** when there is one, such as an arrival's time, so every machine counts its turn from the same moment.
 
@@ -57,7 +58,7 @@ yarn add @serfab/cadre-task
 
 **The runner** (`createTaskRunner`): `store`, `machine`, `alwaysOn`, `types` and `clock` are required. `slotMs` defaults to 4 s and `backstopMs`, how often recorded tasks are re-read with no change heard, to 60 s (`TASK_DEFAULTS`). `isUp` says whether another machine counts as up, and every machine does when it is absent. `log` takes a logger.
 
-**On a cadron** (`startExtensionTaskRunner(context, options)`): `types`, and optionally `slotMs` and `clock`. The machine is the context's peer id and counts as always on.
+**On a cadron** (`startExtensionTaskRunner(context, options)`): `types`, and optionally `slotMs` and `clock`. The machine is the context's peer id and counts as always on. A slot under 2 s (`SHORT_SLOT_MS`), the runner's or a type's, is warned of in the machine's log: an attempt row may take longer than that to reach the next machine, and both do the task.
 
 ## Examples
 

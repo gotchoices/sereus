@@ -12,3 +12,10 @@ export const TASK_DEFAULTS = {
 	 */
 	backstopMs: 60_000,
 } as const;
+
+/**
+ * A slot shorter than this is warned of on a cadron: between machines that reach each other through
+ * a relay, an attempt row can take longer than that to arrive, and the next machine then does the
+ * task too (docs/cadre/tasks.md → "What \"once\" means"). Tests on one process use shorter ones.
+ */
+export const SHORT_SLOT_MS = 2_000;
