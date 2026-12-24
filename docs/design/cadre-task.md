@@ -26,11 +26,50 @@ The smallest change that would provide it uses the consensus the control network
 
 ## App code the operator did not install
 
-A machine runs an app's handlers today only if its operator installed the app's extension package. That does not scale past a few well-known apps, and a provider-hosted node loads no packages at all. Running an app's handlers on a machine without installing them needs a sandbox:
+A machine runs an app's handlers today only if its operator installed the app's extension package. That does not scale past a few well-known apps, and a provider-hosted node loads no packages at all. The aim is that an always-on machine installs only Sereus's own packages (cadre-task, the notifier), and an app makes it able to do the app's tasks by supplying the code itself, from a phone or a browser. Nothing taleus-specific, or specific to any app, is installed by the operator, the installer, cadre-host or a provider.
 
-- **Every always-on machine runs Node.js,** so the sandbox needs to run there only. A device runs its own app's handlers without one.
-- **The candidate is QuickJS compiled to WebAssembly.** The interpreter has its own heap, a memory limit and a hook that can stop runaway code, and it reaches the host only through functions passed to it. Hardened JavaScript (SES) in a worker thread is the fallback if QuickJS is too slow. Node's `vm` module is not a security boundary, by Node's own statement.
-- **The code is named by hash.** The owner-signed `Extension` row names the bundle, which is the party's consent; the operator's settings say whether the machine runs app code at all, and within what limits.
-- **Keys stay outside.** Signing is a function the host provides, so a private key never enters the sandbox.
+### What runs in the sandbox
 
-A handler already reaches only the task and its context ([where a handler runs](../cadre/tasks.md#where-a-handler-runs)), which is the boundary a sandbox would enforce.
+- **Only task handlers.** Finding tasks, ranking machines, waiting turns and handing on stay in the runner. A handler receives the task and its context and reaches nothing else ([where a handler runs](../cadre/tasks.md#where-a-handler-runs)), which is the boundary the sandbox enforces.
+- **The interpreter is QuickJS compiled to WebAssembly.** It has its own heap, a memory limit and a hook that can stop runaway code, and it reaches the host only through functions passed to it. Hardened JavaScript (SES) in a worker thread is the fallback if QuickJS is too slow. Node's `vm` module is not a security boundary, by Node's own statement. Every always-on machine runs Node.js, so the sandbox needs to run there only; a device runs its own app's handlers without one.
+- **cadre-task hosts it.** The sandbox, the manifest and the code table below are cadre-task's; cadre-core does not know a sandbox exists. Another facility that needs a sandbox would be the time to generalize it.
+
+### How an app supplies its code
+
+- **The code and its manifest are rows in the app's own extension,** in a table cadre-task supplies to place in the schema, as it supplies the task tables. Not in the control `Extension` row: that row is written once at install and never updated, and an upgrade happens by each machine migrating its own catalog, so code named there could never change.
+- **An owner signs each code row** (`ExtensionHandle.signOwner`), and the cadre-task host checks the signature against `ownerKeys()` before it runs anything. That signature is the party's consent. A machine of the party trusts its owner's devices to supply reasonable code, and guards only its own resources.
+- **Upgrading is writing a newer signed row.** A machine runs the highest signed version it holds, so an older app on another device cannot take the code back.
+- **Machines pick up a new version at different times.** A machine's `TaskWorker` row names the code version it runs, and a task is ranked only among machines running the same one, so a task never passes from old code to new mid-way.
+- **A machine that has not yet received the code** advertises none of its task types, so it is not ranked and the next machine does the task.
+
+The rows replicate to every machine of the party, phones included, and are never removed. That suits a small bundle changed rarely; a larger one would move to a blob, which needs blobs on the control network.
+
+### The manifest
+
+The manifest says what the code may reach, and the host grants nothing else:
+
+- **Its task types,** and the triggers that derive them. A trigger is data, not code, such as "rows landing in strand table T derive a task of type Y keyed by the row's primary key". A row's key is the same on every machine, so it makes a good task key ([choosing keys](../../packages/cadre-task/README.md#choosing-keys)). Tasks a device records need no trigger.
+- **The app id,** which says whose strands the code may reach.
+- **The strand tables it may read and write.**
+- **The kinds of signature it may ask for.**
+
+### What the code can reach
+
+- **A database holding only the manifest's tables.** The host builds a Quereus database whose catalog lists only the strand tables the manifest names, as an extension's database is built without the control tables. A table that is not there cannot be named, so nothing is parsed or rewritten. Writes go to the real strand, as this machine, and the strand's own schema checks apply. The control database is not reachable, beyond the app's own extension tables if the manifest names them.
+- **Signing, of the kinds the manifest names.** The host signs; a private key never enters the sandbox.
+- **No network.** The code communicates by committing rows to the strand. Any exception would be a named set of messages to named recipients, decided when a need appears.
+- **No coordination.** Hand-off and any messages that speed it up are the runner's.
+
+### What cadre-core would provide
+
+The package context withholds three things on purpose (`node-extension.ts`), and the cadre-task host needs each. None is about the sandbox.
+
+- **A package that serves other apps' extensions.** Today a package defines one extension and starts only while that extension's `Extension` row is live. The host needs to start for every live extension whose rows declare sandboxed tasks, with a context for each. The package has no schema text for those, so the node would open an extension at the version the network's catalog holds, which `ExtensionManager.open` cannot do today.
+- **A strand database limited to named tables,** for strands of the app the manifest names. Today a package hears only that a strand had activity.
+- **Signing for a package,** under a domain that names the extension and the kind of signature.
+
+## Open questions for app code
+
+- **Which key signs.** The machine's own key needs no new key handling, and is enough if the app's protocol accepts a signature from one of the party's machines. A key the party grants the machine, limited to the app's kinds, needs a design for issuing, holding and revoking it, and is needed if a signature must count as the party's own. The answer depends on what a taleus lift must prove.
+- **Read-only tables.** Leaving a table out of the catalog hides it. Letting the code read a table and not write it needs an authorization hook, which Quereus does not have, or a wrapper that refuses writes.
+- **Blobs on the control network,** for a bundle too large for a row. Not needed until a bundle is.
