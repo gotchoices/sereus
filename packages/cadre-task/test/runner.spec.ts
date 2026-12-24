@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTaskRunner, type TaskRunner } from '../src/runner.js';
-import { createMemoryTaskStore, createVirtualClock, type MemoryTaskStore, type VirtualClock } from '../src/testing/index.js';
+import { createMemoryTaskNetwork, createMemoryTaskStore, createVirtualClock, type MemoryTaskNetwork, type MemoryTaskStore, type VirtualClock } from '../src/testing/index.js';
+import { encodeTaskMessage } from '../src/peers.js';
+import { rankMachines } from '../src/rank.js';
 import type { TaskResult, TaskSpec, TaskType } from '../src/types.js';
 
 const SLOT = 1000;
@@ -8,6 +10,7 @@ const ATTEMPT = 10_000;
 
 interface Party {
 	readonly store: MemoryTaskStore;
+	readonly network: MemoryTaskNetwork;
 	readonly clock: VirtualClock;
 	readonly runners: Map<string, TaskRunner>;
 	/** Which machines ran the handler, in order. */
@@ -31,8 +34,9 @@ function noticeType(behaviour: Behaviour, extra: Partial<TaskType<{ text: string
 }
 
 /** A party whose machines each run one runner; `up` lists those started, the rest only left a worker row. */
-async function party(machines: string[], options: { up?: string[]; behaviour?: Behaviour; alwaysOn?: (m: string) => boolean; type?: Partial<TaskType<{ text: string }>> } = {}): Promise<Party> {
+async function party(machines: string[], options: { up?: string[]; behaviour?: Behaviour; alwaysOn?: (m: string) => boolean; type?: Partial<TaskType<{ text: string }>>; messages?: boolean } = {}): Promise<Party> {
 	const store = createMemoryTaskStore();
+	const network = createMemoryTaskNetwork();
 	const clock = createVirtualClock(1_000_000);
 	const ran: string[] = [];
 	const runners = new Map<string, TaskRunner>();
@@ -46,6 +50,7 @@ async function party(machines: string[], options: { up?: string[]; behaviour?: B
 			types: [type],
 			clock,
 			slotMs: SLOT,
+			...(options.messages ? { peers: network.peers(machine) } : {}),
 		});
 		await runner.start();
 		runners.set(machine, runner);
@@ -54,8 +59,9 @@ async function party(machines: string[], options: { up?: string[]; behaviour?: B
 	for (const machine of machines.filter((m) => options.up && !options.up.includes(m))) {
 		await runners.get(machine)!.stop();
 		runners.delete(machine);
+		network.cut(machine, true);
 	}
-	const p = { store, clock, runners, ran };
+	const p = { store, network, clock, runners, ran };
 	parties.push(p);
 	return p;
 }
@@ -216,5 +222,57 @@ describe('a pinned task', () => {
 		expect(p.ran).toEqual([]);
 		// Only the pinned machine follows the task, so nobody records it given up until it comes back.
 		expect(p.store.allResults).toEqual([]);
+	});
+});
+
+describe('messages between machines', () => {
+	const MACHINES = ['m1', 'm2', 'm3'];
+	const holdAll = (p: Party) => { for (const m of MACHINES) p.store.holdRows(m, true); };
+
+	it('without them, machines whose rows arrive later than a slot each do the task', async () => {
+		const p = await party(MACHINES);
+		holdAll(p);
+		deriveEverywhere(p, spec());
+		await p.clock.advance(5 * SLOT);
+		expect(p.ran.length).toBeGreaterThan(1);
+	});
+
+	it('with them, those machines do it once, and the others drop it once they hear it is done', async () => {
+		const p = await party(MACHINES, { messages: true });
+		holdAll(p);
+		deriveEverywhere(p, spec());
+		await p.clock.advance(5 * SLOT);
+		expect(p.ran).toHaveLength(1);
+		for (const m of MACHINES.filter((m) => m !== p.ran[0])) {
+			expect((await p.store.view(m).results('notice:1')), `${m} recorded nothing`).toEqual([]);
+		}
+	});
+
+	it("a machine whose turn comes asks the machines above it, so a lost announcement does not make a duplicate", async () => {
+		const p = await party(MACHINES, { messages: true });
+		holdAll(p);
+		// The first machine's announcements are lost; it still answers when asked.
+		const first = rankMachines('notice:1', MACHINES)[0]!;
+		p.network.loseFrom(first, true);
+		deriveEverywhere(p, spec());
+		await p.clock.advance(5 * SLOT);
+		expect(p.ran).toEqual([first]);
+	});
+
+	it('with no messages getting through, the rows still settle it', async () => {
+		const p = await party(MACHINES, { messages: true });
+		for (const m of MACHINES) p.network.cut(m, true);
+		deriveEverywhere(p, spec());
+		await p.clock.advance(5 * SLOT);
+		expect(p.ran).toHaveLength(1);
+	});
+
+	it("a machine is believed about its own rows only", async () => {
+		const p = await party(MACHINES, { messages: true });
+		const forged = encodeTaskMessage({ kind: 'rows', attempts: [], results: [{ Key: 'notice:1', Machine: 'm1', At: 1_000_000, Outcome: 'done', Detail: null }] });
+		for (const m of ['m1', 'm2']) await p.network.peers('m3').send(m, forged);
+		deriveEverywhere(p, spec());
+		await p.clock.advance(5 * SLOT);
+		expect(p.ran).toHaveLength(1);
 	});
 });

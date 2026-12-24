@@ -1,13 +1,16 @@
 /**
  * The runner: one per app per machine. It publishes this machine's worker row, takes tasks as
  * they are derived or recorded, waits each one's turn, and runs the handler when the turn comes
- * and nobody has done the task (docs/cadre/tasks.md → "Doing a task").
+ * and nobody has done the task (docs/cadre/tasks.md → "Doing a task"). Given peers, it also tells
+ * the reachable machines what it starts and finishes, and asks before acting
+ * (docs/cadre/tasks.md → "Messages between machines").
  */
 import { describeThrown } from '@serfab/cadre-core';
 import { rankMachines } from './rank.js';
 import { TASK_DEFAULTS } from './defaults.js';
 import { decideTurn, type TurnDecision } from './turn.js';
-import type { DoneOutcome, TaskRow, WorkerRow } from './schema.js';
+import type { AttemptRow, DoneOutcome, DoneRow, TaskRow, WorkerRow } from './schema.js';
+import { decodeTaskMessage, decodeTaskRows, encodeTaskMessage, type TaskPeers, type TaskRows } from './peers.js';
 import type { TaskStore } from './store.js';
 import type { Clock, Logger, Task, TaskContext, TaskResult, TaskSpec, TaskStatus, TaskType } from './types.js';
 
@@ -27,6 +30,8 @@ export interface TaskRunnerOptions {
 	readonly backstopMs?: number;
 	/** Whether another machine counts as up. Absent: every machine does. */
 	readonly isUp?: (machine: string) => boolean;
+	/** The party's other machines, for messages that reach them before the rows do. Absent: rows only. */
+	readonly peers?: TaskPeers;
 	readonly log?: Logger;
 }
 
@@ -54,7 +59,20 @@ interface Followed {
 	/** A turn is being taken now; a wake that arrives meanwhile runs once after it. */
 	busy: boolean;
 	again: boolean;
+	/** The eligible machines in rank order, as the last decision saw them: whom messages go to. */
+	order: readonly string[];
 }
+
+/** Rows another machine sent, by task key, kept beside the store's until replication catches up. */
+interface Heard {
+	readonly attempts: Map<string, AttemptRow>;
+	readonly results: Map<string, DoneRow>;
+	/** When the last of them arrived, by this machine's clock. */
+	at: number;
+}
+
+/** How many backstop periods a heard row is kept with no task here to use it. */
+const HEARD_KEPT_BACKSTOPS = 10;
 
 const silent: Logger = { log: () => undefined, warn: () => undefined };
 
@@ -68,6 +86,7 @@ class Runner implements TaskRunner {
 	/** Keys settled here, with the deadline after which they are forgotten. */
 	private readonly settled = new Map<string, number>();
 	private readonly running = new Set<Promise<void>>();
+	private readonly heard = new Map<string, Heard>();
 	private readonly stopping = new AbortController();
 	private readonly log: Logger;
 	private unwatch?: () => void;
@@ -84,6 +103,7 @@ class Runner implements TaskRunner {
 	}
 
 	async start(): Promise<void> {
+		await this.options.peers?.serve((from, message) => this.answer(from, message));
 		await this.options.store.putWorker(this.workerRow());
 		this.unwatch = this.options.store.watch(() => this.onChange());
 		await this.pickUpRecorded();
@@ -169,7 +189,7 @@ class Runner implements TaskRunner {
 			return;
 		}
 		// With no not-before time, turns count from when this machine learned of the task.
-		const f: Followed = { task: { ...spec, notBefore: spec.notBefore ?? this.now(), origin, failures: 0 }, type, busy: false, again: false };
+		const f: Followed = { task: { ...spec, notBefore: spec.notBefore ?? this.now(), origin, failures: 0 }, type, busy: false, again: false, order: [] };
 		this.followed.set(spec.key, f);
 		this.wake(f);
 	}
@@ -215,7 +235,12 @@ class Runner implements TaskRunner {
 		if (this.stopping.signal.aborted) {
 			return;
 		}
-		const decision = await this.decide(f);
+		let decision = await this.decide(f);
+		if (decision.kind === 'act' && this.options.peers) {
+			// The rows of a machine ranked above may not have arrived yet: ask it, then decide again.
+			await this.askAbove(f);
+			decision = await this.decide(f);
+		}
 		if (this.stopping.signal.aborted) {
 			return;
 		}
@@ -239,8 +264,10 @@ class Runner implements TaskRunner {
 
 	private async decide(f: Followed): Promise<TurnDecision> {
 		const { store } = this.options;
-		const [workers, attempts, results] = await Promise.all([store.workers(), store.attempts(f.task.key), store.results(f.task.key)]);
+		const [workers, stored, storedResults] = await Promise.all([store.workers(), store.attempts(f.task.key), store.results(f.task.key)]);
+		const { attempts, results } = this.withHeard(f.task.key, { attempts: stored, results: storedResults });
 		const order = rankMachines(f.task.affinity ?? f.task.key, this.eligibleMachines(f, workers));
+		f.order = order;
 		return decideTurn({
 			me: this.options.machine,
 			order,
@@ -272,7 +299,9 @@ class Runner implements TaskRunner {
 	private async act(f: Followed): Promise<void> {
 		const started = this.now();
 		const until = started + f.type.attemptMs;
-		await this.options.store.putAttempt({ Key: f.task.key, Machine: this.options.machine, At: started, Until: until });
+		const attempt: AttemptRow = { Key: f.task.key, Machine: this.options.machine, At: started, Until: until };
+		await this.options.store.putAttempt(attempt);
+		this.tell(f, { attempts: [attempt], results: [] });
 		const results = await this.options.store.results(f.task.key);
 		if (this.stopping.signal.aborted) {
 			// Stopped before the work began: the attempt runs out, as for a machine that died.
@@ -316,7 +345,102 @@ class Runner implements TaskRunner {
 	}
 
 	private async writeResult(f: Followed, outcome: DoneOutcome, detail: string | undefined): Promise<void> {
-		await this.options.store.putResult({ Key: f.task.key, Machine: this.options.machine, At: this.now(), Outcome: outcome, Detail: detail ?? null });
+		const row: DoneRow = { Key: f.task.key, Machine: this.options.machine, At: this.now(), Outcome: outcome, Detail: detail ?? null };
+		await this.options.store.putResult(row);
+		this.tell(f, { attempts: [], results: [row] });
+	}
+
+	/** The reachable machines in a task's order, other than this one. */
+	private peersFor(f: Followed): string[] {
+		const reachable = new Set(this.options.peers?.reachable() ?? []);
+		return f.order.filter((m) => m !== this.options.machine && reachable.has(m));
+	}
+
+	/** Tells the task's reachable machines of rows this machine wrote. Not awaited: the rows are the record. */
+	private tell(f: Followed, rows: TaskRows): void {
+		const peers = this.options.peers;
+		if (!peers) {
+			return;
+		}
+		const message = encodeTaskMessage({ kind: 'rows', ...rows });
+		for (const machine of this.peersFor(f)) {
+			void peers.send(machine, message).catch((error: unknown) => this.log.log('task %s: %s did not hear of it: %s', f.task.key, machine, describeThrown(error)));
+		}
+	}
+
+	/** Asks the reachable machines ranked above this one what they know of the task, and keeps their answers. */
+	private async askAbove(f: Followed): Promise<void> {
+		const peers = this.options.peers;
+		const mine = f.order.indexOf(this.options.machine);
+		if (!peers || mine <= 0) {
+			return;
+		}
+		const above = new Set(f.order.slice(0, mine));
+		const message = encodeTaskMessage({ kind: 'ask', key: f.task.key });
+		await Promise.all(this.peersFor(f).filter((m) => above.has(m)).map(async (machine) => {
+			try {
+				this.hear(f.task.key, decodeTaskRows(await peers.send(machine, message)));
+			} catch (error) {
+				// No answer: decide from the rows, as without messages.
+				this.log.log('task %s: %s did not answer: %s', f.task.key, machine, describeThrown(error));
+			}
+		}));
+	}
+
+	/** Another machine's message. A machine is believed only about its own rows, except in a reply this machine asked for. */
+	private async answer(from: string, bytes: Uint8Array): Promise<Uint8Array> {
+		const message = decodeTaskMessage(bytes);
+		if (message?.kind === 'ask') {
+			const { store } = this.options;
+			const [attempts, results] = await Promise.all([store.attempts(message.key), store.results(message.key)]);
+			return encodeTaskMessage(this.withHeard(message.key, { attempts, results }));
+		}
+		if (message?.kind === 'rows') {
+			const own = (r: { readonly Machine: string }): boolean => r.Machine === from;
+			for (const key of new Set([...message.attempts, ...message.results].filter(own).map((r) => r.Key))) {
+				this.hear(key, { attempts: message.attempts.filter((r) => own(r) && r.Key === key), results: message.results.filter((r) => own(r) && r.Key === key) });
+				const f = this.followed.get(key);
+				if (f) {
+					this.wake(f);
+				}
+			}
+		}
+		return encodeTaskMessage({ attempts: [], results: [] });
+	}
+
+	/** Keeps rows another machine sent for one task. */
+	private hear(key: string, rows: TaskRows): void {
+		if (rows.attempts.length === 0 && rows.results.length === 0) {
+			return;
+		}
+		const entry = this.heard.get(key) ?? { attempts: new Map(), results: new Map(), at: this.now() };
+		for (const a of rows.attempts) {
+			const prior = entry.attempts.get(a.Machine);
+			if (!prior || a.At >= prior.At) entry.attempts.set(a.Machine, a);
+		}
+		for (const r of rows.results) {
+			entry.results.set(`${r.Machine}\u0000${r.Outcome}`, r);
+		}
+		entry.at = this.now();
+		this.heard.set(key, entry);
+	}
+
+	/** The store's rows for a task, with what other machines sent that the store does not have yet. */
+	private withHeard(key: string, stored: TaskRows): { attempts: AttemptRow[]; results: DoneRow[] } {
+		const entry = this.heard.get(key);
+		if (!entry) {
+			return { attempts: [...stored.attempts], results: [...stored.results] };
+		}
+		const attempts = new Map(stored.attempts.map((a) => [a.Machine, a]));
+		for (const a of entry.attempts.values()) {
+			const prior = attempts.get(a.Machine);
+			if (!prior || a.At > prior.At) attempts.set(a.Machine, a);
+		}
+		const results = new Map(stored.results.map((r) => [`${r.Machine}\u0000${r.Outcome}`, r]));
+		for (const [k, r] of entry.results) {
+			if (!results.has(k)) results.set(k, r);
+		}
+		return { attempts: [...attempts.values()], results: [...results.values()] };
 	}
 
 	private forget(f: Followed): void {
@@ -350,6 +474,12 @@ class Runner implements TaskRunner {
 		for (const [key, deadline] of this.settled) {
 			if (deadline < now) {
 				this.settled.delete(key);
+			}
+		}
+		const keptFor = HEARD_KEPT_BACKSTOPS * (this.options.backstopMs ?? TASK_DEFAULTS.backstopMs);
+		for (const [key, entry] of this.heard) {
+			if (now - entry.at > keptFor && !this.followed.has(key)) {
+				this.heard.delete(key);
 			}
 		}
 	}

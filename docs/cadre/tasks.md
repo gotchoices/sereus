@@ -4,7 +4,7 @@ Built as `@serfab/cadre-task`, on the [extension](extensions.md) mechanism. How 
 
 Some work belongs to a party rather than to one of its machines: telling a person that a message arrived while their phone is off, or answering a request another party sent while the person is away. One of the party's always-on machines should do each piece of such work, while any of them is up, without the machines spending effort agreeing on who does it. A **task** is one such piece of work. The package decides which machine does a task, lets the next one do it when the first does not finish, and records the outcome. Sereus defines what a task is and how it is assigned; the app defines what its tasks do.
 
-The [notifier](notifier.md) sends each notice as a task. Parts not built yet (a claim that prevents duplicates, messages that speed up the hand-off, and running an app's code on a machine whose operator did not install it) are in [the design](../design/cadre-task.md).
+The [notifier](notifier.md) sends each notice as a task. Parts not built yet (a claim that prevents duplicates, a shorter slot, and running an app's code on a machine whose operator did not install it) are in [the design](../design/cadre-task.md).
 
 ## What it promises
 
@@ -84,6 +84,17 @@ When a machine's turn comes:
 
 The handler runs under an abort signal that fires when its attempt's time runs out or the runner stops.
 
+### Messages between machines
+
+Rows reach the other machines through the control network, which between connected machines can still take longer than a slot. So a runner given the party's other machines (on a cadron, always) also messages them, on the app extension's `task/1.0.0` protocol:
+
+- **It tells them what it writes.** When it starts a task it sends its `TaskAttempt` row, and when it ends one its `TaskDone` row, to the machines in the task's order that it can reach. A machine that hears an attempt waits for it to end; one that hears a result settles the task.
+- **It asks before it acts.** When its turn comes, it asks the reachable machines ranked above it what they know of the task, and decides again with their answers. That covers an announcement that was lost.
+- **The rows stay the record.** A message adds rows a machine would otherwise see later; it removes nothing. A machine that missed a message, or was offline, learns from the rows, so a lost message makes a duplicate more likely and changes nothing else.
+- **A machine is believed about its own rows only.** An announcement's rows that name another machine are ignored. An answer to a question carries what the answering machine holds, which includes other machines' rows it replicated.
+
+A machine that asks pays one round trip per machine above it that it can reach; the machine ranked first asks nobody.
+
 ### When a machine does not finish
 
 - **A machine that dies during an attempt** leaves a row that stops counting when its time runs out. The machines that have not tried then take turns from that moment, in the same order.
@@ -111,7 +122,7 @@ If the pinned machine dies, nobody else signs for the party in that piece of wor
 
 The runner promises that a task is done at least once. It does not promise at most once, because two things can produce a duplicate:
 
-- **Machines that cannot see each other's rows in time.** Two machines that cannot reach each other each see no `TaskAttempt` row, and each act. So can two that are connected, if a row takes longer than a slot to replicate.
+- **Machines that cannot reach each other.** Each sees no `TaskAttempt` row and hears no message from the other, and each acts. Machines that are connected but whose rows replicate slower than a slot do the task once, by [messages](#messages-between-machines); without them, as for a runner given no peers, they too each act.
 - **A machine that dies after the work and before its `TaskDone` row.** The next machine does the work again. For work outside the party's databases, such as an HTTPS request to a notification service, nothing can prevent this.
 
 So a handler is written so that doing its work twice is harmless:
@@ -128,7 +139,7 @@ A handler receives the task and a context, and reaches nothing else: the context
 
 ## Limits and accepted tradeoffs
 
-- **A duplicate is possible.** When machines cannot see each other's rows within a slot, or one dies between its work and its `TaskDone` row, a task is done twice. Handlers are written to make that harmless. Revisit if a task type appears whose work cannot be made harmless twice: [an exclusive policy](../design/cadre-task.md#an-exclusive-policy) is the design for it.
+- **A duplicate is possible.** When machines cannot reach each other, or one dies between its work and its `TaskDone` row, a task is done twice. Handlers are written to make that harmless. Revisit if a task type appears whose work cannot be made harmless twice: [an exclusive policy](../design/cadre-task.md#an-exclusive-policy) is the design for it.
 - **A machine that is down costs a slot.** The runner counts every machine with a `TaskWorker` row as up, so each one ranked above the first machine that is up delays a task.
 
   The package context's reachable machines ([the party's other machines](extensions.md#the-partys-other-machines)) could skip them, and `isUp` takes such a test, but `startExtensionTaskRunner` does not pass one: a machine that is up but briefly looks unreachable would then act alongside the next one, a duplicate traded for a few seconds. Revisit for a task type whose delay matters more than a duplicate.

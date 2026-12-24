@@ -2,21 +2,14 @@
 
 Design, not built. Nothing here is implemented.
 
-[Cadre tasks](../cadre/tasks.md) describes what is built: which of a party's machines does each task, chosen without messages, and handed on when a machine does not finish. This document holds three extensions that are not built: messages that speed up the hand-off, a claim that prevents duplicates, and running an app's handlers on a machine whose operator did not install them.
+[Cadre tasks](../cadre/tasks.md) describes what is built: which of a party's machines does each task, chosen without messages, and handed on when a machine does not finish. This document holds three extensions that are not built: a shorter slot and a message for a machine that leaves, a claim that prevents duplicates, and running an app's handlers on a machine whose operator did not install them.
 
-## Messages that speed up the hand-off
+## A shorter slot, and machines that leave
 
-Today a machine learns that another has started a task only when that machine's `TaskAttempt` row replicates to it. An extension write is queued and then committed through consensus, which can take longer than a slot, and that delay is the main source of duplicates between machines that are connected.
+[Messages between machines](../cadre/tasks.md#messages-between-machines) are built: a machine announces its attempts and results, and asks the machines above it before acting. Two more uses are not built:
 
-A machine could also tell the party's reachable machines directly, over the extension's own protocol:
-
-- **"I have this task"**, when it writes its attempt, so the others stop waiting for their turn;
-- **"Done"**, when it records the outcome, so the others drop the task;
-- **"Leaving"**, when it stops, so the others stop counting it in the order.
-
-A message arrives in one round trip, so the slot could be shorter, about the time a message takes. The rows stay the record: a machine that missed a message, or was offline, still learns from them, so a lost message makes a duplicate more likely and changes nothing else.
-
-**What it builds on.** The package context lists the party's machines this one can reach, says when that changes, and calls the same package on them ([the party's other machines](../cadre/extensions.md#the-partys-other-machines)). The runner uses none of this yet. Reading the list would also remove the slot a machine that is down costs today.
+- **A shorter slot.** A message arrives in one round trip, so the slot could shrink toward that. It stays 4 s for now, because a machine that cannot be reached still costs a whole slot, and messages do not reach a machine that is down.
+- **"Leaving", when a machine stops,** so the others stop counting it in the order. With the party's reachable machines read as well, a machine that is down would cost no slot. Not done today: a machine that is up but briefly looks unreachable would then act beside the next one ([cadre tasks](../cadre/tasks.md#limits-and-accepted-tradeoffs)).
 
 ## An exclusive policy
 
@@ -58,7 +51,7 @@ The manifest says what the code may reach, and the host grants nothing else:
 - **A database holding only the manifest's tables.** The host builds a Quereus database whose catalog lists only the strand tables the manifest names, as an extension's database is built without the control tables. A table that is not there cannot be named, so nothing is parsed or rewritten. Writes go to the real strand, as this machine, and the strand's own schema checks apply. The control database is not reachable, beyond the app's own extension tables if the manifest names them.
 - **Signing, by the signers the manifest names** ([signing](#signing)).
 - **No network.** The code communicates by committing rows to the strand. Any exception would be a named set of messages to named recipients, decided when a need appears.
-- **No coordination.** Hand-off and any messages that speed it up are the runner's.
+- **No coordination.** Hand-off and the messages between machines are the runner's.
 
 ### Signing
 

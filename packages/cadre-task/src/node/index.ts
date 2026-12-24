@@ -8,6 +8,7 @@ import { createQuereusTaskStore } from '../store.js';
 import { createTaskRunner, type TaskRunner } from '../runner.js';
 import { realClock } from '../clock.js';
 import { SHORT_SLOT_MS } from '../defaults.js';
+import { TASK_PROTOCOL, type TaskPeers } from '../peers.js';
 import type { Clock, TaskType } from '../types.js';
 
 export interface ExtensionTaskRunnerOptions {
@@ -21,8 +22,10 @@ export interface ExtensionTaskRunnerOptions {
 
 /**
  * A started runner over the context's extension database, named by the machine's peer id and
- * counted as always on, since only always-on machines load packages. It stops when the context's
- * signal aborts, which the node does before it calls the package's `stop`.
+ * counted as always on, since only always-on machines load packages. It messages the party's
+ * reachable machines on the extension's `task/1.0.0` protocol (`TASK_PROTOCOL`), which the app's
+ * package therefore cannot use for its own. It stops when the context's signal aborts, which the
+ * node does before it calls the package's `stop`.
  */
 export async function startExtensionTaskRunner(context: NodeExtensionContext, options: ExtensionTaskRunnerOptions): Promise<TaskRunner> {
 	warnOfShortSlots(context, options);
@@ -33,6 +36,7 @@ export async function startExtensionTaskRunner(context: NodeExtensionContext, op
 		types: options.types,
 		clock: options.clock ?? realClock,
 		...(options.slotMs !== undefined ? { slotMs: options.slotMs } : {}),
+		peers: contextPeers(context),
 		log: context,
 	});
 	context.signal.addEventListener('abort', () => { void runner.stop(); }, { once: true });
@@ -49,4 +53,13 @@ function warnOfShortSlots(context: NodeExtensionContext, options: ExtensionTaskR
 	for (const { what, slotMs } of slots.filter((s) => s.slotMs < SHORT_SLOT_MS)) {
 		context.warn('cadre-task: %s has a %d ms slot; under %d ms, a machine\'s attempt may not reach the next one in time, and both do the task', what, slotMs, SHORT_SLOT_MS);
 	}
+}
+
+/** The party's other machines as the package context reaches them. */
+function contextPeers(context: NodeExtensionContext): TaskPeers {
+	return {
+		reachable: () => context.siblings(),
+		send: (machine, message) => context.call(machine, TASK_PROTOCOL, message),
+		serve: (handler) => context.registerProtocol(TASK_PROTOCOL, (request, from) => handler(from.peerId, request)),
+	};
 }

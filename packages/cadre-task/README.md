@@ -21,7 +21,7 @@ yarn add @serfab/cadre-task
   - the runner (`createTaskRunner`) over a store (`createQuereusTaskStore`).
 - **`@serfab/cadre-task/schema`**: the task tables and their row types alone, with no dependencies, for an extension's shared definition that a device and a cadron both load.
 - **`@serfab/cadre-task/node`**: a runner bound to the context of a package an operator loads (`startExtensionTaskRunner`).
-- **`@serfab/cadre-task/testing`**: an in-memory store several runners share, with machines that can be cut off from each other, and a virtual clock.
+- **`@serfab/cadre-task/testing`**: an in-memory store several runners share, with machines that can be cut off from each other or whose rows can be held back; a network for the messages between them; and a virtual clock.
 
 ## Using it in an app
 
@@ -56,9 +56,9 @@ yarn add @serfab/cadre-task
 
 **A task** (`TaskSpec`): `type`, `key`, `payload` and `deadline` are required. `affinity` defaults to the key, `notBefore` to now, and `pinnedTo` names the one machine that may do it.
 
-**The runner** (`createTaskRunner`): `store`, `machine`, `alwaysOn`, `types` and `clock` are required. `slotMs` defaults to 4 s and `backstopMs`, how often recorded tasks are re-read with no change heard, to 60 s (`TASK_DEFAULTS`). `isUp` says whether another machine counts as up, and every machine does when it is absent. `log` takes a logger.
+**The runner** (`createTaskRunner`): `store`, `machine`, `alwaysOn`, `types` and `clock` are required. `slotMs` defaults to 4 s and `backstopMs`, how often recorded tasks are re-read with no change heard, to 60 s (`TASK_DEFAULTS`). `isUp` says whether another machine counts as up, and every machine does when it is absent. `peers` (`TaskPeers`) reaches the party's other machines for [messages between machines](https://github.com/gotchoices/sereus/blob/master/docs/cadre/tasks.md#messages-between-machines); without it the runner relies on the rows alone, and machines whose rows are slower than a slot can each do a task. `log` takes a logger.
 
-**On a cadron** (`startExtensionTaskRunner(context, options)`): `types`, and optionally `slotMs` and `clock`. The machine is the context's peer id and counts as always on. A slot under 2 s (`SHORT_SLOT_MS`), the runner's or a type's, is warned of in the machine's log: an attempt row may take longer than that to reach the next machine, and both do the task.
+**On a cadron** (`startExtensionTaskRunner(context, options)`): `types`, and optionally `slotMs` and `clock`. The machine is the context's peer id and counts as always on. Its peers are the context's reachable machines, messaged on the extension's `task/1.0.0` protocol (`TASK_PROTOCOL`), so the app's own package cannot use that name. A slot under 2 s (`SHORT_SLOT_MS`), the runner's or a type's, is warned of in the machine's log: an attempt row may take longer than that to reach the next machine, and both do the task.
 
 ## Examples
 

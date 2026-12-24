@@ -1,13 +1,15 @@
 /**
  * Two cadrons of one party, each running the package over its own Quereus database, with a loop
- * that copies the task tables and the registrations between them, standing in for replication.
+ * that copies the task tables and the registrations between them, standing in for replication,
+ * and the package context's messages between them, which the task runner uses.
  * `Seen` is not copied: each test sets each cadron's view of it. A device writes `Seen` just before
  * it goes away, so cadrons' copies of it lag by different amounts, sometimes for the whole time the
  * device is away (sereus#95). Every send here takes longer than a slot, as an HTTPS request to a
  * real service can.
  *
- * What it protects: one notice when the cadrons' views of the device's visits differ, and a notice
- * when only one cadron knows the device has been back.
+ * What it protects: one notice when the cadrons' views of the device's visits differ, or their rows
+ * reach each other later than a slot, and a notice when only one cadron knows the device has been
+ * back.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Database } from '@quereus/quereus';
@@ -56,6 +58,9 @@ async function all(db: Database, sql: string): Promise<Record<string, unknown>[]
 /** The tables replication copies here: everything the cadrons write, and the registrations. */
 const COPIED = ['TaskWorker', 'TaskRecord', 'TaskAttempt', 'TaskDone', 'Registration'];
 
+/** Replication between the two databases: `paused` stands for rows slower than every turn. */
+const replication = { paused: false };
+
 function replicate(a: Database, b: Database): void {
 	let stopped = false;
 	const copy = async (from: Database, to: Database) => {
@@ -68,14 +73,21 @@ function replicate(a: Database, b: Database): void {
 	};
 	const loop = async () => {
 		while (!stopped) {
-			await copy(a, b);
-			await copy(b, a);
+			if (!replication.paused) {
+				await copy(a, b);
+				await copy(b, a);
+			}
 			await settle(10);
 		}
 	};
 	void loop();
-	cleanups.push(() => { stopped = true; });
+	cleanups.push(() => { stopped = true; replication.paused = false; });
 }
+
+type Handler = (request: Uint8Array, from: { peerId: string }) => Promise<Uint8Array | undefined>;
+/** The running cadrons' protocol handlers, by peer id and protocol name: the messages between them. */
+const network = new Map<string, Map<string, Handler>>();
+beforeEach(() => { network.clear(); });
 
 interface Cadron {
 	arrive(at: number): void;
@@ -85,12 +97,14 @@ interface Cadron {
 }
 
 async function cadron(peerId: string, db: Database): Promise<Cadron> {
-	const handlers = new Map<string, (request: Uint8Array, from: { peerId: string }) => Promise<Uint8Array | undefined>>();
+	const handlers = new Map<string, Handler>();
+	network.set(peerId, handlers);
 	const listeners = new Set<(a: NodeExtensionStrandActivity) => void>();
 	const local = new Map<string, string>();
 	const abort = new AbortController();
 	const logs: string[] = [];
 	cleanups.push(() => { abort.abort(); });
+	abort.signal.addEventListener('abort', () => { network.delete(peerId); });
 	const ctx = {
 		extensionId: 'notifier',
 		partyId: 'party',
@@ -105,7 +119,13 @@ async function cadron(peerId: string, db: Database): Promise<Cadron> {
 			list: async () => [...local.keys()],
 		},
 		onStrandActivity: (fn: (a: NodeExtensionStrandActivity) => void) => { listeners.add(fn); return () => listeners.delete(fn); },
-		registerProtocol: async (name: string, handler: (request: Uint8Array, from: { peerId: string }) => Promise<Uint8Array | undefined>) => { handlers.set(name, handler); },
+		registerProtocol: async (name: string, handler: Handler) => { handlers.set(name, handler); },
+		siblings: () => [...network.keys()].filter((p) => p !== peerId),
+		call: async (to: string, name: string, request: Uint8Array) => {
+			const reply = await network.get(to)?.get(name)?.(request, { peerId });
+			if (!reply) throw new Error(`${to} does not answer ${name}`);
+			return reply;
+		},
 		log: (...a: unknown[]) => logs.push(`${peerId.slice(-8)}: ${a.map(String).join(' ')}`),
 		warn: (...a: unknown[]) => logs.push(`${peerId.slice(-8)}: WARN ${a.map(String).join(' ')}`),
 		signal: abort.signal,
@@ -155,6 +175,15 @@ describe('the notifier on two cadrons', () => {
 
 	it("one notice when one cadron's copy of the device's visit lags", async () => {
 		const { both, logs } = await party(Date.now() - 10_000, Date.now() - 60_000);
+		both.arrive(Date.now() + 20_000);
+		await settle(TURNS_MS);
+		expect(received, logs()).toHaveLength(1);
+	});
+
+	it("one notice when the cadrons' rows reach each other later than a slot", async () => {
+		const visit = Date.now() - 60_000;
+		const { both, logs } = await party(visit, visit);
+		replication.paused = true;
 		both.arrive(Date.now() + 20_000);
 		await settle(TURNS_MS);
 		expect(received, logs()).toHaveLength(1);

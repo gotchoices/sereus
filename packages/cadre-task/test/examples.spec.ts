@@ -36,6 +36,8 @@ describe('the examples', () => {
 			database: db,
 			signal: abort.signal,
 			onStrandActivity: (fn: (a: NodeExtensionStrandActivity) => void) => { listeners.push(fn); return () => undefined; },
+			siblings: () => [],
+			registerProtocol: async () => undefined,
 			log: () => undefined,
 			warn: () => undefined,
 		} as unknown as NodeExtensionContext;

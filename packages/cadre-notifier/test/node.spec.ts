@@ -77,6 +77,8 @@ function context(db: Database, options: Record<string, number> = {}): { ctx: Nod
 		},
 		onStrandActivity: (fn: (a: NodeExtensionStrandActivity) => void) => { listeners.add(fn); return () => listeners.delete(fn); },
 		registerProtocol: async (name: string, handler: (request: Uint8Array, from: { peerId: string }) => Promise<Uint8Array | undefined>) => { handlers.set(name, handler); },
+		// A party of this one cadron: nobody else to message.
+		siblings: () => [],
 		log: (...a: unknown[]) => logs.push(a.map(String).join(' ')),
 		warn: (...a: unknown[]) => logs.push(`WARN ${a.map(String).join(' ')}`),
 		signal: abort.signal,

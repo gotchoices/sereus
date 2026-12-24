@@ -19,6 +19,8 @@ async function context(): Promise<{ ctx: NodeExtensionContext; abort: AbortContr
 		options: undefined,
 		database: db,
 		signal: abort.signal,
+		siblings: () => [],
+		registerProtocol: async () => undefined,
 		log: () => undefined,
 		warn: (message: string, ...a: unknown[]) => warnings.push(format(message, ...a)),
 	} as unknown as NodeExtensionContext;
