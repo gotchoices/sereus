@@ -229,6 +229,17 @@ describe('A cadre task across three real machines', () => {
 			await waitUntil(() => !shared.runners.has(C!.peerId), {
 				timeoutMs: CONVERGE_MS, intervalMs: 250, description: "C's package has stopped",
 			});
+			// "Down" as a party meets it: gone long enough that the two machines left commit without
+			// it. Until they notice, a commit waits for C's approval, a row takes longer than a slot
+			// to cross, and the third machine acts too, which is the duplicate the design allows.
+			for (const m of [A!, B!]) {
+				const handle = await m.node!.openExtension(CHORES);
+				await handle.database.exec('insert or replace into chores.Setting (Name, Value) values (?, ?)', [`probe-${m.label}`, 'C is down']);
+				await waitUntil(async () => {
+					await handle.offline.whenDrained();
+					return handle.offline.entries().length === 0;
+				}, { timeoutMs: CONVERGE_MS, intervalMs: 250, description: `machine ${m.label} commits without C` });
+			}
 			const startedAt = Date.now();
 			deriveEverywhere(shared, passedOver);
 			const passedStatus = await settledEverywhere(shared, passedOver);
