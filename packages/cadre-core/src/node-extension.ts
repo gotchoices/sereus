@@ -94,6 +94,11 @@ export interface NodeExtensionModule {
 export interface NodeExtensionContext {
 	readonly extensionId: string;
 	readonly partyId: string;
+	/**
+	 * This machine's control peer id: stable for the machine's life, and the id its `CadrePeer` row
+	 * names, so another machine of the party can tell which machine a package's row came from.
+	 */
+	readonly peerId: string;
 	/** The operator's options for this package, after {@link NodeExtensionModule.checkOptions}. */
 	readonly options: unknown;
 	/**

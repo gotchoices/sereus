@@ -428,6 +428,12 @@ export class ExtensionManager {
     assertExtensionId(def.id);
     // An id this node already has open needs no control read: the party's consent was confirmed
     // when it was opened, and withdrawing it closes the handle (`reconcileOpenExtensions`).
+    // Except an id being installed here: its handle is registered before its collections and its
+    // row are written, so it is not the party's yet. A loaded package handed it would write into
+    // collections the install has yet to commit empty, and the install would fail under it.
+    if (this.installing.has(def.id)) {
+      throw new ExtensionNotInstalledError(def.id);
+    }
     if (!this.extensions.has(def.id) && !(await this.isInstalled(def.id))) {
       throw new ExtensionNotInstalledError(def.id);
     }

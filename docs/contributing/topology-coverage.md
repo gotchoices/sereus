@@ -50,6 +50,7 @@ Terms used in the rows:
 | Two machines, each signing with its own owner key, remove each other's owner key at the same time | `control-concurrent-owner-removal.integration.ts` | The same removals while the machines cannot reach each other; a machine on a release before control schema version 7 |
 | One machine inserts a unique-column value its sibling has already committed | `control-cross-machine-unique-column.integration.ts` | The same-tick race (`control-concurrent-unique-column-race.integration.ts`) |
 | Two machines on file-backed storage; one installs a control database extension and writes its rows, the other opens it and reads them; a row written while alone is held, survives the writer's restart and drains when the sibling returns | `extension-rows-converge.integration.ts` | The two refusals, an install and a machine's first open while alone (cadre-core unit spec); forming the cohort after the restart: the test hand-dials |
+| Three machines run one extension package with a cadre task; all up, the first-ranked one failing, then the first-ranked one stopped | `cadre-task-one-machine-acts.integration.ts` | Machines that cannot reach each other, and a hung handler (cadre-task unit spec); a recorded task; the notifier's own tasks |
 
 ## One party: forming the control cohort
 

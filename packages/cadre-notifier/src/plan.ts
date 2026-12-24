@@ -3,7 +3,7 @@
  * notice is sent"). Pure: the package (`./node/index.ts`) reads the tables and what devices told
  * it directly, and hands both in.
  */
-import type { RegistrationRow, SeenRow, SentRow } from './extension.js';
+import type { RegistrationRow, SeenRow } from './extension.js';
 
 /**
  * How long a device counts as in the app after its last presence mark. It marks every 2 minutes
@@ -19,7 +19,7 @@ export const NOTIFIER_PRESENT_TTL_MS = 5 * 60_000;
 export const NOTIFIER_OWN_WRITE_MS = 15_000;
 
 /** Why a registration got no notice for an arrival, for logs and tests. */
-export type NotifierSkip = 'other-app' | 'someone-present' | 'own-write' | 'already-notified' | 'not-new' | 'same-address';
+export type NotifierSkip = 'other-app' | 'someone-present' | 'own-write' | 'not-new' | 'same-address';
 
 export interface NotifierPlan {
 	/** The registrations to notify now, one per distinct service address. */
@@ -43,8 +43,9 @@ export interface NotifierPlan {
  * - Nobody is told while any of the person's devices is in that app: the arrival is likely their own
  *   write, and they are looking anyway. (An arrival carries no writer identity, so this is the
  *   stand-in for "not your own write".) `recheckAt` says when to plan it again.
- * - A device is told once, then not again until it has been back in the app: notified only when
- *   nothing has been sent to it since its last visit, and the arrival is newer than that visit.
+ * - A device is told only of an arrival newer than its last visit. That it is told once per visit
+ *   is the notice task's key ({@link noticeVisit}): the plan names who is due, and a machine that
+ *   finds the task for that visit already done sends nothing.
  * - An arrival just after a device's last mark is taken as that device's own write.
  * - Two registrations with one address get one notice.
  */
@@ -53,7 +54,6 @@ export function planNotices(input: {
 	seen: readonly SeenRow[];
 	/** What devices told this machine directly; same shape as `Seen`. */
 	reported?: readonly SeenRow[];
-	sent: readonly SentRow[];
 	sAppId?: string;
 	at: number;
 	now: number;
@@ -70,12 +70,6 @@ export function planNotices(input: {
 		if (!prior || s.At >= prior.At) seenBy.set(k, s);
 	}
 	const seen = [...seenBy.values()];
-	const lastSent = new Map<string, number>();
-	for (const s of input.sent) {
-		if (!s.Ok) continue;
-		const k = key(s.Device, s.SAppId);
-		lastSent.set(k, Math.max(lastSent.get(k) ?? 0, s.At));
-	}
 	const plan: NotifierPlan = { notify: [], skipped: [] };
 	const relevant = input.registrations.filter((r) => {
 		if (input.sAppId === undefined || r.SAppId === input.sAppId) return true;
@@ -101,10 +95,20 @@ export function planNotices(input: {
 		const anyMark = seen.filter((s) => s.SAppId === r.SAppId).reduce((m, s) => Math.max(m, s.At), 0);
 		if (input.at <= anyMark + ownWrite && input.at >= anyMark) { skip('own-write'); continue; }
 		if (input.at <= seenAt) { skip('not-new'); continue; }
-		if ((lastSent.get(key(r.Device, r.SAppId)) ?? 0) > seenAt) { skip('already-notified'); continue; }
 		if (addresses.has(r.Config)) { skip('same-address'); continue; }
 		addresses.add(r.Config);
 		plan.notify.push(r);
 	}
 	return plan;
+}
+
+/**
+ * The visit a notice for `registration` follows: the latest `Seen` mark among the registrations
+ * sharing its address and app, or when they registered. Only replicated rows count, not what a
+ * device told one machine directly, so every machine of the party computes the same visit and
+ * hence the same notice task.
+ */
+export function noticeVisit(registration: RegistrationRow, registrations: readonly RegistrationRow[], seen: readonly SeenRow[]): number {
+	const sharing = registrations.filter((r) => r.Config === registration.Config && r.SAppId === registration.SAppId);
+	return Math.max(...sharing.map((r) => seen.find((s) => s.Device === r.Device && s.SAppId === r.SAppId)?.At ?? r.At));
 }

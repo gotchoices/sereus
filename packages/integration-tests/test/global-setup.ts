@@ -27,6 +27,7 @@ export const TARGETS: BuildTarget[] = [
 	{ packageName: '@serfab/cadre-core', distEntry: 'dist/index.js', location: 'workspace' },
 	{ packageName: '@serfab/cadre-cli', distEntry: 'dist/bin/cadre.js', location: 'workspace' },
 	{ packageName: '@serfab/cadre-host', distEntry: 'dist/index.js', location: 'workspace' },
+	{ packageName: '@serfab/cadre-task', distEntry: 'dist/index.js', location: 'workspace' },
 	// Not imported by a scenario directly, but loaded from `dist` on every run all
 	// the same: `cadre-core`'s entry point imports `quereus-plugin-sereus`,
 	// `cadre-host`'s re-exports `cadre-provider`, and the spawned `cadre-cli`

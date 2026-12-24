@@ -134,6 +134,7 @@ function fakeNode(): FakeNode {
 				modules: entries,
 				extensions: () => manager,
 				controlNode: () => controlNode,
+				peerId: () => 'this-machine',
 				nodeLocalStore: async () => store,
 				subscribeStrandActivity: (listener) => {
 					arrivals.add(listener);
@@ -176,7 +177,7 @@ describe('when a loaded extension package may act for the party', () => {
 		await host.runActivationPass('spec');
 		expect(host.status()).toEqual([{ module: '@example/notes', extensionId: 'notes', state: 'active' }]);
 		expect(started).toHaveLength(1);
-		expect(started[0]).toMatchObject({ extensionId: 'notes', partyId: 'party-under-test' });
+		expect(started[0]).toMatchObject({ extensionId: 'notes', partyId: 'party-under-test', peerId: 'this-machine' });
 		expect(node.installed).toEqual(['notes']);
 
 		// A row, already active: nothing. A second `start` would run a package's setup twice over one

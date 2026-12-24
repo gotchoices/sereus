@@ -5186,8 +5186,10 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@serfab/cadre-notifier@workspace:packages/cadre-notifier"
   dependencies:
+    "@noble/hashes": "npm:^2.0.0"
     "@quereus/quereus": "npm:^6.4.0"
     "@serfab/cadre-core": "workspace:^"
+    "@serfab/cadre-task": "workspace:^"
     "@types/node": "npm:^25.0.10"
     rimraf: "npm:^6.1.2"
     typescript: "npm:^5.9.3"
@@ -5283,6 +5285,26 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@serfab/cadre-task@workspace:*, @serfab/cadre-task@workspace:^, @serfab/cadre-task@workspace:packages/cadre-task":
+  version: 0.0.0-use.local
+  resolution: "@serfab/cadre-task@workspace:packages/cadre-task"
+  dependencies:
+    "@noble/hashes": "npm:^2.0.0"
+    "@quereus/quereus": "npm:^6.3.0"
+    "@serfab/cadre-core": "workspace:^"
+    "@types/node": "npm:^25.0.10"
+    rimraf: "npm:^6.1.2"
+    typescript: "npm:^5.9.3"
+    vitest: "npm:^4.0.17"
+  peerDependencies:
+    "@quereus/quereus": ^6.3.0
+    "@serfab/cadre-core": "workspace:^"
+  peerDependenciesMeta:
+    "@quereus/quereus":
+      optional: true
+  languageName: unknown
+  linkType: soft
+
 "@serfab/config-check@workspace:^, @serfab/config-check@workspace:packages/config-check":
   version: 0.0.0-use.local
   resolution: "@serfab/config-check@workspace:packages/config-check"
@@ -5320,6 +5342,7 @@ __metadata:
     "@serfab/cadre-core": "workspace:*"
     "@serfab/cadre-host": "workspace:*"
     "@serfab/cadre-provider": "workspace:*"
+    "@serfab/cadre-task": "workspace:*"
     "@types/debug": "npm:^4.1.12"
     "@types/node": "npm:^25.0.10"
     "@vitest/coverage-v8": "npm:^4.0.17"

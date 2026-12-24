@@ -144,6 +144,8 @@ export interface NodeExtensionHostDeps {
 	readonly extensions: () => NodeExtensionManagerHandle | null;
 	/** The control libp2p node, which serves every package's protocols; null outside a run. */
 	readonly controlNode: () => Pick<Libp2p, 'handle' | 'unhandle'> | null;
+	/** This machine's control peer id, or undefined outside a run. */
+	readonly peerId: () => string | undefined;
 	/** The control scope's key-value store, behind each package's node-local slot. */
 	readonly nodeLocalStore: () => Promise<IKVStore | undefined>;
 	/** Subscribe to arrivals on strands this machine stores; returns an unsubscribe. */
@@ -374,6 +376,11 @@ export class NodeExtensionHost {
 			this.markIdle(supervised, 'this node has no storage configured, so a package has nowhere to keep its node-local keys');
 			return;
 		}
+		const peerId = this.deps.peerId();
+		if (!peerId) {
+			this.markIdle(supervised, 'this node has no control peer id yet');
+			return;
+		}
 		const active: ActivePackage = {
 			handle,
 			abort: new AbortController(),
@@ -390,7 +397,7 @@ export class NodeExtensionHost {
 			this.settleAfterDeactivation(supervised, failure, 'the party withdrew its Extension row');
 		});
 		try {
-			await supervised.entry.exports.start(this.buildContext(supervised, active, store));
+			await supervised.entry.exports.start(this.buildContext(supervised, active, store, peerId));
 		} catch (error) {
 			await this.fail(supervised, `start() threw: ${describeThrown(error)}`);
 			return;
@@ -406,11 +413,12 @@ export class NodeExtensionHost {
 	}
 
 	/** The one object a package reaches everything through. Fresh per activation. */
-	private buildContext(supervised: Supervised, active: ActivePackage, store: IKVStore): NodeExtensionContext {
+	private buildContext(supervised: Supervised, active: ActivePackage, store: IKVStore, peerId: string): NodeExtensionContext {
 		const id = supervised.extensionId;
 		return {
 			extensionId: id,
 			partyId: this.deps.partyId,
+			peerId,
 			options: supervised.entry.options,
 			database: active.handle.database,
 			offline: active.handle.offline,
