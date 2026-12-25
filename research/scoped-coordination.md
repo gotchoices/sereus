@@ -250,7 +250,7 @@ Give each writer its own log (*inference*). A log with one writer has no content
 There are two separate effects, and neither has been measured in our stack:
 
 - **Contention.** Today concurrent inserts to one table proceed roughly one per agreement round. With sets, they proceed in parallel. This helps most with several active writers.
-- **Latency.** Sereus last recorded up to 17 to 20 link round trips for one strand insert, or 3 to 6 s on a 300 ms link. Storing copies and collecting receipts needs one or two in principle. That measurement used Optimystic 1.8, and commits have been streamlined since, so measure again first.
+- **Latency.** One uncontended strand insert between two parties takes 6 to 7 link round trips, or about 2 s on a 300 ms link (measured on Optimystic 1.36.0; the figures are on `COMMIT_ROUND_TRIPS` in `packages/cadre-core/src/link-budget.ts`). Storing copies and collecting receipts needs one or two in principle. A default strand's agreement group has four machines, and its cost over a real strand is not measured yet. Optimystic's bench counts twice as many rounds there as in a group of two, so the gain should be larger.
 
 ### What stays with agreement
 

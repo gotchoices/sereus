@@ -1,0 +1,70 @@
+description: The waiting times for joining a shared space assume that saving one record takes twenty back-and-forth messages. Between two people it now takes about seven. Once the cost with four people has been measured, lower the assumed figure as far as those results allow.
+prereq: strand-concurrent-writers-measured
+architecture: docs/network/deadlines.md
+files: packages/cadre-core/src/link-budget.ts (`COMMIT_ROUND_TRIPS`, its comment, the table at the top of the file, `commitBudgetMs`), packages/cadre-core/src/strand-formation-deadlines.ts (the header's formulas and totals), packages/cadre-core/src/strand-formation-protocol.ts (two comments quoting 171 s), packages/integration-tests/src/scenarios/strand-concurrent-writers-measure.integration.ts (from the prereq; read its header), packages/integration-tests/src/scenarios/strand-formation-e2e.integration.ts (a comment quoting 171 s and 195.5 s), docs/network/deadlines.md, docs/strands/formation.md, research/scoped-coordination.md
+difficulty: easy
+----
+
+# Set `COMMIT_ROUND_TRIPS` from the four-party cost
+
+## Why
+
+`COMMIT_ROUND_TRIPS` in `link-budget.ts` is 20: how many link round trips one Optimystic commit is given. `debt-strand-commit-cost-not-remeasured-since-optimystic-1-8` measured a strand of two parties again and recorded the result on the constant. It left the constant at 20, because the two figures its rule also needs did not exist: `strand-concurrent-writers-measured` had not run yet. That ticket produces them. This one applies the rule.
+
+A figure that is too high makes failures slow to report. `formationDeadlines` contains the commit twice in the joiner's longest wait, so at the default link of 3,500 ms each round trip removed shortens that wait by 7 s.
+
+## How to choose the constant
+
+The two-party figure alone is not enough. A default strand's agreement group has four machines and a cadre's control group up to sixteen, and Optimystic's own bench counts 6 rounds in a group of four or eight where a group of two has 3. `commitBudgetMs` bounds a commit in both kinds of group. So:
+
+1. Take the slowest **uncontended** insert in link round trips over all valid runs of both scenarios: the two-party figure recorded on the constant, and the four-party `solo` arm of `strand-concurrent-writers-measure`. Add 15% and round up. That is the margin 20 had over the 17.2 it was last based on.
+2. Do not go below the 90th percentile of the two-party `burst` arm, in round trips, rounded up. A formation commit can meet another machine's write, and the budget should hold for the ordinary case of losing once.
+3. The constant is the larger of the two. If it comes out within 2 of 20, keep 20 and record the measurement.
+4. If no valid **times** exist for the four-party arm, keep 20 and leave the comment as it is. Counts of streams do not justify lowering a deadline.
+
+An estimate, not a measurement, is about 14: two parties took 6 to 7 round trips where Optimystic counts 3 rounds, so 6 rounds should take 12 to 13, plus the margin. Treat a result far from that as something to explain before using it.
+
+Heavier contention stays outside the budget on purpose. State that in the comment with the measured four-writer figures, because it is the case a reader would otherwise assume is covered.
+
+The two-party figure rests on fewer quiet runs than intended: two of twelve, where five were asked for, because other repositories kept the machine busy (the comment on the constant has both ranges). Check that the two-party `solo` arm of the new scenario agrees with it. If it does not, or if `@optimystic/*` has moved, run `relay-round-trip-measure` again (`RELAY_RRT_MEASURE=1 RELAY_RRT_CONFIG=delayed RELAY_RRT_RUNS=1`, about three minutes each, one at a time), with the total CPU load sampled before and after each run. This matters only if a two-party figure decides the constant.
+
+## What must keep holding
+
+- **`provisionGraceMs` must contain the commit that spends the invitation.** If it does not, the joiner is told that formation timed out over an invitation that was in fact used. That is why the rule does not follow the two-party figure down to 8.
+- **The ordering of the ladder** at every link speed is pinned by `strand-formation-deadlines.spec.ts`. It must pass without its assertions being loosened. Neither spec repeats a number derived from 20.
+- **The approval hook's flat 10 s** must stay shorter than the work budget. The work budget is that same 10 s plus `(4 + C)L`, so it holds for any constant `C`.
+- **Slow storage.** The measurements use memory storage and a commit on a phone also waits for the disk. If `C` at `L` = 100 ms leaves less than about 1 s for a commit (`C` below 10), record that as a `NOTE:` at `commitBudgetMs`.
+- **Both roles derive the ladder from their own build**, so a new joiner with a shorter wait can meet an older responder with longer deadlines. The project keeps no backwards compatibility yet; mention it in the handoff and do nothing else.
+
+No new test. The existing specs pin the arithmetic.
+
+## Every place that repeats a derived figure
+
+With `C` the constant, `L` the declared round trip, and the figures as they read today at `C` = 20 and `L` = 3,500 ms:
+
+| Quantity | Formula | Now | At `C` = 14 |
+| --- | --- | --- | --- |
+| Commit | `C`L | 70 s | 49 s |
+| Provisioning work | 10 s + (4 + `C`)L | 94 s | 73 s |
+| Settle grace | (2 + `C`)L | 77 s | 56 s |
+| Work plus grace | 10 s + (6 + 2`C`)L | 171 s | 129 s |
+| Joiner's wait | 10 s + (13 + 2`C`)L | 195.5 s | 153.5 s |
+| Responder's whole path | 10 s + (14 + 2`C`)L | 199 s | 157 s |
+| Whole session | 14 s + (19 + 2`C`)L | 220.5 s | 178.5 s |
+
+They appear in:
+
+- `link-budget.ts`: the table at the top, the comment on the constant, the comment on `commitBudgetMs`
+- `strand-formation-deadlines.ts`: the header's formulas (`20L`, `24L`, `22L`, `53L`, `59L`, `54L`), the paragraph "What this costs" (195.5 s, 220.5 s, "a little over three minutes") and its `L` = 100 example
+- `strand-formation-protocol.ts`: 171 s, in the comment on `DEFAULT_MAX_CONCURRENT_SESSIONS` and in the one on `provisionTimeoutMs`
+- `strand-formation-e2e.integration.ts`: 171 s and 195.5 s in the comment on `RESPONDER_PROVISION_MS`
+- `docs/network/deadlines.md`: the count table and the sentence below it, the budget table, the formation bullet (220,500 and 195,500 ms), and the provisioning row of the table of cadre-core deadlines (171,000 ms, 94,000 + 77,000)
+- `docs/strands/formation.md`: the deadline table
+
+## TODO
+
+- Read the four-party `solo` and two-party `burst` figures from the header of `strand-concurrent-writers-measure`
+- Set the constant by the rule, and replace the part of its comment that says the four-party figure is missing
+- If it changed, update every place above, then search again for the old totals
+- Add the four-party figure to the latency bullet in `research/scoped-coordination.md`
+- Build cadre-core, then run its `link-budget` and `strand-formation-deadlines` specs, the integration `strand-formation-e2e` scenario and `yarn lint`

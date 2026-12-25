@@ -28,7 +28,7 @@ One **link round trip** is a message from one machine reaching the other and a r
 
 Every budget for a relayed dial counts five, because a dialer cannot know beforehand whether it already holds a connection to the relay.
 
-The commit figure is different in kind. A commit is many exchanges whose number the transactor decides, so 20 (`COMMIT_ROUND_TRIPS`) is a measurement of a whole write. It is measured again, not recomputed, when `@optimystic/*` is upgraded.
+The commit figure is different in kind. A commit is many exchanges whose number the transactor decides, so 20 (`COMMIT_ROUND_TRIPS`) is an allowance over a measured whole write, not a count. The write is measured again, not recomputed, when `@optimystic/*` is upgraded.
 
 ### The declared link
 

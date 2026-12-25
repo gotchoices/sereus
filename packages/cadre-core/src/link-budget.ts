@@ -73,7 +73,8 @@
  * Every row that opens a relayed connection counts opening the relay connection too
  * ({@link RELAYED_DIAL_ROUND_TRIPS}), because a dialer cannot know beforehand whether it holds
  * one, and a budget that is too short fails as silently as an absent peer. The
- * reservation-request row is {@link RELAY_RESERVE_REQUEST_ROUND_TRIPS}. The commit row is a measurement of a whole write, not a count of exchanges; its doc comment
+ * reservation-request row is {@link RELAY_RESERVE_REQUEST_ROUND_TRIPS}. The commit row is an
+ * allowance over a measured whole write, not a count of exchanges; its doc comment
  * ({@link COMMIT_ROUND_TRIPS}) holds the figures and says when to re-measure it.
  *
  * **Measured** 2026-09-26, one Windows machine, loopback dedicated relay: a relayed dial over a
@@ -316,24 +317,41 @@ export const CIRCUIT_REQUEST_ROUND_TRIPS = PROTOCOL_NEGOTIATION_ROUND_TRIPS + 1;
  * the transactor decides, so this is a whole-operation figure and it depends on the Optimystic
  * version.
  *
- * Measured 2026-09-23 at optimystic `9e5c1e85` with
- * `packages/integration-tests/src/scenarios/relay-round-trip-measure.integration.ts`,
- * `delayed` configuration (`RELAY_RRT_MEASURE=1 RELAY_RRT_CONFIG=delayed`: a 150 ms one-way
- * delay on one party's link, so a 300 ms link round trip): one strand insert took 3.8–6.1 s
- * (the founder 4.46, 4.43, 3.84 s; the joiner 5.11, 5.09, 6.09 s), which is up to 20.3 link
- * round trips, including about 0.1–0.2 s of local work (the same inserts on an undelayed
- * loopback took 57–165 ms). A static count of the write path agrees on the order: three repo
- * messages through three consensus rounds each, nine sequential requests of a negotiation plus
- * a request, so 18.
+ * **Two parties: at most 6.8 round trips.** Measured 2026-12-25 with
+ * `packages/integration-tests/src/scenarios/relay-round-trip-measure.integration.ts`, `delayed`
+ * configuration (`RELAY_RRT_MEASURE=1 RELAY_RRT_CONFIG=delayed RELAY_RRT_RUNS=1`: a 150 ms
+ * one-way delay on one party's link, so a 300 ms link round trip), at Optimystic `2d75fd2d`
+ * (1.36.0) and a Quereus 6.4.0 build of `52fd99d30` whose uncommitted edits to that package only
+ * declared an optional method. Twelve separate runs of three inserts by each party; all 72 were
+ * saved, and each opened three `/cluster` streams.
  *
- * Re-measured 2026-09-29 on `@optimystic/*` 1.8.0, same scenario and configuration: the founder
- * 3.26-3.94 s and the joiner 4.45-5.17 s over three inserts each, so at most 17.2 link round
- * trips. The count stands.
+ * | runs | founder | joiner | slowest |
+ * | ---- | ------- | ------ | ------- |
+ * | 2 that began and ended at 35% total CPU load or less (31/14, 27/28) | 1 965-1 989 ms | 1 952-2 016 ms | 6.8 |
+ * | 10 that did not (up to 100%), kept only as an upper bound | 1 941-2 654 ms | 1 934-2 354 ms | 8.9 |
+ *
+ * The first two were not idle throughout: 5 s samples during them, their own work included, read
+ * 30 to 82%.
+ *
+ * **Four parties: not measured, which is why this is still 20**, the allowance set when the same
+ * two-party insert took up to 17.2 (Optimystic 1.8.0). A default strand's agreement
+ * group has four machines and a control group up to sixteen, and this constant bounds a commit in
+ * both. Optimystic's own bench (`concurrent-insert-cost.bench.mjs`) counts 6 rounds in a group of
+ * four or eight where a group of two has 3, so the figure above must not be used alone: a budget
+ * too short for the commit that spends an invitation tells the joiner that formation timed out
+ * over an invitation that was in fact used. `strand-concurrent-writers-measured` measures four
+ * parties, and `commit-round-trips-set-from-the-four-party-cost` then sets this constant.
+ *
+ * Two things are outside the budget. It is link time only: the measurement uses memory storage,
+ * and a commit on a phone also waits for the disk. And it is for a write that meets little or no
+ * competition. Several parties writing to one table at once refuse each other's commits and
+ * retry: in Optimystic's bench four writers saving back to back took up to 31 s for an insert
+ * that took one writer 2 s, and some inserts failed.
  *
  * It measures a strand insert; a control-database insert runs the same network transactor
  * against the responder's own party's machines, which the module doc already says must
- * declare the same link. Re-measure with that scenario, rather than recompute, whenever
- * `@optimystic/*` is bumped.
+ * declare the same link. Re-measure with that scenario and the four-party one, rather than
+ * recompute, whenever `@optimystic/*` is bumped.
  */
 export const COMMIT_ROUND_TRIPS = 20;
 
