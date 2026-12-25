@@ -258,11 +258,11 @@ const BASELINE_UPSTREAM = 'optimystic 30fd050b (after 1.36.0)';
 
 /**
  * Cold: `start()` against empty storage, plus the membership-gate seed and the strand
- * watcher's first poll it leaves running. 44 consults over 36 blocks, 1 commit. Every
+ * watcher's first poll it leaves running. 46 consults over 38 blocks, 1 commit. Every
  * control table and index block is consulted once as the schema is applied (all missing),
  * the schema catalog (`optimystic/schema`) 5 times, and four never-written tables once
  * more each: `CadrePeer` and `Revocation` by the gate seed's `queryCadrePeers`, `Strand` and
- * `JoinedStrand` by the watcher's `queryStrands` / `queryJoinedStrands`. 35 + 5 + 4 = 44.
+ * `JoinedStrand` by the watcher's `queryStrands` / `queryJoinedStrands`. 37 + 5 + 4 = 46.
  * History: 24 over 18 blocks in the trace that motivated this spec (snapshotted at `start()`'s
  * return, before the seed and the poll), 30 on 2026-09-15, 25 over 18 at optimystic
  * `03ffadc4` — the catalog went 7 → 5 and each of the three never-written tables 3 → 2 — 26
