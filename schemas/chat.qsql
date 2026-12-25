@@ -31,6 +31,11 @@
 -- that registers the same key. Use a fresh key per strand; if a key must be shared
 -- between strands, add a strand-specific value to every digest.
 --
+-- `insert or replace` over a stored row runs only the insert checks, so a rule on
+-- update or delete does not see it. Participant, Attachment and Response therefore
+-- have a NoReplace constraint. The other tables need none: each has an insert check
+-- that reads its own live table, and the engine refuses `or replace` on such a table.
+--
 -- See docs/schema-guide.md "Audit columns and signature checks".
 
 declare schema Chat {
@@ -85,7 +90,10 @@ declare schema Chat {
         Key string, --The invite key that was used
         ParticipantId string,
         Signature string,   -- Made with the invitation's private key, so Key is its public key
-        primary key (Key, ParticipantId),
+        -- A participant redeems one invitation, ever. If a second could be redeemed for
+        -- them, its holder could register the first key of a participant who has none yet
+        -- (ParticipantKey.InsertValid), and then write in their name.
+        primary key (ParticipantId),
         constraint InsertOnly check on update, delete (false),
         -- Redemption needs the invitation holder's consent: the redemption is signed
         -- with the invitation's PRIVATE key. Without this, anyone could pair an unspent
@@ -111,6 +119,8 @@ declare schema Chat {
         constraint ParticipantValid check (exists (select 1 from Participant M where M.Id = new.ParticipantId))
     );
 
+    index UsedInvitationByKey on UsedInvitation (Key);
+
     -- See the UsedInvitation comment above: a participant row and its UsedInvitation
     -- row must be inserted in a single transaction, because each one's constraint
     -- requires the other.
@@ -126,6 +136,8 @@ declare schema Chat {
         Signature string,
         primary key (Id),
         constraint CantDelete check on delete (false),
+        -- Without this, the stored admission row could be written over a renamed one.
+        constraint NoReplace check on insert (not exists (select 1 from committed.Participant P where P.Id = new.Id)),
         constraint SignatureValid check (
             verify(digest('Chat.Participant', 'set', new.Id, new.Name, new.CanInvite, new.Revision), new.Signature, new.SignerKey, 'ed25519')
         ),
@@ -153,7 +165,9 @@ declare schema Chat {
         )
     );
 
-    -- Seating a participant, in the one transaction both constraints require. Both
+    -- Seating a participant, in the one transaction both constraints require. Insert the
+    -- participant's first ParticipantKey row in it too: until that row is committed,
+    -- anyone else who holds the invitation's private key can register one instead. Both
     -- signatures are made with the invitation's PRIVATE key, the first over
     -- digest('Chat.Participant', 'set', 'm2', 'John Doe', false, 0) and the second over
     -- digest('Chat.UsedInvitation', 'redeem', '<invitation public key>', 'm2'):
@@ -276,6 +290,9 @@ declare schema Chat {
         Signature string,
         primary key (MessageId, Sequence),
         constraint InsertOnly check on update, delete (false),
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.Attachment A where A.MessageId = new.MessageId and A.Sequence = new.Sequence)
+        ),
         constraint SignatureValid check on insert (
             verify(digest('Chat.Attachment', 'add', new.MessageId, new.Sequence, new.Timestamp, new.Type, new.Filename, new.Content), new.Signature, new.SignerKey, 'ed25519')
         ),
@@ -302,6 +319,7 @@ declare schema Chat {
         Signature string,
         primary key (ResponseId),
         constraint InsertOnly check on update, delete (false),
+        constraint NoReplace check on insert (not exists (select 1 from committed.Response R where R.ResponseId = new.ResponseId)),
         constraint SignatureValid check on insert (
             verify(digest('Chat.Response', 'add', new.OriginalId, new.ResponseId), new.Signature, new.SignerKey, 'ed25519')
         ),

@@ -183,9 +183,12 @@ table things (
   id   text primary key,
   name text,
   constraint id_immutable check on update (new.id = old.id),
-  constraint no_delete    check on delete (false)
+  constraint no_delete    check on delete (false),
+  constraint no_replace   check on insert (not exists (select 1 from committed.things t where t.id = new.id))
 );
 ```
+
+`insert or replace` over a stored row runs only the insert checks, so without `no_replace` it would get past every rule on update or delete. The engine refuses `or replace` on a table with an insert check that reads that table's current rows, so such a table does not need the extra rule. An `on conflict … do update` runs the update checks.
 
 ### Generated columns and column checks
 
@@ -395,7 +398,7 @@ view v_document_proof as
 - **Every column that matters.** Anyone who can write the row can change an uncovered column without breaking the signature.
 - **The table and the purpose, first.** A signature made for one table then cannot be used in another.
 - **The value the column stores.** A `datetime` column stores the engine's own form, so sign the result of `datetime(?)`. A signature over `2026-01-01T00:00:00.000Z` is refused. `digest` also distinguishes a boolean from an integer, so sign `true`, not `1`.
-- **A revision, if the row can be updated.** Every member can read a stored signature, so an old version of the row can be written again. `documents` allows this. In `schemas/chat.qsql`, `Participant.Revision` is signed and goes up by one with each update, so the schema refuses the old version, and a reader that has seen a later revision can recognize it.
+- **A revision, if the row can be updated.** Every member can read a stored signature, so an old version of the row can be written again. `documents` allows this. In `schemas/chat.qsql`, `Participant.Revision` is signed and goes up by one with each update, so the schema refuses the old version, and a reader that has seen a later revision can recognize it. The table also needs a rule against `insert or replace` ([Immutable ids and delete guards](#immutable-ids-and-delete-guards)).
 - **Something specific to the strand, if a key is used in more than one.** A signature is not bound to a strand, and a signed row can be copied into another strand that accepts the same key. A fresh key per strand avoids this.
 
 An ed25519 public key is 43 characters of base64url and a signature is 86, so each row grows by 129 bytes of text plus the overhead of two columns.

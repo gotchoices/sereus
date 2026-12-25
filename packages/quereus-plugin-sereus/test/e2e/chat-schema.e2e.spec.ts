@@ -532,6 +532,13 @@ describe('Chat reference schemas (write-through e2e)', () => {
 		await joinWith(chatDb, invite2, 'm2', 'Bob', false);
 		expect(await selectCount(chatDb, 'select count(*) as c from App.Participant')).toBe(2);
 
+		// 'm2' has no key yet. If another invitation could be redeemed for 'm2' now, whoever
+		// minted it could register 'm2''s first key and write in its name.
+		const hijack = newKeyPair();
+		await insertSigned(chatDb, 'Invitation', { Key: hijack.publicKey, OneTime: true, CanInvite: false }, founderKey);
+		await expect(insertSigned(chatDb, 'UsedInvitation', { Key: hijack.publicKey, ParticipantId: 'm2' }, hijack))
+			.rejects.toThrow('UNIQUE constraint failed: UsedInvitation.ParticipantId');
+
 		// 'm2''s first key, vouched for by the invitation it joined under.
 		const m2Key = newKeyPair();
 		await insertSigned(chatDb, 'ParticipantKey', { ParticipantId: 'm2', Key: m2Key.publicKey }, invite2);
@@ -774,6 +781,21 @@ describe('Chat reference schemas (write-through e2e)', () => {
 				const cell = cells[table]![op];
 				await expectRefusedBy(cell.run, cell.constraint);
 			}
+		}
+
+		// `insert or replace` over a stored row runs no update or delete check, so the grid
+		// above says nothing about it. Every stored row is validly signed and authorized,
+		// which leaves only the rule against replacing it: `NoReplace`, or the engine's own
+		// refusal for a table with an insert check that reads that table.
+		for (const table of tables) {
+			const hasContext = table === 'Message' || table === 'Attachment';
+			await expect(
+				chatDb.exec(
+					`insert or replace into App.${table} ${hasContext ? 'with context now = ?' : ''} select * from App.${table}`,
+					hasContext ? [seed.now] : [],
+				),
+				`replacing the stored rows of ${table}`,
+			).rejects.toThrow(/CHECK constraint failed: NoReplace|cannot insert with 'or replace'/);
 		}
 
 		// Nothing anywhere changed: no row added, removed — or altered in place, which
