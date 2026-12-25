@@ -46,3 +46,7 @@ To confirm that the new tests can fail, remove a rule from `packages/quereus-plu
 ## What passed
 
 `yarn lint` (with the doc check), typecheck of `cadre-core` and `quereus-plugin-sereus`, the plugin build, and `yarn test:stale-build-guard-wiring`. A script using the drift spec's comparison found the two schema copies identical, with seven `NoReplace` rules.
+
+## Unblocked 2026-12-24 19:13
+
+`../quereus` was rebuilt at 19:11 by its own runner, so the suites start again. That build holds uncommitted edits to materialized views (`packages/quereus/src/core`, `src/runtime/emit`). Record which build each result ran on. If a failure looks like it comes from those edits, say so and do not work around it here. If the guard refuses again, finish what can be done and park the ticket as before.

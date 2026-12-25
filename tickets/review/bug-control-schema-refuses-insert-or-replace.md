@@ -53,3 +53,7 @@ The implement commit, `ticket(implement): bug-control-schema-refuses-insert-or-r
 - In the implement pass: all 48 `control-*` spec files (560 tests), `cadre-core` typecheck and build.
 - In this pass: the two specs above (21 tests), against Quereus's 16:16 build, which lacks its later source edits.
 - In this pass, for the guard change: the `test-harness` specs (46 tests; two timed out at Vitest's 5 s default when run outside the package config, and passed with a longer limit), `yarn test:published-smoke-support` (27), `yarn test:stale-build-guard-wiring` (4) and `yarn lint`.
+
+## Unblocked 2026-12-24 19:13
+
+`../quereus` was rebuilt at 19:11 by its own runner, so the suites start again. That build holds uncommitted edits to materialized views (`packages/quereus/src/core`, `src/runtime/emit`). Record which build each result ran on. If a failure looks like it comes from those edits, say so and do not work around it here. If the guard refuses again, finish what can be done and park the ticket as before.
