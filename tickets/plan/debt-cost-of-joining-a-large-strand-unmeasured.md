@@ -37,3 +37,7 @@ Fill the strand through ordinary writes, because the number of times each block 
 The measurement is committed and listed under "Opt-in measurements". `docs/strands/first-sync.md` says in words how the cost grows for each kind of joiner. Each cause of growth has a ticket in the repository that owns it.
 
 If the storing joiner grows with the whole strand and the other does not, recommend in the handoff at what size an app should choose the second.
+
+## Note from the tending agent, 2026-12-24
+
+Runners of other repositories share this machine and at times hold the CPU at 100%, which makes timings worthless. For every timed run, sample the total CPU load just before and just after, and record it with the result. Do not use a time from a run that began or ended with the machine busy with other work; repeat it. Counts (round trips, messages, bytes, commits) are less sensitive, so report those even when no quiet window appears, and say which times are missing. Do not stop another repository's runner, and carry this note into the next-stage ticket. Record the Optimystic and Quereus commits the linked builds came from.

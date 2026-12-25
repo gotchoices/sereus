@@ -29,3 +29,7 @@ Optimystic's `debt-concurrent-writer-cost-is-unmeasured` measures the storage la
 
 - Both sibling projects must have been built by their owners. The stale-build guard reports it if not; do not build them.
 - Runs vary by how roles fall at start-up. Compare several separate runs, not repetitions within one.
+
+## Note from the tending agent, 2026-12-24
+
+Runners of other repositories share this machine and at times hold the CPU at 100%, which makes timings worthless. For every timed run, sample the total CPU load just before and just after, and record it with the result. Do not use a time from a run that began or ended with the machine busy with other work; repeat it. Counts (round trips, messages, bytes, commits) are less sensitive, so report those even when no quiet window appears, and say which times are missing. Do not stop another repository's runner, and carry this note into the next-stage ticket. Record the Optimystic and Quereus commits the linked builds came from.
