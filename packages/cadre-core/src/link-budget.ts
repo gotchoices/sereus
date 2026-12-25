@@ -329,13 +329,14 @@ export const CIRCUIT_REQUEST_ROUND_TRIPS = PROTOCOL_NEGOTIATION_ROUND_TRIPS + 1;
  *
  * **Why 20, when an uncontended insert takes 8.** A default strand's agreement group has four
  * machines, and the commits budgeted here can meet another machine's write and lose to it once.
- * 28 four-party inserts were saved at the second try. A budget of 20 contains 20 of them, and the
- * settle grace built on it (`provisionGraceMs` in `strand-formation-deadlines.ts`: one read more,
- * so 22) contains 27. The grace is the one that matters: if it is too short for the commit that
- * spends an invitation, the joiner is told that formation timed out over an invitation that was in
- * fact used. At 12, which is enough for the uncontended insert and for two parties, neither would
- * contain any of the 28. Raising it to 24 would cover the last one, and make a joiner whose
- * responder hangs wait 28 s longer at the default declaration.
+ * 28 four-party inserts were saved at the second try. A budget of 20 contains 20 of them. The
+ * settle grace built on it (`provisionGraceMs` in `strand-formation-deadlines.ts`) is 22, but the
+ * seat read before the write comes out of it: it contains 27 when that read stays on this machine,
+ * and 20 when the read takes its full 2. The grace is the one that matters: if it is too short for
+ * the commit that spends an invitation, the joiner is told that formation timed out over an
+ * invitation that was in fact used. At 12, which is enough for the uncontended insert and for two
+ * parties, neither would contain any of the 28. Raising it to 24 would cover all of them, and make a
+ * joiner whose responder hangs wait 28 s longer at the default declaration.
  *
  * Three things are outside the budget:
  *
