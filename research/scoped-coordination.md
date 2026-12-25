@@ -328,7 +328,7 @@ Filed 2026-12-24. Tickets marked "active" can run now. The rest wait on the meas
 | 1 | Optimystic | `bug-file-store-reads-one-file-per-revision-number` (active) |
 | 1 | Sereus | `debt-cost-of-joining-a-large-strand-unmeasured` (active), `feat-edge-node-states-its-node-roles` |
 | 2, 3 | Optimystic | `debt-concurrent-writer-cost-is-unmeasured` (active) |
-| 1, 2 | Sereus | `debt-strand-commit-cost-not-remeasured-since-optimystic-1-8` (active) |
+| 1, 2 | Sereus | `strand-concurrent-writers-measured` (active), `commit-round-trips-set-from-the-four-party-cost` |
 | 4 | Sereus | `feat-chat-schema-stores-its-signatures` (active), `decide-whether-cluster-members-revalidate-writes` (needs a decision) |
 | 4 | Optimystic | `feat-set-rows-are-checked-on-arrival`, `feat-no-deployment-validates-transactions-at-pend` |
 | 4 | Quereus | `feat-a-host-checks-an-arriving-row-against-its-rules` |

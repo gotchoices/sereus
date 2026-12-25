@@ -4,7 +4,7 @@ files: packages/cadre-core/src/link-budget.ts (the comment on `COMMIT_ROUND_TRIP
 difficulty: easy
 ----
 
-# Review: the two-party commit cost, and why `COMMIT_ROUND_TRIPS` is still 20
+# The two-party commit cost, and why `COMMIT_ROUND_TRIPS` is still 20
 
 ## Outcome
 
@@ -62,3 +62,30 @@ RELAY_RRT_MEASURE=1 RELAY_RRT_CONFIG=delayed RELAY_RRT_RUNS=1 yarn workspace @se
 ```
 
 The logs are `tickets/.logs/commit-cost-delayed.run1.log` to `run12.log`, which are ignored by git and pruned.
+
+## Review findings
+
+**Checked**
+
+- The implement diff, against the logs of all twelve runs. Loads, time ranges, stream counts, exchange counts, row counts and the valid/discarded verdicts match the table. The slowest valid insert, 2,016 ms on a 300 ms link, is 6.72 round trips, so "at most 6.8" holds; 2,654 ms gives 8.85, so "8.9" holds.
+- The decision to keep 20. The ticket's rule requires it when no four-party times exist, and they do not.
+- The quotes from Optimystic's bench (3 and 6 rounds, 2 s for one writer and up to 31 s for four, some failures), against its header. They match.
+- The follow-up ticket's list of places that repeat a derived figure, by searching for the totals. None is missing.
+- Every reference to this ticket's slug, on the board and in the documents.
+
+**Found and fixed here (all minor)**
+
+- The comment on `COMMIT_ROUND_TRIPS` said 20 was set when an insert took up to 17.2 round trips. It was set from a measurement of 20.3 and kept at 17.2. Corrected there, and the matching sentence in the follow-up.
+- `strand-concurrent-writers-measured` told its implementer that this ticket uses its results. It now names `commit-round-trips-set-from-the-four-party-cost`.
+- The blocked ticket `strand-chat-messages-use-set-storage` relies on "the several-writer measurement from the prereq", but its prereq was this ticket, which has no such measurement. The prereq is now `strand-concurrent-writers-measured`.
+- The table of filed tickets in `research/scoped-coordination.md` listed this ticket as active. It now lists the two that remain.
+
+**Major findings, new tickets:** none. The remaining work already has a ticket.
+
+**Tripwires:** none added. The one the ticket foresaw, too little time for a commit on a 100 ms link, does not apply at 20 (2 s), and the follow-up carries the condition.
+
+**Tests:** none added or cut. No behaviour changed, and existing specs pin the arithmetic. Error paths and resource cleanup do not apply to a change of comments and prose.
+
+**Not repeated:** the timed runs. Two valid runs instead of five remains a gap; it does not affect the constant, and the follow-up says when to measure again.
+
+**Validation:** cadre-core rebuilt; `link-budget` and `strand-formation-deadlines` specs 10 passed; `strand-formation-e2e` 22 passed; `yarn lint` with the document check passed. The first attempt at the specs was refused because Quereus had no build output at that moment; its owner's build finished shortly after, and nothing was built there from here.

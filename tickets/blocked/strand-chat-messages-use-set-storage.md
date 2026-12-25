@@ -1,5 +1,5 @@
 description: Chat messages never conflict with each other, yet every message waits for machines to agree on its place in a sequence. Once the storage layer can keep such records without that step, use it for chat first, and show people whether a message has reached others.
-prereq: debt-strand-commit-cost-not-remeasured-since-optimystic-1-8
+prereq: strand-concurrent-writers-measured
 architecture: docs/schema-guide.md
 files: schemas/chat-simple.qsql, test-harness/chat-simple-schema.ts, packages/reference-app-rn/src/chat-strand.ts, packages/reference-app-web/src/lib/chat-strand.ts, packages/reference-app-ns/src/chat-strand.ts, docs/schema-guide.md, docs/strands/writes.md, docs/platforms/reference-apps.md
 ----

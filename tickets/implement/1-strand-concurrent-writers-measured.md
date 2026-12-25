@@ -81,4 +81,4 @@ No test is wanted for any of this beyond the scenario itself.
 - Add its row to "Opt-in measurements" in `docs/contributing/gates.md` and in `docs/contributing/topology-coverage.md` (`yarn check:docs` fails without the second; `gates.md` is at about 5,500 of its 6,000 words)
 - Run it, three runs for each N, and record the results in the header
 - Run it with the switch off to see that it is skipped; run `yarn lint` and the integration package's typecheck
-- In the review handoff, state the slowest uncontended insert for N = 4 in round trips and the 90th percentile of `burst` for N = 2: `debt-strand-commit-cost-not-remeasured-since-optimystic-1-8` uses both
+- In the review handoff, state the slowest uncontended insert for N = 4 in round trips and the 90th percentile of `burst` for N = 2: `commit-round-trips-set-from-the-four-party-cost` uses both

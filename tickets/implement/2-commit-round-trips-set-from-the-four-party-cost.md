@@ -17,7 +17,7 @@ A figure that is too high makes failures slow to report. `formationDeadlines` co
 
 The two-party figure alone is not enough. A default strand's agreement group has four machines and a cadre's control group up to sixteen, and Optimystic's own bench counts 6 rounds in a group of four or eight where a group of two has 3. `commitBudgetMs` bounds a commit in both kinds of group. So:
 
-1. Take the slowest **uncontended** insert in link round trips over all valid runs of both scenarios: the two-party figure recorded on the constant, and the four-party `solo` arm of `strand-concurrent-writers-measure`. Add 15% and round up. That is the margin 20 had over the 17.2 it was last based on.
+1. Take the slowest **uncontended** insert in link round trips over all valid runs of both scenarios: the two-party figure recorded on the constant, and the four-party `solo` arm of `strand-concurrent-writers-measure`. Add 15% and round up. That is the margin 20 had over 17.2, the figure it was last checked against.
 2. Do not go below the 90th percentile of the two-party `burst` arm, in round trips, rounded up. A formation commit can meet another machine's write, and the budget should hold for the ordinary case of losing once.
 3. The constant is the larger of the two. If it comes out within 2 of 20, keep 20 and record the measurement.
 4. If no valid **times** exist for the four-party arm, keep 20 and leave the comment as it is. Counts of streams do not justify lowering a deadline.

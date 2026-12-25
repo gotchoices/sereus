@@ -333,14 +333,15 @@ export const CIRCUIT_REQUEST_ROUND_TRIPS = PROTOCOL_NEGOTIATION_ROUND_TRIPS + 1;
  * The first two were not idle throughout: 5 s samples during them, their own work included, read
  * 30 to 82%.
  *
- * **Four parties: not measured, which is why this is still 20**, the allowance set when the same
- * two-party insert took up to 17.2 (Optimystic 1.8.0). A default strand's agreement
- * group has four machines and a control group up to sixteen, and this constant bounds a commit in
- * both. Optimystic's own bench (`concurrent-insert-cost.bench.mjs`) counts 6 rounds in a group of
- * four or eight where a group of two has 3, so the figure above must not be used alone: a budget
- * too short for the commit that spends an invitation tells the joiner that formation timed out
- * over an invitation that was in fact used. `strand-concurrent-writers-measured` measures four
- * parties, and `commit-round-trips-set-from-the-four-party-cost` then sets this constant.
+ * **Four parties: not measured, which is why this is still 20.** That was set when the same
+ * two-party insert took up to 20.3, and kept when it took up to 17.2 (Optimystic 1.8.0). A
+ * default strand's agreement group has four machines and a control group up to sixteen, and this
+ * constant bounds a commit in both. Optimystic's own bench (`concurrent-insert-cost.bench.mjs`)
+ * counts 6 rounds in a group of four or eight where a group of two has 3, so the figure above
+ * must not be used alone: a budget too short for the commit that spends an invitation tells the
+ * joiner that formation timed out over an invitation that was in fact used.
+ * `strand-concurrent-writers-measured` measures four parties, and
+ * `commit-round-trips-set-from-the-four-party-cost` then sets this constant.
  *
  * Two things are outside the budget. It is link time only: the measurement uses memory storage,
  * and a commit on a phone also waits for the disk. And it is for a write that meets little or no
