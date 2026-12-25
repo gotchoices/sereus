@@ -1481,6 +1481,27 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@endo/cache-map@npm:^1.1.0":
+  version: 1.1.0
+  resolution: "@endo/cache-map@npm:1.1.0"
+  checksum: 10c0/7d3df3263bfd581248a1e44472cb6650e73fc473f096bcd6dfe6619c3f8017d959e4376edcd76cea729d56f6b52b33de0a3d40a7f7b192cb4fb0e6822a153993
+  languageName: node
+  linkType: hard
+
+"@endo/env-options@npm:^1.1.11":
+  version: 1.1.11
+  resolution: "@endo/env-options@npm:1.1.11"
+  checksum: 10c0/207ca764c56aaf8350bb3e897913852fdf2a3e737dbf2777b1e9928430d4efdba11b75a91570d781d28bb28da77c24e4ac7795fcee6b0530944c804e448748c6
+  languageName: node
+  linkType: hard
+
+"@endo/immutable-arraybuffer@npm:^2.0.1":
+  version: 2.0.1
+  resolution: "@endo/immutable-arraybuffer@npm:2.0.1"
+  checksum: 10c0/79a25b329bf611182bff7091a4b3901e8c82a4bac2cf82be00518f1f47acbfcd6d4d320a39237460ac6a9cc5a9e185360019e9a9170c1deafdbe7060a61f2b4c
+  languageName: node
+  linkType: hard
+
 "@esbuild/aix-ppc64@npm:0.25.12":
   version: 0.25.12
   resolution: "@esbuild/aix-ppc64@npm:0.25.12"
@@ -5282,6 +5303,18 @@ __metadata:
       optional: true
     react-native-webrtc:
       optional: true
+  languageName: unknown
+  linkType: soft
+
+"@serfab/cadre-task-sandbox@workspace:packages/cadre-task-sandbox":
+  version: 0.0.0-use.local
+  resolution: "@serfab/cadre-task-sandbox@workspace:packages/cadre-task-sandbox"
+  dependencies:
+    "@types/node": "npm:^25.0.10"
+    rimraf: "npm:^6.1.2"
+    ses: "npm:^2.4.1"
+    typescript: "npm:^5.9.3"
+    vitest: "npm:^4.0.17"
   languageName: unknown
   linkType: soft
 
@@ -15338,6 +15371,17 @@ __metadata:
   version: 0.0.1
   resolution: "server-only@npm:0.0.1"
   checksum: 10c0/4704f0ef85da0be981af6d4ed8e739d39bcfd265b9c246a684060acda5642d0fdc6daffc2308e71e2682c5f508090978802eae0a77623c9b90a49f9ae68048d6
+  languageName: node
+  linkType: hard
+
+"ses@npm:^2.4.1":
+  version: 2.4.1
+  resolution: "ses@npm:2.4.1"
+  dependencies:
+    "@endo/cache-map": "npm:^1.1.0"
+    "@endo/env-options": "npm:^1.1.11"
+    "@endo/immutable-arraybuffer": "npm:^2.0.1"
+  checksum: 10c0/d28f2dd5b2290e25b7457c30115c33accf69d8cfd04c259842f04b28d011c258ca2404bfcdb75e4d3dbbe5fa4e0631ebffbc6d47e596334e80f5cc74812087ac
   languageName: node
   linkType: hard
 
