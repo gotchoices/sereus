@@ -92,6 +92,7 @@ Rows reach the other machines through the control network, which between connect
 - **It asks before it acts.** When its turn comes, it asks the reachable machines ranked above it what they know of the task, and decides again with their answers. That covers an announcement that was lost.
 - **The rows stay the record.** A message adds rows a machine would otherwise see later; it removes nothing. A machine that missed a message, or was offline, learns from the rows, so a lost message makes a duplicate more likely and changes nothing else.
 - **A machine is believed about its own rows only.** An announcement's rows that name another machine are ignored. An answer to a question carries what the answering machine holds, which includes other machines' rows it replicated.
+- **A result heard is kept until the rows hold it.** The machine that sent it may stop before its rows reach anyone. A machine that forgot the result would count rounds from rows that lack it, derive a key already settled, and leave the new work undone. The runner's `results` reports the rows and the results heard together, so an app counts from both.
 
 A machine that asks pays one round trip per machine above it that it can reach; the machine ranked first asks nobody.
 
@@ -124,6 +125,7 @@ The runner promises that a task is done at least once. It does not promise at mo
 
 - **Machines that cannot reach each other.** Each sees no `TaskAttempt` row and hears no message from the other, and each acts. Machines that are connected but whose rows replicate slower than a slot do the task once, by [messages](#messages-between-machines); without them, as for a runner given no peers, they too each act.
 - **A machine that dies after the work and before its `TaskDone` row.** The next machine does the work again. For work outside the party's databases, such as an HTTPS request to a notification service, nothing can prevent this.
+- **A machine that hears of the work after its task settled.** Machines see one event at different times. One that sees it after another machine already did the round's task derives the next round, a new key, and does the work again unless its handler finds, at its turn, that the work was done.
 
 So a handler is written so that doing its work twice is harmless:
 
@@ -140,6 +142,7 @@ A handler receives the task and a context, and reaches nothing else: the context
 ## Limits and accepted tradeoffs
 
 - **A duplicate is possible.** When machines cannot reach each other, or one dies between its work and its `TaskDone` row, a task is done twice. Handlers are written to make that harmless. Revisit if a task type appears whose work cannot be made harmless twice: [an exclusive policy](../design/cadre-task.md#an-exclusive-policy) is the design for it.
+- **A machine that starts again forgets the results it heard.** Until the rows that carry them arrive, it may derive a round another machine already did, and do it again, or find that round settled and leave the event undone. Revisit by keeping heard results in the machine's own local storage, which outlives a restart.
 - **A machine that is down costs a slot.** The runner counts every machine with a `TaskWorker` row as up, so each one ranked above the first machine that is up delays a task.
 
   The package context's reachable machines ([the party's other machines](extensions.md#the-partys-other-machines)) could skip them, and `isUp` takes such a test, but `startExtensionTaskRunner` does not pass one: a machine that is up but briefly looks unreachable would then act alongside the next one, a duplicate traded for a few seconds. Revisit for a task type whose delay matters more than a duplicate.

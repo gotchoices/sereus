@@ -45,8 +45,14 @@ export interface TaskRunner {
 	derive(spec: TaskSpec): void;
 	/** Writes the task down, for whichever machine's turn comes first. */
 	record(spec: TaskSpec): Promise<void>;
-	/** What the party's records say about a task. */
+	/** What the party's records say about a task, with what other machines sent that the store does not have yet. */
 	status(key: string): Promise<TaskStatus>;
+	/**
+	 * Every result this machine knows of for the keys that start with `keyPrefix`: its store's rows,
+	 * and those other machines sent by message that the store does not have yet. Count rounds from
+	 * this rather than from the store alone (docs/cadre/tasks.md → "Choosing keys").
+	 */
+	results(keyPrefix: string): Promise<DoneRow[]>;
 	/** Stops waiting and aborts running handlers. Resolves when they have returned. */
 	stop(): Promise<void>;
 }
@@ -63,7 +69,11 @@ interface Followed {
 	order: readonly string[];
 }
 
-/** Rows another machine sent, by task key, kept beside the store's until replication catches up. */
+/**
+ * Rows another machine sent, by task key, kept beside the store's until replication catches up. A
+ * result is kept until the store holds it: the machine that sent it may stop before its rows reach
+ * anyone, and a key counted from the store alone would then name a task already done.
+ */
 interface Heard {
 	readonly attempts: Map<string, AttemptRow>;
 	readonly results: Map<string, DoneRow>;
@@ -71,7 +81,7 @@ interface Heard {
 	at: number;
 }
 
-/** How many backstop periods a heard row is kept with no task here to use it. */
+/** How many backstop periods a heard attempt is kept with no task here to use it. */
 const HEARD_KEPT_BACKSTOPS = 10;
 
 const silent: Logger = { log: () => undefined, warn: () => undefined };
@@ -131,7 +141,8 @@ class Runner implements TaskRunner {
 	}
 
 	async status(key: string): Promise<TaskStatus> {
-		const [results, attempts] = await Promise.all([this.options.store.results(key), this.options.store.attempts(key)]);
+		const [storedResults, stored] = await Promise.all([this.options.store.results(key), this.options.store.attempts(key)]);
+		const { attempts, results } = this.withHeard(key, { attempts: stored, results: storedResults });
 		const settled = results.find((r) => r.Outcome !== 'failed');
 		if (settled) {
 			return { key, state: settled.Outcome, machine: settled.Machine, at: settled.At, ...(settled.Detail ? { detail: settled.Detail } : {}) };
@@ -147,6 +158,17 @@ class Runner implements TaskRunner {
 			return { key, state: 'failed', machine: latest.Machine, at: latest.At, ...(latest.Detail ? { detail: latest.Detail } : {}) };
 		}
 		return { key, state: 'waiting' };
+	}
+
+	async results(keyPrefix: string): Promise<DoneRow[]> {
+		const byId = new Map((await this.options.store.resultsUnder(keyPrefix)).map((r) => [resultId(r), r]));
+		for (const [key, entry] of this.heard) {
+			if (!key.startsWith(keyPrefix)) continue;
+			for (const r of entry.results.values()) {
+				if (!byId.has(resultId(r))) byId.set(resultId(r), { ...r });
+			}
+		}
+		return [...byId.values()];
 	}
 
 	async stop(): Promise<void> {
@@ -177,7 +199,12 @@ class Runner implements TaskRunner {
 
 	/** Start following a task, unless this machine already is, settled it, or cannot run it. */
 	private follow(spec: TaskSpec, origin: Task['origin']): void {
-		if (this.stopping.signal.aborted || this.followed.has(spec.key) || this.settled.has(spec.key)) {
+		if (this.stopping.signal.aborted || this.followed.has(spec.key)) {
+			return;
+		}
+		if (this.settled.has(spec.key)) {
+			// Derived again after it settled: the deriving code counted from rows that lag what this machine knows.
+			this.log.log('task %s: already settled here', spec.key);
 			return;
 		}
 		const type = this.types.get(spec.type);
@@ -463,13 +490,13 @@ class Runner implements TaskRunner {
 	}
 
 	private async pickUpRecorded(): Promise<void> {
-		this.forgetExpired();
+		await this.forgetExpired();
 		for (const row of await this.options.store.openTasks()) {
 			this.follow(specFromRow(row), 'recorded');
 		}
 	}
 
-	private forgetExpired(): void {
+	private async forgetExpired(): Promise<void> {
 		const now = this.now();
 		for (const [key, deadline] of this.settled) {
 			if (deadline < now) {
@@ -477,10 +504,24 @@ class Runner implements TaskRunner {
 			}
 		}
 		const keptFor = HEARD_KEPT_BACKSTOPS * (this.options.backstopMs ?? TASK_DEFAULTS.backstopMs);
-		for (const [key, entry] of this.heard) {
+		for (const [key, entry] of [...this.heard]) {
 			if (now - entry.at > keptFor && !this.followed.has(key)) {
-				this.heard.delete(key);
+				await this.forgetHeard(key, entry);
 			}
+		}
+	}
+
+	/** Drops a task's heard attempts, and the heard results the store now holds. */
+	private async forgetHeard(key: string, entry: Heard): Promise<void> {
+		entry.attempts.clear();
+		if (entry.results.size > 0) {
+			const stored = new Set((await this.options.store.results(key)).map((r) => `${r.Machine}\u0000${r.Outcome}`));
+			for (const id of [...entry.results.keys()].filter((k) => stored.has(k))) {
+				entry.results.delete(id);
+			}
+		}
+		if (entry.results.size === 0 && this.heard.get(key) === entry) {
+			this.heard.delete(key);
 		}
 	}
 
@@ -493,6 +534,10 @@ class Runner implements TaskRunner {
 			}
 		});
 	}
+}
+
+function resultId(r: DoneRow): string {
+	return `${r.Key}\u0000${r.Machine}\u0000${r.Outcome}`;
 }
 
 function runsType(worker: WorkerRow, type: string): boolean {

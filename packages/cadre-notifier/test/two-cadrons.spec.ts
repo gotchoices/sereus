@@ -223,4 +223,20 @@ describe('the notifier on two cadrons', () => {
 		await settle(TURNS_MS);
 		expect(received, logs()).toHaveLength(2);
 	}, 15_000);
+
+	it('the other cadron sends when the one that sent last stops before its rows reach it', async () => {
+		const first = Date.now() - 60_000;
+		const { a, b, both, logs } = await party(first, first);
+		replication.paused = true;
+		both.arrive(Date.now() + 20_000);
+		await settle(TURNS_MS);
+		expect(received, `first notice\n${logs()}`).toHaveLength(1);
+
+		const [sender, other] = a.logs.some((l) => l.includes('notice sent')) ? [a, b] : [b, a];
+		sender.stop();
+		await other.call({ kind: 'presence', sAppId: 'chat', present: false, at: Date.now() }, 'phone');
+		other.arrive(Date.now() + 40_000);
+		await settle(TURNS_MS);
+		expect(received, logs()).toHaveLength(2);
+	}, 15_000);
 });

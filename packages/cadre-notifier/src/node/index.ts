@@ -45,13 +45,12 @@ import {
 	type NodeExtensionContext,
 	type NodeExtensionStrandActivity,
 } from '@serfab/cadre-core';
-import type { DoneRow, TaskResult, TaskType } from '@serfab/cadre-task';
+import { nextRound, type DoneRow, type TaskResult, type TaskType } from '@serfab/cadre-task';
 import { startExtensionTaskRunner } from '@serfab/cadre-task/node';
 import {
 	NOTICE_NOT_NEEDED,
 	NOTICE_TASK_TYPE,
 	NOTIFIER_EXTENSION,
-	noticeRound,
 	noticeSentDetail,
 	noticeSentVisit,
 	noticeTaskKey,
@@ -130,11 +129,12 @@ export async function start(ctx: NodeExtensionContext): Promise<void> {
 	});
 	const plan = (state: Awaited<ReturnType<typeof read>>, sAppId: string | undefined, at: number) =>
 		planNotices({ ...state, reported: [...reported.values()].map((r) => r.mark), ...(sAppId !== undefined ? { sAppId } : {}), at, now: Date.now(), presentTtlMs: options.presentTtlMs });
-	/** The task rows of every notice to one address for one app. */
-	const noticeResults = async (config: string, sAppId: string): Promise<DoneRow[]> => {
-		const prefix = noticeTaskPrefix(config, sAppId);
-		return rows<DoneRow>('select * from notifier.TaskDone where substr(Key, 1, ?) = ?', [prefix.length, prefix]);
-	};
+	/**
+	 * The task results of every notice to one address for one app, with those another cadron sent
+	 * by message that this one's rows do not hold yet: that cadron may stop before its rows arrive.
+	 * The runner is started below; this is called only once it has been.
+	 */
+	const noticeResults = (config: string, sAppId: string): Promise<DoneRow[]> => runner.results(noticeTaskPrefix(config, sAppId));
 
 	/** The device's last visit, from its `Seen` rows and what it told this machine. */
 	const visitOf = (reg: RegistrationRow, state: Awaited<ReturnType<typeof read>>): number =>
@@ -220,7 +220,7 @@ export async function start(ctx: NodeExtensionContext): Promise<void> {
 				ctx.log('notice for %s already sent since its last visit', reg.Device.slice(-8));
 				continue;
 			}
-			const key = noticeTaskKey(reg.Config, reg.SAppId, noticeRound(results));
+			const key = noticeTaskKey(reg.Config, reg.SAppId, nextRound(results, noticeTaskPrefix(reg.Config, reg.SAppId)));
 			runner.derive({ type: NOTICE_TASK_TYPE, key, payload: { device: reg.Device, sAppId: reg.SAppId, at }, deadline: at + NOTICE_DEADLINE_MS });
 		}
 	};

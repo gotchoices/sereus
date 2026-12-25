@@ -128,7 +128,7 @@ export function noticeTaskPrefix(config: string, sAppId: string): string {
 /**
  * The key of the next notice to one address for one app: its prefix and a round. A cadron's view
  * of the device's `Seen` row can lag the others' by the whole time the device is away, so the
- * visit is not in the key; only the task rows cadrons write are ({@link noticeRound}). Whether the
+ * visit is not in the key; only the task results cadrons write are (`nextRound` of `@serfab/cadre-task`). Whether the
  * notice is still due for the device's last visit is decided by the machine whose turn it is
  * ({@link noticeSentVisit}).
  */
@@ -150,14 +150,6 @@ export function noticeSentDetail(visit: number): string {
 	return `${NOTICE_SENT_FOR_VISIT}${visit}`;
 }
 
-/**
- * The round of the next notice to one address, from the `TaskDone` rows under its prefix: how many
- * of its tasks are settled, sent or not. Only cadrons write those rows, so cadrons that can reach
- * each other agree on it.
- */
-export function noticeRound(rows: readonly DoneRow[]): number {
-	return new Set(rows.filter((r) => r.Outcome !== 'failed').map((r) => r.Key)).size;
-}
 
 /**
  * The latest device visit a notice was sent for, from the `TaskDone` rows under one address's

@@ -7,7 +7,7 @@
  * twice (docs/cadre/tasks.md → "What \"once\" means").
  */
 import { NODE_EXTENSION_API_VERSION, type ExtensionDefinition, type NodeExtensionContext } from '@serfab/cadre-core';
-import { TASK_TABLE, TASK_TABLES, type TaskRunner, type TaskType } from '@serfab/cadre-task';
+import { nextRound, TASK_TABLES, type TaskRunner, type TaskType } from '@serfab/cadre-task';
 import { startExtensionTaskRunner } from '@serfab/cadre-task/node';
 
 export const hostApiVersion = NODE_EXTENSION_API_VERSION;
@@ -45,24 +45,21 @@ const tellSomeone: TaskType<ArrivalPayload> = {
 export async function start(context: NodeExtensionContext): Promise<void> {
 	const runner = await startExtensionTaskRunner(context, { types: [tellSomeone] });
 	context.onStrandActivity((activity) => {
-		void deriveFor(context, runner, activity.strandId).catch((err: unknown) => context.warn('arrival not handled: %s', String(err)));
+		void deriveFor(runner, activity.strandId).catch((err: unknown) => context.warn('arrival not handled: %s', String(err)));
 	});
 }
 
 /**
  * Every machine storing the strand sees the arrival, but each at its own time, by its own clock:
- * neither is fit for the key. What every machine holds alike is the task rows the machines wrote,
- * so the key is the strand and a round, the count of its tasks already settled. Arrivals while a
+ * neither is fit for the key. What every machine holds alike is the results the machines wrote,
+ * so the key is the strand and a round, one past the latest round settled, as the runner knows
+ * them (its rows and the results other machines sent it). Arrivals while a
  * task is under way derive the same key and fold into it; the first arrival after it settles
  * starts the next round (README → "Choosing keys").
  */
-async function deriveFor(context: NodeExtensionContext, runner: TaskRunner, strandId: string): Promise<void> {
+async function deriveFor(runner: TaskRunner, strandId: string): Promise<void> {
 	const prefix = `arrival:${strandId}:`;
-	let round = 0;
-	for await (const row of context.database.eval(
-		`select count(distinct Key) as Settled from example.${TASK_TABLE.done} where substr(Key, 1, ?) = ? and Outcome <> 'failed'`,
-		[prefix.length, prefix],
-	)) round = Number(row.Settled);
+	const round = nextRound(await runner.results(prefix), prefix);
 	runner.derive({
 		type: tellSomeone.name,
 		key: `${prefix}${round}`,

@@ -16,3 +16,4 @@ export * from './defaults.js';
 export * from './clock.js';
 export * from './runner.js';
 export * from './peers.js';
+export * from './rounds.js';

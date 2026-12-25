@@ -9,9 +9,10 @@ import type { AttemptRow, DoneRow, TaskRow, WorkerRow } from '../schema.js';
 import type { Clock } from '../types.js';
 
 /**
- * Rows shared by every runner given a view of it. A machine may be cut off, to stand for a
- * machine the others cannot reach: it sees only its own writes, and the others see none of them,
- * until it is joined again.
+ * Rows shared by every runner given a view of it, standing for replication: a row reaches every
+ * machine that is joined and stays there. A machine may be cut off, to stand for a machine the
+ * others cannot reach: it keeps the rows it has, no new row reaches it, and none of its own reaches
+ * the others, until it is joined again.
  */
 export interface MemoryTaskStore {
 	/** The store one machine's runner uses. */
@@ -30,25 +31,60 @@ export interface MemoryTaskStore {
 interface Written<R> {
 	readonly writer: string;
 	readonly row: R;
-	/** Not yet seen by other machines: written while its writer's rows were held. */
+	/** Not yet sent to other machines: written while its writer's rows were held. */
 	held: boolean;
+	/** The machines this version of the row has reached, its writer among them. */
+	readonly reached: Set<string>;
 }
 
-/** One table: rows by key, each remembering which machine wrote it. A later write of a key replaces the earlier. */
+/**
+ * One table: rows by key, each remembering which machine wrote it and which machines it has
+ * reached. A later write of a key replaces the earlier where it reaches; a machine it has not
+ * reached keeps the earlier.
+ */
 class Table<R> {
-	private readonly rows = new Map<string, Written<R>>();
+	private readonly rows = new Map<string, Written<R>[]>();
 	constructor(private readonly keyOf: (row: R) => string) {}
 	put(writer: string, row: R, held: boolean): void {
-		this.rows.set(this.keyOf(row), { writer, row, held });
+		const key = this.keyOf(row);
+		this.rows.set(key, [...(this.rows.get(key) ?? []), { writer, row, held, reached: new Set([writer]) }]);
 	}
-	visible(machine: string, sees: (writer: string) => boolean): R[] {
-		return [...this.rows.values()].filter((w) => w.writer === machine || (!w.held && sees(w.writer))).map((w) => ({ ...w.row }));
+	visible(machine: string): R[] {
+		const out: R[] = [];
+		for (const versions of this.rows.values()) {
+			const latest = lastWhere(versions, (w) => w.reached.has(machine));
+			if (latest >= 0) out.push({ ...versions[latest]!.row });
+		}
+		return out;
 	}
-	release(writer: string): void {
-		for (const w of this.rows.values()) {
-			if (w.writer === writer) w.held = false;
+	/** Sends each row not held back from a joined writer to the joined machines. */
+	deliver(joined: (machine: string) => boolean, machines: Iterable<string>): void {
+		const all = [...machines];
+		const to = all.filter(joined);
+		for (const [key, versions] of this.rows) {
+			for (const w of versions.filter((v) => !v.held && joined(v.writer))) {
+				for (const m of to) w.reached.add(m);
+			}
+			// A version every machine has hides the ones before it everywhere.
+			const everywhere = lastWhere(versions, (v) => all.every((m) => v.reached.has(m)));
+			if (everywhere > 0) this.rows.set(key, versions.slice(everywhere));
 		}
 	}
+	release(writer: string): void {
+		for (const versions of this.rows.values()) {
+			for (const w of versions) {
+				if (w.writer === writer) w.held = false;
+			}
+		}
+	}
+}
+
+/** The index of the last item that passes `test`, or -1. */
+function lastWhere<T>(items: readonly T[], test: (item: T) => boolean): number {
+	for (let i = items.length - 1; i >= 0; i--) {
+		if (test(items[i]!)) return i;
+	}
+	return -1;
 }
 
 export function createMemoryTaskStore(): MemoryTaskStore {
@@ -60,27 +96,32 @@ export function createMemoryTaskStore(): MemoryTaskStore {
 	const attempts = new Table<AttemptRow>((r) => `${r.Key}\u0000${r.Machine}`);
 	const results = new Table<DoneRow>((r) => `${r.Key}\u0000${r.Machine}\u0000${r.Outcome}`);
 	const allResults: DoneRow[] = [];
-	const changed = (): void => { for (const l of [...listeners]) l(); };
-	const seesFor = (machine: string) => (writer: string): boolean =>
-		writer === machine || (!isolated.has(machine) && !isolated.has(writer));
+	const machines = new Set<string>();
+	const tables = [workers, tasks, attempts, results] as Table<unknown>[];
+	const changed = (): void => {
+		for (const table of tables) table.deliver((m) => !isolated.has(m), machines);
+		for (const l of [...listeners]) l();
+	};
 	const view = (machine: string): TaskStore => {
-		const sees = seesFor(machine);
+		machines.add(machine);
+		changed();
 		const write = <R>(table: Table<R>, row: R): Promise<void> => {
 			table.put(machine, row, holding.has(machine));
 			changed();
 			return Promise.resolve();
 		};
 		return {
-			workers: async () => workers.visible(machine, sees),
+			workers: async () => workers.visible(machine),
 			putWorker: (row) => write(workers, row),
 			openTasks: async () => {
-				const settled = new Set(results.visible(machine, sees).filter((r) => r.Outcome !== 'failed').map((r) => r.Key));
-				return tasks.visible(machine, sees).filter((t) => !settled.has(t.Key));
+				const settled = new Set(results.visible(machine).filter((r) => r.Outcome !== 'failed').map((r) => r.Key));
+				return tasks.visible(machine).filter((t) => !settled.has(t.Key));
 			},
 			putTask: (row) => write(tasks, row),
-			attempts: async (key) => attempts.visible(machine, sees).filter((r) => r.Key === key),
+			attempts: async (key) => attempts.visible(machine).filter((r) => r.Key === key),
 			putAttempt: (row) => write(attempts, row),
-			results: async (key) => results.visible(machine, sees).filter((r) => r.Key === key),
+			results: async (key) => results.visible(machine).filter((r) => r.Key === key),
+			resultsUnder: async (prefix) => results.visible(machine).filter((r) => r.Key.startsWith(prefix)),
 			putResult: (row) => {
 				allResults.push({ ...row });
 				return write(results, row);
@@ -107,7 +148,7 @@ export function createMemoryTaskStore(): MemoryTaskStore {
 				return;
 			}
 			holding.delete(machine);
-			for (const table of [workers, tasks, attempts, results] as Table<unknown>[]) {
+			for (const table of tables) {
 				table.release(machine);
 			}
 			changed();

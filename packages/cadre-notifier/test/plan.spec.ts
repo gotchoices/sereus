@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { EXTENSION_SCHEMA_VERSION_TAG } from '@serfab/cadre-core';
-import { NOTICE_NOT_NEEDED, NOTIFIER_EXTENSION, NOTIFIER_SCHEMA_VERSION_TAG, noticeRound, noticeSentDetail, noticeSentVisit, type DoneRow, type RegistrationRow } from '../src/index.js';
+import { NOTICE_NOT_NEEDED, NOTIFIER_EXTENSION, NOTIFIER_SCHEMA_VERSION_TAG, noticeSentDetail, noticeSentVisit, type DoneRow, type RegistrationRow } from '../src/index.js';
 import { NOTIFIER_PRESENT_TTL_MS, noticeVisit, planNotices } from '../src/plan.js';
 
 describe('planNotices and the notice task helpers', () => {
@@ -63,7 +63,7 @@ describe('planNotices and the notice task helpers', () => {
 		expect(noticeVisit(regs[0]!, regs, marks)).toBe(7000);
 	});
 
-	it('the next round counts settled notice tasks, and the visit a notice was sent for is the latest recorded', () => {
+	it('the visit a notice was sent for is the latest recorded', () => {
 		const row = (Key: string, Outcome: DoneRow['Outcome'], Detail: string | null, Machine = 'a'): DoneRow => ({ Key, Machine, At: 1, Outcome, Detail });
 		const rows = [
 			row('p0', 'done', noticeSentDetail(5000)),
@@ -72,7 +72,6 @@ describe('planNotices and the notice task helpers', () => {
 			row('p2', 'done', `${NOTICE_NOT_NEEDED}: someone-present`),
 			row('p3', 'failed', 'refused'),
 		];
-		expect(noticeRound(rows), 'p0, p1 and p2; p3 is still open').toBe(3);
 		expect(noticeSentVisit(rows)).toBe(5000);
 		expect(noticeSentVisit([...rows, row('p4', 'done', noticeSentDetail(9000))])).toBe(9000);
 		expect(noticeSentVisit(rows.slice(1)), 'nothing sent').toBeUndefined();

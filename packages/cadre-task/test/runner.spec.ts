@@ -3,6 +3,7 @@ import { createTaskRunner, type TaskRunner } from '../src/runner.js';
 import { createMemoryTaskNetwork, createMemoryTaskStore, createVirtualClock, type MemoryTaskNetwork, type MemoryTaskStore, type VirtualClock } from '../src/testing/index.js';
 import { encodeTaskMessage } from '../src/peers.js';
 import { rankMachines } from '../src/rank.js';
+import { TASK_DEFAULTS } from '../src/defaults.js';
 import type { TaskResult, TaskSpec, TaskType } from '../src/types.js';
 
 const SLOT = 1000;
@@ -265,6 +266,27 @@ describe('messages between machines', () => {
 		deriveEverywhere(p, spec());
 		await p.clock.advance(5 * SLOT);
 		expect(p.ran).toHaveLength(1);
+	});
+
+	it('a result heard by message counts until its rows arrive, though the machine that sent it stops', async () => {
+		const p = await party(MACHINES, { messages: true });
+		holdAll(p);
+		deriveEverywhere(p, spec('notice:0'));
+		await p.clock.advance(5 * SLOT);
+		const [doer] = p.ran;
+		await p.runners.get(doer!)!.stop();
+		p.runners.delete(doer!);
+		p.network.cut(doer!, true);
+		// Long past the time a heard attempt is kept.
+		await p.clock.advance(20 * TASK_DEFAULTS.backstopMs);
+		for (const r of p.runners.values()) {
+			expect((await r.results('notice:')).map((row) => row.Key)).toEqual(['notice:0']);
+		}
+		p.store.holdRows(doer!, false);
+		await p.clock.advance(20 * TASK_DEFAULTS.backstopMs);
+		for (const r of p.runners.values()) {
+			expect(await r.results('notice:')).toHaveLength(1);
+		}
 	});
 
 	it("a machine is believed about its own rows only", async () => {

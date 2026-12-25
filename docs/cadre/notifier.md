@@ -142,8 +142,9 @@ A party may have one cadron or a hundred; the person should get one notice. Each
 [cadre task](tasks.md) that every machine derives with the same key, so one machine sends it and the
 others see that it has:
 
-- **The key** is a hash of the notification address, the app, and a round: how many notice tasks
-  to that address are settled. Only cadrons write the task rows that count, so cadrons that reach
+- **The key** is a hash of the notification address, the app, and a round: one past the latest
+  notice task to that address that is settled. Only cadrons write the task results that count, and
+  a cadron counts those another cadron told it of before their rows arrive, so cadrons that reach
   each other compute the same key. The device's visits are not in the key: a cadron's copy of
   `Seen` can lag another's for as long as the device is away
   (sereus#95).
