@@ -95,7 +95,7 @@
  * the founder over `repo`, as a client does; they show `B repo` lines. The cause is upstream
  * (`report-first-size-guess-sends-a-machines-reads-elsewhere`): on connecting, a node keeps its first
  * estimate of the network's size as the largest it has seen, although that estimate's confidence is
- * 0.06. It was between 2 and 60 for these two machines. When a later one is less than half of it, the
+ * 0.06 to 0.13. It was between 2 and 60 for these two machines. When a later one is less than half of it, the
  * node's own replica is passed over. The joiner did this in 12 of the 17 file runs at 10 and 100
  * members and in no memory run whose streams were logged. The founder can do it too, and then reads
  * from the joiner: one 10-member memory run was logged doing so, and it sent 0.17 MB where the other
@@ -525,6 +525,7 @@ async function measureArm(arm: Arm, label: string): Promise<void> {
 	const ws = countDialedWsBytes();
 	let traffic: StrandTraffic | undefined;
 	let blockReads: BlockReadTally | undefined;
+	let stopWatching: (() => void) | undefined;
 	let A: CadreNode | undefined;
 	let B: CadreNode | undefined;
 	try {
@@ -557,7 +558,7 @@ async function measureArm(arm: Arm, label: string): Promise<void> {
 		}
 		traffic = new StrandTraffic(ws, strandPort(aStrandNode, A.getControlNode()!), strandId, blockReads);
 		traffic.watch('A', aStrandNode);
-		const stopWatching = watchJoinerOnLaunch(B, strandId, traffic);
+		stopWatching = watchJoinerOnLaunch(B, strandId, traffic);
 		const loadBefore = await sampleCpuLoad();
 
 		const clock = new JoinClock(traffic, say);
@@ -569,7 +570,6 @@ async function measureArm(arm: Arm, label: string): Promise<void> {
 			Id: strandId, MemberPrivateKey: formed.memberPrivateKey ?? null, Type: 'c', FounderOwnerKey: null, FounderPeerId: null,
 		};
 		const instance = await B.addStrand({ strandRow, sAppConfig: sApp });
-		stopWatching();
 		const bStrandNode = instance.libp2pNode! as StrandNode;
 		if (clock.mark('writable').received === 0) throw new Error('B became writable with nothing received on the counted port');
 		requireOnlyDialedByJoiner(bStrandNode, aStrandNode);
@@ -600,6 +600,7 @@ async function measureArm(arm: Arm, label: string): Promise<void> {
 			+ ` | load ${loadBefore}%/${loadAfter}%${busy} | cpu ${cpuMs}ms | fill ${fillMs}ms | ${steps.join(' | ')}`
 			+ ` | ${formatStore('founder before', founderBefore)} | ${formatStore('founder later', founderLater)} | ${formatStore('joiner later', joinerLater)}`);
 	} finally {
+		stopWatching?.();
 		traffic?.stop();
 		blockReads?.restore();
 		await Promise.allSettled([B?.stop(), A?.stop()]);
