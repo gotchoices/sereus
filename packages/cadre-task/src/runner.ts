@@ -203,8 +203,9 @@ class Runner implements TaskRunner {
 			return;
 		}
 		if (this.settled.has(spec.key)) {
-			// Derived again after it settled: the deriving code counted from rows that lag what this machine knows.
-			this.log.log('task %s: already settled here', spec.key);
+			// Derived again after it settled: the deriving code counted from rows that lag what this
+			// machine knows. A recorded task read again after this machine dropped it is not news.
+			if (origin === 'derived') this.log.log('task %s: already settled here', spec.key);
 			return;
 		}
 		const type = this.types.get(spec.type);

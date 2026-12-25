@@ -31,3 +31,7 @@ Apps don't use this package directly: cadre-client's notifier model re-exports t
 It does nothing for a cadre until one of its owner devices turns notices on, which installs the `notifier` extension. It needs outbound HTTPS to the notification services, and sends only to https addresses on public hosts ([Where a notice may go](https://github.com/gotchoices/sereus/blob/master/docs/cadre/notifier.md#where-a-notice-may-go)).
 
 The package logs its decisions under `DEBUG=sereus:cadre:node-extension-host` (who was told, who was skipped and why) and its failures as warnings.
+
+## Testing this package
+
+`yarn test` runs the notifier on two cadrons over their own databases, with replication between them that a test can pause, and seeded runs of visits and arrivals with a cadron stopping or starting again ([`test/two-cadrons.spec.ts`](https://github.com/gotchoices/sereus/blob/master/packages/cadre-notifier/test/two-cadrons.spec.ts)). The runs take real time, so three seeds run by default: `NOTIFIER_SIM_SEEDS=<n>` runs seeds 1 to n, and `NOTIFIER_SIM_SEED=<n>` replays one.

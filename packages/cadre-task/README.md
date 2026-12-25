@@ -21,7 +21,7 @@ yarn add @serfab/cadre-task
   - the runner (`createTaskRunner`) over a store (`createQuereusTaskStore`).
 - **`@serfab/cadre-task/schema`**: the task tables and their row types alone, with no dependencies, for an extension's shared definition that a device and a cadron both load.
 - **`@serfab/cadre-task/node`**: a runner bound to the context of a package an operator loads (`startExtensionTaskRunner`).
-- **`@serfab/cadre-task/testing`**: an in-memory store several runners share, with machines that can be cut off from each other (keeping the rows they have) or whose rows can be held back; a network for the messages between them; and a virtual clock.
+- **`@serfab/cadre-task/testing`**: an in-memory store several runners share, with machines that can be cut off from each other (keeping the rows they have) or whose rows can be held back; a network for the messages between them, which can lose or delay them; and a virtual clock, with `skewedClock` for machines whose clocks disagree.
 
 ## Using it in an app
 
@@ -73,4 +73,10 @@ The tests in [`test/runner.spec.ts`](https://github.com/gotchoices/sereus/blob/m
 
 ## Testing this package
 
-`yarn test` includes seeded runs of a party through many rounds, with machines stopping, starting, cut off, losing messages, and with rows held back ([`test/simulation.spec.ts`](https://github.com/gotchoices/sereus/blob/master/packages/cadre-task/test/simulation.spec.ts)). A failure names its seed and the run's log. `SIM_SEED=<n> yarn test test/simulation.spec.ts` replays one seed; `SIM_SEEDS=<n>` runs seeds 1 to n (40 by default).
+`yarn test` includes seeded runs of a party through many rounds of derived and recorded tasks ([`test/simulation.spec.ts`](https://github.com/gotchoices/sereus/blob/master/packages/cadre-task/test/simulation.spec.ts)). Between rounds and during them, machines stop, start, are cut off, lose messages, or have their rows held back; each seed also sets how often handlers fail, how far apart clocks are, and how slow messages are. A failure names its seed and the run's log.
+
+- `SIM_SEED=<n> yarn test test/simulation.spec.ts` replays one seed.
+- `SIM_SEEDS=<n>` runs seeds 1 to n (40 by default). Run a few hundred after changing the runner or the turn rules.
+- `SIM_TRACE=<file>` writes the log to a file as it happens, for a run that hangs.
+
+The store tests hold the Quereus store and the memory store to the same behaviour, so a test over the memory store says something about the real one.

@@ -1,30 +1,44 @@
 /**
- * Seeded runs of a party through many rounds of one derived task, with faults between rounds:
- * machines stop and start again, are cut off, have their rows held back longer than a slot, or
- * lose the messages they send. Each round is an event every running machine hears, a little
- * apart, and derives a task for under a key counted from the results it knows; the handler checks
- * at its turn whether a result already records the event, as the notifier does
- * (packages/cadre-task/README.md → "Choosing keys").
+ * Seeded runs of a party through many rounds of work, with faults between rounds and during them:
+ * machines stop and start again, are cut off, have their rows held back longer than a slot, lose the
+ * messages they send, or send them slowly. Each seed also picks how often handlers fail, how far
+ * apart the machines' clocks are, and how slow messages are.
+ *
+ * A round is one event. Usually every running machine hears it, a little apart, and derives a task
+ * under the next round's key from the results it knows; sometimes one machine, or a phone that does
+ * no work, records a task for it instead. The handler checks at its turn whether a result already
+ * records the event, as the notifier does (packages/cadre-task/README.md → "Choosing keys"). A
+ * failing handler fails before it does the work.
  *
  * What every round must show:
- * - **Done at least once.** With a machine running, some machine does the work.
- * - **Done at most once** while the running machines reach each other, lose no messages, and none
- *   started again since rows were last held back (a machine that starts again forgets what it heard:
- *   docs/cadre/tasks.md → "Limits and accepted tradeoffs").
+ * - **Done at least once**, or given up after failures, when a machine ran the whole round and the
+ *   event reached one: work started and finished, not stopped half-way. A recorded task that every
+ *   running machine failed waits for the others until its deadline, so it counts as handed on.
+ * - **Every recorded task that reached a machine settled** once the faults end and every machine
+ *   runs, by its deadline at the latest.
+ * - **Done at most once** (work started at most once) when, the whole round, the running machines
+ *   reached each other, lost no messages, and none started again since rows were last held back
+ *   (a machine that starts again forgets what it heard: docs/cadre/tasks.md → "Limits and accepted
+ *   tradeoffs"), and no fault came during the round.
+ * - **Never done by the phone**, which is not always on.
  *
- * A failure names its seed; `SIM_SEED=<n>` runs that one alone, and `SIM_SEEDS=<n>` runs more.
+ * A failure names its seed and prints the run's log; `SIM_SEED=<n>` runs that one alone,
+ * `SIM_SEEDS=<n>` runs seeds 1 to n, and `SIM_TRACE=<file>` writes the log to a file as it
+ * happens.
  */
+import { appendFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createTaskRunner, type TaskRunner } from '../src/runner.js';
-import { createMemoryTaskNetwork, createMemoryTaskStore, createVirtualClock, type MemoryTaskNetwork, type MemoryTaskStore, type VirtualClock } from '../src/testing/index.js';
+import { createMemoryTaskNetwork, createMemoryTaskStore, createVirtualClock, skewedClock, type MemoryTaskNetwork, type MemoryTaskStore, type VirtualClock } from '../src/testing/index.js';
 import { TASK_DEFAULTS } from '../src/defaults.js';
 import { nextRound } from '../src/rounds.js';
-import type { TaskType } from '../src/types.js';
+import type { Clock, TaskType } from '../src/types.js';
 
 const SLOT = 1_000;
 const ATTEMPT = 10 * SLOT;
 const ROUNDS = 30;
 const PREFIX = 'arrival:';
+const PHONE = 'phone';
 
 /** A small fast generator, so a seed replays the same run. */
 function random(seed: number): () => number {
@@ -38,17 +52,30 @@ function random(seed: number): () => number {
 	};
 }
 
+/** What a seed varies for the whole run. */
+interface Conditions {
+	readonly machines: number;
+	readonly failRate: number;
+	readonly skewMs: number;
+	readonly messageMs: number;
+	readonly recordedShare: number;
+}
+
 interface Run {
 	readonly machine: string;
 	readonly key: string;
 	readonly event: number;
+	finished: boolean;
 }
 
 interface Sim {
+	readonly rand: () => number;
+	readonly conditions: Conditions;
 	readonly machines: readonly string[];
 	readonly store: MemoryTaskStore;
 	readonly network: MemoryTaskNetwork;
 	readonly clock: VirtualClock;
+	readonly clocks: Map<string, Clock>;
 	readonly runners: Map<string, TaskRunner>;
 	readonly runs: Run[];
 	readonly log: string[];
@@ -58,6 +85,13 @@ interface Sim {
 	readonly losing: Set<string>;
 	/** Machines started again while some rows were held back, until every hold is released. */
 	readonly forgetful: Set<string>;
+	/** The keys given a task for the current round's event. */
+	readonly keys: Set<string>;
+	/** Recorded tasks whose rows reached a machine that does the work. */
+	readonly recorded: Set<string>;
+	readonly type: TaskType<{ event: number }>;
+	/** Runners stopping: a stop waits for messages under way, which only the clock moving delivers. */
+	readonly stopping: Promise<void>[];
 	round: number;
 }
 
@@ -65,38 +99,60 @@ const doneFor = (event: number): string => `event ${event}`;
 
 let sims: Sim[] = [];
 afterEach(async () => {
-	for (const s of sims) await Promise.all([...s.runners.values()].map((r) => r.stop()));
+	for (const s of sims) {
+		const stops = [...s.runners.values()].map((r) => r.stop());
+		await s.clock.advance(ATTEMPT + 4 * s.conditions.messageMs);
+		await Promise.all([...stops, ...s.stopping]);
+	}
 	sims = [];
 });
 
 /** Does the work for an event no result records yet, taking up to two slots, as a send to a real service can. */
-function taskType(sim: Sim, rand: () => number): TaskType<{ event: number }> {
+function taskType(sim: () => Sim): TaskType<{ event: number }> {
 	return {
 		name: 'tell',
 		attemptMs: ATTEMPT,
 		handle: async (task, context) => {
-			const known = await sim.runners.get(context.machine)!.results(PREFIX);
+			const s = sim();
+			const known = await s.runners.get(context.machine)!.results(PREFIX);
 			if (known.some((r) => r.Detail === doneFor(task.payload.event))) {
 				return { outcome: 'done', detail: 'not needed' };
 			}
-			sim.runs.push({ machine: context.machine, key: task.key, event: task.payload.event });
-			const ms = Math.floor(rand() * 2 * SLOT);
-			await new Promise<void>((resolve) => { context.clock.setTimer(ms, resolve); });
+			if (s.rand() < s.conditions.failRate) {
+				return { outcome: 'failed', detail: 'the service refused' };
+			}
+			const run: Run = { machine: context.machine, key: task.key, event: task.payload.event, finished: false };
+			s.runs.push(run);
+			const ms = Math.floor(s.rand() * 2 * SLOT);
+			const stopped = await new Promise<boolean>((resolve) => {
+				const timer = context.clock.setTimer(ms, () => resolve(false));
+				context.signal.addEventListener('abort', () => { context.clock.clearTimer(timer); resolve(true); }, { once: true });
+			});
+			if (stopped) return { outcome: 'failed', detail: 'stopped' };
+			run.finished = true;
 			return { outcome: 'done', detail: doneFor(task.payload.event) };
 		},
 	};
 }
 
-async function startMachine(sim: Sim, machine: string, type: TaskType<{ event: number }>): Promise<void> {
+function say(sim: Sim, line: string): void {
+	const entry = `${String(sim.clock.now() - 1_000_000).padStart(9)} ${line}`;
+	sim.log.push(entry);
+	// SIM_TRACE=<file> writes the log as it happens, for a run that hangs.
+	if (process.env.SIM_TRACE) appendFileSync(process.env.SIM_TRACE, `${entry}\n`);
+}
+
+async function startMachine(sim: Sim, machine: string): Promise<void> {
+	const alwaysOn = machine !== PHONE;
 	const runner = createTaskRunner({
 		store: sim.store.view(machine),
 		machine,
-		alwaysOn: true,
-		types: [type],
-		clock: sim.clock,
+		alwaysOn,
+		types: [sim.type],
+		clock: sim.clocks.get(machine)!,
 		slotMs: SLOT,
 		peers: sim.network.peers(machine),
-		log: { log: (m, ...a) => sim.log.push(`${machine}: ${m} ${a.join(' ')}`), warn: (m, ...a) => sim.log.push(`${machine}: WARN ${m} ${a.join(' ')}`) },
+		log: { log: (m, ...a) => say(sim, `${machine}: ${m} ${a.join(' ')}`), warn: (m, ...a) => say(sim, `${machine}: WARN ${m} ${a.join(' ')}`) },
 	});
 	await runner.start();
 	sim.runners.set(machine, runner);
@@ -104,76 +160,165 @@ async function startMachine(sim: Sim, machine: string, type: TaskType<{ event: n
 	if (sim.held.size > 0) sim.forgetful.add(machine);
 }
 
-async function stopMachine(sim: Sim, machine: string): Promise<void> {
-	await sim.runners.get(machine)?.stop();
+function stopMachine(sim: Sim, machine: string): void {
+	const runner = sim.runners.get(machine);
 	sim.runners.delete(machine);
 	sim.network.cut(machine, true);
+	if (runner) sim.stopping.push(runner.stop());
 }
 
-/** One fault, or a fault ending, chosen at random. */
-async function fault(sim: Sim, rand: () => number, type: TaskType<{ event: number }>): Promise<void> {
-	const machine = sim.machines[Math.floor(rand() * sim.machines.length)]!;
+/** One fault, or a fault ending, chosen at random. Returns whether it changed anything. */
+async function fault(sim: Sim, during: boolean): Promise<boolean> {
+	const { rand } = sim;
 	const pick = rand();
+	// Half the time a machine that stops is the one that did the latest work, as when a rig stops
+	// the cadron that sent the last notice.
+	const last = sim.runs.at(-1)?.machine;
+	const machine = pick < 0.2 && last !== undefined && last !== PHONE && rand() < 0.5 ? last : sim.machines[Math.floor(rand() * sim.machines.length)]!;
 	if (pick < 0.2) {
 		if (sim.runners.has(machine)) {
-			if (sim.runners.size > 1 || rand() < 0.2) await stopMachine(sim, machine);
+			if (sim.runners.size <= 2 && rand() > 0.2) return false;
+			say(sim, `-- ${machine} stops`);
+			stopMachine(sim, machine);
 		} else {
-			await startMachine(sim, machine, type);
+			say(sim, `-- ${machine} starts`);
+			await startMachine(sim, machine);
 		}
-		sim.log.push(`-- ${machine} ${sim.runners.has(machine) ? 'started' : 'stopped'}`);
 	} else if (pick < 0.45) {
 		const hold = !sim.held.has(machine);
 		sim.store.holdRows(machine, hold);
 		if (hold) sim.held.add(machine); else sim.held.delete(machine);
 		if (sim.held.size === 0) sim.forgetful.clear();
-		sim.log.push(`-- ${machine} rows ${hold ? 'held' : 'released'}`);
+		say(sim, `-- ${machine} rows ${hold ? 'held' : 'released'}`);
 	} else if (pick < 0.6) {
 		const cut = !sim.cut.has(machine);
 		sim.store.partition(machine, cut);
 		sim.network.cut(machine, cut || !sim.runners.has(machine));
 		if (cut) sim.cut.add(machine); else sim.cut.delete(machine);
-		sim.log.push(`-- ${machine} ${cut ? 'cut off' : 'joined'}`);
+		say(sim, `-- ${machine} ${cut ? 'cut off' : 'joined'}`);
 	} else if (pick < 0.7) {
 		const lose = !sim.losing.has(machine);
 		sim.network.loseFrom(machine, lose);
 		if (lose) sim.losing.add(machine); else sim.losing.delete(machine);
-		sim.log.push(`-- ${machine} ${lose ? 'loses' : 'delivers'} its messages`);
-	} else if (pick < 0.8) {
+		say(sim, `-- ${machine} ${lose ? 'loses' : 'delivers'} its messages`);
+	} else if (pick < 0.8 && !during) {
 		// A long quiet time, past the time heard attempts are kept.
 		await sim.clock.advance(Math.floor(rand() * 20) * TASK_DEFAULTS.backstopMs);
-		sim.log.push('-- time passes');
+		say(sim, '-- time passes');
+	} else {
+		return false;
 	}
+	return true;
 }
 
-/** Every running machine hears the arrival, a little apart, and derives the round it counts. */
-async function arrive(sim: Sim, rand: () => number): Promise<void> {
+/** Every running machine hears the event, a little apart, and derives the round it counts. */
+function deriveEverywhere(sim: Sim): void {
+	const event = sim.round;
 	for (const [machine, runner] of sim.runners) {
-		sim.clock.setTimer(Math.floor(rand() * SLOT / 2), () => {
+		if (machine === PHONE) continue;
+		const clock = sim.clocks.get(machine)!;
+		clock.setTimer(Math.floor(sim.rand() * SLOT / 2), () => {
+			if (sim.runners.get(machine) !== runner) return;
 			void runner.results(PREFIX).then((results) => {
-				const round = nextRound(results, PREFIX);
-				sim.log.push(`${machine}: derives ${PREFIX}${round}`);
-				runner.derive({ type: 'tell', key: `${PREFIX}${round}`, payload: { event: sim.round }, deadline: sim.clock.now() + 100 * SLOT });
+				const key = `${PREFIX}${nextRound(results, PREFIX)}`;
+				say(sim, `${machine}: derives ${key}`);
+				sim.keys.add(key);
+				runner.derive({ type: 'tell', key, payload: { event }, deadline: clock.now() + 100 * SLOT });
 			});
 		});
 	}
-	// Every machine's turn, the longest handler, and the asking.
-	await sim.clock.advance((sim.machines.length + 4) * SLOT + ATTEMPT);
 }
 
+/** One machine, or the phone when it is up, records a task for the event. Returns the recorder. */
+function recordOnce(sim: Sim): string | undefined {
+	const up = [...sim.runners.keys()];
+	const recorder = up.includes(PHONE) && sim.rand() < 0.5 ? PHONE : up.filter((m) => m !== PHONE)[Math.floor(sim.rand() * (up.length - (up.includes(PHONE) ? 1 : 0)))];
+	if (!recorder) return undefined;
+	const key = `recorded:${sim.round}`;
+	sim.keys.add(key);
+	say(sim, `${recorder}: records ${key}`);
+	void sim.runners.get(recorder)!.record({ type: 'tell', key, payload: { event: sim.round }, deadline: sim.clocks.get(recorder)!.now() + 100 * SLOT });
+	return recorder;
+}
+
+/** Whether every running machine, the whole round, reached the others and lost no messages. */
 function connected(sim: Sim): boolean {
-	const running = [...sim.runners.keys()];
-	return running.every((m) => !sim.cut.has(m) && !sim.losing.has(m) && !sim.forgetful.has(m));
+	return [...sim.runners.keys()].every((m) => !sim.cut.has(m) && !sim.losing.has(m) && !sim.forgetful.has(m));
+}
+
+/** The time a round is given: every machine's turn, an attempt that runs out, failures handed on, and slow messages. */
+function roundMs(sim: Sim): number {
+	return (2 * sim.machines.length + 6) * SLOT + 2 * ATTEMPT + 4 * sim.conditions.messageMs + 2 * sim.conditions.skewMs;
+}
+
+async function playRound(sim: Sim, seed: number): Promise<void> {
+	sim.keys.clear();
+	const faults = Math.floor(sim.rand() * 3);
+	for (let i = 0; i < faults; i++) await fault(sim, false);
+	const steady = new Set([...sim.runners.keys()].filter((m) => m !== PHONE));
+	let once = connected(sim);
+	say(sim, `== round ${sim.round}: ${[...sim.runners.keys()].join(',') || 'none'} up${once ? ', connected' : ''}`);
+
+	const recorded = sim.rand() < sim.conditions.recordedShare;
+	const recorder = recorded ? recordOnce(sim) : undefined;
+	// A recorded task reaches the recorder and the machines its rows reach as it is written.
+	const reached = new Set(recorder === undefined ? [] : [recorder, ...(sim.cut.has(recorder) ? [] : sim.machines.filter((m) => !sim.cut.has(m)))]);
+	if (!recorded) deriveEverywhere(sim);
+
+	const length = roundMs(sim);
+	const faultAt = sim.rand() < 0.3 ? Math.floor(sim.rand() * length / 2) : undefined;
+	if (faultAt !== undefined) {
+		await sim.clock.advance(faultAt);
+		const before = new Set(sim.runners.keys());
+		if (await fault(sim, true)) {
+			once = false;
+			for (const m of before) if (!sim.runners.has(m)) steady.delete(m);
+		}
+		await sim.clock.advance(length - faultAt);
+	} else {
+		await sim.clock.advance(length);
+	}
+
+	const reaches = !recorded || [...steady].some((m) => reached.has(m));
+	const runs = sim.runs.filter((r) => r.event === sim.round);
+	const why = `seed ${seed} ${JSON.stringify(sim.conditions)}, round ${sim.round}\n${sim.log.slice(-80).join('\n')}`;
+	expect(runs.filter((r) => r.machine === PHONE), `the phone did the work: ${why}`).toEqual([]);
+	const givenUp = sim.store.allResults.some((r) => r.Outcome === 'abandoned' && sim.keys.has(r.Key));
+	const waiting = recorded && sim.store.allResults.some((r) => r.Outcome === 'failed' && sim.keys.has(r.Key));
+	if (recorded && reaches) for (const k of sim.keys) sim.recorded.add(k);
+	if (steady.size > 0 && reaches) {
+		expect(runs.some((r) => r.finished) || givenUp || waiting, `not done: ${why}`).toBe(true);
+	}
+	if (once) {
+		expect(runs.map((r) => `${r.machine} ${r.key}`), `done more than once: ${why}`).toHaveLength(Math.min(runs.length, 1));
+	}
+}
+
+function conditions(rand: () => number): Conditions {
+	const pick = <T>(options: readonly T[]): T => options[Math.floor(rand() * options.length)]!;
+	return {
+		machines: 2 + Math.floor(rand() * 3),
+		failRate: pick([0, 0, 0.25]),
+		skewMs: pick([0, SLOT / 4, SLOT]),
+		messageMs: pick([0, 0, SLOT / 10, SLOT / 2]),
+		recordedShare: pick([0, 0.3]),
+	};
 }
 
 async function simulate(seed: number): Promise<void> {
 	const rand = random(seed);
-	const count = 2 + Math.floor(rand() * 3);
-	const machines = Array.from({ length: count }, (_, i) => `m${i + 1}`);
+	const c = conditions(rand);
+	const machines = Array.from({ length: c.machines }, (_, i) => `m${i + 1}`);
+	const clock = createVirtualClock(1_000_000);
+	const holder: { sim?: Sim } = {};
 	const sim: Sim = {
+		rand,
+		conditions: c,
 		machines,
 		store: createMemoryTaskStore(),
-		network: createMemoryTaskNetwork(),
-		clock: createVirtualClock(1_000_000),
+		network: createMemoryTaskNetwork({ clock }),
+		clock,
+		clocks: new Map([...machines, PHONE].map((m) => [m, skewedClock(clock, Math.round((rand() * 2 - 1) * c.skewMs))])),
 		runners: new Map(),
 		runs: [],
 		log: [],
@@ -181,23 +326,40 @@ async function simulate(seed: number): Promise<void> {
 		cut: new Set(),
 		losing: new Set(),
 		forgetful: new Set(),
+		keys: new Set(),
+		recorded: new Set(),
+		stopping: [],
+		type: taskType(() => holder.sim!),
 		round: 0,
 	};
+	holder.sim = sim;
 	sims.push(sim);
-	const type = taskType(sim, rand);
-	for (const m of machines) await startMachine(sim, m, type);
-	for (sim.round = 0; sim.round < ROUNDS; sim.round++) {
-		const faults = Math.floor(rand() * 3);
-		for (let i = 0; i < faults; i++) await fault(sim, rand, type);
-		const once = connected(sim);
-		const anyUp = sim.runners.size > 0;
-		sim.log.push(`== round ${sim.round}: ${[...sim.runners.keys()].join(',') || 'none'} up${once ? ', connected' : ''}`);
-		await arrive(sim, rand);
-		const runs = sim.runs.filter((r) => r.event === sim.round);
-		const why = `seed ${seed}, round ${sim.round}\n${sim.log.slice(-60).join('\n')}`;
-		if (anyUp) expect(runs.length, `not done: ${why}`).toBeGreaterThan(0);
-		if (once) expect(runs.map((r) => `${r.machine} ${r.key}`), `done more than once: ${why}`).toHaveLength(Math.min(runs.length, 1));
+	for (const m of [...machines, PHONE]) {
+		sim.network.delayFrom(m, Math.floor(rand() * c.messageMs));
+		await startMachine(sim, m);
 	}
+	for (sim.round = 0; sim.round < ROUNDS; sim.round++) {
+		await playRound(sim, seed);
+	}
+	await settleRecorded(sim, seed);
+}
+
+/** Ends every fault, runs every machine, and waits past every deadline: each recorded task that reached a machine is settled. */
+async function settleRecorded(sim: Sim, seed: number): Promise<void> {
+	say(sim, '-- every fault ends');
+	for (const m of [...sim.machines, PHONE]) {
+		sim.store.holdRows(m, false);
+		sim.store.partition(m, false);
+		sim.network.loseFrom(m, false);
+		sim.cut.delete(m);
+		if (!sim.runners.has(m)) await startMachine(sim, m);
+	}
+	sim.held.clear();
+	sim.losing.clear();
+	await sim.clock.advance(150 * SLOT + 2 * TASK_DEFAULTS.backstopMs);
+	const settled = new Set(sim.store.allResults.filter((r) => r.Outcome !== 'failed').map((r) => r.Key));
+	const open = [...sim.recorded].filter((k) => !settled.has(k));
+	expect(open, `recorded tasks never settled: seed ${seed}\n${sim.log.slice(-80).join('\n')}`).toEqual([]);
 }
 
 function seeds(): number[] {
@@ -205,8 +367,8 @@ function seeds(): number[] {
 	return Array.from({ length: Number(process.env.SIM_SEEDS ?? 40) }, (_, i) => i + 1);
 }
 
-describe('a party through many rounds, with faults between them', () => {
+describe('a party through many rounds, with faults between and during them', () => {
 	for (const seed of seeds()) {
-		it(`seed ${seed}`, async () => { await simulate(seed); }, 60_000);
+		it(`seed ${seed}`, async () => { await simulate(seed); }, 120_000);
 	}
 });

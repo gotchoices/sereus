@@ -167,16 +167,27 @@ export interface MemoryTaskNetwork {
 	cut(machine: string, isolated: boolean): void;
 	/** Lose every message `machine` sends, while it still answers those sent to it. */
 	loseFrom(machine: string, losing: boolean): void;
+	/** Make each message `machine` sends, and the reply to it, take `ms` each way. Needs the network's clock. */
+	delayFrom(machine: string, ms: number): void;
 	/** How many messages have been sent, by any machine. */
 	readonly sent: number;
 }
 
-export function createMemoryTaskNetwork(): MemoryTaskNetwork {
+/** `clock` times delayed messages ({@link MemoryTaskNetwork.delayFrom}). */
+export function createMemoryTaskNetwork(options: { readonly clock?: Clock } = {}): MemoryTaskNetwork {
 	const handlers = new Map<string, (from: string, message: Uint8Array) => Promise<Uint8Array>>();
 	const isolated = new Set<string>();
 	const losing = new Set<string>();
+	const delays = new Map<string, number>();
 	let sent = 0;
 	const linked = (a: string, b: string): boolean => !isolated.has(a) && !isolated.has(b);
+	const travel = async (machine: string): Promise<void> => {
+		const ms = delays.get(machine) ?? 0;
+		if (ms <= 0) return;
+		const clock = options.clock;
+		if (!clock) throw new Error('cadre-task testing: a delayed network needs a clock');
+		await new Promise<void>((resolve) => { clock.setTimer(ms, resolve); });
+	};
 	return {
 		peers: (machine) => ({
 			reachable: () => [...handlers.keys()].filter((m) => m !== machine && linked(machine, m)),
@@ -189,7 +200,10 @@ export function createMemoryTaskNetwork(): MemoryTaskNetwork {
 				if (losing.has(machine)) {
 					throw new Error(`a message from ${machine} was lost`);
 				}
-				return handler(machine, message);
+				await travel(machine);
+				const reply = await handler(machine, message);
+				await travel(machine);
+				return reply;
 			},
 			serve: async (handler) => { handlers.set(machine, handler); },
 		}),
@@ -201,6 +215,7 @@ export function createMemoryTaskNetwork(): MemoryTaskNetwork {
 			if (lose) losing.add(machine);
 			else losing.delete(machine);
 		},
+		delayFrom: (machine, ms) => { delays.set(machine, ms); },
 		get sent() { return sent; },
 	};
 }
@@ -245,6 +260,15 @@ export function createVirtualClock(startMs = 0): VirtualClock {
 			now = until;
 			await settle();
 		},
+	};
+}
+
+/** A machine's view of a shared clock, `offsetMs` ahead of it (behind when negative): its timers run on the shared one. */
+export function skewedClock(clock: Clock, offsetMs: number): Clock {
+	return {
+		now: () => clock.now() + offsetMs,
+		setTimer: (ms, fire) => clock.setTimer(ms, fire),
+		clearTimer: (handle) => clock.clearTimer(handle),
 	};
 }
 
