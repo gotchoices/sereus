@@ -19,6 +19,7 @@ import {
 	type CommitResult,
 	type PendRequest,
 	type PendResult,
+	type WriteDurability,
 } from '@optimystic/db-core';
 import { describeThrown } from '@serfab/cadre-core';
 import { readCaller } from './block-read-tally.js';
@@ -125,6 +126,11 @@ function isPend(method: CommitMethod): boolean {
 	return method === 'pend' || method === 'pendMany';
 }
 
+/** Every group the write ran on was the writer alone. `quorum` itself describes only the weakest of them. */
+function wroteAlone(durability: WriteDurability): boolean {
+	return [durability, ...(durability.otherCohorts ?? [])].every(({ quorum }) => quorum === 'local');
+}
+
 /** Tally the commits of every node in the process. */
 export function tallyCommits(): CommitTally {
 	const proto = NetworkTransactor.prototype;
@@ -164,7 +170,7 @@ export function tallyCommits(): CommitTally {
 			if (result === undefined) record.end(call, 'fallback');
 			else if (result.success) record.end(call, 'accepted', {
 				cohort: result.durability.cohort,
-				alone: result.durability.quorum === 'local',
+				alone: wroteAlone(result.durability),
 			});
 			else record.end(call, 'refused', { detail: result.reason });
 			return result;

@@ -16,9 +16,9 @@ When the connection in step 3 is to B, step 3's commit reaches only A and B, and
 
 ## Measured
 
-2026-12-25, `message-cost-accounting` cases `cadre` and `grant` (sereus `bc989c5e`, Optimystic linked at `2d75fd2d`), three runs of each, with A's first connection being to B. `addDrone` makes one commit before it returns, by A alone. Three more are saved in the background once the two are connected, each needing both machines: A re-sends its own `CadrePeer` row (`updateSelfPeerRecord`), then re-signs B's (`reauthorizeCadrePeer`, step 3 above), then B publishes its record (step 4).
+2026-12-25, `message-cost-accounting` cases `cadre` and `grant` (sereus `bc989c5e`, Optimystic linked at `2d75fd2d`), 13 runs in all (six when it was first counted, seven when that was reviewed), with A's first connection being to B. `addDrone` makes one commit before it returns, by A alone. In 12 of the 13 runs three more are saved in the background once the two are connected, each needing both machines: A re-sends its own `CadrePeer` row (`updateSelfPeerRecord`; when B connects before A has saved that row at all, this is its first insert), then re-signs B's (`reauthorizeCadrePeer`, step 3 above), then B publishes its record (step 4).
 
-Step 3 costs more than its own commit here. In all six runs B's first publish met A's re-sign of the same table and was refused, so B had to write it again in a new transaction. Without the re-sign there would be two background commits rather than three, and nothing for B's publish to collide with except A's re-send of its own row.
+Step 3 often costs more than its own commit, because it and B's publish write the same table at about the same time. In 8 of the 13 runs B's publish was refused, and B wrote it again in a new transaction. In one, A's re-sign was the refused one; it was not repeated, so that run saved two background commits and shows that B's record arrives without it. In the other four the two did not collide. Without the re-sign there would be two background commits rather than three, and nothing for B's publish to collide with except A's re-send of its own row.
 
 ## Arm: the owner's two re-sends are separate commits
 

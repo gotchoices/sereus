@@ -17,9 +17,9 @@
  * It exists so the message-reduction tickets that cite `message-cost-accounting` (GitHub #50,
  * gotchoices/Optimystic#39) can each show a before and after against one instrument, instead of
  * each writing a throwaway one. It asserts nothing but completion, and that each grant seated a new
- * owner; budgets belong in the pinned
- * cadre-core specs listed in docs/contributing/gates.md. Change what it measures only when you
- * mean to make older numbers incomparable, and say so in the ticket that does it.
+ * owner; budgets belong in the pinned cadre-core specs listed in docs/contributing/gates.md. Change
+ * what it measures only when you mean to make older numbers incomparable, and say so in the ticket
+ * that does it.
  *
  * ── Running it ──
  *
@@ -46,7 +46,8 @@
  *   group, attempts, tables (`+n`: with n of the table's index trees) and caller. `alone` means
  *   nobody but the writer took part: storage work and no round trip. The summary's last column counts
  *   the saved ones, and the lines under it repeat the writes that outlasted their phase, as they
- *   ended. A refused write is listed as `NOT SAVED` and not counted; Sereus repeats it as a new write.
+ *   ended. A refused write is listed as `NOT SAVED` and not counted; where Sereus repeats one, the
+ *   repeat is a write of its own.
  * - A caller is as much of the stack as reaches the commit. A control write's ends at the write queue
  *   (`ControlDatabase.runWriteBody`), so the frames before that name the writer, some only by line.
  *   A write by this file shows a frame of the test runner. The tables and the phase settle the rest.
@@ -231,6 +232,8 @@
  * `@optimystic/*` linked at `2d75fd2d`, 1.36.0, Quereus at `0ce7277da`). Three runs of each case with
  * `MESSAGE_COST_IDLE_S=5`, side by side on a machine that other programs kept busy, so no time is given.
  * Every count below was the same in all three. No write fell back to one request per collection.
+ * Repeated in review the same day (`invite` once, `strand` twice, `cadre` three times, `grant` four):
+ * the same counts, except the background commits of adding a machine by seed, which depend on timing.
  *
  * `alone` and `shared` (other machines took part) as above. The commits of one cell are in the order
  * made, each after the one before had returned.
@@ -245,7 +248,7 @@
  *                                   1 alone, B control
  *     ... addStrand until writable  1 shared, B strand                  1 alone, B control
  *     ... B's first insert          1 shared, B strand                  1 shared, B strand
- *   A adds machine M by seed        1 alone, A control                  2 shared, A control; 1 shared, M control
+ *   A adds machine M by seed        1 alone, A control                  1-2 shared, A control; 1 shared, M control
  *   A mints a machine invitation    1 alone, A control                  -
  *   B redeems it                    1 shared, A control                 1 shared, A control, before the other
  *   A mints an owner grant          1 shared, A control                 -
@@ -254,7 +257,7 @@
  *
  * Not in the table, since neither delays an action: a node's first start commits its control schema
  * (1 alone), and the machine that founded a party saves its own `CadrePeer` record about a second after
- * its start (1 alone), whichever phase is running then.
+ * its start, whichever phase is running then (1 alone, unless another machine has connected by then).
  *
  * Which of them could be one commit, which takes one machine, one database and nothing needed from
  * another machine in between:
@@ -281,10 +284,12 @@
  *   run it began after B's first insert was saved.
  * - Binding sibling machines (`bindSiblings`): not run, since no party here has two machines in a strand.
  *   One commit for each machine by its code, kept apart so that one refusal does not hold up the rest.
- * - Adding a machine by seed: A re-sends its own record and then M's row, both first saved while it was
- *   alone, and M publishes its address record. M's first try was refused in every run, because A's
- *   second re-send held the table. A's two could be one, and its second may not be needed at all
- *   (`debt-seeded-machine-row-revouched-before-it-publishes`).
+ * - Adding a machine by seed: A re-sends its own record (or saves it for the first time, if M connected
+ *   before it had) and then M's row, saved while A was alone, and M publishes its address record. The
+ *   last two write one table at about the same time. Over the 13 bring-ups of `cadre` and `grant`, M's
+ *   first try was refused and repeated in 8; A's re-send of M's row was refused in 1 and not repeated,
+ *   the only one with 2 background commits; nothing was refused in 4. A's two could be one, and its
+ *   second may not be needed at all (`debt-seeded-machine-row-revouched-before-it-publishes`).
  * - Redeeming a machine invitation or an owner grant: one commit, the least there can be. A member that
  *   lacks the row stores it first, in a commit of its own that the schema requires. The background
  *   commit at A is the re-send of its own record on its first contact with another machine. It had
