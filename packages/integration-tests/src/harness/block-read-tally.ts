@@ -40,7 +40,7 @@ export function readCaller(): string {
 	const stack = new Error().stack ?? '';
 	Error.stackTraceLimit = limit;
 	const frames = stack.split('\n').slice(1).map((line) => line.trim())
-		.filter((line) => !line.includes('integration.ts') && !line.includes('block-read-tally'));
+		.filter((line) => !/integration\.ts|-tally\.ts/.test(line));
 	const cadre = frames.filter((line) => /cadre-core[/\\](dist|src)[/\\]/.test(line)).slice(0, 3);
 	const chosen = cadre.length > 0
 		? cadre

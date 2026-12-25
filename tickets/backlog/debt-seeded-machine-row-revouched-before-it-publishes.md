@@ -14,6 +14,16 @@ tradeoffs: The re-sign is what spreads a membership write the owner made with no
 
 When the connection in step 3 is to B, step 3's commit reaches only A and B, and step 4 follows within one reconcile pass. When the connection is to another member, step 3 is the only way that member learns B's row before B connects, and it is needed.
 
+## Measured
+
+2026-12-25, `message-cost-accounting` cases `cadre` and `grant` (sereus `bc989c5e`, Optimystic linked at `2d75fd2d`), three runs of each, with A's first connection being to B. `addDrone` makes one commit before it returns, by A alone. Three more are saved in the background once the two are connected, each needing both machines: A re-sends its own `CadrePeer` row (`updateSelfPeerRecord`), then re-signs B's (`reauthorizeCadrePeer`, step 3 above), then B publishes its record (step 4).
+
+Step 3 costs more than its own commit here. In all six runs B's first publish met A's re-sign of the same table and was refused, so B had to write it again in a new transaction. Without the re-sign there would be two background commits rather than three, and nothing for B's publish to collide with except A's re-send of its own row.
+
+## Arm: the owner's two re-sends are separate commits
+
+A's re-send of its own row and its re-sign of B's are written by one machine to one table of one database, one straight after the other in `runDrainControlReplication`, and nothing from another machine is needed in between. Where step 3 stays, because the connection is to some other member, the two could be one transaction: one commit instead of two. This is read from the code, not tried. The two go through different writers today, and a refusal of one row would then also hold up the other.
+
 ## What would change
 
 Skip the step-3 re-sign for a queued row whose machine is the peer whose connection started the drain, and leave the row queued until that machine's own publish lands (its `Sig` becomes set, the re-touch's `'rebroadcast'` mode then reports the row self-published, and the drain clears the entry on that report). The re-sign still runs on a later growth edge if the machine never publishes.

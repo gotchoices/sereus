@@ -21,6 +21,7 @@ import {
 	type PendResult,
 } from '@optimystic/db-core';
 import { describeThrown } from '@serfab/cadre-core';
+import { readCaller } from './block-read-tally.js';
 import { transactorPeerId, UNNAMED_NODE } from './transactor-peer.js';
 
 const METHODS = ['pend', 'pendMany', 'commit', 'commitMany'] as const;
@@ -41,14 +42,18 @@ export interface CommitCall {
 	answer?: CommitAnswer;
 	/** Why it was refused, or the message of what it threw. */
 	detail?: string;
-	/** Machines in the group that voted, by the answer's own account; 1 for a write made alone. */
+	/** Machines in the write's group, by the answer's own account, ones the writer could not reach included. */
 	cohort?: number;
+	/** Nobody but the writer took part, so the call cost no round trip. */
+	alone?: boolean;
 }
 
 export interface TalliedTransaction {
 	/** Peer id of the writing node. */
 	readonly node: string;
 	readonly actionId: string;
+	/** The cadre-core code that asked for its first call, as {@link readCaller} names it. */
+	readonly caller: string;
 	readonly startedAt: number;
 	/** Unset while a call of it runs. A transaction between two attempts has the end of its last call. */
 	readonly endedAt: number | undefined;
@@ -85,7 +90,7 @@ class TransactionRecord {
 	readonly calls: CommitCall[] = [];
 	#attempts = 0;
 
-	constructor(readonly node: string, readonly actionId: string) {}
+	constructor(readonly node: string, readonly actionId: string, readonly caller: string) {}
 
 	begin(method: CommitMethod): CommitCall {
 		if (isPend(method) && !this.calls.some((call) => isPend(call.method) && call.answer === undefined)) this.#attempts++;
@@ -94,7 +99,7 @@ class TransactionRecord {
 		return call;
 	}
 
-	end(call: CommitCall, answer: CommitAnswer, extra: Pick<CommitCall, 'detail' | 'cohort'> = {}): void {
+	end(call: CommitCall, answer: CommitAnswer, extra: Pick<CommitCall, 'detail' | 'cohort' | 'alone'> = {}): void {
 		Object.assign(call, { endedAt: performance.now(), answer, ...extra });
 		if (isPend(call.method) && answer === 'fallback') this.#attempts--;
 	}
@@ -104,6 +109,7 @@ class TransactionRecord {
 		return {
 			node: this.node,
 			actionId: this.actionId,
+			caller: this.caller,
 			startedAt: this.calls[0]!.startedAt,
 			endedAt: running ? undefined : Math.max(...this.calls.map(({ endedAt }) => endedAt!)),
 			collections: [...this.collections].sort(),
@@ -135,7 +141,7 @@ export function tallyCommits(): CommitTally {
 	const recordFor = (transactor: NetworkTransactor, actionId: string): TransactionRecord => {
 		const node = transactorPeerId(transactor);
 		const key = `${node} ${actionId}`;
-		const record = records.get(key) ?? new TransactionRecord(node, actionId);
+		const record = records.get(key) ?? new TransactionRecord(node, actionId, readCaller());
 		records.set(key, record);
 		return record;
 	};
@@ -156,7 +162,10 @@ export function tallyCommits(): CommitTally {
 		try {
 			const result = await send();
 			if (result === undefined) record.end(call, 'fallback');
-			else if (result.success) record.end(call, 'accepted', { cohort: result.durability.cohort });
+			else if (result.success) record.end(call, 'accepted', {
+				cohort: result.durability.cohort,
+				alone: result.durability.quorum === 'local',
+			});
 			else record.end(call, 'refused', { detail: result.reason });
 			return result;
 		} catch (error) {
