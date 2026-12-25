@@ -36,6 +36,7 @@ Give `DedicatedRelay` more than one listen address and hand each node its own. T
 - **The bypass no longer reproduces.** Removing the gater and running two of the measurement's configurations left every path on the proxy port; libp2p had no reason to re-dial a peer it was already connected to.
 - **The gater no longer changes behaviour.** Six gated runs at optimystic `9e5c1e85` produced no `cohort-unreachable`, no super-majority shortfall and no error of any kind. The failures recorded below were seen before the upstream cohort fixes.
 - **Chunk order is kept, but only by accident of a constant delay** — node fires equal-duration timers in insertion order. A jittered delay would still need the hand-written queue.
+- **The fast party was not fast (2026-12-25).** In that scenario the other party reaches the relay through the slow party's proxy, so the two are 600 ms apart and not 300 (`bug-relay-measurement-joiner-crosses-the-delayed-link`). A fixture built on the proxy must gate every other node against the proxy's port, as `strand-concurrent-writers-measure` does.
 
 **What is still missing is the ASSERTING fixture, not the instrument.** The measurement scenario deliberately asserts no bound on anything; this ticket's expected behaviour — "a row written on the slow party is visible to the fast one within N seconds at 150 ms" — remains uncovered, and can now be built either on the proxy or on the multi-listen-address design below. Whoever picks this up should compare the two rather than assume the proxy is out.
 

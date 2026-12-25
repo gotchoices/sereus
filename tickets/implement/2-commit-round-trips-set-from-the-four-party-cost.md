@@ -1,4 +1,4 @@
-description: The waiting times for joining a shared space assume that saving one record takes twenty back-and-forth messages. Between two people it now takes about seven. Once the cost with four people has been measured, lower the assumed figure as far as those results allow.
+description: The waiting times for joining a shared space assume that saving one record takes twenty back-and-forth messages. Between two people it now takes about four, and between four people about eight. Lower the assumed figure as far as those results allow.
 prereq: strand-concurrent-writers-measured
 architecture: docs/network/deadlines.md
 files: packages/cadre-core/src/link-budget.ts (`COMMIT_ROUND_TRIPS`, its comment, the table at the top of the file, `commitBudgetMs`), packages/cadre-core/src/strand-formation-deadlines.ts (the header's formulas and totals), packages/cadre-core/src/strand-formation-protocol.ts (two comments quoting 171 s), packages/integration-tests/src/scenarios/strand-concurrent-writers-measure.integration.ts (from the prereq; read its header), packages/integration-tests/src/scenarios/strand-formation-e2e.integration.ts (a comment quoting 171 s and 195.5 s), docs/network/deadlines.md, docs/strands/formation.md, research/scoped-coordination.md
@@ -12,6 +12,16 @@ difficulty: easy
 `COMMIT_ROUND_TRIPS` in `link-budget.ts` is 20: how many link round trips one Optimystic commit is given. `debt-strand-commit-cost-not-remeasured-since-optimystic-1-8` measured a strand of two parties again and recorded the result on the constant. It left the constant at 20, because the two figures its rule also needs did not exist: `strand-concurrent-writers-measured` had not run yet. That ticket produces them. This one applies the rule.
 
 A figure that is too high makes failures slow to report. `formationDeadlines` contains the commit twice in the joiner's longest wait, so at the default link of 3,500 ms each round trip removed shortens that wait by 7 s.
+
+## What the measurement found (added 2026-12-25 by `strand-concurrent-writers-measured`)
+
+Read this before the rule below: two of its inputs are not what this ticket assumed. All figures are in the header of `strand-concurrent-writers-measure.integration.ts`.
+
+- **The two-party figure on the constant is wrong by a factor of two.** `relay-round-trip-measure`'s `delayed` configuration has a 600 ms round trip, not 300, because the joiner reaches the relay through the founder's delayed proxy (`bug-relay-measurement-joiner-crosses-the-delayed-link`, with the evidence). 6.8 is therefore about 3.4. The new scenario's two-party `solo` measures 3.9 at a checked distance, so use that and correct the comment. Running the old scenario again would repeat the error.
+- **Step 1 gives 10.** The slowest quiet four-party `solo` insert took 2,413 ms, 8.0 round trips; with 15% that is 9.3. It rests on one quiet run of 16 inserts. Seven more runs on a busy machine had medians of 7.7 to 8.0 and a slowest insert of 15.1. The estimate of 14 below assumed the doubled two-party figure.
+- **Step 2, taken literally, gives 24, and does not mean what it was written for.** The 90th percentile of the two-party `burst` is 23.5, but each party saves four rows there, so it is the single worst insert of eight, one that was refused three times while the other party saved all its rows. With twelve rows each the same percentile is 3.9. The purpose stated in step 2 is to cover losing once. An insert saved at its second try took 2.6 to 3.4 s with two parties, at most 11.4 round trips, and 5.0 to 7.2 s with four, 16.8 to 23.9.
+
+So whoever sets the constant has to choose what "losing once" covers. For two parties the constant is 12. For four it is 24, which is above today's 20, so 20 would not hold for it either. Recommended: 12, with the four-party figures in the comment as the case left outside. That keeps the margin of step 1 and follows the stated purpose of step 2.
 
 ## How to choose the constant
 

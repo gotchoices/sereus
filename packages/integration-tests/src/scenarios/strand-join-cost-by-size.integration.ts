@@ -162,11 +162,13 @@ import {
 	createSignedSAppConfig,
 	errorChainText,
 	makeOwnOwner,
+	measureEnv,
 	publishBoundInvitation,
 	randomPeerId,
 	readBlockIndex,
 	readDurableBlockIds,
 	sampleCpuLoad,
+	shortProtocol,
 	sleep,
 	tallyBlockReads,
 	type BlockReads,
@@ -184,43 +186,15 @@ type StorageKind = 'memory' | 'file';
 const JOINERS: readonly Joiner[] = ['storing', 'client'];
 const STORAGE_KINDS: readonly StorageKind[] = ['memory', 'file'];
 
-/** The variable's value, read only under `MEASURE` so a stray one cannot fail the skipped run. */
-function env(name: string): string | undefined {
-	const raw = process.env[name]?.trim();
-	return MEASURE && raw ? raw : undefined;
-}
-
-function integer(name: string, raw: string, min: number): number {
-	const value = Number(raw);
-	if (!Number.isInteger(value) || value < min) {
-		throw new Error(`${name} must be an integer >= ${min}, not ${JSON.stringify(raw)}`);
-	}
-	return value;
-}
-
-function integerEnv(name: string, min: number, fallback: number): number {
-	const raw = env(name);
-	return raw === undefined ? fallback : integer(name, raw, min);
-}
-
-function listEnv<T extends string>(name: string, known: readonly T[]): readonly T[] {
-	const raw = env(name);
-	if (raw === undefined) return known;
-	return raw.split(',').map((entry) => {
-		const found = known.find((name) => name === entry.trim());
-		if (found === undefined) throw new Error(`${name} names no such arm: ${JSON.stringify(entry)} (have: ${known.join(', ')})`);
-		return found;
-	});
-}
-
-const MEMBER_COUNTS = (env('JOIN_COST_MEMBERS') ?? '10,100,300').split(',').map((entry) => integer('JOIN_COST_MEMBERS', entry, 1));
-const SELECTED_JOINERS = listEnv('JOIN_COST_JOINERS', JOINERS);
-const SELECTED_STORAGE = listEnv('JOIN_COST_STORAGE', STORAGE_KINDS);
-const RUNS = integerEnv('JOIN_COST_RUNS', 1, 1);
-const MESSAGES = integerEnv('JOIN_COST_MESSAGES', 1, 1);
-const LATER_MS = integerEnv('JOIN_COST_LATER_S', 0, 120) * 1000;
-const BREAKDOWN = env('JOIN_COST_BREAKDOWN') === '1';
-const MAX_LOAD = integerEnv('JOIN_COST_MAX_LOAD', 0, 35);
+const env = measureEnv(MEASURE);
+const MEMBER_COUNTS = env.integers('JOIN_COST_MEMBERS', 1, [10, 100, 300]);
+const SELECTED_JOINERS = env.list('JOIN_COST_JOINERS', JOINERS);
+const SELECTED_STORAGE = env.list('JOIN_COST_STORAGE', STORAGE_KINDS);
+const RUNS = env.integer('JOIN_COST_RUNS', 1, 1);
+const MESSAGES = env.integer('JOIN_COST_MESSAGES', 1, 1);
+const LATER_MS = env.integer('JOIN_COST_LATER_S', 0, 120) * 1000;
+const BREAKDOWN = env.text('JOIN_COST_BREAKDOWN') === '1';
+const MAX_LOAD = env.integer('JOIN_COST_MAX_LOAD', 0, 35);
 
 /** Well above any join seen, so that a slow one is reported and not cut off. */
 const WRITABLE_WAIT_MS = 900_000;
@@ -359,12 +333,6 @@ class NodeStore {
 
 /** B's side of one protocol's traffic in one window, for streams opened by `opener`. */
 interface ProtocolTraffic { opener: 'A' | 'B'; protocol: string; streams: number; received: number; sent: number }
-
-/** The network's own prefix off, so `/optimystic/strand-<id>/db-p2p/block-transfer/1.0.0` reads `block-transfer`. */
-function shortProtocol(protocol: string, strandId: string): string {
-	return protocol.split('/').filter((part) => part !== '' && !part.includes(strandId) && !/^\d+\.\d+\.\d+$/.test(part)).join('/')
-		.replace(/^optimystic\/(db-p2p\/)?/, '');
-}
 
 /** Everything the two strand nodes exchange, read as windows between checkpoints. */
 class StrandTraffic {

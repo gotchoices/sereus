@@ -5,8 +5,8 @@
  * it. On a client (`strandCohortMember: false`) nothing is stored, so every one is a remote read.
  */
 
-import type { Libp2p } from 'libp2p';
 import { jsonEncodedBytes, NetworkTransactor, type BlockGets, type GetBlockResults } from '@optimystic/db-core';
+import { transactorPeerId, UNNAMED_NODE } from './transactor-peer.js';
 
 export interface BlockReads {
 	/** Calls to `get`. One call can ask for several blocks. */
@@ -53,17 +53,6 @@ export function readCaller(): string {
 	}).join(' < ');
 }
 
-const UNNAMED_READER = '?';
-
-/**
- * Which node a transactor reads for. From its key network and not from `localPeerId`, which is unset
- * on a client's transactor. Both are private, and nothing public on the class names the node.
- */
-function readerPeerId(transactor: NetworkTransactor): string {
-	const { keyNetwork } = transactor as unknown as { keyNetwork: { libp2p?: Pick<Libp2p, 'peerId'> } };
-	return keyNetwork.libp2p?.peerId.toString() ?? UNNAMED_READER;
-}
-
 /** Tally the reads of every node in the process, kept apart by the reading node's peer id. */
 export function tallyBlockReads(): BlockReadTally {
 	const proto = NetworkTransactor.prototype;
@@ -94,7 +83,7 @@ export function tallyBlockReads(): BlockReadTally {
 	};
 
 	proto.get = async function (this: NetworkTransactor, gets: BlockGets): Promise<GetBlockResults> {
-		const reader = readerPeerId(this);
+		const reader = transactorPeerId(this);
 		const caller = readCaller();
 		const results = await original.call(this, gets);
 		count(reader, gets, results, caller);
@@ -102,7 +91,7 @@ export function tallyBlockReads(): BlockReadTally {
 	};
 	return {
 		take: (peerId) => {
-			if (byNode.has(UNNAMED_READER)) {
+			if (byNode.has(UNNAMED_NODE)) {
 				throw new Error('block reads were made by a transactor whose node cannot be named: has NetworkTransactor.keyNetwork.libp2p changed in Optimystic?');
 			}
 			const window = byNode.get(peerId) ?? new Map<string, BlockReads>();

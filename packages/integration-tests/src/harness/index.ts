@@ -39,7 +39,9 @@ export * from './ws-latency.js';
 // anything until it is called.
 export * from './ws-byte-counter.js';
 export * from './cpu-load.js';
+export * from './measure-env.js';
 export * from './block-read-tally.js';
+export * from './commit-tally.js';
 export * from './event-loop-load.js';
 export * from './provider-process-orchestrator.js';
 // The provider's routes driven in-process (`inject`), with every body kept for the join scenarios' leak check.

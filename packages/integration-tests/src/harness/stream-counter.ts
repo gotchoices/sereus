@@ -22,6 +22,8 @@ import type { Connection, Stream } from '@libp2p/interface';
 export interface StreamTallyOptions {
 	/** Return true to leave a protocol out of the counts (default {@link isMaintenanceProtocol}). */
 	ignore?: (protocol: string) => boolean;
+	/** Name the node a stream goes to. Its key then starts `<label>><name>` and not `<label>`. */
+	remote?: (peerId: string) => string;
 }
 
 export interface StreamBytes {
@@ -77,6 +79,12 @@ export function isMaintenanceProtocol(protocol: string): boolean {
 		|| protocol.includes('/fret/');
 }
 
+/** The network's own prefix off, so `/optimystic/strand-<id>/db-p2p/block-transfer/1.0.0` reads `block-transfer`. */
+export function shortProtocol(protocol: string, strandId: string): string {
+	return protocol.split('/').filter((part) => part !== '' && !part.includes(strandId) && !/^\d+\.\d+\.\d+$/.test(part)).join('/')
+		.replace(/^optimystic\/(db-p2p\/)?/, '');
+}
+
 /**
  * Wrap every connection of each `[label, node]` pair. Caller owns shutdown
  * (`tally.stop()`), which must run before the nodes are stopped so the wrappers do
@@ -86,7 +94,7 @@ export function countOutboundStreams(
 	nodes: Iterable<readonly [string, Libp2p]>,
 	opts: StreamTallyOptions = {}
 ): StreamTally {
-	const ignore = opts.ignore ?? isMaintenanceProtocol;
+	const { ignore = isMaintenanceProtocol, remote } = opts;
 	const counts = new Map<string, number>();
 	let bytes = new Map<string, StreamBytes>();
 	const wrapped = new Map<Connection, Connection['newStream']>();
@@ -103,6 +111,7 @@ export function countOutboundStreams(
 		if (wrapped.has(connection)) return;
 		const original = connection.newStream.bind(connection);
 		wrapped.set(connection, connection.newStream);
+		const from = remote ? `${label}>${remote(connection.remotePeer.toString())}` : label;
 		connection.newStream = async (protocols, options) => {
 			const stream = await original(protocols, options);
 			if (counting) {
@@ -110,7 +119,7 @@ export function countOutboundStreams(
 				// several and only one is opened.
 				const protocol = stream.protocol;
 				if (!ignore(protocol)) {
-					const key = `${label} ${protocol}`;
+					const key = `${from} ${protocol}`;
 					counts.set(key, (counts.get(key) ?? 0) + 1);
 					meterStream(stream, (direction, count) => { addBytes(key, direction, count); });
 				}

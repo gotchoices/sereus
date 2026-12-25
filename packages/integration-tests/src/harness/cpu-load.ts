@@ -18,10 +18,18 @@ function cpuTicks(): { idle: number; total: number } {
 	return { idle, total };
 }
 
+/** Start a reading. The function returned gives the percentage of all cores in use since, rounded. */
+export function startCpuLoad(): () => number {
+	const before = cpuTicks();
+	return () => {
+		const after = cpuTicks();
+		return Math.round(100 * (1 - (after.idle - before.idle) / (after.total - before.total)));
+	};
+}
+
 /** Percentage of all cores in use over the next `windowMs`, rounded to a whole number. */
 export async function sampleCpuLoad(windowMs = 1_500): Promise<number> {
-	const before = cpuTicks();
+	const load = startCpuLoad();
 	await sleep(windowMs);
-	const after = cpuTicks();
-	return Math.round(100 * (1 - (after.idle - before.idle) / (after.total - before.total)));
+	return load();
 }
