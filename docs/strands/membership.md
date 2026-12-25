@@ -98,6 +98,12 @@ The invitation tables do not use stamps. `Invite`, `ConsumedInvite` and `Cancell
 
 The schema lists the fields each approval signs beside its constraint. One detail matters to anyone signing outside the writers: a manager's `Generation` is signed as a number. The digest encodes a value's type, so the integer `1` and the text `'1'` produce different signatures.
 
+### Stored rows are not replaced
+
+In Quereus, `insert or replace` removes every stored row that shares a primary key or a `unique` column with the new row, and runs only the insert checks. Without a rule against it, a replaced `Header` could turn a closed strand into an open one, and a replaced binding would leave no tombstone.
+
+Each table therefore declares a `NoReplace` insert check that refuses a new row matching a committed row on any of its unique keys. `Member` and `Manager` need none, because the engine refuses `or replace` on them. A new table, or a new `unique` column, needs the rule too. `MemberPeer` allows one case: the stored row's own stamp is retired, so a binding can be cleared and written again in one transaction. The [control schema](../cadre/control-schema.md#stored-rows-are-not-replaced) has the same rule.
+
 ## The invite-to-join handshake
 
 A party that did not found a closed strand becomes a member by redeeming a **membership invitation** that a manager issued. It is not the formation invitation ([Formation invitations](formation.md#formation-invitations)), which records a party's consent in the inviter's control database; the membership invitation seats a member in the strand's own tables.
@@ -250,6 +256,8 @@ for (const { inviteKey } of await listOutstandingInvites(db)) {
 ## Limits and accepted tradeoffs
 
 - **Membership rules are checked against the rows one node can see.** No rule is checked across nodes, and none is planned; the replayed approval, the manager without a member row, the broken last-member rule and the late seal in this list follow from that. On a strand with more machines than its cluster size, the time a machine outside a block's cluster takes to receive a change is not bounded (ticket `debt-replication-proof-above-cohort-size`).
+- **A member on an older release removes the rule against replacing rows.** A strand's catalog is shared, and each release applies its own `Strand` declaration when it connects, so one without [`NoReplace`](#stored-rows-are-not-replaced) drops it for the strand until a newer member connects again. This holds for every change to these tables. The protection is complete once every member has updated.
+- **The rule against replacing rows runs on the machine that takes the write.** Whether other machines should check a write again is undecided (ticket `decide-whether-cluster-members-revalidate-writes`). The rule also does not repair a row replaced earlier, because nothing records the replacement.
 - **An approval can be used again on a node that has not seen the tombstone.** Such a node accepts a captured admission or promotion for a row that was deleted elsewhere, and after the nodes merge the re-created row exists beside its tombstone. Nothing on the read side removes it.
 - **A manager can end up without a member row.** If one node promotes a key while another node, out of contact, removes that key's member row, each write passes locally and the merged strand has a manager seat with no member row behind it. That manager cannot sign any tombstone.
 - **The last-member rule can be broken by concurrent removals.** Two nodes out of contact that each remove a different member can both see a remaining member and converge on none. Two that each remove the other's manager row can likewise converge on no manager, which `isStrandSealed` then reports as sealed although nobody signed a seal.

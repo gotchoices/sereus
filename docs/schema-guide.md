@@ -190,6 +190,11 @@ table things (
 
 `insert or replace` over a stored row runs only the insert checks, so without `no_replace` it would get past every rule on update or delete. The engine refuses `or replace` on a table with an insert check that reads that table's current rows, so such a table does not need the extra rule. An `on conflict … do update` runs the update checks.
 
+Two things to add when a table is less simple than `things`:
+
+- **Name every `unique` column as well as the primary key.** A new row that shares only a `unique` value with a stored row removes that row too, so the rule becomes `t.id = new.id or t.email = new.email`.
+- **Exempt a row your own transaction deleted.** `committed.` shows the table as it was before the transaction, so the rule also refuses to delete a row and insert its key again in one transaction. If the app does that, exempt a stored row whose delete left a record. `MemberPeer.NoReplace` in [`schemas/strand.qsql`](../schemas/strand.qsql) exempts one whose stamp has a tombstone.
+
 ### Generated columns and column checks
 
 ```sql schema

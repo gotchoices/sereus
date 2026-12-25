@@ -322,6 +322,22 @@ describe('removeMemberPeer', () => {
     expect(await tableCount(db, 'MemberPeer')).toBe(0);
   }, 30_000);
 
+  it('a member clears and re-registers the SAME binding in one transaction', async () => {
+    const { db, founder } = await openStrand('c');
+    await registerMemberPeer(db, { memberKeyPair: founder, peerId: 'peer-rebound' });
+    const clearedStamp = await memberPeerStamp(db, founder.publicKeyB64, 'peer-rebound');
+
+    // `committed.MemberPeer` still shows the cleared row at this commit, so NoReplace accepts the
+    // insert only because the cleared row's stamp is retired in the same transaction.
+    await inTransaction(db, async () => {
+      await removeMemberPeer(db, { memberKeyPair: founder, peerId: 'peer-rebound' });
+      await registerMemberPeer(db, { memberKeyPair: founder, peerId: 'peer-rebound' });
+    });
+
+    expect(await tableCount(db, 'MemberPeer')).toBe(1);
+    expect(await memberPeerStamp(db, founder.publicKeyB64, 'peer-rebound')).not.toBe(clearedStamp);
+  }, 30_000);
+
   it('a manager may also clear a STILL-PRESENT member\'s binding (branch is not gated on removal)', async () => {
     const { db, founder } = await openStrand('c');
     const member = freshKeyPair();
