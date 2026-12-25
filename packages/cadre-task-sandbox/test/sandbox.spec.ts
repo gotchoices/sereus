@@ -36,7 +36,7 @@ describe('the sandbox runs a handler', () => {
 			return { a, refused };`,
 			{
 				host: {
-					add: (...args) => { seen.push(args); return (args[0] as number) + (args[1] as number); },
+					add: (args) => { seen.push([...args]); return (args[0] as number) + (args[1] as number); },
 					refuse: () => { throw new Error('not allowed'); },
 				},
 			},

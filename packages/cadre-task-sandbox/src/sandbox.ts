@@ -9,8 +9,16 @@ import { Worker } from 'node:worker_threads';
 import type { CrossedError, FromWorker, SandboxValue, ToWorker } from './protocol.js';
 import { SandboxAbortedError, SandboxCodeError, SandboxCrashedError, SandboxMemoryError, SandboxTimeoutError } from './errors.js';
 
-/** A function the machine offers the code. It runs on the machine's own thread, outside the sandbox. */
-export type HostFunction = (...args: SandboxValue[]) => SandboxValue | Promise<SandboxValue>;
+/**
+ * A function the machine offers the code. It runs on the machine's own thread, outside the
+ * sandbox, with the arguments the code passed and the call's context.
+ */
+export type HostFunction = (args: readonly SandboxValue[], context: HostCallContext) => SandboxValue | Promise<SandboxValue>;
+
+export interface HostCallContext {
+	/** Aborted when the sandbox call ends for any reason, so work the code started stops with it. */
+	readonly signal: AbortSignal;
+}
 
 export interface SandboxLimits {
 	/** Wall-clock time for one call, host function calls included. */
@@ -149,6 +157,7 @@ interface Outcome {
 /** One call on a ready worker, settled by the worker's answer, a limit, an abort or a crash. */
 function runOn(worker: Worker, request: SandboxCall, limits: SandboxLimits): Promise<Outcome> {
 	return new Promise<Outcome>((resolve, reject) => {
+		const callEnded = new AbortController();
 		const timer = setTimeout(() => fail(new SandboxTimeoutError(`the handler ran past ${limits.timeMs} ms`)), limits.timeMs);
 		const onAbort = () => fail(new SandboxAbortedError('the call was stopped', { cause: request.signal?.reason }));
 		const onError = (error: Error & { code?: string }) => fail(error.code === 'ERR_WORKER_OUT_OF_MEMORY'
@@ -156,7 +165,7 @@ function runOn(worker: Worker, request: SandboxCall, limits: SandboxLimits): Pro
 			: new SandboxCrashedError(`the sandbox worker failed: ${error.message}`));
 		const onExit = (code: number) => fail(new SandboxCrashedError(`the sandbox worker exited (${code})`));
 		const onMessage = (message: FromWorker) => {
-			if (message.kind === 'host') void answerHost(worker, request, message.callId, message.name, message.args);
+			if (message.kind === 'host') void answerHost(worker, request, message.callId, message.name, message.args, callEnded.signal);
 			else if (message.kind === 'log') request.log?.(message.level, message.text);
 			else if (message.kind === 'done') {
 				cleanup();
@@ -165,6 +174,7 @@ function runOn(worker: Worker, request: SandboxCall, limits: SandboxLimits): Pro
 			}
 		};
 		function cleanup(): void {
+			callEnded.abort();
 			clearTimeout(timer);
 			request.signal?.removeEventListener('abort', onAbort);
 			worker.off('message', onMessage);
@@ -185,12 +195,12 @@ function runOn(worker: Worker, request: SandboxCall, limits: SandboxLimits): Pro
 }
 
 /** Runs one host function the code called and posts its answer back; a throw goes back as the call's rejection. */
-async function answerHost(worker: Worker, request: SandboxCall, callId: number, name: string, args: readonly SandboxValue[]): Promise<void> {
+async function answerHost(worker: Worker, request: SandboxCall, callId: number, name: string, args: readonly SandboxValue[], signal: AbortSignal): Promise<void> {
 	const fn = Object.hasOwn(request.host, name) ? request.host[name] : undefined;
 	let reply: ToWorker;
 	try {
 		if (!fn) throw new Error(`no host function ${name}`);
-		reply = { kind: 'reply', callId, ok: true, value: await fn(...args) };
+		reply = { kind: 'reply', callId, ok: true, value: await fn(args, { signal }) };
 	} catch (error) {
 		reply = { kind: 'reply', callId, ok: false, error: crossedError(error) };
 	}

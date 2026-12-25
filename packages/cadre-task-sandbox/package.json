@@ -44,7 +44,11 @@
 	"dependencies": {
 		"ses": "^2.4.1"
 	},
+	"peerDependencies": {
+		"@quereus/quereus": "^6.4.0"
+	},
 	"devDependencies": {
+		"@quereus/quereus": "^6.4.0",
 		"@types/node": "^25.0.10",
 		"rimraf": "^6.1.2",
 		"typescript": "^5.9.3",

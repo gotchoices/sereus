@@ -5310,11 +5310,14 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@serfab/cadre-task-sandbox@workspace:packages/cadre-task-sandbox"
   dependencies:
+    "@quereus/quereus": "npm:^6.4.0"
     "@types/node": "npm:^25.0.10"
     rimraf: "npm:^6.1.2"
     ses: "npm:^2.4.1"
     typescript: "npm:^5.9.3"
     vitest: "npm:^4.0.17"
+  peerDependencies:
+    "@quereus/quereus": ^6.4.0
   languageName: unknown
   linkType: soft
 
