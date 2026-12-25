@@ -247,10 +247,10 @@ Give each writer its own log (*inference*). A log with one writer has no content
 
 ### What gain to expect
 
-There are two separate effects, and neither has been measured in our stack:
+There are two separate effects. What agreement costs today is measured; the gain from sets is not:
 
 - **Contention.** Today concurrent inserts to one table proceed roughly one per agreement round. With sets, they proceed in parallel. This helps most with several active writers.
-- **Latency.** One uncontended strand insert between two parties takes 6 to 7 link round trips, or about 2 s on a 300 ms link (measured on Optimystic 1.36.0; the figures are on `COMMIT_ROUND_TRIPS` in `packages/cadre-core/src/link-budget.ts`). Storing copies and collecting receipts needs one or two in principle. A default strand's agreement group has four machines, and its cost over a real strand is not measured yet. Optimystic's bench counts twice as many rounds there as in a group of two, so the gain should be larger.
+- **Latency.** One uncontended strand insert takes about 4 link round trips between two parties and about 8 between four, which is the size of a default strand's agreement group. On a 300 ms link that is 1.1 s and 2.3 s (measured on Optimystic 1.36.0; the figures are in the header of `packages/integration-tests/src/scenarios/strand-concurrent-writers-measure.integration.ts`). Storing copies and collecting receipts needs one or two in principle, so the gain should be larger with four.
 
 ### What stays with agreement
 
@@ -328,7 +328,7 @@ Filed 2026-12-24. Tickets marked "active" can run now. The rest wait on the meas
 | 1 | Optimystic | `bug-file-store-reads-one-file-per-revision-number` (active) |
 | 1 | Sereus | `debt-cost-of-joining-a-large-strand-unmeasured` (active), `feat-edge-node-states-its-node-roles` |
 | 2, 3 | Optimystic | `debt-concurrent-writer-cost-is-unmeasured` (active) |
-| 1, 2 | Sereus | `strand-concurrent-writers-measured` (active), `commit-round-trips-set-from-the-four-party-cost` |
+| 1, 2 | Sereus | `strand-concurrent-writers-measured` (done), `commit-round-trips-set-from-the-four-party-cost` (done) |
 | 4 | Sereus | `feat-chat-schema-stores-its-signatures` (active), `decide-whether-cluster-members-revalidate-writes` (needs a decision) |
 | 4 | Optimystic | `feat-set-rows-are-checked-on-arrival`, `feat-no-deployment-validates-transactions-at-pend` |
 | 4 | Quereus | `feat-a-host-checks-an-arriving-row-against-its-rules` |

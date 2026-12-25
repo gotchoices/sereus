@@ -23,7 +23,7 @@ A advertises relayed addresses that name the relay as A reaches it, which is the
 
 ## What it affects
 
-- Every delayed time from this scenario divided by 300 ms. The "at most 6.8 round trips" on `COMMIT_ROUND_TRIPS` in `packages/cadre-core/src/link-budget.ts` is about 3.4 at the true 600 ms. `commit-round-trips-set-from-the-four-party-cost` carries that correction. The older 17.2 and 20.3 were not checked, but came from the same shape.
+- Every delayed time from this scenario divided by 300 ms. The "at most 6.8 round trips" this scenario gave for a two-party insert is about 3.4 at the true 600 ms. `COMMIT_ROUND_TRIPS` in `packages/cadre-core/src/link-budget.ts` no longer rests on it (`commit-round-trips-set-from-the-four-party-cost`), and its comment warns against these times: remove that warning when this is fixed. The older 17.2 and 20.3 were not checked, but came from the same shape.
 - Exchange and byte counts in every configuration with the proxy, `config1` included: they hold part of B's traffic.
 - Stream counts are not affected.
 
