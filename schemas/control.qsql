@@ -20,6 +20,25 @@
 -- invitation or grant while the row stays, because the rows it admitted prove themselves
 -- through it.
 --
+-- `insert or replace` removes every stored row that shares a unique key with the new one and
+-- runs only the insert checks, so the update and delete rules below never see that removal.
+-- Each table therefore leads with NoReplace, which refuses an insert whose primary key or any
+-- `unique` column matches a committed row; a table that gains a unique column names it there.
+-- It has two forms:
+--   * Where a delete files a tombstone, a committed row whose own stamp is retired does not
+--     count. `committed.<Table>` still shows a row deleted earlier in the same transaction, and
+--     ControlDatabase re-seats a key by deleting its row, filing the tombstone and inserting
+--     the key again in one transaction (revouchOwnerKey, swapStrandPartyKeys, rewritePendingJoin).
+--   * Everywhere else no stored row may be superseded. CadreInvite and OwnerGrant are here
+--     although they carry stamps: a tombstone there leaves the row in place, so the exemption
+--     would let a withdrawn invitation be replaced.
+-- Revocation has none: its Authorized check reads the table's own live rows, and the engine
+-- refuses `or replace` on a table with such an insert check. A plain insert of a stored key is
+-- still refused by the unique key itself, before these deferred checks run.
+-- NOTE: a `unique` column has no index a query can seek, so on a table that has one the rule
+-- reads every committed row per insert, however it is written. If such a table reaches
+-- thousands of rows, declare an index on the column.
+--
 -- A check whose expression evaluates to null passes (SQL three-valued logic), so every
 -- comparison over a nullable column that is meant to pin a value is written null-safe
 -- (`coalesce(col, '')` or an explicit `is null`); a bare `new.Col = context.X` over a null
@@ -52,6 +71,11 @@ declare schema CadreControl {
         VouchOwner text null,
         VouchSig text null,
         VouchUsage text null,
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.OwnerKey C
+                where (C.Key = new.Key or C.StampId = new.StampId)
+                    and not exists (select 1 from Revocation R where R.TableName = 'OwnerKey' and R.StampId = C.StampId and R.RowKey = C.Key))
+        ),
         constraint NotRevoked check on insert (
             not exists (select 1 from Revocation R where R.TableName = 'OwnerKey' and R.StampId = new.StampId)
         ),
@@ -112,12 +136,17 @@ declare schema CadreControl {
         )
     -- The tag is the version of this whole schema (cadre-core CONTROL_SCHEMA_VERSION): every edit
     -- to the schema bumps it, and a warm start reads the store's copy before applying anything.
-    ) with tags ("sereus.controlSchemaVersion" = 7) with context (OwnerKey text null, Signature text null);
+    ) with tags ("sereus.controlSchemaVersion" = 8) with context (OwnerKey text null, Signature text null);
 
     -- A key that can validate a strand formation disclosure (FormationUsage.Authorized).
     table ValidationKey (
         Key text primary key,
         StampId text unique,
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.ValidationKey C
+                where (C.Key = new.Key or C.StampId = new.StampId)
+                    and not exists (select 1 from Revocation R where R.TableName = 'ValidationKey' and R.StampId = C.StampId and R.RowKey = C.Key))
+        ),
         constraint NotRevoked check on insert (
             not exists (select 1 from Revocation R where R.TableName = 'ValidationKey' and R.StampId = new.StampId)
         ),
@@ -152,6 +181,11 @@ declare schema CadreControl {
                                             -- Not pinned to a CadrePeer row: a solo founder publishes before its own
                                             -- row exists, and only an owner can name it. Provenance, as FounderOwnerKey.
         StampId text unique,
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.Strand C
+                where (C.Id = new.Id or C.StampId = new.StampId or C.MemberPrivateKey = new.MemberPrivateKey)
+                    and not exists (select 1 from Revocation R where R.TableName = 'Strand' and R.StampId = C.StampId and R.RowKey = C.Id))
+        ),
         constraint NotRevoked check on insert (
             not exists (select 1 from Revocation R where R.TableName = 'Strand' and R.StampId = new.StampId)
         ),
@@ -222,6 +256,11 @@ declare schema CadreControl {
         Id text primary key,        -- the strand id
         PrivateKey text,            -- ed25519, base64 protobuf, as Strand.MemberPrivateKey (cadre-core strandMemberKeyPair)
         StampId text unique,
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.StrandPartyKey C
+                where (C.Id = new.Id or C.StampId = new.StampId)
+                    and not exists (select 1 from Revocation R where R.TableName = 'StrandPartyKey' and R.StampId = C.StampId and R.RowKey = C.Id))
+        ),
         constraint NotRevoked check on insert (
             not exists (select 1 from Revocation R where R.TableName = 'StrandPartyKey' and R.StampId = new.StampId)
         ),
@@ -260,6 +299,11 @@ declare schema CadreControl {
                                     -- A second removal replaces the row because the old key may have reached the
                                     -- machine it removes, and a seat that key already holds must then be revoked.
         StampId text unique,
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.PendingStrandPartyKey C
+                where (C.Id = new.Id or C.StampId = new.StampId)
+                    and not exists (select 1 from Revocation R where R.TableName = 'PendingStrandPartyKey' and R.StampId = C.StampId and R.RowKey = C.Id))
+        ),
         constraint NotRevoked check on insert (
             not exists (select 1 from Revocation R where R.TableName = 'PendingStrandPartyKey' and R.StampId = new.StampId)
         ),
@@ -287,6 +331,11 @@ declare schema CadreControl {
         Type text,                      -- 'o' | 'c', as Strand.Type
         MemberPrivateKey text null,     -- the closed strand's shared read secret
         StampId text unique,
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.JoinedStrand C
+                where (C.Id = new.Id or C.StampId = new.StampId)
+                    and not exists (select 1 from Revocation R where R.TableName = 'JoinedStrand' and R.StampId = C.StampId and R.RowKey = C.Id))
+        ),
         constraint NotRevoked check on insert (
             not exists (select 1 from Revocation R where R.TableName = 'JoinedStrand' and R.StampId = new.StampId)
         ),
@@ -330,6 +379,11 @@ declare schema CadreControl {
         RequestedAt integer,            -- epoch ms
         ExpiresAt integer,              -- epoch ms; no attempt starts at or after it
         StampId text unique,
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.JoinRequest C
+                where (C.Id = new.Id or C.StampId = new.StampId)
+                    and not exists (select 1 from Revocation R where R.TableName = 'JoinRequest' and R.StampId = C.StampId and R.RowKey = C.Id))
+        ),
         constraint NotRevoked check on insert (
             not exists (select 1 from Revocation R where R.TableName = 'JoinRequest' and R.StampId = new.StampId)
         ),
@@ -359,6 +413,9 @@ declare schema CadreControl {
         RecordedAt integer,             -- epoch ms
         StrandId text,
         MembershipInvite text null,     -- JSON {inviteKey, invitePrivateKey}, the StrandMembershipInvite; closed strands only
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.JoinSuccess C where C.RequestStampId = new.RequestStampId)
+        ),
         constraint RequestExists check on insert (
             exists (select 1 from JoinRequest R where R.StampId = new.RequestStampId)
         ),
@@ -381,6 +438,9 @@ declare schema CadreControl {
         RecordedAt integer,             -- epoch ms
         Code text,                      -- a FormationRejectionCode, 'expired' or 'local'
         Reason text,                    -- human-readable
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.JoinFailure C where C.RequestStampId = new.RequestStampId)
+        ),
         constraint RequestExists check on insert (
             exists (select 1 from JoinRequest R where R.StampId = new.RequestStampId)
         ),
@@ -428,6 +488,11 @@ declare schema CadreControl {
                                         -- versions and migrations"). Self-declared and covered by Sig. No insert rule
                                         -- constrains it: an owner could only mislabel a machine it already has full
                                         -- authority over, and that machine's next self-publish corrects it.
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.CadrePeer C
+                where (C.PeerId = new.PeerId or C.StampId = new.StampId)
+                    and not exists (select 1 from Revocation R where R.TableName = 'CadrePeer' and R.StampId = C.StampId and R.RowKey = C.PeerId))
+        ),
         constraint NotRevoked check on insert (
             not exists (select 1 from Revocation R where R.TableName = 'CadrePeer' and R.StampId = new.StampId)
         ),
@@ -526,6 +591,11 @@ declare schema CadreControl {
         UpdatedAt int null,             -- epoch ms; strictly increases per self-update
         Sig text null,                  -- self-signature over the 'publish' digest
         StampId text unique,
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.DeviceToken C
+                where (C.PeerId = new.PeerId or C.StampId = new.StampId)
+                    and not exists (select 1 from Revocation R where R.TableName = 'DeviceToken' and R.StampId = C.StampId and R.RowKey = C.PeerId))
+        ),
         -- A resurrected token has no freshness ceiling to retire it (resolveDeviceToken defaults
         -- maxAgeMs to infinity), so stamp retirement is what makes a clear stick.
         constraint NotRevoked check on insert (
@@ -598,6 +668,9 @@ declare schema CadreControl {
         Role text null,             -- null: the machine serves the strand; 'client': it stores none of it
         Sig text,                   -- the machine's signature over the 'add' digest, in the form Role selects
         primary key (StrandId, PeerId),
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.StrandPeer C where C.StrandId = new.StrandId and C.PeerId = new.PeerId)
+        ),
         constraint Immutable check on update, delete (false),
         constraint KnownStrandPeerRole check (new.Role is null or new.Role = 'client'),
         constraint Authorized check on insert (
@@ -618,6 +691,9 @@ declare schema CadreControl {
         StrandId text null,         -- bound invite: the host strand consent is recorded against;
                                     -- null: the responder provisions a fresh open strand per redemption
         StampId text unique,
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.FormationInvite C where C.Token = new.Token or C.StampId = new.StampId)
+        ),
         -- The owner signs the whole row, nullable columns as ''.
         constraint AuthorizedInsert check on insert (
             exists (select 1 from OwnerKey A where A.Key = context.OwnerKey and not exists (select 1 from Revocation R where R.TableName = 'OwnerKey' and R.StampId = A.StampId) and verify(
@@ -667,6 +743,9 @@ declare schema CadreControl {
                                     -- (Strand.AuthorizedInsert). Not unique: a bound invite's redeemers share
                                     -- a host strand.
         primary key (UsageStampId),
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.FormationUsage C where C.UsageStampId = new.UsageStampId)
+        ),
         constraint InsertOnly check on update, delete (false),
         -- The use cap counts the pre-transaction snapshot, so concurrent redeemers on separate
         -- nodes can over-admit by their number; both rows survive and removal is owner-gated. A
@@ -746,6 +825,9 @@ declare schema CadreControl {
         IssuerSig text,             -- that owner's 'add' signature (== insert context.Signature), stored so any reader
                                     -- can re-verify the row from the holder's copy or the replicated one
         StampId text unique,
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.CadreInvite C where C.Key = new.Key or C.StampId = new.StampId)
+        ),
         -- A withdrawn invitation cannot be re-seated from the signed copy its holder keeps, on
         -- any node that holds the tombstone (schema header for the node that does not).
         constraint NotRevoked check on insert (
@@ -789,6 +871,9 @@ declare schema CadreControl {
                                         -- signed (FormationUsage.StrandStampId).
         InviteSig text,                 -- by the invitation's private key over the 'redeem' digest: proof of possession
         PeerSig text,                   -- by PeerKey over the 'consent' digest: the device agreed to join
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.CadreInviteUsage C where C.UsageStampId = new.UsageStampId)
+        ),
         constraint InsertOnly check on update, delete (false),
         -- The invitation is read from the pre-transaction snapshot, so an invitation cannot be
         -- seated and redeemed in one transaction (the CadrePeer consent branch rests on that).
@@ -862,6 +947,9 @@ declare schema CadreControl {
         IssuerSig text,             -- that owner's 'add' signature (== insert context.Signature), stored so any
                                     -- reader can re-verify the row from the holder's copy or the replicated one
         StampId text unique,
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.OwnerGrant C where C.Key = new.Key or C.StampId = new.StampId)
+        ),
         -- A withdrawn grant cannot be re-seated from the signed copy its holder keeps, on any
         -- node that holds the tombstone (schema header for the node that does not).
         constraint NotRevoked check on insert (
@@ -905,6 +993,9 @@ declare schema CadreControl {
                                         -- signed (CadreInviteUsage.PeerStampId).
         GrantSig text,                  -- by the grant's private key over the 'redeem' digest: proof of possession
         OwnerSig text,                  -- by SeatedKey over the 'consent' digest: the holder holds the key it seats
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.OwnerGrantUsage C where C.UsageStampId = new.UsageStampId)
+        ),
         constraint InsertOnly check on update, delete (false),
         -- The grant is read from the pre-transaction snapshot, so a grant cannot be seated and
         -- redeemed in one transaction (the grant branch of OwnerKey.Authorized rests on that).
@@ -974,6 +1065,11 @@ declare schema CadreControl {
                                     -- party"). So do not read it as authoritative, and do not add a
                                     -- monotonic update branch to keep it current.
         StampId text unique,
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.Extension C
+                where (C.Id = new.Id or C.StampId = new.StampId)
+                    and not exists (select 1 from Revocation R where R.TableName = 'Extension' and R.StampId = C.StampId and R.RowKey = C.Id))
+        ),
         constraint NotRevoked check on insert (
             not exists (select 1 from Revocation R where R.TableName = 'Extension' and R.StampId = new.StampId)
         ),

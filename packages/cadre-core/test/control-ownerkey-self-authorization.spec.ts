@@ -472,6 +472,44 @@ describe('OwnerKey self-authorization and unauthorized deletion', () => {
     expect(await ownerKeys()).toEqual(before);
   }, 60_000);
 
+  // ── Eviction by replacement ────────────────────────────────────────────────
+
+  it('rejects: an owner evicting another by reusing its stamp in a validly signed `insert or replace`', async () => {
+    // The new row takes the other owner's unique StampId, so `or replace` would remove that
+    // owner with no 'remove' signature and no tombstone: the delete rules never run for it.
+    const evictor = freshKeyPair();
+    await enrollByFounder(evictor);
+    const before = await ownerKeys();
+    const founderStamp = await stampIdOf(founder.publicKey);
+    const added = freshKeyPair();
+    const signature = signAs(evictor, enrollMessage(node.partyId, added.publicKey, founderStamp));
+
+    await expectConstraintFailure(
+      rawDb.exec(
+        `insert or replace into CadreControl.OwnerKey (Key, StampId, VouchOwner, VouchSig)
+           with context OwnerKey = ?, Signature = ?
+           values (?, ?, ?, ?)`,
+        [evictor.publicKey, signature, added.publicKey, founderStamp, evictor.publicKey, signature],
+      ),
+      'NoReplace',
+    );
+    expect(await ownerKeys()).toEqual(before);
+  }, 60_000);
+
+  it('accepts: revouchOwnerKey deletes a row and seats its key again in one transaction', async () => {
+    // `committed.OwnerKey` still shows the deleted row at commit; its retired stamp is what
+    // lets NoReplace admit the successor.
+    const dependent = freshKeyPair();
+    await enrollByFounder(dependent);
+    const oldStamp = await stampIdOf(dependent.publicKey);
+
+    expect(await db.revouchOwnerKey(dependent.publicKey, founder.publicKey, (message) => signAs(founder, message))).toBe(true);
+
+    expect(await ownerKeys()).toEqual([founder.publicKey, dependent.publicKey].sort());
+    expect(await stampIdOf(dependent.publicKey)).not.toBe(oldStamp);
+    expect(await db.queryRevokedStamps('OwnerKey')).toContain(oldStamp);
+  }, 60_000);
+
   // ── Sole-owner takeover (the ungated bootstrap branch) ─────────────────────
 
   it('rejects: an unsigned update re-pointing the sole owner row at an attacker key', async () => {
