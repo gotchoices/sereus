@@ -124,9 +124,7 @@ interface StrandNodeFake {
 
 /**
  * Strand-node fake with just a peerId, a recording peerStore and — when `fretEntries`
- * is given — the FRET service whose table the pass reads. `merge` echoes the addresses
- * back as the stored (expiry-filtered) set, which is what makes `mergePeerAddrs` report
- * `'merged'` and skip its restamp `save`.
+ * is given — the FRET service whose table the pass reads.
  */
 function fakeStrandNode(
   peerId: string,

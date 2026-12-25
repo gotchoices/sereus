@@ -5409,7 +5409,7 @@ export class CadreNode implements SAppIdLookup {
    *
    * Only `resolvePeerAddrs` output is merged — never the cold-start
    * `peerStoreAddrs` fallback, which came out of the address book to begin with
-   * and would restamp unverified seed addresses indefinitely. A sibling that
+   * and would keep unverified seed addresses alive indefinitely. A sibling that
    * resolves to nothing (revoked, stale, untrusted) is not written at all, so its
    * existing entry ages out on its own.
    *
@@ -5425,7 +5425,7 @@ export class CadreNode implements SAppIdLookup {
    */
   private async warmSiblingAddrBook(siblings: CohortPeerRow[]): Promise<Map<string, Multiaddr[]>> {
     const resolved = new Map<string, Multiaddr[]>();
-    const counts: Record<MergeAddrsResult, number> = { merged: 0, restamped: 0, skipped: 0, failed: 0 };
+    const counts: Record<MergeAddrsResult, number> = { merged: 0, skipped: 0, failed: 0 };
     // One copy of the store's map for the whole loop; a refresh replaces an entry
     // rather than mutating it, so the copy stays a consistent "before" view.
     const hints = this.bootstrapPeerStore?.all();
@@ -5446,8 +5446,8 @@ export class CadreNode implements SAppIdLookup {
       // a malformed `CadrePeer.PeerId` — so one bad row cannot abort the pass.
       counts[await mergePeerAddrs(controlNode, sibling.peerId, addrs)]++;
     }
-    log('reconcileControlCohort: address book warmed (siblings=%d, merged=%d, restamped=%d, skipped=%d, failed=%d)',
-      resolved.size, counts.merged, counts.restamped, counts.skipped, counts.failed);
+    log('reconcileControlCohort: address book warmed (siblings=%d, merged=%d, skipped=%d, failed=%d)',
+      resolved.size, counts.merged, counts.skipped, counts.failed);
     return resolved;
   }
 
@@ -9626,7 +9626,7 @@ export class CadreNode implements SAppIdLookup {
     if ((peers.size === 0 && rejected === 0) || !this.isRunningStrandNode(strandId, strandNode)) {
       return recorded;
     }
-    const counts: Record<MergeAddrsResult, number> = { merged: 0, restamped: 0, skipped: 0, failed: 0 };
+    const counts: Record<MergeAddrsResult, number> = { merged: 0, skipped: 0, failed: 0 };
     for (const [peerId, addrs] of peers) {
       // Same WebRTC rule as `mergeStrandPeerAddrs` below, and for the same reason: FRET
       // distributes a peer's signed record through its neighbours' snapshots, so this can be
@@ -9636,8 +9636,8 @@ export class CadreNode implements SAppIdLookup {
       // half of the rule is answered correctly here.
       counts[await mergePeerAddrs(strandNode, peerId, withoutWebrtcAddrs(addrs, `strand ${strandId} FRET record for ${peerId}`))]++;
     }
-    log('strand %s FRET address records re-merged (peers=%d, merged=%d, restamped=%d, failed=%d, rejected=%d)',
-      strandId, peers.size, counts.merged, counts.restamped, counts.failed, rejected);
+    log('strand %s FRET address records re-merged (peers=%d, merged=%d, failed=%d, rejected=%d)',
+      strandId, peers.size, counts.merged, counts.failed, rejected);
     return recorded;
   }
 
@@ -9740,7 +9740,7 @@ export class CadreNode implements SAppIdLookup {
    * `debt-dials-by-peer-id-are-sorted-by-libp2p-not-by-us`.
    */
   private async mergeStrandPeerAddrs(strandNode: Libp2p, addrs: string[], strandId: string): Promise<void> {
-    const counts: Record<MergeAddrsResult, number> = { merged: 0, restamped: 0, skipped: 0, failed: 0 };
+    const counts: Record<MergeAddrsResult, number> = { merged: 0, skipped: 0, failed: 0 };
     let grouped = 0;
     let peers = 0;
     try {
@@ -9762,8 +9762,8 @@ export class CadreNode implements SAppIdLookup {
       // reconcile pass over an address book.
       log('strand %s address book merge failed (continuing): %o', strandId, error);
     }
-    log('strand %s address book merged (peers=%d, merged=%d, restamped=%d, skipped=%d, failed=%d, dropped=%d)',
-      strandId, peers, counts.merged, counts.restamped, counts.skipped, counts.failed,
+    log('strand %s address book merged (peers=%d, merged=%d, skipped=%d, failed=%d, dropped=%d)',
+      strandId, peers, counts.merged, counts.skipped, counts.failed,
       addrs.length - grouped);
   }
 

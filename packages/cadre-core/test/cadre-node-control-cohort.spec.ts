@@ -82,9 +82,7 @@ function fakeControlNode(opts: FakeControlOpts): unknown {
           peerId: peerId.toString(),
           addrs: data.multiaddrs.map((a) => a.toString())
         });
-        // Echo the merged addresses back as the stored, expiry-filtered set —
-        // what `mergePeerAddrs` reads to decide the write is visible and no
-        // restamp is needed (peer-addr-book.spec.ts covers the restamp itself).
+        // The real merge returns the stored entry, so the fake does too.
         return {
           addresses: data.multiaddrs.map((ma) => ({ multiaddr: ma, isCertified: false })),
           protocols: [],
@@ -478,7 +476,7 @@ describe('CadreNode.reconcileControlCohort', () => {
 // libp2p peerStore, so the layers below cadre-core that dial by bare peer id
 // (Optimystic's cluster/repo clients, FRET ping/announce) have an address for a
 // sibling whose connection has dropped. The merge helper's own semantics — the
-// expiry restamp, the empty-input skip, error folding — are covered by
+// revival of an expired address, the empty-input skip, error folding — are covered by
 // peer-addr-book.spec.ts; these cover WHICH siblings the pass feeds it.
 //
 // The peer ids here are real Ed25519 ids because the merge path parses them
@@ -652,7 +650,7 @@ describe('CadreNode.reconcileControlCohort — address-book warming', () => {
   it('never merges a sibling whose record fails to resolve, even when the peerStore can still dial it', async () => {
     // Revoked / stale / untrusted: `resolvePeerAddrs` returns []. The cold-start
     // peerStore address is good enough to DIAL, but it came out of the address
-    // book — echoing it back would restamp an unverified seed address forever,
+    // book — echoing it back would keep an unverified seed address alive forever,
     // and the entry must be allowed to age out on its own instead.
     const node = new CadreNode(createConfig());
     const sibling = await realPeerId();
@@ -675,7 +673,7 @@ describe('CadreNode.reconcileControlCohort — address-book warming', () => {
   it('stops merging a sibling from the pass after the one that revoked it', async () => {
     // The single-pass case above proves the `[]` branch; this drives the actual
     // production sequence — warm, then revoke — so the entry provably stops being
-    // refreshed and is left to age out rather than being restamped forever.
+    // refreshed and is left to age out rather than being kept alive forever.
     const node = new CadreNode(createConfig());
     const sibling = await realPeerId();
     const { mergeCalls } = injectCohort(node, {
