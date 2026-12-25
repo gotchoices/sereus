@@ -171,6 +171,7 @@ Properties to keep when changing the guard:
 - **A dependency that is a real directory, not a link, is skipped.** It was installed from the registry, where file times are packing artifacts and would always read as stale.
 - **`assertBuildFresh` requires the caller's `import.meta.url`.** The three reference apps keep their own `node_modules`, and that copy is what their suites load. A default location would check the wrong one.
 - **Test files are not build inputs.** Editing a spec does not trip the guard.
+- **A `.tsbuildinfo` file is not build output.** `tsc --noEmit` writes one into `dist` too, so counting it would let a sibling that only type-checked its edits pass as built.
 
 **What it cannot catch.** A package that gains a `workspace:` or `link:` dependency and has no setup module at all: the wiring check starts from modules that exist. Each target's entry file is written by hand, so a sibling that renames its entry reads as "not built".
 

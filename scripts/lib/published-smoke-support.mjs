@@ -282,6 +282,8 @@ function newestMtime(dir) {
 	}
 	let newest;
 	for (const entry of entries) {
+		// `tsc --noEmit` writes one too, so it is no evidence of a build.
+		if (entry.name.endsWith('.tsbuildinfo')) continue;
 		const path = join(dir, entry.name);
 		const candidate = entry.isDirectory() ? newestMtime(path) : statSync(path).mtimeMs;
 		if (candidate !== undefined && (newest === undefined || candidate > newest)) {
