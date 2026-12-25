@@ -37,21 +37,19 @@ import { extractDeclareSchemaBody } from '../../../../test-harness/qsql-body.js'
  * to want one, that is a signal to re-examine the schema, not to add the entry.
  *
  * Signatures are produced through SQL (`select sign(digest(...), ?, 'ed25519')`),
- * never hand-built in JavaScript: the constraint's own `digest(...)` call is the
- * only definition of the field framing, and a JS re-implementation would drift
- * from it silently.
+ * never hand-built in JavaScript, so the engine's `digest` is the only definition of
+ * the field framing. `SIGNED_TABLES` repeats which columns each digest covers; if it
+ * and the schema disagree about a table, `seedChat`'s insert into that table is refused.
  *
  * Runs on the `local` transactor (real libp2p node + a real directory of file storage + the
  * optimystic local transactor) so it exercises the real apply/DML path in-process,
  * with no cohort and no peer round trips — the same shape as
  * `strand-schema.e2e.spec.ts`.
  *
- * NOTE: single-writer, single-session by design. It never opens a second peer and
- * never reopens the strand, so nothing here proves the chat schema survives a warm
- * restart (`strand-schema.e2e.spec.ts` proves that for `Strand`) or that two
- * concurrent redeemers of one invitation are serialized. Neither matters while
- * `schemas/chat.qsql` has no runtime consumer; if an app ever loads it, add a
- * reopen case and a concurrent-writer case before trusting it.
+ * NOTE: single-writer by design. It never opens a second peer, so nothing here proves
+ * that two concurrent redeemers of one invitation, or two concurrent first keys, are
+ * serialized. That does not matter while `schemas/chat.qsql` has no runtime consumer;
+ * if an app ever loads it, add a concurrent-writer case before trusting it.
  */
 
 // Repo-root `schemas/` relative to this source file. vitest runs the `.ts` under
@@ -108,33 +106,77 @@ async function evalOne(db: Database, sql: string, params: SqlValue[] = []): Prom
 	throw new Error(`query returned no rows: ${sql}`);
 }
 
+async function selectAll(db: Database, sql: string): Promise<Record<string, SqlValue>[]> {
+	const rows: Record<string, SqlValue>[] = [];
+	for await (const row of db.eval(sql)) {
+		rows.push(row as Record<string, SqlValue>);
+	}
+	return rows;
+}
+
 async function selectCount(db: Database, sql: string, params: SqlValue[] = []): Promise<number> {
 	const row = await evalOne(db, sql, params);
 	return row.c as number;
 }
 
 /**
- * Sign `digest(<fieldSql>)` with `privateKey`.
- *
- * `fieldSql` is the literal argument list handed to `digest(...)` — boolean fields
- * are written as SQL `true` / `false` literals rather than bound parameters so the
- * signer's digest sees the same BOOLEAN-tagged field the constraint's
- * `digest(new.CanInvite, ...)` sees. `digest` tags INTEGER 1 and BOOLEAN true
- * differently, so a bound JS boolean that arrived as an integer would produce a
- * digest no constraint could ever match.
+ * What each table's `SignatureValid` digest covers after the table name: the purpose,
+ * then these columns in this order.
  */
-async function signDigest(
+const SIGNED_TABLES = {
+	Invitation: { purpose: 'add', covered: ['Key', 'OneTime', 'CanInvite'] },
+	UsedInvitation: { purpose: 'redeem', covered: ['Key', 'ParticipantId'] },
+	Participant: { purpose: 'set', covered: ['Id', 'Name', 'CanInvite', 'Revision'] },
+	ParticipantKey: { purpose: 'add', covered: ['ParticipantId', 'Key'] },
+	Message: { purpose: 'add', covered: ['Id', 'Timestamp', 'ParticipantId', 'Content'] },
+	Attachment: { purpose: 'add', covered: ['MessageId', 'Sequence', 'Timestamp', 'Type', 'Filename', 'Content'] },
+	Response: { purpose: 'add', covered: ['OriginalId', 'ResponseId'] },
+} as const;
+
+type SignedTable = keyof typeof SIGNED_TABLES;
+/** The columns a table's signature covers, which is every column but the signature and its key. */
+type SignedRow<T extends SignedTable> = Record<(typeof SIGNED_TABLES)[T]['covered'][number], SqlValue>;
+
+/** `digest(...)` over a table's covered columns, each written as `field(column)`. */
+function digestSql(table: SignedTable, field: (column: string) => string): string {
+	const { purpose, covered } = SIGNED_TABLES[table];
+	return `digest('Chat.${table}', '${purpose}', ${covered.map(field).join(', ')})`;
+}
+
+async function signRow<T extends SignedTable>(
 	db: Database,
-	fieldSql: string,
-	fieldParams: SqlValue[],
+	table: T,
+	row: SignedRow<T>,
 	privateKey: string,
 ): Promise<string> {
-	const row = await evalOne(
-		db,
-		`select sign(digest(${fieldSql}), ?, 'ed25519') as Sig`,
-		[...fieldParams, privateKey],
+	const values = SIGNED_TABLES[table].covered.map(column => (row as Record<string, SqlValue>)[column]!);
+	const signed = await evalOne(db, `select sign(${digestSql(table, () => '?')}, ?, 'ed25519') as Sig`, [...values, privateKey]);
+	return signed.Sig as string;
+}
+
+/**
+ * Sign `row` with `signer` and insert it with its proof. `now` is the mutation context
+ * `Message` and `Attachment` require; the other tables declare none.
+ */
+async function insertSigned<T extends SignedTable>(
+	db: Database,
+	table: T,
+	row: SignedRow<T>,
+	signer: KeyPair,
+	now?: string,
+): Promise<void> {
+	const signature = await signRow(db, table, row, signer.privateKey);
+	// `UsedInvitation` has no SignerKey: its signer is the invitation, named by `Key`.
+	const stored: Record<string, SqlValue> = table === 'UsedInvitation'
+		? { ...row, Signature: signature }
+		: { ...row, SignerKey: signer.publicKey, Signature: signature };
+	const columns = Object.keys(stored);
+	await db.exec(
+		`insert into App.${table} (${columns.join(', ')})
+			${now === undefined ? '' : 'with context now = ?'}
+			values (${columns.map(() => '?').join(', ')})`,
+		[...(now === undefined ? [] : [now]), ...Object.values(stored)],
 	);
-	return row.Sig as string;
 }
 
 /**
@@ -169,6 +211,7 @@ async function expectRefusedBy(run: () => Promise<unknown>, constraint: string):
 	expect(message, `expected a ${constraint} refusal, but the statement succeeded`).not.toBeNull();
 	expect(message).toContain(`CHECK constraint failed: ${constraint}`);
 }
+
 /** Run `fn` inside one explicit transaction, rolling back on failure. */
 async function inTransaction(db: Database, fn: () => Promise<void>): Promise<void> {
 	await db.beginTransaction();
@@ -183,6 +226,27 @@ async function inTransaction(db: Database, fn: () => Promise<void>): Promise<voi
 		}
 		throw error;
 	}
+}
+
+/**
+ * Seat a participant with `invite`. Participant and UsedInvitation go in ONE
+ * transaction: each table's constraint requires the other's row, so neither can be
+ * written first on its own.
+ */
+async function joinWith(db: Database, invite: KeyPair, id: string, name: string, canInvite: boolean): Promise<void> {
+	await inTransaction(db, async () => {
+		await insertSigned(db, 'Participant', { Id: id, Name: name, CanInvite: canInvite, Revision: 0 }, invite);
+		await insertSigned(db, 'UsedInvitation', { Key: invite.publicKey, ParticipantId: id }, invite);
+	});
+}
+
+/** Write `row` over the participant's stored row, signed by `signer`. */
+async function rename(db: Database, row: SignedRow<'Participant'>, signer: KeyPair): Promise<void> {
+	const signature = await signRow(db, 'Participant', row, signer.privateKey);
+	await db.exec(
+		'update App.Participant set Name = ?, Revision = ?, SignerKey = ?, Signature = ? where Id = ?',
+		[row.Name, row.Revision, signer.publicKey, signature, row.Id],
+	);
 }
 
 /** What `seedChat` leaves behind, for the caller to sign follow-on writes with. */
@@ -212,98 +276,59 @@ async function seedChat(chatDb: Database): Promise<SeededChat> {
 	const invite1 = newKeyPair();
 	const invite2 = newKeyPair();
 
-	// ── Bootstrap ─────────────────────────────────────────────────────────────
-	// The first invitation is unsigned: no participant exists yet to sign it. A
-	// CHECK sees the row it is judging, so this only passes because
-	// `Invitation.InsertValid` tests the COMMITTED invitation/participant counts
-	// against zero rather than asking `not exists (select 1 from Invitation)` —
-	// which is false even for row one.
-	await chatDb.exec(
-		`insert into App.Invitation (Key, OneTime, CanInvite)
-			with context ParticipantKey = null, ParticipantSignature = null
-			values (?, true, true)`,
-		[invite1.publicKey],
-	);
+	// The first invitation signs itself: no participant exists yet to sign it. A CHECK
+	// sees the row it is judging, so this only passes because `Invitation.InsertValid`
+	// tests the COMMITTED invitation count against zero rather than asking
+	// `not exists (select 1 from Invitation)`, which is false even for row one.
+	await insertSigned(chatDb, 'Invitation', { Key: invite1.publicKey, OneTime: true, CanInvite: true }, invite1);
 
-	// The founding participant, likewise unsigned, redeeming the bootstrap
-	// invitation. Participant and UsedInvitation go in ONE transaction: each table's
-	// constraint requires the other's row, so neither can be written first on its
-	// own. The redemption itself IS signed — `UsedInvitation.RedemptionAuthorized`
-	// demands the invitation's own private key over digest(Key, ParticipantId),
-	// bootstrap or not.
-	const m1RedemptionSig = await signDigest(chatDb, '?, ?', [invite1.publicKey, 'm1'], invite1.privateKey);
-	await inTransaction(chatDb, async () => {
-		await chatDb.exec(
-			`insert into App.Participant (Id, Name, CanInvite)
-				with context InvitationKey = null, InvitationSignature = null, ParticipantKey = null, ParticipantSignature = null
-				values ('m1', 'Alice', true)`,
-		);
-		await chatDb.exec(
-			`insert into App.UsedInvitation (Key, ParticipantId)
-				with context InvitationSignature = ?
-				values (?, ?)`,
-			[m1RedemptionSig, invite1.publicKey, 'm1'],
-		);
-	});
+	await joinWith(chatDb, invite1, 'm1', 'Alice', true);
 
-	// ── The founder's first key ───────────────────────────────────────────────
 	// A participant's FIRST key is vouched for by the invitation they joined under
-	// (`ParticipantKey.InsertValid`, first branch): the invitation's private key signs
-	// digest(ParticipantId, Key).
-	const m1FirstKeySig = await signDigest(chatDb, '?, ?', ['m1', founderKey.publicKey], invite1.privateKey);
-	await chatDb.exec(
-		`insert into App.ParticipantKey (ParticipantId, Key)
-			with context InvitationKey = ?, InvitationSignature = ?, ParticipantKey = null, ParticipantSignature = null
-			values ('m1', ?)`,
-		[invite1.publicKey, m1FirstKeySig, founderKey.publicKey],
-	);
+	// (`ParticipantKey.InsertValid`, first branch).
+	await insertSigned(chatDb, 'ParticipantKey', { ParticipantId: 'm1', Key: founderKey.publicKey }, invite1);
 
-	// ── Messages 0..2, signed by the founder ──────────────────────────────────
 	const nowMs = Date.now();
 	const now = await canonicalNow(chatDb, nowMs);
 	for (const [id, content] of [[0, 'hello'], [1, 'replying'], [2, 'third']] as const) {
-		const sig = await signDigest(chatDb, '?, ?, ?', [id, 'm1', content], founderKey.privateKey);
-		await chatDb.exec(
-			`insert into App.Message (Id, Timestamp, ParticipantId, Content)
-				with context ParticipantKey = ?, ParticipantSignature = ?, now = ?
-				values (?, ?, 'm1', ?)`,
-			[founderKey.publicKey, sig, now, id, now, content],
-		);
+		await insertSigned(chatDb, 'Message', { Id: id, Timestamp: now, ParticipantId: 'm1', Content: content }, founderKey, now);
 	}
 
-	// ── An attachment and a response, signed by their message's author ────────
-	const attachmentContent = new Uint8Array([1, 2, 3]);
-	const attachSig = await signDigest(
-		chatDb, '?, ?, ?, ?, ?', [0, 0, 'text/plain', 'note.txt', attachmentContent], founderKey.privateKey,
-	);
-	await chatDb.exec(
-		`insert into App.Attachment (MessageId, Sequence, Timestamp, Type, Filename, Content)
-			with context now = ?, ParticipantKey = ?, ParticipantSignature = ?
-			values (0, 0, ?, 'text/plain', 'note.txt', ?)`,
-		[now, founderKey.publicKey, attachSig, now, attachmentContent],
-	);
-	const responseSig = await signDigest(chatDb, '?, ?', [0, 1], founderKey.privateKey);
-	await chatDb.exec(
-		`insert into App.Response (OriginalId, ResponseId)
-			with context ParticipantKey = ?, ParticipantSignature = ?
-			values (0, 1)`,
-		[founderKey.publicKey, responseSig],
-	);
+	await insertSigned(chatDb, 'Attachment', {
+		MessageId: 0, Sequence: 0, Timestamp: now, Type: 'text/plain', Filename: 'note.txt', Content: new Uint8Array([1, 2, 3]),
+	}, founderKey, now);
+	await insertSigned(chatDb, 'Response', { OriginalId: 0, ResponseId: 1 }, founderKey);
 
-	// ── A second, participant-signed invitation, left unspent ─────────────────
-	// The digest covers the NEW invitation's own (Key, OneTime, CanInvite). Before
-	// the repair those names bound to the INVITING participant's key and CanInvite flag
-	// (both are columns of the constraint subquery's own `from` clause), so no
-	// correctly produced signature could ever match.
-	const invite2Sig = await signDigest(chatDb, '?, true, false', [invite2.publicKey], founderKey.privateKey);
-	await chatDb.exec(
-		`insert into App.Invitation (Key, OneTime, CanInvite)
-			with context ParticipantKey = ?, ParticipantSignature = ?
-			values (?, true, false)`,
-		[founderKey.publicKey, invite2Sig, invite2.publicKey],
-	);
+	// A second, participant-signed invitation, left unspent.
+	await insertSigned(chatDb, 'Invitation', { Key: invite2.publicKey, OneTime: true, CanInvite: false }, founderKey);
 
 	return { founderKey, invite1, invite2, now, nowMs };
+}
+
+/** Whether each stored row of `table` verifies, from its own columns. */
+async function storedRowsVerify(db: Database, table: SignedTable): Promise<SqlValue[]> {
+	const rows = await selectAll(
+		db, `select verify(${digestSql(table, column => column)}, Signature, SignerKey, 'ed25519') as Valid from App.${table}`,
+	);
+	return rows.map(row => row.Valid!);
+}
+
+/**
+ * Run the `MessageProof` view's own query over message 0 with some columns replaced by
+ * the given SQL expressions, by shadowing the two tables it reads. This judges the view
+ * the schema ships, not a copy of its digest.
+ */
+async function proveAlteredMessage(db: Database, altered: Record<string, string>): Promise<Record<string, SqlValue>> {
+	const view = db.schemaManager.getSchema('App')?.getView('MessageProof');
+	expect(view, 'the MessageProof view').toBeDefined();
+	const viewQuery = view!.sql.replace(/^create\s+view\s+.*?\s+as\s+/is, '');
+	const columns = [...SIGNED_TABLES.Message.covered, 'SignerKey', 'Signature'].map(c => `${altered[c] ?? c} as ${c}`);
+	return await evalOne(
+		db,
+		`with Message as (select ${columns.join(', ')} from App.Message where Id = 0),
+			ParticipantKey as (select * from App.ParticipantKey)
+			${viewQuery}`,
+	);
 }
 
 describe('Chat reference schemas (write-through e2e)', () => {
@@ -319,40 +344,39 @@ describe('Chat reference schemas (write-through e2e)', () => {
 
 	afterEach(async () => {
 		try {
-			if (result) {
-				await result.shutdown();
-				result = null;
-			}
+			await disconnect();
 		} catch (err) {
-			console.error('shutdown error in afterEach:', err);
-		}
-		try {
-			if (db) {
-				db.close();
-				db = null;
-			}
-		} catch (err) {
-			console.error('db.close error in afterEach:', err);
-		}
-		// The opener closes: the connection closes no store it was handed, and the directory's write
-		// log and lock are released here so the removal below can take the directory away.
-		try {
-			if (storage) {
-				await storage.close();
-				storage = null;
-			}
-		} catch (err) {
-			console.error('storage.close error in afterEach:', err);
+			console.error('disconnect error in afterEach:', err);
 		}
 		await fs.rm(storageDir, { recursive: true, force: true });
 	});
 
+	/**
+	 * Close whatever is open. The connection closes no store it was handed, and the
+	 * directory's write log and lock are released only when the storage closes, which is
+	 * what lets a reconnect read the directory afresh and the cleanup remove it.
+	 */
+	async function disconnect(): Promise<void> {
+		try {
+			await result?.shutdown();
+		} finally {
+			result = null;
+			try {
+				await db?.close();
+			} finally {
+				db = null;
+				await storage?.close();
+				storage = null;
+			}
+		}
+	}
+
 	/** Open a strand whose sApp schema is the given `.qsql` body. */
-	async function connectWithSchema(schema: string): Promise<Database> {
+	async function connectWithSchema(schema: string, strandId: string = randomUUID()): Promise<Database> {
 		storage = fileNodeStorage(storageDir);
 		db = new Database();
 		result = await connectToStrand(db, {
-			strandId: randomUUID(),
+			strandId,
 			transactor: 'local',
 			storage,
 			schema,
@@ -391,94 +415,72 @@ describe('Chat reference schemas (write-through e2e)', () => {
 		const staleNow = await canonicalNow(chatDb, nowMs - 60 * 60 * 1000);
 
 		// ── A signed self-rename ──────────────────────────────────────────────────
-		const renameSig = await signDigest(chatDb, '?, ?, true', ['m1', 'Alicia'], founderKey.privateKey);
-		// `with context` on an UPDATE goes before `set` or after `where`, never between.
-		await chatDb.exec(
-			`update App.Participant set Name = ? where Id = ?
-				with context InvitationKey = null, InvitationSignature = null, ParticipantKey = ?, ParticipantSignature = ?`,
-			['Alicia', 'm1', founderKey.publicKey, renameSig],
-		);
+		const alicia = { Id: 'm1', Name: 'Alicia', CanInvite: true, Revision: 1 };
+		await rename(chatDb, alicia, founderKey);
 		const renamed = await evalOne(chatDb, 'select Name from App.Participant where Id = ?', ['m1']);
 		expect(renamed.Name).toBe('Alicia');
 
-		// A rename signed with the WRONG key is refused — proof the verify(...) gate is
-		// doing work rather than passing everything.
+		// The signature is stored where every member can read it, so the same rename can
+		// be written again by anyone. `Revision` has moved on, and refuses it.
+		await expectRefusedBy(() => rename(chatDb, alicia, founderKey), 'UpdateValid');
+
+		// A rename that names the founder's key but was signed with another is refused —
+		// proof the verify(...) gate is doing work rather than passing everything.
 		const impostor = newKeyPair();
-		const forgedSig = await signDigest(chatDb, '?, ?, true', ['m1', 'Mallory'], impostor.privateKey);
 		await expectRefusedBy(
-			() => chatDb.exec(
-				`update App.Participant set Name = ? where Id = ?
-					with context InvitationKey = null, InvitationSignature = null, ParticipantKey = ?, ParticipantSignature = ?`,
-				['Mallory', 'm1', founderKey.publicKey, forgedSig],
+			() => rename(
+				chatDb,
+				{ Id: 'm1', Name: 'Mallory', CanInvite: true, Revision: 2 },
+				{ privateKey: impostor.privateKey, publicKey: founderKey.publicKey },
 			),
-			'UpdateValid',
+			'SignatureValid',
 		);
 
 		// ── Message refusals ──────────────────────────────────────────────────────
 		// Id = 5 over a gap is refused by the gapless IdValid rule, even though the
 		// signature is perfectly good.
-		const msg5Sig = await signDigest(chatDb, '?, ?, ?', [5, 'm1', 'skipped ahead'], founderKey.privateKey);
 		await expectRefusedBy(
-			() => chatDb.exec(
-				`insert into App.Message (Id, Timestamp, ParticipantId, Content)
-					with context ParticipantKey = ?, ParticipantSignature = ?, now = ?
-					values (5, ?, 'm1', 'skipped ahead')`,
-				[founderKey.publicKey, msg5Sig, now, now],
-			),
+			() => insertSigned(chatDb, 'Message', { Id: 5, Timestamp: now, ParticipantId: 'm1', Content: 'skipped ahead' }, founderKey, now),
 			'IdValid',
 		);
 		// A message whose timestamp is an hour off the collective clock is refused, even
-		// though its Id is next in sequence and its signature is good — the signature
-		// covers (Id, ParticipantId, Content) and never the timestamp.
-		const msg3Sig = await signDigest(chatDb, '?, ?, ?', [3, 'm1', 'time traveller'], founderKey.privateKey);
+		// though its Id is next in sequence and its signature covers that timestamp.
 		await expectRefusedBy(
-			() => chatDb.exec(
-				`insert into App.Message (Id, Timestamp, ParticipantId, Content)
-					with context ParticipantKey = ?, ParticipantSignature = ?, now = ?
-					values (3, ?, 'm1', 'time traveller')`,
-				[founderKey.publicKey, msg3Sig, now, staleNow],
-			),
+			() => insertSigned(chatDb, 'Message', { Id: 3, Timestamp: staleNow, ParticipantId: 'm1', Content: 'time traveller' }, founderKey, now),
 			'TimeValid',
 		);
 		expect(await selectCount(chatDb, 'select count(*) as c from App.Message')).toBe(3);
 
 		// ── Attachment refusals, and the digest-over-NULL positive ────────────────
-		// The referential and clock constraints are declared AHEAD of
-		// AttachmentAuthorized, so these two report the specific rule, not a generic
-		// authorization failure.
+		// `SignatureValid` runs at the write, ahead of every deferred constraint, so each
+		// refusal here and below needs a good signature to reach the rule it is about.
+		// `MessageExists` is declared AHEAD of `AttachmentAuthorized`, so it reports the
+		// specific rule, not a generic authorization failure.
+		const textAttachment = { Timestamp: now, Type: 'text/plain', Filename: null };
 		await expectRefusedBy(
-			() => chatDb.exec(
-				`insert into App.Attachment (MessageId, Sequence, Timestamp, Type, Filename, Content)
-					with context now = ?, ParticipantKey = null, ParticipantSignature = null
-					values (99, 0, ?, 'text/plain', null, ?)`,
-				[now, now, new Uint8Array([1])],
-			),
+			() => insertSigned(chatDb, 'Attachment', { ...textAttachment, MessageId: 99, Sequence: 0, Content: new Uint8Array([1]) }, founderKey, now),
 			'MessageExists',
 		);
-		// An attachment whose timestamp is an hour off the collective clock is refused by
-		// the `TimeValid` window `Attachment` gained alongside `Message`'s.
 		await expectRefusedBy(
-			() => chatDb.exec(
-				`insert into App.Attachment (MessageId, Sequence, Timestamp, Type, Filename, Content)
-					with context now = ?, ParticipantKey = null, ParticipantSignature = null
-					values (0, 1, ?, 'text/plain', null, ?)`,
-				[now, staleNow, new Uint8Array([1])],
+			() => insertSigned(
+				chatDb,
+				'Attachment',
+				{ ...textAttachment, MessageId: 0, Sequence: 1, Timestamp: staleNow, Content: new Uint8Array([1]) },
+				founderKey,
+				now,
 			),
 			'TimeValid',
 		);
 		// A signed attachment with a NULL Filename is ACCEPTED: `digest` tags SQL NULL
-		// as its own canonical field rather than propagating it, so the signer's
-		// digest(?, ?, ?, null-bound, ?) and the constraint's digest(new.Filename)
-		// agree. This is the one field framing the seeded attachment cannot cover.
-		const nullFileContent = new Uint8Array([4, 5, 6]);
-		const nullFileSig = await signDigest(
-			chatDb, '?, ?, ?, ?, ?', [1, 0, 'text/plain', null, nullFileContent], founderKey.privateKey,
-		);
-		await chatDb.exec(
-			`insert into App.Attachment (MessageId, Sequence, Timestamp, Type, Filename, Content)
-				with context now = ?, ParticipantKey = ?, ParticipantSignature = ?
-				values (1, 0, ?, 'text/plain', null, ?)`,
-			[now, founderKey.publicKey, nullFileSig, now, nullFileContent],
+		// as its own canonical field rather than propagating it, so the signer's bound
+		// null and the constraint's new.Filename agree. This is the one field framing the
+		// seeded attachment cannot cover.
+		await insertSigned(
+			chatDb,
+			'Attachment',
+			{ ...textAttachment, MessageId: 1, Sequence: 0, Content: new Uint8Array([4, 5, 6]) },
+			founderKey,
+			now,
 		);
 		expect(await selectCount(chatDb, 'select count(*) as c from App.Attachment')).toBe(2);
 
@@ -486,75 +488,40 @@ describe('Chat reference schemas (write-through e2e)', () => {
 		// Both ends of a Response must name a real message; the referential rules are
 		// declared ahead of ResponseAuthorized and win the report.
 		await expectRefusedBy(
-			() => chatDb.exec(
-				`insert into App.Response (OriginalId, ResponseId)
-					with context ParticipantKey = null, ParticipantSignature = null
-					values (99, 2)`,
-			),
+			() => insertSigned(chatDb, 'Response', { OriginalId: 99, ResponseId: 2 }, founderKey),
 			'OriginalExists',
 		);
 		await expectRefusedBy(
-			() => chatDb.exec(
-				`insert into App.Response (OriginalId, ResponseId)
-					with context ParticipantKey = null, ParticipantSignature = null
-					values (0, 42)`,
-			),
+			() => insertSigned(chatDb, 'Response', { OriginalId: 0, ResponseId: 42 }, founderKey),
 			'ResponseExists',
 		);
 
 		// ── Additional device keys ────────────────────────────────────────────────
 		// A second key for 'm1', signed by a key the participant ALREADY holds
 		// (`ParticipantKey.InsertValid`, second branch), is accepted.
-		const m1Device = newKeyPair();
-		const deviceSig = await signDigest(chatDb, '?, ?', ['m1', m1Device.publicKey], founderKey.privateKey);
-		await chatDb.exec(
-			`insert into App.ParticipantKey (ParticipantId, Key)
-				with context InvitationKey = null, InvitationSignature = null, ParticipantKey = ?, ParticipantSignature = ?
-				values ('m1', ?)`,
-			[founderKey.publicKey, deviceSig, m1Device.publicKey],
-		);
+		await insertSigned(chatDb, 'ParticipantKey', { ParticipantId: 'm1', Key: newKeyPair().publicKey }, founderKey);
 		expect(await selectCount(chatDb, "select count(*) as c from App.ParticipantKey where ParticipantId = 'm1'")).toBe(2);
 
 		// A brand-new key vouching for ITSELF is refused: the second branch reads the
 		// existing key from `committed.ParticipantKey`, where the in-flight row is not yet
 		// visible.
 		const selfVoucher = newKeyPair();
-		const selfVouchSig = await signDigest(chatDb, '?, ?', ['m1', selfVoucher.publicKey], selfVoucher.privateKey);
 		await expectRefusedBy(
-			() => chatDb.exec(
-				`insert into App.ParticipantKey (ParticipantId, Key)
-					with context InvitationKey = null, InvitationSignature = null, ParticipantKey = ?, ParticipantSignature = ?
-					values ('m1', ?)`,
-				[selfVoucher.publicKey, selfVouchSig, selfVoucher.publicKey],
-			),
+			() => insertSigned(chatDb, 'ParticipantKey', { ParticipantId: 'm1', Key: selfVoucher.publicKey }, selfVoucher),
 			'InsertValid',
 		);
 
 		// A spent invitation secret is NOT a permanent credential: the first-key
 		// branch is closed once any key is committed for the participant, so invite1
 		// cannot add 'm1' a further key.
-		const extraKey = newKeyPair();
-		const spentInviteKeySig = await signDigest(chatDb, '?, ?', ['m1', extraKey.publicKey], invite1.privateKey);
 		await expectRefusedBy(
-			() => chatDb.exec(
-				`insert into App.ParticipantKey (ParticipantId, Key)
-					with context InvitationKey = ?, InvitationSignature = ?, ParticipantKey = null, ParticipantSignature = null
-					values ('m1', ?)`,
-				[invite1.publicKey, spentInviteKeySig, extraKey.publicKey],
-			),
+			() => insertSigned(chatDb, 'ParticipantKey', { ParticipantId: 'm1', Key: newKeyPair().publicKey }, invite1),
 			'InsertValid',
 		);
 
 		// ── An invitation signed by a non-participant is refused ──────────────────
-		const rogueInvite = newKeyPair();
-		const rogueSig = await signDigest(chatDb, '?, true, false', [rogueInvite.publicKey], impostor.privateKey);
 		await expectRefusedBy(
-			() => chatDb.exec(
-				`insert into App.Invitation (Key, OneTime, CanInvite)
-					with context ParticipantKey = ?, ParticipantSignature = ?
-					values (?, true, false)`,
-				[impostor.publicKey, rogueSig, rogueInvite.publicKey],
-			),
+			() => insertSigned(chatDb, 'Invitation', { Key: newKeyPair().publicKey, OneTime: true, CanInvite: false }, impostor),
 			'InsertValid',
 		);
 		expect(await selectCount(chatDb, 'select count(*) as c from App.Invitation')).toBe(2);
@@ -562,33 +529,12 @@ describe('Chat reference schemas (write-through e2e)', () => {
 		// ── The second participant joins ──────────────────────────────────────────
 		// The joiner's row is signed with the INVITATION's private key — possession of
 		// the invite secret is what admits them — and so is the redemption itself.
-		const m2Sig = await signDigest(chatDb, '?, ?, false', ['m2', 'Bob'], invite2.privateKey);
-		const m2RedemptionSig = await signDigest(chatDb, '?, ?', [invite2.publicKey, 'm2'], invite2.privateKey);
-		await inTransaction(chatDb, async () => {
-			await chatDb.exec(
-				`insert into App.Participant (Id, Name, CanInvite)
-					with context InvitationKey = ?, InvitationSignature = ?, ParticipantKey = null, ParticipantSignature = null
-					values ('m2', 'Bob', false)`,
-				[invite2.publicKey, m2Sig],
-			);
-			await chatDb.exec(
-				`insert into App.UsedInvitation (Key, ParticipantId)
-					with context InvitationSignature = ?
-					values (?, ?)`,
-				[m2RedemptionSig, invite2.publicKey, 'm2'],
-			);
-		});
+		await joinWith(chatDb, invite2, 'm2', 'Bob', false);
 		expect(await selectCount(chatDb, 'select count(*) as c from App.Participant')).toBe(2);
 
 		// 'm2''s first key, vouched for by the invitation it joined under.
 		const m2Key = newKeyPair();
-		const m2KeySig = await signDigest(chatDb, '?, ?', ['m2', m2Key.publicKey], invite2.privateKey);
-		await chatDb.exec(
-			`insert into App.ParticipantKey (ParticipantId, Key)
-				with context InvitationKey = ?, InvitationSignature = ?, ParticipantKey = null, ParticipantSignature = null
-				values ('m2', ?)`,
-			[invite2.publicKey, m2KeySig, m2Key.publicKey],
-		);
+		await insertSigned(chatDb, 'ParticipantKey', { ParticipantId: 'm2', Key: m2Key.publicKey }, invite2);
 
 		// ── Cross-participant forgery ─────────────────────────────────────────────
 		// 'm2' holds a perfectly good REGISTERED key — and still cannot write in
@@ -596,36 +542,16 @@ describe('Chat reference schemas (write-through e2e)', () => {
 		// unregistered): each authorization constraint must bind the signer to the
 		// AUTHOR, not merely to "some participant". A constraint that degraded to the
 		// latter would pass the sweep and every author-signed positive above.
-		const forgedMsgSig = await signDigest(chatDb, '?, ?, ?', [3, 'm1', 'forged as alice'], m2Key.privateKey);
 		await expectRefusedBy(
-			() => chatDb.exec(
-				`insert into App.Message (Id, Timestamp, ParticipantId, Content)
-					with context ParticipantKey = ?, ParticipantSignature = ?, now = ?
-					values (3, ?, 'm1', 'forged as alice')`,
-				[m2Key.publicKey, forgedMsgSig, now, now],
-			),
+			() => insertSigned(chatDb, 'Message', { Id: 3, Timestamp: now, ParticipantId: 'm1', Content: 'forged as alice' }, m2Key, now),
 			'MessageAuthorized',
 		);
-		const forgedAttachSig = await signDigest(
-			chatDb, '?, ?, ?, ?, ?', [0, 5, 'text/plain', null, new Uint8Array([7])], m2Key.privateKey,
-		);
 		await expectRefusedBy(
-			() => chatDb.exec(
-				`insert into App.Attachment (MessageId, Sequence, Timestamp, Type, Filename, Content)
-					with context now = ?, ParticipantKey = ?, ParticipantSignature = ?
-					values (0, 5, ?, 'text/plain', null, ?)`,
-				[now, m2Key.publicKey, forgedAttachSig, now, new Uint8Array([7])],
-			),
+			() => insertSigned(chatDb, 'Attachment', { ...textAttachment, MessageId: 0, Sequence: 5, Content: new Uint8Array([7]) }, m2Key, now),
 			'AttachmentAuthorized',
 		);
-		const forgedResponseSig = await signDigest(chatDb, '?, ?', [0, 2], m2Key.privateKey);
 		await expectRefusedBy(
-			() => chatDb.exec(
-				`insert into App.Response (OriginalId, ResponseId)
-					with context ParticipantKey = ?, ParticipantSignature = ?
-					values (0, 2)`,
-				[m2Key.publicKey, forgedResponseSig],
-			),
+			() => insertSigned(chatDb, 'Response', { OriginalId: 0, ResponseId: 2 }, m2Key),
 			'ResponseAuthorized',
 		);
 
@@ -633,27 +559,8 @@ describe('Chat reference schemas (write-through e2e)', () => {
 		// `invite2` is OneTime and already spent by 'm2'. `UsedInvitation.ValidUsage` must
 		// compare its redemption count against a limit; the bare `count(1)` it used to
 		// carry is truthy on every redemption, which made a one-time invite reusable
-		// forever. The redemption is correctly signed so the refusal can only be
-		// ValidUsage, not RedemptionAuthorized.
-		const m3Sig = await signDigest(chatDb, '?, ?, false', ['m3', 'Carol'], invite2.privateKey);
-		const m3RedemptionSig = await signDigest(chatDb, '?, ?', [invite2.publicKey, 'm3'], invite2.privateKey);
-		await expectRefusedBy(
-			() => inTransaction(chatDb, async () => {
-				await chatDb.exec(
-					`insert into App.Participant (Id, Name, CanInvite)
-						with context InvitationKey = ?, InvitationSignature = ?, ParticipantKey = null, ParticipantSignature = null
-						values ('m3', 'Carol', false)`,
-					[invite2.publicKey, m3Sig],
-				);
-				await chatDb.exec(
-					`insert into App.UsedInvitation (Key, ParticipantId)
-						with context InvitationSignature = ?
-						values (?, ?)`,
-					[m3RedemptionSig, invite2.publicKey, 'm3'],
-				);
-			}),
-			'ValidUsage',
-		);
+		// forever.
+		await expectRefusedBy(() => joinWith(chatDb, invite2, 'm3', 'Carol', false), 'ValidUsage');
 		expect(await selectCount(chatDb, 'select count(*) as c from App.Participant')).toBe(2);
 		expect(await selectCount(chatDb, 'select count(*) as c from App.UsedInvitation')).toBe(2);
 
@@ -662,28 +569,48 @@ describe('Chat reference schemas (write-through e2e)', () => {
 		// `Participant M ... and M.CanInvite`). 'm2' joined through a
 		// `CanInvite = false` invitation, so it holds none and is refused even for an
 		// invitation that would itself grant nothing.
-		const m2InviteAttempt = newKeyPair();
-		const m2InviteSig = await signDigest(chatDb, '?, true, false', [m2InviteAttempt.publicKey], m2Key.privateKey);
 		await expectRefusedBy(
-			() => chatDb.exec(
-				`insert into App.Invitation (Key, OneTime, CanInvite)
-					with context ParticipantKey = ?, ParticipantSignature = ?
-					values (?, true, false)`,
-				[m2Key.publicKey, m2InviteSig, m2InviteAttempt.publicKey],
-			),
+			() => insertSigned(chatDb, 'Invitation', { Key: newKeyPair().publicKey, OneTime: true, CanInvite: false }, m2Key),
 			'InsertValid',
 		);
 
 		// ── Participants are never deleted ────────────────────────────────────────
 		await expectRefusedBy(
-			() => chatDb.exec(
-				`delete from App.Participant where Id = ?
-					with context InvitationKey = null, InvitationSignature = null, ParticipantKey = null, ParticipantSignature = null`,
-				['m2'],
-			),
+			() => chatDb.exec('delete from App.Participant where Id = ?', ['m2']),
 			'CantDelete',
 		);
 		expect(await selectCount(chatDb, 'select count(*) as c from App.Participant')).toBe(2);
+	});
+
+	it('verifies a stored row from its columns alone, and fails it when any of them changes', async () => {
+		const schema = await loadChatSchemaBody();
+		const strandId = randomUUID();
+		await seedChat(await connectWithSchema(schema, strandId));
+		await disconnect();
+		const chatDb = await connectWithSchema(schema, strandId);
+
+		expect(await selectAll(chatDb, 'select * from App.MessageProof order by Id')).toEqual(
+			[0, 1, 2].map(Id => ({ Id, SignatureValid: true, KeyRegistered: true })),
+		);
+		// The column types `Message` does not have: booleans, and a blob.
+		expect(await storedRowsVerify(chatDb, 'Invitation')).toEqual([true, true]);
+		expect(await storedRowsVerify(chatDb, 'Attachment')).toEqual([true]);
+
+		// Stored rows cannot be edited, so the view's own query is run over a copy of
+		// message 0 instead. The unaltered copy is the control.
+		expect(await proveAlteredMessage(chatDb, {})).toEqual({ Id: 0, SignatureValid: true, KeyRegistered: true });
+		const alterations = {
+			Id: 'Id + 1',
+			Timestamp: "datetime(Timestamp, '+1 second')",
+			ParticipantId: "'m2'",
+			Content: "Content || '!'",
+			SignerKey: `'${newKeyPair().publicKey}'`,
+			Signature: '(select Signature from App.Message where Id = 1)',
+		};
+		for (const [column, altered] of Object.entries(alterations)) {
+			const proof = await proveAlteredMessage(chatDb, { [column]: altered });
+			expect(proof.SignatureValid, `SignatureValid with ${column} altered`).toBe(false);
+		}
 	});
 
 	it('refuses an unauthenticated insert, update and delete on every declared table', async () => {
@@ -692,86 +619,67 @@ describe('Chat reference schemas (write-through e2e)', () => {
 
 		// The attacker holds a real key pair and signs everything correctly — with a
 		// key no participant has registered. "Unauthenticated" means unauthorized by the
-		// schema, not malformed.
+		// schema, not malformed: a bad signature would be refused by `SignatureValid`
+		// before the authorization constraint each insert cell is about.
 		const attacker = newKeyPair();
-		const attackerMsgSig = await signDigest(chatDb, '?, ?, ?', [3, 'm1', 'forged'], attacker.privateKey);
 
 		interface SweepCell {
 			constraint: string;
-			sql: string;
-			params?: SqlValue[];
+			run: () => Promise<void>;
 		}
 		// Every cell must be refused BY A NAMED CONSTRAINT. There is deliberately no
 		// "expected to succeed" escape hatch: if a future change makes one of these
 		// cells acceptable, re-examine the schema before touching this test.
 		//
-		// `Message` and `Attachment` declare NOT NULL context variables, so their
-		// insert/update cells supply them (junk values for the signature pair) —
-		// otherwise the statement is refused for the missing variable before any
-		// CHECK runs and the cell would prove nothing about the constraints.
-		// Deletes carry no new row, reference no context, and need none.
+		// `Message` and `Attachment` updates must supply `now`: `TimeValid` reads the NOT
+		// NULL context variable, so without it the statement is refused for the missing
+		// variable before InsertOnly ever runs. Deletes carry no new row and need none.
 		const cells: Record<string, Record<'insert' | 'update' | 'delete', SweepCell>> = {
 			Invitation: {
 				insert: {
+					// Self-signed, as the first invitation is — but one is already committed.
 					constraint: 'InsertValid',
-					sql: `insert into App.Invitation (Key, OneTime, CanInvite)
-						with context ParticipantKey = null, ParticipantSignature = null
-						values (?, true, true)`,
-					params: [attacker.publicKey],
+					run: () => insertSigned(chatDb, 'Invitation', { Key: attacker.publicKey, OneTime: true, CanInvite: true }, attacker),
 				},
 				update: {
 					constraint: 'InsertOnly',
-					sql: `update App.Invitation set CanInvite = false where Key = ?
-						with context ParticipantKey = null, ParticipantSignature = null`,
-					params: [seed.invite2.publicKey],
+					run: () => chatDb.exec('update App.Invitation set CanInvite = true where Key = ?', [seed.invite2.publicKey]),
 				},
 				delete: {
 					constraint: 'InsertOnly',
-					sql: `delete from App.Invitation where Key = ?
-						with context ParticipantKey = null, ParticipantSignature = null`,
-					params: [seed.invite2.publicKey],
+					run: () => chatDb.exec('delete from App.Invitation where Key = ?', [seed.invite2.publicKey]),
 				},
 			},
 			UsedInvitation: {
 				insert: {
 					// Burning the unspent invite2 against an existing participant: ValidUsage
-					// and ParticipantValid both pass, so only the missing holder consent
-					// refuses it.
-					constraint: 'RedemptionAuthorized',
-					sql: `insert into App.UsedInvitation (Key, ParticipantId)
-						with context InvitationSignature = null
-						values (?, 'm1')`,
-					params: [seed.invite2.publicKey],
+					// and ParticipantValid would both pass, so only the invitation holder's
+					// missing consent refuses it. The one table where that is the signature
+					// check itself, because the signer is the row's own Key.
+					constraint: 'SignatureValid',
+					run: () => insertSigned(chatDb, 'UsedInvitation', { Key: seed.invite2.publicKey, ParticipantId: 'm1' }, attacker),
 				},
 				update: {
 					constraint: 'InsertOnly',
-					sql: `update App.UsedInvitation set ParticipantId = 'intruder' where Key = ?
-						with context InvitationSignature = null`,
-					params: [seed.invite1.publicKey],
+					run: () => chatDb.exec("update App.UsedInvitation set ParticipantId = 'intruder' where Key = ?", [seed.invite1.publicKey]),
 				},
 				delete: {
 					constraint: 'InsertOnly',
-					sql: `delete from App.UsedInvitation where Key = ?
-						with context InvitationSignature = null`,
-					params: [seed.invite1.publicKey],
+					run: () => chatDb.exec('delete from App.UsedInvitation where Key = ?', [seed.invite1.publicKey]),
 				},
 			},
 			Participant: {
 				insert: {
 					constraint: 'InsertValid',
-					sql: `insert into App.Participant (Id, Name, CanInvite)
-						with context InvitationKey = null, InvitationSignature = null, ParticipantKey = null, ParticipantSignature = null
-						values ('intruder', 'Eve', true)`,
+					run: () => insertSigned(chatDb, 'Participant', { Id: 'intruder', Name: 'Eve', CanInvite: true, Revision: 0 }, attacker),
 				},
 				update: {
 					constraint: 'UpdateValid',
-					sql: `update App.Participant set Name = 'tampered' where Id = 'm1'
-						with context InvitationKey = null, InvitationSignature = null, ParticipantKey = null, ParticipantSignature = null`,
+					run: () => rename(chatDb, { Id: 'm1', Name: 'tampered', CanInvite: true, Revision: 1 }, attacker),
 				},
 				delete: {
 					constraint: 'CantDelete',
-					sql: `delete from App.Participant where Id = 'm1'
-						with context InvitationKey = null, InvitationSignature = null, ParticipantKey = null, ParticipantSignature = null`,
+					run: () => chatDb.exec("delete from App.Participant where Id = 'm1'"),
 				},
 			},
 			ParticipantKey: {
@@ -779,21 +687,15 @@ describe('Chat reference schemas (write-through e2e)', () => {
 					// The hole that used to defeat the whole signature scheme: registering
 					// the attacker's key in 'm1''s name.
 					constraint: 'InsertValid',
-					sql: `insert into App.ParticipantKey (ParticipantId, Key)
-						with context InvitationKey = null, InvitationSignature = null, ParticipantKey = null, ParticipantSignature = null
-						values ('m1', ?)`,
-					params: [attacker.publicKey],
+					run: () => insertSigned(chatDb, 'ParticipantKey', { ParticipantId: 'm1', Key: attacker.publicKey }, attacker),
 				},
 				update: {
 					constraint: 'InsertOnly',
-					sql: `update App.ParticipantKey set Key = ? where ParticipantId = 'm1'
-						with context InvitationKey = null, InvitationSignature = null, ParticipantKey = null, ParticipantSignature = null`,
-					params: [attacker.publicKey],
+					run: () => chatDb.exec("update App.ParticipantKey set Key = ? where ParticipantId = 'm1'", [attacker.publicKey]),
 				},
 				delete: {
 					constraint: 'InsertOnly',
-					sql: `delete from App.ParticipantKey where ParticipantId = 'm1'
-						with context InvitationKey = null, InvitationSignature = null, ParticipantKey = null, ParticipantSignature = null`,
+					run: () => chatDb.exec("delete from App.ParticipantKey where ParticipantId = 'm1'"),
 				},
 			},
 			Message: {
@@ -801,62 +703,52 @@ describe('Chat reference schemas (write-through e2e)', () => {
 					// Gapless next Id, in-window timestamp, correctly signed — by a key no
 					// participant registered.
 					constraint: 'MessageAuthorized',
-					sql: `insert into App.Message (Id, Timestamp, ParticipantId, Content)
-						with context ParticipantKey = ?, ParticipantSignature = ?, now = ?
-						values (3, ?, 'm1', 'forged')`,
-					params: [attacker.publicKey, attackerMsgSig, seed.now, seed.now],
+					run: () => insertSigned(
+						chatDb, 'Message', { Id: 3, Timestamp: seed.now, ParticipantId: 'm1', Content: 'forged' }, attacker, seed.now,
+					),
 				},
 				update: {
 					constraint: 'InsertOnly',
-					sql: `update App.Message set Content = 'tampered' where Id = 0
-						with context ParticipantKey = ?, ParticipantSignature = ?, now = ?`,
-					params: [attacker.publicKey, attackerMsgSig, seed.now],
+					run: () => chatDb.exec("update App.Message set Content = 'tampered' where Id = 0 with context now = ?", [seed.now]),
 				},
 				delete: {
 					constraint: 'InsertOnly',
-					sql: 'delete from App.Message where Id = 2',
+					run: () => chatDb.exec('delete from App.Message where Id = 2'),
 				},
 			},
 			Attachment: {
 				insert: {
 					constraint: 'AttachmentAuthorized',
-					sql: `insert into App.Attachment (MessageId, Sequence, Timestamp, Type, Filename, Content)
-						with context now = ?, ParticipantKey = null, ParticipantSignature = null
-						values (0, 5, ?, 'text/plain', null, ?)`,
-					params: [seed.now, seed.now, new Uint8Array([9])],
+					run: () => insertSigned(chatDb, 'Attachment', {
+						MessageId: 0, Sequence: 5, Timestamp: seed.now, Type: 'text/plain', Filename: null, Content: new Uint8Array([9]),
+					}, attacker, seed.now),
 				},
 				update: {
-					// `now` must be supplied: `TimeValid` reads the NOT NULL context
-					// variable on update, so without it the statement is refused for the
-					// missing variable before InsertOnly ever runs.
 					constraint: 'InsertOnly',
-					sql: `update App.Attachment set Type = 'image/png' where MessageId = 0 and Sequence = 0
-						with context now = ?, ParticipantKey = null, ParticipantSignature = null`,
-					params: [seed.now],
+					run: () => chatDb.exec(
+						"update App.Attachment set Type = 'image/png' where MessageId = 0 and Sequence = 0 with context now = ?",
+						[seed.now],
+					),
 				},
 				delete: {
 					constraint: 'InsertOnly',
-					sql: 'delete from App.Attachment where MessageId = 0 and Sequence = 0',
+					run: () => chatDb.exec('delete from App.Attachment where MessageId = 0 and Sequence = 0'),
 				},
 			},
 			Response: {
 				insert: {
 					// Both ends name real messages, so the referential rules pass and the
-					// refusal is the missing authorship proof.
+					// refusal is the missing authorship.
 					constraint: 'ResponseAuthorized',
-					sql: `insert into App.Response (OriginalId, ResponseId)
-						with context ParticipantKey = null, ParticipantSignature = null
-						values (0, 2)`,
+					run: () => insertSigned(chatDb, 'Response', { OriginalId: 0, ResponseId: 2 }, attacker),
 				},
 				update: {
 					constraint: 'InsertOnly',
-					sql: `update App.Response set OriginalId = 1 where ResponseId = 1
-						with context ParticipantKey = null, ParticipantSignature = null`,
+					run: () => chatDb.exec('update App.Response set OriginalId = 1 where ResponseId = 1'),
 				},
 				delete: {
 					constraint: 'InsertOnly',
-					sql: `delete from App.Response where ResponseId = 1
-						with context ParticipantKey = null, ParticipantSignature = null`,
+					run: () => chatDb.exec('delete from App.Response where ResponseId = 1'),
 				},
 			},
 		};
@@ -880,7 +772,7 @@ describe('Chat reference schemas (write-through e2e)', () => {
 		for (const table of tables) {
 			for (const op of ['insert', 'update', 'delete'] as const) {
 				const cell = cells[table]![op];
-				await expectRefusedBy(() => chatDb.exec(cell.sql, cell.params ?? []), cell.constraint);
+				await expectRefusedBy(cell.run, cell.constraint);
 			}
 		}
 
