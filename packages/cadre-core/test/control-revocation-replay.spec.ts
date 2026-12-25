@@ -668,6 +668,26 @@ describe('Revocation: remove-then-replay resurrection is closed', () => {
     expect(await db.queryPeerRecord(peerId)).toEqual(published);
   }, 60_000);
 
+  it('CadrePeer: an owner re-vouch signed for another PeerId may not rename the row', async () => {
+    const peerId = '12D3KooWRenameTarget';
+    const { stamp } = await admitPeer(peerId);
+    const renamed = '12D3KooWRenamedTo';
+    const renameSig = signB64(founder, cadrePeerVoucherDigest(node.partyId, renamed, stamp));
+
+    await expectConstraintFailure(
+      rawDb.exec(
+        `update CadreControl.CadrePeer
+           with context OwnerKey = ?, Signature = ?
+           set PeerId = ?, VouchOwner = ?, VouchSig = ?
+           where PeerId = ?`,
+        [founder.publicKey, renameSig, renamed, founder.publicKey, renameSig, peerId],
+      ),
+      'AuthorizedUpdate',
+    );
+    expect(await db.queryCadrePeerStampId(peerId)).toBe(stamp);
+    expect(await cadrePeerRow(renamed)).toBeUndefined();
+  }, 60_000);
+
   // ── Removal is stamp-retirement, not an identity ban ───────────────────────
 
   it('OwnerKey: after removal, a re-add with a FRESH stamp and fresh signature succeeds', async () => {

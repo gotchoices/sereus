@@ -546,11 +546,13 @@ declare schema CadreControl {
         -- stands on the signature and its invitation is no longer consulted for it. The owner
         -- branch keeps what the machine itself declares (PublicKey, Multiaddr, Sig, Profile): the
         -- row's stored VouchSig is a valid re-vouch signature, so any machine holding the row can
-        -- take this branch. NOTE: it may still bump UpdatedAt (reauthorizeCadrePeer's re-broadcast
+        -- take this branch. Both branches keep PeerId: renaming a row would drop a machine with
+        -- no 'remove' signature and no tombstone.
+        -- NOTE: the owner branch may still bump UpdatedAt (reauthorizeCadrePeer's re-broadcast
         -- needs it), which on a self-published row leaves Sig unverifiable until the machine's
         -- next heartbeat re-signs past it; if that window ever matters, pin UpdatedAt here when
-        -- old.Sig is not null. StampId never
-        -- changes on update: an update that rotated it would leave the old stamp free and
+        -- old.Sig is not null.
+        -- StampId never changes on update: an update that rotated it would leave the old stamp free and
         -- untombstoned, so retiring a stamp is delete plus tombstone. The proof columns are
         -- compared null-safe: VouchSig and VouchUsage are null on one of the two row kinds, and a
         -- bare `new.X = old.X` over a null would let a self-publish fill the column in.
@@ -568,7 +570,8 @@ declare schema CadreControl {
                         new.Sig, new.PublicKey, 'ed25519')
             )
                 or (
-                    new.StampId = old.StampId
+                    new.PeerId = old.PeerId
+                    and new.StampId = old.StampId
                     and exists (select 1 from OwnerKey A where A.Key = context.OwnerKey and not exists (select 1 from Revocation R where R.TableName = 'OwnerKey' and R.StampId = A.StampId) and verify(digest('CadreControl.CadrePeer', 'vouch', party_id(), new.PeerId, new.StampId), context.Signature, A.Key, 'ed25519'))
                     and coalesce(new.VouchOwner, '') = context.OwnerKey
                     and coalesce(new.VouchSig, '') = context.Signature
