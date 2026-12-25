@@ -35,6 +35,11 @@ export * from './stream-counter.js';
 // Safe in the barrel: importing it instruments nothing unless `installWsLatency` is called
 // or one of its environment variables is set, and those are process-wide by intent.
 export * from './ws-latency.js';
+// The join-cost measurement's instruments (`scenarios/strand-join-cost-by-size`). None does
+// anything until it is called.
+export * from './ws-byte-counter.js';
+export * from './cpu-load.js';
+export * from './block-read-tally.js';
 export * from './event-loop-load.js';
 export * from './provider-process-orchestrator.js';
 // The provider's routes driven in-process (`inject`), with every body kept for the join scenarios' leak check.

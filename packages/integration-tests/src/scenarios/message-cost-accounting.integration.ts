@@ -234,6 +234,7 @@ import {
 	type InviteMember,
 	buildPartyDevice,
 	redeemWaitingForMember,
+	readCaller,
 } from '../harness/index.js'
 
 const SCHEMA = `
@@ -342,7 +343,7 @@ class Accounting {
 		entry.calls += 1
 		entry.blocks += ids.length
 		this.readsByNode.set(node, entry)
-		this.bump(this.readsByCaller, `${node}\t${asker()}`)
+		this.bump(this.readsByCaller, `${node}\t${readCaller()}`)
 		for (const id of ids) this.bump(this.blockHits, `${node} ${id}`)
 	}
 
@@ -412,23 +413,6 @@ class Accounting {
 		for (const [c, orig] of this.wrapped) c.newStream = orig
 		this.wrapped.clear()
 	}
-}
-
-/** The first cadre-core frames on the stack (async frames included), or the first non-library one. */
-function asker(): string {
-	const limit = Error.stackTraceLimit
-	Error.stackTraceLimit = 80
-	const stack = new Error().stack ?? ''
-	Error.stackTraceLimit = limit
-	const frames = stack.split('\n').slice(1).map(line => line.trim()).filter(line => !line.includes('integration.ts'))
-	const cadre = frames.filter(line => /cadre-core[/\\](dist|src)[/\\]/.test(line)).slice(0, 3)
-	const chosen = cadre.length ? cadre : [frames.find(line => !/@optimystic|optimystic[/\\]packages|@quereus|quereus[/\\]packages|node:internal|<anonymous>/.test(line)) ?? '?']
-	return chosen.map(frame => {
-		const named = frame.match(/at (?:async )?([\w.$<>]+) \(/)?.[1]
-		const file = frame.match(/([\w.-]+\.[mc]?[jt]s):(\d+)/)
-		const where = file ? `${file[1]}:${file[2]}` : '?'
-		return named && named.length > 2 ? named : `${named ?? ''}@${where}`
-	}).join(' < ')
 }
 
 function sum(m: Map<string, number>): number { return [...m.values()].reduce((a, b) => a + b, 0) }

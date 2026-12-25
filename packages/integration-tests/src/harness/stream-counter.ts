@@ -17,11 +17,38 @@
  */
 
 import type { Libp2p } from 'libp2p';
-import type { Connection } from '@libp2p/interface';
+import type { Connection, Stream } from '@libp2p/interface';
 
 export interface StreamTallyOptions {
 	/** Return true to leave a protocol out of the counts (default {@link isMaintenanceProtocol}). */
 	ignore?: (protocol: string) => boolean;
+}
+
+export interface StreamBytes {
+	sent: number;
+	received: number;
+}
+
+/**
+ * `onData` is how the muxer hands a stream what arrived. It is on `AbstractMessageStream`, which
+ * every libp2p stream extends, and not on the `Stream` interface. Reading it here and not from a
+ * `message` listener matters: a stream keeps its data until the first such listener is added, so
+ * a counting listener would take data that the protocol's own reader had not yet asked for.
+ */
+type MeteredStream = Stream & { onData(data: { readonly byteLength: number }): void };
+
+function meterStream(stream: Stream, add: (direction: keyof StreamBytes, bytes: number) => void): void {
+	const metered = stream as MeteredStream;
+	const send = metered.send.bind(metered);
+	const onData = metered.onData.bind(metered);
+	metered.send = (data) => {
+		add('sent', data.byteLength);
+		return send(data);
+	};
+	metered.onData = (data) => {
+		add('received', data.byteLength);
+		onData(data);
+	};
 }
 
 export interface StreamTally {
@@ -31,6 +58,13 @@ export interface StreamTally {
 	 * is how an operation's own streams are separated from the settle window's.
 	 */
 	take(): Map<string, number>;
+	/**
+	 * Payload bytes since the previous `takeBytes()` on the counted streams, keyed like `take()`,
+	 * seen from the node that opened the stream. Bytes are added as they move, so a stream opened
+	 * in one window and used in the next counts in the next. Protocol negotiation, yamux and Noise
+	 * are not included, so the sum is a little under what the socket carried.
+	 */
+	takeBytes(): Map<string, StreamBytes>;
 	/** Stop counting and unwrap every connection wrapped so far. */
 	stop(): void;
 }
@@ -54,9 +88,16 @@ export function countOutboundStreams(
 ): StreamTally {
 	const ignore = opts.ignore ?? isMaintenanceProtocol;
 	const counts = new Map<string, number>();
+	let bytes = new Map<string, StreamBytes>();
 	const wrapped = new Map<Connection, Connection['newStream']>();
 	const unsubscribe: Array<() => void> = [];
 	let counting = true;
+
+	const addBytes = (key: string, direction: keyof StreamBytes, count: number): void => {
+		const tally = bytes.get(key) ?? { sent: 0, received: 0 };
+		tally[direction] += count;
+		bytes.set(key, tally);
+	};
 
 	const wrap = (label: string, connection: Connection): void => {
 		if (wrapped.has(connection)) return;
@@ -71,6 +112,7 @@ export function countOutboundStreams(
 				if (!ignore(protocol)) {
 					const key = `${label} ${protocol}`;
 					counts.set(key, (counts.get(key) ?? 0) + 1);
+					meterStream(stream, (direction, count) => { addBytes(key, direction, count); });
 				}
 			}
 			return stream;
@@ -88,6 +130,11 @@ export function countOutboundStreams(
 		take() {
 			const window = new Map(counts);
 			counts.clear();
+			return window;
+		},
+		takeBytes() {
+			const window = bytes;
+			bytes = new Map();
 			return window;
 		},
 		stop() {

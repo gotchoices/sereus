@@ -120,9 +120,10 @@ let delayMs = ENV_PINS_DELAY ? envDelayMs() : 0;
 let mode: WsLatencyMode = ENV_MODE;
 
 /** The argument type of `WebSocket.send`, without restating the DOM union. */
-type WsSendData = Parameters<WebSocket['send']>[0];
+export type WsSendData = Parameters<WebSocket['send']>[0];
 
-function byteLengthOf(data: WsSendData): number {
+/** Payload bytes of one WebSocket message, whichever form it was handed over in. */
+export function wsDataByteLength(data: WsSendData): number {
 	if (typeof data === 'string') return Buffer.byteLength(data);
 	if (ArrayBuffer.isView(data)) return data.byteLength;
 	// ArrayBuffer and SharedArrayBuffer both carry byteLength; Blob carries size.
@@ -303,7 +304,7 @@ function wrapGlobalWebSocket(): void {
 			this.#frames++;
 			stats.frames++;
 			if (this.#frames > stats.maxFramesPerSocket) stats.maxFramesPerSocket = this.#frames;
-			const bytes = byteLengthOf(data);
+			const bytes = wsDataByteLength(data);
 			stats.bytes += bytes;
 			countIntoWindows(this, bytes);
 			if (bytes <= 64) stats.tiny++;

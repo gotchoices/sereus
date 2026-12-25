@@ -307,6 +307,7 @@ Results are kept beside the constant they justify, in the source file the table 
 | `relay-round-trip-measure` | `RELAY_RRT_MEASURE=1` | Time, streams per protocol and direction changes on the link for single strand operations between two parties that reach each other only through a relay |
 | `message-cost-accounting` | `MESSAGE_COST_MEASURE=1` | Streams opened per protocol and block reads per caller while a two-party strand or a two-machine cadre forms and idles |
 | `strand-relay-only-restart-reconverges` | `RESTART_NEGATIVE_CONTROL=1`, `RESTART_TWO_PROCESS=1` | Two extra arms of a default scenario: a restart that must fail to converge without saved network state, and the same restart across two operating-system processes |
+| `strand-join-cost-by-size` | `JOIN_COST_MEASURE=1` | Time, bytes, streams and storage for one new member to join a closed strand of 10, 100 and 300 members, for a joiner that stores blocks and one that does not, on memory and on file storage |
 | `joiner-first-commit-over-slow-relay` | `EVENT_LOOP_BUSY=<fraction>` | Any arm of a default scenario with the event loop kept busy |
 
 Each scenario's header lists its further variables (which arms, how many runs, which delay). Run one with the variable set for the command:

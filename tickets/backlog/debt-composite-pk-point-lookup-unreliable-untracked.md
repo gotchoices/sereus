@@ -126,6 +126,10 @@ under-count admits a member the invitation did not pay for. Whatever question 1 
 descents should cover index descents too, not only primary-key ones. The code site carries a
 `NOTE:` pointing here.
 
+## What scanning instead costs a machine that stores nothing (added 2026-12-24)
+
+The membership code reads whole tables because it cannot trust a lookup by key. On a machine with `strandCohortMember: false` each of those scans is a set of requests to another machine. In `strand-join-cost-by-size` at 300 members, during one join, `isStrandMember` read all of `Strand.Member` to find one key, and `readStrandRevocationRows` (`strand-revocation-enforcer.ts`) read `MemberPeer`, `Member` and the three invitation tables. I estimate from that run's breakdown that the scans added about 8% to what the join received. The rest of their reads were the tables' change logs, which the join's own writes have to open in any case. So a reliable lookup would help a large strand, but less than Optimystic summarizing its logs (`blocked/report-untrimmed-change-log-makes-every-join-grow`). The enforcer builds sets of every bound machine, so a lookup alone would not remove its scans.
+
 ## What "done" looks like
 
 - A reproduction of the miss, isolated enough to say whether it is multi-column-key specific.

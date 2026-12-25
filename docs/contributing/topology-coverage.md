@@ -185,6 +185,7 @@ These files are skipped unless their environment switch is set. The switches, an
 | The relay-only pair with one party's link to the relay counted, and optionally delayed, by a proxy | `relay-round-trip-measure.integration.ts` |
 | Bare libp2p nodes, no cadre, dialing each other through a relay at chosen delays | `relayed-dial-cost-by-latency.integration.ts` |
 | The relay-only pair; the joiner's first attach and its re-attach on a delayed link | `strand-reattach-first-sync-measure.integration.ts` |
+| One always-on founder of a closed strand with many members as rows, and one joiner that dials it directly | `strand-join-cost-by-size.integration.ts` |
 
 ## Not covered
 
