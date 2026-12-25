@@ -22,7 +22,10 @@ export interface BlockReads {
 }
 
 export interface BlockReadTally {
-	/** The node's reads since the previous `take()` for it, keyed `<collection id>\t<caller>`. */
+	/**
+	 * The node's reads since the previous `take()` for it, keyed `<collection id>\t<caller>`. Throws
+	 * when a read could not be assigned to any node, since the node's own figures may then lack it.
+	 */
 	take(peerId: string): Map<string, BlockReads>;
 	restore(): void;
 }
@@ -50,13 +53,15 @@ export function readCaller(): string {
 	}).join(' < ');
 }
 
+const UNNAMED_READER = '?';
+
 /**
  * Which node a transactor reads for. From its key network and not from `localPeerId`, which is unset
  * on a client's transactor. Both are private, and nothing public on the class names the node.
  */
 function readerPeerId(transactor: NetworkTransactor): string {
 	const { keyNetwork } = transactor as unknown as { keyNetwork: { libp2p?: Pick<Libp2p, 'peerId'> } };
-	return keyNetwork.libp2p?.peerId.toString() ?? '?';
+	return keyNetwork.libp2p?.peerId.toString() ?? UNNAMED_READER;
 }
 
 /** Tally the reads of every node in the process, kept apart by the reading node's peer id. */
@@ -97,6 +102,9 @@ export function tallyBlockReads(): BlockReadTally {
 	};
 	return {
 		take: (peerId) => {
+			if (byNode.has(UNNAMED_READER)) {
+				throw new Error('block reads were made by a transactor whose node cannot be named: has NetworkTransactor.keyNetwork.libp2p changed in Optimystic?');
+			}
 			const window = byNode.get(peerId) ?? new Map<string, BlockReads>();
 			byNode.delete(peerId);
 			return window;

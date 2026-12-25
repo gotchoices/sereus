@@ -360,16 +360,15 @@ class NodeStore {
 /** B's side of one protocol's traffic in one window, for streams opened by `opener`. */
 interface ProtocolTraffic { opener: 'A' | 'B'; protocol: string; streams: number; received: number; sent: number }
 
-/** The network's own prefix off, so `/optimystic/strand-<id>/block-transfer/1.0.0` reads `block-transfer`. */
+/** The network's own prefix off, so `/optimystic/strand-<id>/db-p2p/block-transfer/1.0.0` reads `block-transfer`. */
 function shortProtocol(protocol: string, strandId: string): string {
 	return protocol.split('/').filter((part) => part !== '' && !part.includes(strandId) && !/^\d+\.\d+\.\d+$/.test(part)).join('/')
-		.replace(/^optimystic\//, '');
+		.replace(/^optimystic\/(db-p2p\/)?/, '');
 }
 
 /** Everything the two strand nodes exchange, read as windows between checkpoints. */
 class StrandTraffic {
 	readonly #tallies = new Map<'A' | 'B', StreamTally>();
-
 	#joinerPeerId = '';
 
 	constructor(
@@ -507,9 +506,11 @@ async function countRows(db: Database, sql: string): Promise<number> {
 }
 
 async function waitForLater(say: Say): Promise<void> {
-	for (let waited = 0; waited < LATER_MS; waited += LATER_PROGRESS_MS) {
-		await sleep(Math.min(LATER_PROGRESS_MS, LATER_MS - waited));
-		say(`waiting for the later reading (${Math.round(waited / 1000)} of ${LATER_MS / 1000} s)`);
+	for (let waited = 0; waited < LATER_MS;) {
+		const step = Math.min(LATER_PROGRESS_MS, LATER_MS - waited);
+		await sleep(step);
+		waited += step;
+		say(`waited ${waited / 1000} of ${LATER_MS / 1000} s for the later reading`);
 	}
 }
 

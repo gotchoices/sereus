@@ -17,8 +17,6 @@
 import { wsDataByteLength, type WsSendData } from './ws-latency.js';
 
 export interface WsByteCount {
-	/** Sockets dialed to the port since the install. */
-	readonly sockets: number;
 	readonly received: number;
 	readonly sent: number;
 }
@@ -42,17 +40,16 @@ function dialedPort(url: string | URL): number {
  */
 export function countDialedWsBytes(): WsByteCounter {
 	const Previous = globalThis.WebSocket;
-	const byPort = new Map<number, { sockets: number; received: number; sent: number }>();
+	const byPort = new Map<number, { received: number; sent: number }>();
 
 	class CountingWebSocket extends Previous {
-		readonly #tally: { sockets: number; received: number; sent: number };
+		readonly #tally: { received: number; sent: number };
 
 		constructor(...args: ConstructorParameters<typeof Previous>) {
 			super(...args);
 			const port = dialedPort(args[0]);
-			const tally = byPort.get(port) ?? { sockets: 0, received: 0, sent: 0 };
+			const tally = byPort.get(port) ?? { received: 0, sent: 0 };
 			byPort.set(port, tally);
-			tally.sockets++;
 			this.#tally = tally;
 			this.addEventListener('message', (event) => { tally.received += wsDataByteLength(event.data as WsSendData); });
 		}
@@ -65,7 +62,7 @@ export function countDialedWsBytes(): WsByteCounter {
 
 	globalThis.WebSocket = CountingWebSocket;
 	return {
-		read: (port) => ({ sockets: 0, received: 0, sent: 0, ...byPort.get(port) }),
+		read: (port) => ({ received: 0, sent: 0, ...byPort.get(port) }),
 		restore: () => {
 			if (globalThis.WebSocket === CountingWebSocket) globalThis.WebSocket = Previous;
 			else if (globalThis.WebSocket !== Previous) console.warn('[ws-byte-counter] global WebSocket was replaced after install; leaving it alone');

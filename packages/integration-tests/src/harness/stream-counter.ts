@@ -1,5 +1,5 @@
 /**
- * Counts the libp2p streams a node OPENS, per protocol, by wrapping
+ * Counts the libp2p streams a node OPENS, and the bytes they carry, per protocol, by wrapping
  * `connection.newStream` on every connection it holds now and every connection it
  * opens later.
  *
