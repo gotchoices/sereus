@@ -1,4 +1,4 @@
-description: The waiting times for joining a shared space assume that saving one record takes twenty back-and-forth messages. Between two people it now takes about four, and between four people about eight. Lower the assumed figure as far as those results allow.
+description: The waiting times for joining a shared space assume that saving one record takes twenty back-and-forth messages. Between two people it now takes about four, and between four people about eight. Settle the assumed figure from those results, and lower it only if they allow.
 prereq: strand-concurrent-writers-measured
 architecture: docs/network/deadlines.md
 files: packages/cadre-core/src/link-budget.ts (`COMMIT_ROUND_TRIPS`, its comment, the table at the top of the file, `commitBudgetMs`), packages/cadre-core/src/strand-formation-deadlines.ts (the header's formulas and totals), packages/cadre-core/src/strand-formation-protocol.ts (two comments quoting 171 s), packages/integration-tests/src/scenarios/strand-concurrent-writers-measure.integration.ts (from the prereq; read its header), packages/integration-tests/src/scenarios/strand-formation-e2e.integration.ts (a comment quoting 171 s and 195.5 s), docs/network/deadlines.md, docs/strands/formation.md, research/scoped-coordination.md
@@ -21,7 +21,20 @@ Read this before the rule below: two of its inputs are not what this ticket assu
 - **Step 1 gives 10.** The slowest quiet four-party `solo` insert took 2,413 ms, 8.0 round trips; with 15% that is 9.3. It rests on one quiet run of 16 inserts. Seven more runs on a busy machine had medians of 7.7 to 8.0 and a slowest insert of 15.1. The estimate of 14 below assumed the doubled two-party figure.
 - **Step 2, taken literally, gives 24, and does not mean what it was written for.** The 90th percentile of the two-party `burst` is 23.5, but each party saves four rows there, so it is the single worst insert of eight, one that was refused three times while the other party saved all its rows. With twelve rows each the same percentile is 3.9. The purpose stated in step 2 is to cover losing once. An insert saved at its second try took 2.6 to 3.4 s with two parties, at most 11.4 round trips, and 5.0 to 7.2 s with four, 16.8 to 23.9.
 
-So whoever sets the constant has to choose what "losing once" covers. For two parties the constant is 12. For four it is 24, which is above today's 20, so 20 would not hold for it either. Recommended: 12, with the four-party figures in the comment as the case left outside. That keeps the margin of step 1 and follows the stated purpose of step 2.
+So the constant depends on what "losing once" covers. For two parties it is 12. For four, covering the slowest such insert takes 24.
+
+**Recommended (changed in review, which first read 12): keep 20 and record the measurement.** The commits this constant bounds run in groups of up to four machines (a strand) and up to sixteen (a cadre's control database), so a group of four is an ordinary case. All runs together hold 28 four-party inserts saved at the second try. How many of them each choice contains:
+
+| Constant | Commit budget (`C`L) | Settle grace ((2 + `C`)L, the one that must contain the commit that spends the invitation) |
+| --- | --- | --- |
+| 12 | 0 of 28 | 0 of 28 (the fastest took 16.8 round trips) |
+| 20 | 20 of 28 | 27 of 28 |
+
+Both choices contain every uncontended insert of the quiet runs. At 12, though, a responder with four machines that loses one race on a link as slow as it declared outlasts the grace, and the joiner is told that formation timed out over an invitation that was used. That is what "What must keep holding" forbids. What 20 costs is a joiner waiting 56 s longer at the default link when the responder hangs. Raising it to 24 would add 28 s to that wait for the one insert in 28 that the grace misses.
+
+12 is right only if one control commit of a formation meeting another is judged too rare to budget for. Nobody has measured how often that happens. If you choose it, say so in the constant's comment and beside `provisionGraceMs`.
+
+With 20 kept, the totals listed below stay as they are, and the work is the comment on the constant (both corrected figures, and why it is still 20) and the latency bullet in `research/scoped-coordination.md`, whose "6 to 7 link round trips, or about 2 s" repeats the doubled two-party figure.
 
 ## How to choose the constant
 

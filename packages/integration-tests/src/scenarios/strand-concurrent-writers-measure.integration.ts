@@ -74,7 +74,9 @@
  * 24.2.0, Windows 10, Xeon E3-1505M v6 (8 threads), 32 GB. Four rows per party and arm, 150 ms one way.
  *
  * Milliseconds per saved insert. `quiet` runs began and ended at 35% load or less. `all` has the range
- * over every run, most of them on a machine other programs kept busy, so it is an upper bound.
+ * over every run, most of them on a machine other programs kept busy, so it is an upper bound. The
+ * quiet runs were not idle in between: the machine averaged 17 to 48% during them, and this process
+ * was under 5 points of that.
  *
  *   N  arm    runs         median       p90            worst          tries      failed
  *   2  solo   3 quiet      1094-1110    1123-1170      1123-1170      1.00       0 of 24
@@ -91,13 +93,17 @@
  *             all 5        3079-5944    14971-30244    23747-31257    2.19-2.63  0 of 80
  *
  * In round trips of 300 ms, the slowest quiet uncontended insert is 3.9 for two parties and 8.0 for
- * four. With no delay an insert took 0.07 s and 0.33 s (medians, the second in a run that ended busy).
- * Without that, and at the 318 ms a round trip really took, they are 3.3 and 6.3.
+ * four. The quiet medians are 3.7 and 7.8. With no delay an insert took 0.07 s and 0.33 s (medians, the
+ * second in a run that ended busy). Take that off the medians, and divide by the 318 ms a round trip
+ * really took, and they are 3.2 and 6.3.
  *
  * - In `burst` one party saves all its rows at close to the uncontended speed while the others back
- *   off, then the next one does. A slow insert is a party's first row, waiting for its turn. With four
- *   rows for each of two parties that is one insert in eight, so the 90th percentile IS the worst. In a
- *   quiet run of twelve rows each it was 1169 ms, with one insert of 17.2 s and 7 tries. Read the worst.
+ *   off, then the next one does. A slow insert is nearly always a party's first row, waiting for its
+ *   turn. With two parties it always was. With four, three of the 19 refused inserts were later rows, of
+ *   parties that lost their turn again (5.3 to 14.6 s).
+ * - With four rows for each of two parties one insert in eight is slow, so the 90th percentile IS the
+ *   worst. In a quiet run of twelve rows each it was 1169 ms, with one insert of 17.2 s and 7 tries. Read
+ *   the worst.
  * - An insert saved at the second try took 2.6 to 3.4 s with two parties and 5.0 to 7.2 s with four, at
  *   the third 4.8 to 4.9 s and 8.2 to 14.3 s.
  * - The one failure used up Optimystic's ten tries in 55.5 s, and no party could read its row. No saved
