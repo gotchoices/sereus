@@ -681,3 +681,4 @@
 {"slug":"joiner-first-commit-capped-arm-takes-either-outcome","file":"joiner-first-commit-capped-arm-takes-either-outcome.md","completedAt":"2026-11-22","commit":"f637a44c5353295616c65fabf0f30791bf753438","prunedAt":"2026-12-24T23:38:29.945Z"}
 {"slug":"relay-supervisor-renews-a-held-reservation","file":"relay-supervisor-renews-a-held-reservation.md","completedAt":"2026-11-23","commit":"bed24c6c6d9e5c2632c3fb848d5fd46a7cf53871","prunedAt":"2026-12-24T23:38:29.945Z"}
 {"slug":"scenario-client-survives-party-key-replacement","file":"scenario-client-survives-party-key-replacement.md","completedAt":"2026-11-22","commit":"fa5760af52dcbd62c350d858856623d75cdbd757","prunedAt":"2026-12-24T23:38:29.945Z"}
+{"slug":"invitations-lead-with-stable-machines","file":"invitations-lead-with-stable-machines.md","completedAt":"2026-11-25","commit":"53142e73cba8dd693ae0ddbdf198dba725d0a498","prunedAt":"2026-12-25T08:14:16.084Z"}
