@@ -19,7 +19,8 @@ answers. It is written for whoever implements it.
 - **Entering hard configuration once:** the person sets something up in one app and publishes it
   to all their Sereus apps; another app offers to import it, and the same app offers to reload it
   after losing its storage.
-- **Carrying a join request and its answer** between two apps that cannot open each other by link.
+- **Letting the person's cadre host their other apps:** an owner app leaves an invitation in the
+  folder, open or sealed with a password, so another app joins with no other app open.
 - **Later kinds of entry,** added without changing the folder or breaking older apps.
 
 **What it is not:**
@@ -109,8 +110,6 @@ Sereus/
   notifier/<entryId>.<writer>.<seq>.json a published notifier setting
   relays/<entryId>.<writer>.<seq>.json   a published relay list
   cadron-names/<partyId>.<writer>.<seq>.json   published cadron names and preferences
-  requests/<nonce>.json                  a join request left for an owner app
-  responses/<nonce>.json                 the answer to it
   <kind>/…                               later kinds, the same naming
 ```
 
@@ -167,12 +166,12 @@ Unknown fields are ignored; a change of meaning bumps `version`. Each kind's fie
 
 ```jsonc
 { "kind": "app", "app": { "id": "org.example.health", "name": "Health", "scheme": "health", "platform": "ios", "store": "https://apps.apple.com/…" },
-  "partyId": "…", "role": "owner", "answers": ["join-request-link", "join-request-file"] }
+  "partyId": "…", "role": "owner", "answers": ["join-request-link"] }
 ```
 
 - `scheme` must pass `requireCadreJoinReply`'s check, so an entry cannot point an app at a web URL
   ([The reply is a custom scheme, never a web URL](../../../docs/cadre/apps.md#the-reply-is-a-custom-scheme-never-a-web-url)).
-- `role`: `owner` or `member` of `partyId`. `answers`: how this app takes a join request.
+- `role`: `owner` or `member` of `partyId`. `answers`: whether this app takes a join request by link.
 - An app rewrites its notice on start, on return to the foreground, and when its cadre changes.
 
 ### `cadres`: the person's cadre and its cadrons
@@ -182,15 +181,19 @@ Unknown fields are ignored; a change of meaning bumps `version`. Each kind's fie
   "cadrons": [
     { "peerId": "12D3KooW…", "name": "home server", "source": "cadre-host", "addrs": ["/dns4/home.example.org/tcp/10003/ws/p2p/…"], "alwaysOn": true, "updatedAt": 1766700000000 }
   ],
-  "invitation": { "text": "sereus-invite:1.…", "expiresAt": 1766786400000, "uses": 5 } }
+  "invitation": { "key": "…", "expiresAt": 1769292000000, "uses": 20,
+                  "text": "sereus-invite:1.…" } }        // open; or, sealed with a password:
+                  // "locked": { "kdf": { "name": "scrypt", … }, "nonce": "…", "sealed": "…" }
 ```
 
 - **Written by every app in the cadre** whenever its machine list changes (`changes.cadre`), so a
   cadron added from any app reaches the folder.
 - **`source`** says how the cadron came: `cadre-host`, `provider`, `cadre-cli` or unknown. It is
   for the person's display only.
-- **`invitation`** is optional: a standing invitation an owner app placed there so that other apps
-  can join the cadre without waiting for an owner app to answer ([Joining the person's cadre](#joining-the-persons-cadre)).
+- **`invitation`** is optional: the cadre's [hosting invitation](#hosting-the-persons-other-apps),
+  with exactly one of `text` (open) and `locked` (sealed with a password). `key`, `expiresAt` and
+  `uses` are outside the seal, so an app can tell a live invitation from a spent one without the
+  password.
 
 ### Published settings
 
@@ -219,10 +222,6 @@ Every setting entry adds to the envelope:
 cadron preferences are kept per app today ([Limits](../../../docs/cadre/cadre-client.md#limits-and-accepted-tradeoffs));
 once the cadre holds them, the kind is dropped.
 
-### `requests` and `responses`: a join by file
-
-Described under [A join request by file](#a-join-request-by-file).
-
 ## Uses
 
 ### Finding other apps
@@ -245,27 +244,57 @@ On first launch with folder access (`firstLaunch` in [cadre-formation.md](cadre-
    fingerprint, cadrons and the apps in it ("Home: Health and Notes, home server and a provider
    node").
 2. **Offer "Join this cadre"** beside "New" and "Join another way".
-3. **Join, by one of these, in order:**
-   - **The standing invitation,** when the entry has a live one: `join` with it. A cadron answers,
-     so no other app needs to be open.
-   - **A join request by link** to an owner app's `scheme`, the existing app-link flow.
-   - **A join request by file,** answered when the person next opens an owner app.
+3. **Join with the cadre's hosting invitation** when the entry has a live one, asking for the
+   password when it is sealed. A cadron answers, so no other app needs to be open.
+4. **Without one,** the other ways to join remain: pasting or scanning an invitation made in an owner
+   app, or, where both apps support it, the join request by link
+   ([Between apps on one phone](../../../docs/cadre/apps.md#between-apps-on-one-phone)).
 
-An app that already founded a cadre with strands needs an owner grant to move them
+A first launch that asks before founding has no strands, so a machine invitation is enough. An app
+that already founded a cadre with strands needs an owner grant to move them
 ([Which credential the app joins with](../../../docs/cadre/apps.md#which-credential-the-app-joins-with)),
-which the folder never holds: the app asks by link or by file, and the owner app confirms.
+which the folder does not hold.
 
-**The standing invitation.** An owner app writes one only when the person turns on "Let my other
-Sereus apps join this cadre". It is a cadre invitation with several uses and a lifetime of days, not
-an owner grant: it admits machines and grants nothing else
-([Cadre invitations](../../../docs/cadre/membership.md#cadre-invitations)). Each owner app renews it
-before it expires and withdraws it when the setting is turned off. Every app the person let into the
-folder can redeem it, which is the trust the person gave those apps.
+### Hosting the person's other apps
+
+In the app where the person set up their cadre, a setting: **"Let my other Sereus apps join this
+cadre"**, with two choices.
+
+- **Any app in the folder.** The app writes the invitation open (`text`). Any app the person let into
+  the folder can join without asking anything.
+- **Only with a password.** The person chooses a password; the app writes the invitation sealed
+  (`locked`). Another app that finds it asks for the password, and joins only when the person enters
+  it there. A rogue app can read the sealed invitation and cannot use it without the password.
+
+**The invitation.** A cadre invitation, untargeted, 20 uses, 30 days
+([Cadre invitations](../../../docs/cadre/membership.md#cadre-invitations)). It admits machines and
+grants nothing else; it never makes an owner.
+
+**The seal** is the scheme of a locked owner-key export (scrypt over the password, XChaCha20-Poly1305;
+[Exporting and importing an owner key](../../../docs/cadre/owner-keys.md#exporting-and-importing-an-owner-key)),
+with the same refusal of a wrong password and of excessive scrypt cost. The password has at least 8
+characters: a rogue app can copy the file and guess offline, and scrypt makes each guess slow, not
+impossible.
+
+**Renewal.** When fewer than 7 days or 5 uses remain, any owner app in the cadre with the setting on
+mints a new invitation, writes it, and only then withdraws the old one, so a live invitation is
+always there. To seal the new one without asking, the owner app keeps the password in its secure
+store; an owner app that does not have it asks the person, or leaves renewal to one that does.
+
+**Turning it off** withdraws the invitation (`withdrawCadreInvitation`) and deletes the entry.
+**Changing the password** mints a new invitation and withdraws the old one, so the old password
+opens nothing live.
+
+**Seeing who joined.** Every app admitted appears as a machine of the cadre (`cadreStore`), and the
+owner app shows the invitation's redemptions (`listCadreInvitations`). An app the person does not
+recognise is removed like any machine (`removeMachine`), which also replaces the strand keys it
+held.
 
 **What joining gives an app.** A machine of the cadre receives the cadre's control database, which
 holds every strand's membership key and every extension's rows. An app in the cadre can therefore
-open the strands of the person's other apps. That is true of every join; the standing invitation
-removes only the confirmation in an owner app, which is the person's last chance to refuse one app.
+open the strands of the person's other apps. That is true of every join; the hosting invitation
+removes only the confirmation in an owner app. The open choice leaves the folder grant as the only
+check; the password puts the person's confirmation back, in the joining app.
 
 ### A cadron added in one app
 
@@ -298,22 +327,6 @@ What another app does with it depends on where that app stands:
 
 Reloading settings does not bring back the app's cadre membership or owner key; that is
 [member-backup.md](member-backup.md).
-
-### A join request by file
-
-For two apps that cannot open each other by link:
-
-1. B writes `requests/<nonce>.json`: the join request text (`sereus-join-request:1.…`, no `reply`).
-   B saves the open request in its `LinkRequestStore` as for a link, so the 30-minute window and the
-   single take apply.
-2. An owner app, on its next start or return to the foreground, finds the request and confirms it,
-   or answers at once when the person allowed requests from the folder. It writes
-   `responses/<nonce>.json` with the join response text (`sereus-join-response:1.…`): a targeted
-   invitation, or a refusal.
-3. B reads the response, takes it with `LinkRequestStore.take`, joins, and deletes both files.
-4. Either side deletes a request or response older than 30 minutes.
-
-B's screen says "Open Health to approve" and rescans the folder while B is in front.
 
 ### Stale entries
 
@@ -420,29 +433,31 @@ interface SharedFolderModel {
 	/** The person's answer for one entry, and whether it changed since. */
 	choice(kind: string, id: string): Store<{ answer?: string; changedSince: boolean }>;
 	remember(kind: string, id: string, answer: string): Promise<CadreResult<void>>;
-	requestByFile(request: string, nonce: string): Promise<CadreResult<void>>;
-	readonly requests: Store<FileRequest[]>;        // for an owner app
-	answerByFile(nonce: string, response: string): Promise<CadreResult<void>>;
-	response(nonce: string): Store<string | null>;
+	/** The person's hosting setting, in an owner app: off, open, or sealed with a password. */
+	setHosting(mode: { kind: 'off' } | { kind: 'open' } | { kind: 'password'; password: string }): Promise<CadreResult<void>>;
+	/** In a joining app: the invitation from a cadre entry, unsealed when it is locked. */
+	hostingInvitation(partyId: string, password?: string): Promise<CadreResult<string>>;
 }
 ```
 
 - `@serfab/cadre-client/sereus` builds `self` from a running client
   (`createCadreClient(host).sharedFolder(access, choices)`): the notice from the app's identity and
-  party, the cadre entry from `status()`, and the standing invitation from `cadreInvites` when the
+  party, the cadre entry from `status()`, and the hosting invitation from `cadreInvites` when the
   person turned it on.
-- A scan runs on subscribe, on return to the foreground (the background runner's resume), and every
-  10 seconds while a request or response is awaited; never in the background.
+- A scan runs on subscribe and on return to the foreground (the background runner's resume); never
+  in the background.
 - New error kind `folder-unavailable`, reasons `no-access`, `lost`, `reconnect`, `write-failed`.
+  A wrong password is `invalid-credential` / `wrong-passphrase`, as for a locked owner key.
 
 ## Limits and accepted tradeoffs
 
-- **Every app in the folder reads everything in it,** API keys, notifier secrets and the standing
+- **Every app in the folder reads everything in it,** API keys, notifier secrets and an open hosting
   invitation included.
   That is the person's choice of apps; an app the person regrets letting in has already read what
   was there, and replacing the key with its provider is the remedy.
 - **A synced folder carries the secrets off the device.** A folder in iCloud Drive or a synced Android
-  folder copies published secrets and the standing invitation to the sync service. The pick screen suggests
+  folder copies published secrets and the hosting invitation to the sync service. An open one then admits
+  anyone who gets the file, on any device; a sealed one still needs the password. The pick screen suggests
   a local folder; nothing prevents a synced one.
 - **The person can read and edit the files** in the Files app or a file manager. An edited entry is
   read like any other.
@@ -450,10 +465,13 @@ interface SharedFolderModel {
   device unlocked. A health app's presence is itself sensitive; an app may write no `apps` entry and
   still read the folder.
 - **An app in the cadre can read the whole cadre:** every strand's membership key and every
-  extension's rows replicate to every machine. The standing invitation lets any app in the folder
-  join without the confirmation that would otherwise come first.
-- **A standing invitation admits any machine that holds it** for its lifetime. Withdrawing it, or
-  removing the machine it admitted, is the remedy; it never makes an owner.
+  extension's rows replicate to every machine. An open hosting invitation lets any app in the
+  folder join with no confirmation; a sealed one asks for the password.
+- **A password can be guessed offline** by an app that copies the sealed invitation. scrypt slows
+  each guess; the minimum length, the 30-day life and the person seeing every machine that joins
+  bound the rest.
+- **The owner app keeps the password** in its secure store to renew without asking. Revisit if
+  renewal should always ask.
 
 ## Tests
 
@@ -466,12 +484,12 @@ interface SharedFolderModel {
   - two writers of one cadre merged per field; a removal entry overrides an older listing
   - stale `apps` entries hidden
   - remembered choices: offered again only when the entry changed
-- **Request by file:** the round trip through `LinkRequestStore`; an unsolicited response refused;
-  expiry after 30 minutes.
 - **Settings:** nothing written without publish; import copies and remembers; a changed entry
   offered again; a reinstalled app offered its own entries first; stop publishing deletes.
-- **Standing invitation:** renewed before expiry, withdrawn when the setting is turned off; a second
-  app joins with it while no owner app runs.
+- **Hosting invitation:** open and sealed; a wrong password refused; renewed before expiry or
+  running out of uses, the old one withdrawn only after the new one is written; withdrawn when
+  turned off; a password change leaves the old invitation withdrawn; a second app joins with it
+  while no owner app runs.
 - **Device (manual):**
   - Android: two apps pick the same folder; one survives the other's uninstall; releasing the grant
     in one leaves the other working.
@@ -479,8 +497,9 @@ interface SharedFolderModel {
 
 ## Open questions
 
-1. **Should the standing invitation be the default** once the person lets an owner app into the
-   folder, or always a separate setting? It is what makes a new app join with no other app open.
+1. **Hosting apps that bring strands.** An app that founded its own cadre with strands needs an
+   owner grant to move them. Should the hosting setting offer a sealed owner grant too (password
+   always required), or do such apps keep asking an owner app?
 2. **Formats for published settings** need a home and versioning, like the strand schemas in
    `schemas/`, since apps from any publisher read them. Which `ai` `provider` values, and who adds
    one?
@@ -494,7 +513,7 @@ interface SharedFolderModel {
 - **Files likely to change:**
   - new `src/shared-folder/` (format, scan, merge, choices, model, stores) and its entry in
     `package.json` `exports`
-  - `src/sereus/client.ts` (supplying `self`, the standing invitation)
+  - `src/sereus/client.ts` (supplying `self`, the hosting invitation and its renewal)
   - `packages/cadre-rn` (the Android adapter over `expo-file-system`, the iOS native module, the
     config plugin's `<queries>` entries)
   - `docs/cadre/apps.md` (a section on the folder, once built), `docs/platforms/react-native.md`,

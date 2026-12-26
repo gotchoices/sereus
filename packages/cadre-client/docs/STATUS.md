@@ -24,9 +24,10 @@ reloaded on request.
   entry. Is that enough, or does a cadre entry need one owner?
 - [ ] **Cadrons for all apps.** The answer offered is "join the person's cadre" (a cadron serves one
   cadre). A separate cadre needs its own hosted node. Confirm this matches the intent.
-- [ ] **Standing invitation.** An owner app may leave a multi-use, days-long machine invitation in
-  the folder so apps join with no owner app open. Never an owner grant. Default on or opt-in?
-  (Open question 1.)
+- [x] **Hosting invitation.** Opt-in setting in an owner app: open (any app in the folder) or sealed
+  with a password the person enters in the joining app. Machine invitation only; renewed by any owner
+  app holding the password; withdrawn on off or password change.
+- [ ] **Hosting apps that bring strands** (open question 1): offer a sealed owner grant too?
 - [x] **AI settings stay on the device**, never in the cadre or a strand; published by the person,
   imported or reloaded on request.
 - [x] **Kinds now:** `ai`, `notifier`, `relays`, `cadron-names`. Rule: any configuration that is hard
@@ -35,7 +36,7 @@ reloaded on request.
   finds its own entries by app id. Confirm.
 - [ ] **Setting formats** need a home and versioning, readable by apps from any publisher (open
   question 2).
-- [ ] **Join by file.** Still needed alongside the standing invitation and links?
+- [x] **Join by file** dropped: the hosting invitation covers it without opening an owner app.
 - [ ] **Platforms.** Android via expo-file-system SAF; iOS native module; web desktop Chromium only.
   Verify the API claims on devices before building.
 - [ ] **Privacy.** An app may read without writing an `apps` entry. Enough for sensitive apps?
@@ -51,7 +52,7 @@ reloaded on request.
   Reconcile wording with shared-folder.md.
 - [ ] **Cadre invitations.** The client rewrites the bundle's member list with the cadron
   preferences (a `WORKAROUND`). Default to targeted? (Open question 1.)
-- [ ] **Standing invitation** from shared-folder.md: does `cadreInvites` need a renew/withdraw
+- [ ] **Hosting invitation** from shared-folder.md: does `cadreInvites` need a renew/withdraw
   helper for it?
 - [ ] **Join.** Checks before anything stops, the progress table, the error table, `next` steps.
 - [ ] **Owner grants.** `expiresInMs: null` only with `backup: true`.
