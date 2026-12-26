@@ -3,8 +3,8 @@
 An implementation spec for `@serfab/cadre-client` and the platform kits: one folder on the device,
 the **Sereus folder**, that any Sereus app may use once the person lets it in. Apps keep entries
 there about the things the person sets up once and wants every app to use: which Sereus apps are
-installed, the person's cadre and its cadrons, AI assistant settings with their keys, and further
-kinds added later. An app reads the folder, offers the person what it found, and remembers the
+installed, the person's cadre and its cadrons, and configuration that is hard to enter (AI assistant
+settings with their keys, notifier settings, relays, cadron names), and further kinds added later. An app reads the folder, offers the person what it found, and remembers the
 answers. It is written for whoever implements it.
 
 ## Scope
@@ -16,7 +16,9 @@ answers. It is written for whoever implements it.
 - **Finding the person's cadre and cadrons,** so a new app can join the cadre the person already
   has instead of founding another, and so a cadron added from any app (from cadre-host or a
   provider) is offered to every app.
-- **Setting up an AI assistant** from settings and keys the person entered once, in any app.
+- **Entering hard configuration once:** the person sets something up in one app and publishes it
+  to all their Sereus apps; another app offers to import it, and the same app offers to reload it
+  after losing its storage.
 - **Carrying a join request and its answer** between two apps that cannot open each other by link.
 - **Later kinds of entry,** added without changing the folder or breaking older apps.
 
@@ -30,6 +32,8 @@ answers. It is written for whoever implements it.
 
 ## Background and decisions
 
+- **A Sereus app is any app built on the Sereus stack,** from any publisher. Nothing limits the
+  folder to apps a list knows; the person decides which apps to let in.
 - **Why a folder.** Unrelated apps from different vendors share almost nothing on a phone:
   - iOS App Groups and shared Keychain need one Team ID.
   - iOS `canOpenURL` answers only for schemes the app declared in `LSApplicationQueriesSchemes`, so
@@ -59,6 +63,11 @@ answers. It is written for whoever implements it.
     small interface: `@serfab/cadre-rn` on React Native, the app's own code on the web.
   - Each file has one writer, and an app deletes only files it wrote.
   - An app asks before it uses anything it finds, and remembers the answer.
+  - **Two sorts of entry.** *Facts* (`apps`, `cadres`) an app keeps current by itself once it is in
+    the folder. *Settings* (`ai`, `notifier`, `relays`, `cadron-names`) are written only when the person
+    chooses "Publish to all my Sereus apps", and a setting stays local to the app until then.
+  - Settings never travel through the cadre or a strand: they are local to each app on the device,
+    and the folder is how they reach another app on the same device.
 
 ## Permission
 
@@ -96,7 +105,10 @@ Sereus/
   sereus-folder.json                     the marker: { "format": "sereus-folder", "version": 1 }
   apps/<writer>.<seq>.json               one app instance's own notice
   cadres/<partyId>.<writer>.<seq>.json   what one app knows of a cadre and its cadrons
-  ai/<entryId>.<writer>.<seq>.json       one AI provider setting
+  ai/<entryId>.<writer>.<seq>.json       a published AI assistant setting
+  notifier/<entryId>.<writer>.<seq>.json a published notifier setting
+  relays/<entryId>.<writer>.<seq>.json   a published relay list
+  cadron-names/<partyId>.<writer>.<seq>.json   published cadron names and preferences
   requests/<nonce>.json                  a join request left for an owner app
   responses/<nonce>.json                 the answer to it
   <kind>/…                               later kinds, the same naming
@@ -180,17 +192,32 @@ Unknown fields are ignored; a change of meaning bumps `version`. Each kind's fie
 - **`invitation`** is optional: a standing invitation an owner app placed there so that other apps
   can join the cadre without waiting for an owner app to answer ([Joining the person's cadre](#joining-the-persons-cadre)).
 
-### `ai`: an AI provider setting
+### Published settings
+
+Every setting entry adds to the envelope:
 
 ```jsonc
-{ "kind": "ai", "entryId": "…", "label": "My Anthropic key", "provider": "anthropic",
-  "endpoint": "https://api.anthropic.com", "models": ["…"], "apiKey": "…" }
+{ "entryId": "…", "label": "My Anthropic key", "publishedBy": { "app": "org.example.notes", "name": "Notes" } }
 ```
 
-- **The key is in the clear.** Every app in the folder may read it, by the person's choice of apps.
-  The app that writes it says so when the person enters it.
-- **`provider`** names the API's protocol, so an app uses only the providers it can talk to.
-- **The app that wrote the entry owns it**; another app may write its own copy, merged per field.
+- **`entryId`** is chosen by the publishing app and kept when it publishes a change, so readers see
+  one entry that changed rather than a new one.
+- **The publishing app owns the entry**: it updates it when the person edits the setting there and
+  deletes it on "Stop publishing". Another app that imported it holds its own local copy, which does
+  not change when the entry does; it offers the update ([Publishing and importing settings](#publishing-and-importing-settings)).
+- **Secrets are in the clear**: an API key, a notification service's secret. Every app in the folder
+  may read them, by the person's choice of apps, and the publishing app says so before it writes.
+
+| Kind | Body | Source in the client |
+|---|---|---|
+| `ai` | `provider` (the API protocol, so an app uses only providers it can talk to), `endpoint`, `models`, `apiKey` | the app's own; not a cadre-client setting |
+| `notifier` | the service and its settings | `NotifierSettings`, from `notifier.prepare` |
+| `relays` | relay addresses | `relays.get()` |
+| `cadron-names` | `partyId`, then names, preferred cadrons, cap, this-device and private-address choices | `CadronPreferences` |
+
+`cadron-names` is per cadre: names mean something only for that cadre's cadrons. It exists because
+cadron preferences are kept per app today ([Limits](../../../docs/cadre/cadre-client.md#limits-and-accepted-tradeoffs));
+once the cadre holds them, the kind is dropped.
 
 ### `requests` and `responses`: a join by file
 
@@ -235,6 +262,11 @@ an owner grant: it admits machines and grants nothing else
 before it expires and withdraws it when the setting is turned off. Every app the person let into the
 folder can redeem it, which is the trust the person gave those apps.
 
+**What joining gives an app.** A machine of the cadre receives the cadre's control database, which
+holds every strand's membership key and every extension's rows. An app in the cadre can therefore
+open the strands of the person's other apps. That is true of every join; the standing invitation
+removes only the confirmation in an owner app, which is the person's last chance to refuse one app.
+
 ### A cadron added in one app
 
 When any app adds a cadron, by claim, by address or by renting one, it updates the cadre's entry.
@@ -249,11 +281,23 @@ What another app does with it depends on where that app stands:
   ([cadre-host: Join a cadre](../../../docs/hosting/cadre-host.md#join-a-cadre)); the folder names the
   host so the app can say where to get the code.
 
-### Setting up an AI assistant
+### Publishing and importing settings
 
-An app that uses an assistant reads the `ai` entries, offers those whose `provider` it can use ("Use
-'My Anthropic key' from the Sereus folder?"), and remembers the answer. When the person enters a new
-provider in the app, the app offers to save it to the folder for their other apps.
+- **Publish.** Wherever an app lets the person set up something on the list of kinds, it offers
+  "Publish to all my Sereus apps". Publishing writes the entry; editing the setting later offers to
+  update it; "Stop publishing" deletes it. Nothing is published without that choice.
+- **Import.** An app that needs a setting it lacks reads that kind's entries and offers them: "Use
+  'My Anthropic key' from Notes?". On yes it copies the setting into its own storage and remembers
+  the answer. A setting it already has is offered again only when the entry changed ("Notes updated
+  'My Anthropic key'; use the new one?").
+- **Reload after lost storage.** An app reinstalled, or whose storage was cleared, has a new identity
+  and no settings, but its earlier entries are still in the folder under its app id
+  (`publishedBy.app`). It offers them first: "Reload the settings this app published before?". An
+  entry another app published is offered as an import, as above.
+- **Several entries of one kind** are listed by label and publisher; the person chooses.
+
+Reloading settings does not bring back the app's cadre membership or owner key; that is
+[member-backup.md](member-backup.md).
 
 ### A join request by file
 
@@ -365,14 +409,14 @@ interface SharedFolderModel {
 	pick(): Promise<CadreResult<void>>;
 	/** Delete this app's files, release the access, forget the choices. */
 	leave(): Promise<CadreResult<void>>;
-	/** Write this app's entries now; also run on start, on foreground and on `changes.cadre`. */
-	publish(): Promise<CadreResult<void>>;
+	/** Write this app's facts (`apps`, `cadres`) now; also run on start, on foreground and on `changes.cadre`. */
+	refresh(): Promise<CadreResult<void>>;
 	readonly apps: Store<FolderApp[]>;
 	readonly cadres: Store<FolderCadre[]>;          // merged across writers
-	readonly ai: Store<FolderAiProvider[]>;
-	/** Entries of a kind this app adds itself; parsed by the app. */
-	entries(kind: string): Store<FolderEntry[]>;
-	write(kind: string, id: string, body: object): Promise<CadreResult<void>>;
+	/** Published settings of one kind, newest first; this app's own earlier ones marked. */
+	settings(kind: string): Store<FolderSetting[]>;
+	publishSetting(kind: string, entryId: string, label: string, body: object): Promise<CadreResult<void>>;
+	unpublishSetting(kind: string, entryId: string): Promise<CadreResult<void>>;
 	/** The person's answer for one entry, and whether it changed since. */
 	choice(kind: string, id: string): Store<{ answer?: string; changedSince: boolean }>;
 	remember(kind: string, id: string, answer: string): Promise<CadreResult<void>>;
@@ -393,17 +437,21 @@ interface SharedFolderModel {
 
 ## Limits and accepted tradeoffs
 
-- **Every app in the folder reads everything in it,** API keys and the standing invitation included.
+- **Every app in the folder reads everything in it,** API keys, notifier secrets and the standing
+  invitation included.
   That is the person's choice of apps; an app the person regrets letting in has already read what
   was there, and replacing the key with its provider is the remedy.
-- **A synced folder carries the keys off the device.** A folder in iCloud Drive or a synced Android
-  folder copies API keys and the standing invitation to the sync service. The pick screen suggests
+- **A synced folder carries the secrets off the device.** A folder in iCloud Drive or a synced Android
+  folder copies published secrets and the standing invitation to the sync service. The pick screen suggests
   a local folder; nothing prevents a synced one.
 - **The person can read and edit the files** in the Files app or a file manager. An edited entry is
   read like any other.
 - **Entries reveal which apps the person uses** to every app in the folder, and to anyone with the
   device unlocked. A health app's presence is itself sensitive; an app may write no `apps` entry and
   still read the folder.
+- **An app in the cadre can read the whole cadre:** every strand's membership key and every
+  extension's rows replicate to every machine. The standing invitation lets any app in the folder
+  join without the confirmation that would otherwise come first.
 - **A standing invitation admits any machine that holds it** for its lifetime. Withdrawing it, or
   removing the machine it admitted, is the remedy; it never makes an owner.
 
@@ -420,6 +468,8 @@ interface SharedFolderModel {
   - remembered choices: offered again only when the entry changed
 - **Request by file:** the round trip through `LinkRequestStore`; an unsolicited response refused;
   expiry after 30 minutes.
+- **Settings:** nothing written without publish; import copies and remembers; a changed entry
+  offered again; a reinstalled app offered its own entries first; stop publishing deletes.
 - **Standing invitation:** renewed before expiry, withdrawn when the setting is turned off; a second
   app joins with it while no owner app runs.
 - **Device (manual):**
@@ -431,14 +481,11 @@ interface SharedFolderModel {
 
 1. **Should the standing invitation be the default** once the person lets an owner app into the
    folder, or always a separate setting? It is what makes a new app join with no other app open.
-2. **Should the AI settings be shared through the cadre as well,** in a control database extension,
-   so they reach the person's other devices? The control database is readable by every machine of
-   the cadre, a provider-hosted cadron included, so the key would need sealing to the person's own
-   devices there.
-3. **A Sereus-wide `ai` entry format** needs a home and versioning, like the strand schemas in
-   `schemas/`. Which `provider` values, and who adds one?
-4. **Should Android use the folder to find apps at all,** given the system chooser already finds every
-   owner app? The cadre list and the AI settings are what it adds there.
+2. **Formats for published settings** need a home and versioning, like the strand schemas in
+   `schemas/`, since apps from any publisher read them. Which `ai` `provider` values, and who adds
+   one?
+3. **Should Android use the folder to find apps at all,** given the system chooser already finds every
+   owner app? The cadre list and the published settings are what it adds there.
 
 ## Implementation notes
 

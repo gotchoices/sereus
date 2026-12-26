@@ -7,8 +7,10 @@ Order: shared folder, then cadre formation, then member backup.
 
 ## [shared-folder.md](shared-folder.md)
 
-Revised once from the first review (trust is the person's grant; no shared secret; cadrons and AI
-keys in the folder).
+Revised twice: trust is the person's grant (no shared secret); a Sereus app is any app on the stack,
+from any publisher; facts (`apps`, `cadres`) are kept current automatically; settings (`ai`,
+`notifier`, `relays`, `cadron-names`) are local until the person publishes them, then imported or
+reloaded on request.
 
 - [ ] **Trust model.** Folder access is the only boundary: no signatures, no encryption between
   apps. Confirm nothing in the folder needs to be verified per writer.
@@ -25,15 +27,19 @@ keys in the folder).
 - [ ] **Standing invitation.** An owner app may leave a multi-use, days-long machine invitation in
   the folder so apps join with no owner app open. Never an owner grant. Default on or opt-in?
   (Open question 1.)
-- [ ] **AI keys in the clear.** Accepted under the trust model. Decide whether they should also go
-  through the cadre (open question 2) and who owns the entry format (open question 3).
-- [ ] **Later kinds.** Namespaced subfolders, unknown kinds ignored. Any kinds known now to add
-  (relays? notifier settings? cadron names and preferences?).
+- [x] **AI settings stay on the device**, never in the cadre or a strand; published by the person,
+  imported or reloaded on request.
+- [x] **Kinds now:** `ai`, `notifier`, `relays`, `cadron-names`. Rule: any configuration that is hard
+  to enter.
+- [ ] **Published settings.** Import is a copy; a changed entry is offered again; a reinstalled app
+  finds its own entries by app id. Confirm.
+- [ ] **Setting formats** need a home and versioning, readable by apps from any publisher (open
+  question 2).
 - [ ] **Join by file.** Still needed alongside the standing invitation and links?
 - [ ] **Platforms.** Android via expo-file-system SAF; iOS native module; web desktop Chromium only.
   Verify the API claims on devices before building.
 - [ ] **Privacy.** An app may read without writing an `apps` entry. Enough for sensitive apps?
-- [ ] **Android at all** (open question 4).
+- [ ] **Android at all** (open question 3).
 
 ## [cadre-formation.md](cadre-formation.md)
 
