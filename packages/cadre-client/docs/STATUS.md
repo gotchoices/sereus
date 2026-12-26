@@ -3,7 +3,20 @@
 Working checklist for the three cadre-client specs on branch `cadre-client-additions`. Delete this
 file before the branch merges: work status does not belong in docs.
 
-Order: shared folder, then cadre formation, then member backup.
+Order: shared folder, then cadre formation, then member backup. Approach: document as well as we
+can, implement, test, and revise the design where testing shows a problem.
+
+## Consumer guide ([ADOPTING.md](../ADOPTING.md))
+
+The goal: an app's agent, told "make your Sereus network page use everything cadre-client offers",
+builds a reasonable UI within the app's own stories from ADOPTING.md alone.
+
+- [x] Sections for the built features that had none: notices, other apps on this phone, the
+  background runner; a table of sections with when an app needs each; "Not covered yet" points at
+  the three specs.
+- [x] Each spec has a "What ADOPTING.md gains" section for its implementation.
+- [ ] Review the new sections against the reference apps' screens.
+- [ ] Examples for notices and app links (none yet).
 
 ## [shared-folder.md](shared-folder.md)
 
@@ -26,10 +39,10 @@ reloaded on request.
   cadre). A separate cadre needs its own hosted node. Confirm this matches the intent.
 - [x] **Every app joins as an owner.** Founding or joining a strand needs an owner key, so the
   credential an app joins with is an owner grant; cadrons redeem it, nobody needs to be open.
-- [x] **Join grant, on request.** "Let another app join" in an owner app writes a one-hour owner
-  grant, open or password-sealed, into the cadre entry. No renewal, no standing credential; an app
-  that finds none tells the person what to do (or uses the link round trip when offered).
-- [ ] **How many apps per grant** (open question 1).
+- [x] **Let other apps join.** In an owner app, for a time the person chooses (15 min, 1 h, 1 day),
+  open or password-sealed; every app launched in that time joins. No renewal, no standing
+  credential. An app that finds none asks the owner app by link (answered with an owner grant) or
+  tells the person what to do.
 - [x] **AI settings stay on the device**, never in the cadre or a strand; published by the person,
   imported or reloaded on request.
 - [x] **Kinds now:** `ai`, `notifier`, `relays`, `cadron-names`. Rule: any configuration that is hard
@@ -41,7 +54,7 @@ reloaded on request.
 - [ ] **Platforms.** Android via expo-file-system SAF; iOS native module; web desktop Chromium only.
   Verify the API claims on devices before building.
 - [ ] **Privacy.** An app may read without writing an `apps` entry. Enough for sensitive apps?
-- [ ] **Android at all** (open question 2).
+- [ ] **Android at all** (open question 1).
 
 ## [cadre-formation.md](cadre-formation.md)
 
@@ -54,8 +67,11 @@ reloaded on request.
 - [ ] **Cadre invitations.** The client rewrites the bundle's member list with the cadron
   preferences (a `WORKAROUND`). Default to targeted? (Open question 1.)
 - [ ] **Owner, not machine.** Revised: cadre invitations are for cadrons and servers; apps join
-  with owner grants; a machine-only join reports `needs-ownership`. Check the rest of the spec
-  (join requests, the link flow, tests) against this.
+  with owner grants; a machine-only join reports `needs-ownership`; a join request is answered with
+  a single-use owner grant (by link or QR), which settles `decide-app-link-join-carries-ownership`.
+  Check the rest of the spec against this.
+- [ ] **A grant in a link names no device:** an app impersonating the reply scheme would become an
+  owner. Accept, given the person's confirmation and the peer code?
 - [ ] **Join.** Checks before anything stops, the progress table, the error table, `next` steps.
 - [ ] **Owner grants.** `expiresInMs: null` only with `backup: true`.
 - [ ] **Owner keys.** `owners.exportKey` replaces `cadre.exportOwnerKey` (removed, no back compat).

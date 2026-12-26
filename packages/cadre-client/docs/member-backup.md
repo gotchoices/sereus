@@ -402,6 +402,14 @@ addresses, and let admission by the membership key (an existing path) and replic
   summary from `inspect`, then progress from `onProgress`, then the outcome with "Remove the lost
   machine" and "Make a new backup".
 
+## What ADOPTING.md gains
+
+When this is built, `ADOPTING.md` gains a section **Backup and restore**, in the form of its others:
+the backup action with its passphrase and what is included; the `backupStatus` store's reasons
+worded for people; the restore offer on first launch beside "New" and "Join", with `inspect`'s
+summary, progress and the outcome's two follow-ups ([UI guidance](#ui-guidance)). The checklist
+gains its line.
+
 ## Tests
 
 - **Codec:**

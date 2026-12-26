@@ -74,8 +74,8 @@ and the states a screen must show (joining, joined, removed, unfinished).
 | Seed by address | `addDrone`, `deliverSeed` | **Built:** `connectNode` | Not a client: `cadre start --listen-for-seeds` |
 | Seed alone | `addDrone`, `encodeSeed` | **Built:** `createSeed` | Not a client: `cadre start --seed` |
 | Open invitation | `createCadreInvitation()`, `EdgeNode.joinCadre` | [Cadre invitations](#cadre-invitations) | [Joining](#joining) |
-| Targeted invitation, across devices | `encodeCadreJoinRequest`, `createCadreInvitation({ peerId })` | [Answering a join request](#answering-a-join-request) | [Showing a join request](#showing-a-join-request), then [Joining](#joining) |
-| Targeted invitation, one device | the same, carried by link | **Built:** `app-link` transport; [answer](#answering-a-join-request) | **Built:** `LinkRequestStore`; then [Joining](#joining) |
+| Join request, across devices | `encodeCadreJoinRequest`, `createOwnerGrant` | [Answering a join request](#answering-a-join-request) | [Showing a join request](#showing-a-join-request), then [Joining](#joining) |
+| Join request, one device | the same, carried by link | **Built:** `app-link` transport; [answer](#answering-a-join-request) | **Built:** `LinkRequestStore`; then [Joining](#joining) |
 | Recommendation | `AppRecommendationStore` | **Built:** `app-link` | **Built:** `app-link` |
 | Owner grant (join as owner) | `createOwnerGrant`, `EdgeNode.joinCadre` | [Owner grants](#owner-grants) | [Joining](#joining) |
 | Owner grant (member becomes owner) | `EdgeNode.redeemOwnerGrant` | [Owner grants](#owner-grants) | [Becoming an owner](#becoming-an-owner) |
@@ -193,12 +193,17 @@ type IssuedInviteStatus = { key: string; targeted: string | null; expiresAt: num
   side. The new machine appears in `cadreStore` when its row replicates, so the issuing screen
   watches the machine list for a new peer id (the targeted one when there is one).
 
-## Join requests across devices
+## Join requests
 
-The targeted flow, the default ([Handing an invitation from app to app](../../../docs/cadre/apps.md#handing-an-invitation-from-app-to-app)):
-the joining device shows a request, the owner reads it and answers with an invitation only that
-device can redeem. `app-link` already carries the request and answer between two apps on one phone;
-this adds the case where they are on two devices, carried by QR code or paste.
+A new app asks an owner app to let it in: it shows or sends a join request, and the owner app, with
+the person's confirmation, answers with an owner grant for it. `app-link` already carries the request
+and the answer between two apps on one phone by link; this adds the request carried between two
+devices by QR code or paste, and makes the answer an owner grant in both cases.
+
+**Why a grant, not a machine invitation.** Every request comes from an app, and an app joins as an
+owner (see [Background and decisions](#background-and-decisions)). A machine invitation would admit it
+unable to found or join a strand. This settles ticket `decide-app-link-join-carries-ownership` for
+apps that use cadre-client.
 
 New model `client.joinRequests`.
 
@@ -210,23 +215,36 @@ create(opts: { appName: string }): Promise<CadreResult<{ text: string; peerCode:
 ```
 
 `encodeCadreJoinRequest({ v: 1, peerId: await edge.identityPeerId(), appName })`, with no `reply`
-(a reply is only for a request opened as a link). `peerCode` is `shortPeerId` of the peer id; both
-screens show it so the person checks the owner device read this device's request.
+(a reply is only for a request opened as a link, which `LinkRequestStore.begin` adds). `peerCode` is
+`shortPeerId` of the peer id; both screens show it so the person checks the owner device read this
+device's request.
 
 ### Answering a join request
 
 ```ts
-/** On the owner device: read it, then answer with a targeted invitation. */
+/** On the owner device: read it, then answer with an owner grant. */
 read(text: string): Promise<CadreResult<{ peerId: string; peerCode: string; appName?: string; alreadyMember: boolean }>>;
-answer(text: string, opts?: { expiresInMs?: number }): Promise<CadreResult<IssuedInvite>>;
+answer(text: string): Promise<CadreResult<IssuedGrant>>;
 ```
 
 - `read` decodes with `decodeCadreJoinRequest`, and `alreadyMember` checks the peer id against the
   machine list, so the screen says "already one of your machines" rather than minting.
-- `answer` is `cadreInvites.create({ peerId })` and refuses `this-device` for its own request (a
-  device that both asks and answers, [How B finds an owner app](../../../docs/cadre/apps.md#how-b-finds-an-owner-app)).
-- The same `answer` serves a request that arrived as a link: the app-link screen calls it and then
-  builds the response link (`joinResponseLink`) from the result, so minting is in one place.
+- `answer` is `owners.createGrant({ uses: 1, label: appName })` with cadre-core's 15-minute default.
+  It refuses `this-device` for its own request (a device that both asks and answers,
+  [How B finds an owner app](../../../docs/cadre/apps.md#how-b-finds-an-owner-app)).
+- **By link,** the app-link screen calls the same `answer` and builds the response link from it, so
+  minting is in one place. The join response (`sereus-join-response:1.`, cadre-client's own
+  `join-response.ts`) gains a `grant` variant beside `invitation` and the refusals; the joining app's
+  `LinkRequestStore.take` returns it and `join` redeems it.
+- **Across devices,** the owner device shows the grant's text as a QR code to scan on the new device.
+
+**The grant names no device.** An owner grant seats whoever redeems it first, unlike the targeted
+invitation it replaces. The answer is single-use and lasts 15 minutes, it is minted only after the
+person confirms in the owner app, and the app sees the redemption in `listGrants`. The risk that an
+app impersonating B's reply scheme takes the answer
+([Limits](../../../docs/cadre/apps.md#limits-and-accepted-tradeoffs)) is larger with a grant than with
+a targeted invitation: such an app becomes an owner. The person's confirmation names the requesting
+app and its peer code, which the person compares with what B shows.
 
 The request is not secret and its `appName` is unverified; the screen shows the name as the request
 states it ("calls itself Chat") beside the peer code.
@@ -499,6 +517,25 @@ and `not-an-owner` as a reason of `not-supported` covers a device without an enr
 `exportOwnerKey` is removed from `cadre` rather than kept beside `owners.exportKey` (no backwards
 compatibility yet).
 
+## What ADOPTING.md gains
+
+When this is built, the adopter guide (`ADOPTING.md`) gains these sections, in the same form as its
+others (when an app needs it; a show-or-do, call and store table; rules), and its "Not covered yet"
+item goes:
+
+- **First launch and joining** (every app): the first-launch choice; one credential field with
+  `inspectCredential`'s preview; the join screen bound to `joinProgressStore` with cancel; the
+  after-join steps (`next`); the join request to show, with its peer code.
+- **Owners** (an app that lets the person manage the cadre): the owner-key list, export and import,
+  removal behind its plan; grants made, listed and withdrawn; answering a join request.
+- **The cadre screen** gains a row each for cadre invitations (adding a server), renting a node, and
+  the membership state, with `removed` and an unfinished removal worded.
+- **Errors** gains the new kinds and reasons; **the checklist** a line per section.
+- **Examples:** a join screen and an owner-key screen in each framework.
+
+Section 6 of the guide (other apps on this phone) changes to answer with `joinRequests.answer` and
+join with `client.join.join`.
+
 ## Tests
 
 - **Credential text:** every prefix recognised, each misplaced kind named, a credential found
@@ -509,13 +546,15 @@ compatibility yet).
   - progress states in order, with cancel allowed only before `admitted`
   - `next` filled from a deferred move, a pending owner wiring, a former party
 - **Invitations and requests:** reach words; the member list reordered by preferences and capped;
-  `answer` refuses this device's own request and an already-member peer.
+  `answer` returns a single-use grant, refuses this device's own request and an already-member peer;
+  a join response with a `grant` round-trips through `LinkRequestStore.take`.
 - **Owners:** each refusal code; `createGrant` refuses `expiresInMs: null` without `backup`;
   `exportKey` returns the kit's text, plain and locked.
 - **Integration (`packages/integration-tests`, real nodes):**
   1. Owner phone plus a cadron.
-  2. A second phone shows a join request; the owner answers it; the second phone joins with the phone
-     closed; it appears in the owner's `cadreStore`.
+  2. A second phone shows a join request; the owner answers it with a grant; the second phone joins,
+     as an owner, with the first phone closed; it appears in the owner's `cadreStore` and founds a
+     strand.
   3. A third app that founded a cadre with a strand is refused with an invitation
      (`needs-owner-grant`), joins with an owner grant, its strand moves, its former party dissolves.
 
@@ -540,7 +579,7 @@ compatibility yet).
   - `src/sereus/client.ts` (wiring; `exportOwnerKey` moves)
   - new `src/sereus/credentials.ts`, `join.ts`, `cadre-invites.ts`, `join-requests.ts`, `owners.ts`
   - `src/model.ts`, `src/result.ts`, `src/stores.ts` (`joinProgressStore`)
-  - `src/app-link/` (the answer path calls `joinRequests.answer`)
+  - `src/app-link/` (the answer path calls `joinRequests.answer`; `join-response.ts` gains `grant`)
   - `ADOPTING.md`, `README.md`, `examples/` (a join screen per platform)
   - `docs/cadre/cadre-client.md` (the model: a "Joining a cadre" section, the new limits)
 - **Adopters:** health (`CadreService.inviteDevice`, `joinCadre`, `membershipWords.ts`,
