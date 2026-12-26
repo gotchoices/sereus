@@ -45,7 +45,7 @@ What the design rests on, so the scope is not re-litigated:
 - **An app can already do the cadre path by hand:** mint a backup grant, keep it, and redeem it
   through a surviving machine. This spec packages that, and closes two gaps an app meets doing it
   alone:
-  - `exportOwnerKey` returns a format nothing imports ([the fix](#fix-cadreexportownerkey-returns-the-kits-format));
+  - `exportOwnerKey` returns a format nothing imports ([cadre-formation.md → Owner keys](cadre-formation.md#owner-keys) fixes it);
   - a recovered app cannot find its own strand again, since a `Strand` row has no app id (hence
     `strands[].sAppId`).
 - **Decisions (2026-12):**
@@ -180,8 +180,8 @@ All reads run on the live node (`host.node.node`, a `CadreNode`) and its control
 | `party.machines[].peerId`, `.addrs` | `controlDb.queryCadrePeers()`: `peerId`; `multiaddr` is comma-joined, split as `client.ts` already does. Add `controlDb.queryPeerRecord(peerId)?.addrs` when present. Prefer `/dns4/` addresses and list them first. Exclude this device. |
 | `party.machines[].alwaysOn` | The same source cadre-client's `status()` uses today (`listMachines()` records) |
 | `party.relays` | `host.node.getRelayAddrs()` |
-| `credentials.ownerGrant`, `.ownerGrantKey` | New host call `createOwnerGrant({ label, expiresInMs: null, uses: 1 })` → `{ encoded, grant }`; the grant's public key is in `grant`. |
-| `credentials.ownerKey` | New host call `exportOwnerKeyText({ label })` (plain kit format; the file is sealed). |
+| `credentials.ownerGrant`, `.ownerGrantKey` | `owners.createGrant({ label, expiresInMs: null, uses: 1, backup: true })` ([cadre-formation.md → Owner grants](cadre-formation.md#owner-grants)); the grant's public key is in the result. |
+| `credentials.ownerKey` | `owners.exportKey({ label })` (plain kit format; the file is sealed). |
 | `strands[]` | `controlDb.queryStrands()` (`founded: true`) and `controlDb.queryJoinedStrands()` (`founded: false`); `Id`, `Type`, `MemberPrivateKey` (→ `readSecret`). |
 | `strands[].membershipKey` | `controlDb.queryStrandPartyKey(strandId)` |
 | `strands[].membershipKeyStamp` | `controlDb.queryStrandPartyKeyStampId(strandId)` |
@@ -228,29 +228,19 @@ Re-evaluate on `changes.cadre` and on strand start and stop. Expose the result a
 
 ## API
 
-### New `CadreHost` members (all optional)
+### `CadreHost` members
 
-`edgeNodeHost` provides all of them from the `EdgeNode`; an app with its own host provides what it can.
+The host members this spec needs are defined in [cadre-formation.md → Host](cadre-formation.md#host):
+`owners.createOwnerGrant`, `owners.withdrawOwnerGrant`, `owners.listOwnerGrants`,
+`owners.exportOwnerKey` and `joinCadre`. This spec adds one optional member:
 
 ```ts
 interface CadreHost {
-	// …existing members…
-	/** EdgeNode.createOwnerGrant. */
-	createOwnerGrant?(opts: { label?: string; expiresInMs?: number | null; uses?: number }): Promise<{ encoded: string; grant: OwnerGrantBundle }>;
-	/** CadreNode.withdrawOwnerGrant / listOwnerGrants, for replacing the previous backup's grant. */
-	withdrawOwnerGrant?(key: string): Promise<boolean>;
-	listOwnerGrants?(): Promise<OwnerGrantStatus[]>;
-	/** EdgeNode.exportOwnerKey: the kit's text form, plain or locked. */
-	exportOwnerKeyText?(opts: { label?: string; passphrase?: string }): Promise<string>;
-	/** EdgeNode.joinCadre, with a decoded grant (decodeOwnerGrant). */
-	joinCadre?(credential: OwnerGrantBundle, opts?: { relayAddrs?: string[]; signal?: AbortSignal; onProgress?: (p: unknown) => void }): Promise<JoinCadreResult>;
+	// …members from cadre-formation.md…
 	/** Optional: the machine's identity key (protobuf, base64), for the opt-in device layer. Never log. */
 	exportIdentityKey?(): Promise<string | null>;
 }
 ```
-
-`listOwnerGrants` and `withdrawOwnerGrant` are `CadreNode` methods; `edgeNodeHost` can call them on
-`edge.node`. The rest are `EdgeNode` methods.
 
 ### New model: `client.backup`
 
@@ -292,24 +282,22 @@ type RestoreOutcome = {
 
 New `CadreErrorKind` values (or reasons under existing kinds, matching `result.ts`):
 - `backup-invalid`, with reasons `not-a-backup`, `wrong-passphrase`, `cost-too-high`, `version-unsupported`, `damaged`;
-- `restore-unreachable`: no machine the grant names answered;
-- `restore-refused`, with the grant's rejection code (`grant-spent`, `party-mismatch`, …);
-- `not-supported`: the host lacks `createOwnerGrant` or `joinCadre`.
+- `join-unreachable` and `join-refused` from [cadre-formation.md → Results](cadre-formation.md#results):
+  a restore is a join with an owner grant and fails the same ways;
+- `not-supported`: the host lacks `owners.createOwnerGrant` or `joinCadre`.
 
-### Fix: `cadre.exportOwnerKey()` returns the kit's format
+### Depends on: the owner key export in the kit's format
 
-Today it returns the raw private key from the owner slot (`readOwnerPrivateKey` in `client.ts`),
-which cadre-core's `importOwnerKey` and cadre-cli's `owner-key import` do not read. Change it to
-return `host.exportOwnerKeyText()` (the `sereus-owner-key:1.` / `sereus-owner-key-locked:1.` text)
-when the host has it, accepting `{ label?, passphrase? }`. Keep the raw value only behind the
-existing `host.exportOwnerKey` override, for apps that keep the key their own way.
+`credentials.ownerKey` needs the kit's text (`sereus-owner-key:1.`), which today's
+`cadre.exportOwnerKey()` does not return. [cadre-formation.md → Owner keys](cadre-formation.md#owner-keys)
+replaces it with `owners.exportKey`.
 
 ## Creating a backup
 
-1. Refuse with `not-supported` unless `host.createOwnerGrant` exists and the device is an owner (`host.node.ownerEnrolled()`).
+1. Refuse with `not-supported` unless `host.owners` exists and the device is an owner (`host.node.ownerEnrolled()`).
 2. Read every field per [Where each field comes from](#where-each-field-comes-from), with the same timeouts `client.ts` uses for control reads. A read that times out leaves its layer partial and the summary says so; it never fails the backup.
 3. Warn, but still create, when `party.machines` has no `alwaysOn` machine other than this device: the backup cannot restore anything until the party has one ("Add a machine that stays on, or this backup cannot bring you back").
-4. Mint the grant: `createOwnerGrant({ label, expiresInMs: null, uses: 1 })`.
+4. Mint the grant: `owners.createGrant({ label, expiresInMs: null, uses: 1, backup: true })`.
 5. Seal and encode the payload.
 6. Only after the text exists, withdraw the previous backup's grant (`lastBackup.ownerGrantKey`), so a failure midway never leaves the person without a live grant. Then write the new `lastBackup` summary.
 7. Return the text. The app saves it: download, share sheet, or storage it chooses.
@@ -333,7 +321,7 @@ On a fresh install, before the app founds anything, or from a recovery screen:
 5. Call `host.joinCadre(bundle, { relayAddrs: party.relays, signal, onProgress })`. This is
    `EdgeNode.joinCadre`: it moves the device from whatever party it founded on first start into the
    backup's party, redeems the grant and the self-invitation, and wires the owner key
-   (`JoinCadreResult.asOwner`). Map its errors to `restore-unreachable` and `restore-refused`.
+   (`JoinCadreResult.asOwner`). Map its errors as `join` does ([cadre-formation.md → Errors](cadre-formation.md#errors)).
 6. Wait for the control database to hold the backup's strands: poll `queryStrands()` and
    `queryJoinedStrands()` for the ids in `strands[]`, every 2 s for up to 120 s. Report each as
    `present` or not. A strand not present after the wait is reported, not treated as a failure.
@@ -358,7 +346,7 @@ this device.
 
 ## No surviving machine
 
-When `restore` fails with `restore-unreachable`, the app tells the person that no machine of their
+When `restore` fails with `join-unreachable`, the app tells the person that no machine of their
 cadre answered, names the machines it tried, and offers:
 
 1. **Try again later** (a cadron may be off or moving), or with a relay.
@@ -442,7 +430,7 @@ addresses, and let admission by the membership key (an existing path) and replic
      - the strand's `Member` rows are unchanged
      - the restored phone reads rows written before the wipe, and a write from it reaches the second party
 - **Integration, no surviving machine:** stop the cadron as well. `restore` fails with
-  `restore-unreachable` naming its address.
+  `join-unreachable` naming its address.
 
 ## Open questions
 
