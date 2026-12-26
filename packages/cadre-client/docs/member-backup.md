@@ -21,8 +21,7 @@ for anything only their machines held.
 The file still records each strand's membership key and addresses, so that a later cadre-core
 change can restore without a surviving machine from files made now.
 
-Out of scope: the app's own data export (ERP's catalog file, health's backup), and any cadre-core
-change.
+Out of scope: an app's own data export, and any cadre-core change.
 
 ## Background and decisions
 
@@ -43,22 +42,18 @@ What the design rests on, so the scope is not re-litigated:
 - **The control database replicates to every machine of the party.** A surviving cadron therefore
   still holds every membership key. Re-entering the cadre through it (a backup grant,
   `docs/cadre/owner-keys.md` → "Backup grants") restores the same member in every strand.
-- **Existing app practice is the same mechanism.**
-  - ERP's CLI recovery is the cadre path: `wyatt owner-grant --backup` mints a backup grant, and
-    `wyatt init join … --owner-grant` redeems it through a surviving machine. It restores the same
-    member as long as one machine of the party survives.
-  - Health found the same thing (`ser/health/tmp/recovery-after-lost-app-data.md`), and two gaps
-    this spec closes:
-    - the `exportOwnerKey` format bug
-    - a recovered app not finding its own strand, since a `Strand` row has no app id (hence
-      `strands[].sAppId`)
-- **Decided by the project owner (Kyle), 2026-12:**
+- **An app can already do the cadre path by hand:** mint a backup grant, keep it, and redeem it
+  through a surviving machine. This spec packages that, and closes two gaps an app meets doing it
+  alone:
+  - `exportOwnerKey` returns a format nothing imports ([the fix](#fix-cadreexportownerkey-returns-the-kits-format));
+  - a recovered app cannot find its own strand again, since a `Strand` row has no app id (hence
+    `strands[].sAppId`).
+- **Decisions (2026-12):**
   - Build this in cadre-client only.
   - Same-member restore needs a surviving machine; with none, a new member is acceptable for now.
   - No cadre-core change is part of this work.
   - The strand layer is still recorded, so a later cadre-core change can use files made now.
-  - cadre-client changes are made in this repository by the owner's own contexts; cadre-core
-    changes, if pursued later, go upstream as issues.
+  - cadre-core changes, if pursued later, are proposed upstream separately.
 
 ## Terms
 
@@ -134,7 +129,7 @@ The same scheme as cadre-core's locked owner-key export (`packages/cadre-core/sr
     "partyId": "…",
     "ownerKeys": ["<public key b64url>", "…"],
     "machines": [
-      { "peerId": "12D3KooW…", "addrs": ["/dns4/libra.example/tcp/10003/ws/p2p/…"], "alwaysOn": true, "name": "home server" }
+      { "peerId": "12D3KooW…", "addrs": ["/dns4/home.example.org/tcp/10003/ws/p2p/…"], "alwaysOn": true, "name": "home server" }
     ],
     "relays": ["/dns4/relay.example/tcp/4011/ws/p2p/…"]
   },
@@ -307,8 +302,7 @@ Today it returns the raw private key from the owner slot (`readOwnerPrivateKey` 
 which cadre-core's `importOwnerKey` and cadre-cli's `owner-key import` do not read. Change it to
 return `host.exportOwnerKeyText()` (the `sereus-owner-key:1.` / `sereus-owner-key-locked:1.` text)
 when the host has it, accepting `{ label?, passphrase? }`. Keep the raw value only behind the
-existing `host.exportOwnerKey` override, for apps that keep the key their own way. (Health hit this
-and switched to the kit's export; draft `ser/health/tmp/issue-cadre-client-owner-key-export-format.md`.)
+existing `host.exportOwnerKey` override, for apps that keep the key their own way.
 
 ## Creating a backup
 
@@ -456,14 +450,13 @@ addresses, and let admission by the membership key (an existing path) and replic
    strand layer and no grant? It could not restore through the cadre.
 2. Should cadre-core's text decoders learn the `sereus-member-backup:1.` prefix, so a backup pasted
    into an owner-key or invitation field is refused by name? (That would be a small upstream change.)
-3. Should `restore` also accept a bare `sereus-owner-grant:1.` text (no file), since that is what ERP's
-   CLI produces today?
+3. Should `restore` also accept a bare `sereus-owner-grant:1.` text (no file), for an app or command
+   line that already keeps backup grants that way?
 
 ## Implementation notes
 
-- **Where:** worktree `ser/sereus-cadre-client`, branch `docs/cadre-client-member-backup`, based on
-  `origin/master` `ae3de952`. Rebase onto current master before starting. The cadre-core calls
-  named here were checked at that commit.
+- **Baseline:** the cadre-core calls named here were checked at sereus `ae3de952`. Confirm them
+  against current master before starting.
 - **Repository rules:** read the repository's `AGENTS.md` first. Among them:
   - yarn
   - tabs
@@ -486,8 +479,6 @@ addresses, and let admission by the membership key (an existing path) and replic
 - **Sibling repositories** (`../optimystic`, `../quereus`) are linked through the root
   `resolutions`. They are read-only: never build or install into them. If the stale-build guard
   blocks tests, follow `docs/testing.md`.
-- **Related draft, not filed:** `ser/health/tmp/issue-cadre-client-owner-key-export-format.md`
-  (the `exportOwnerKey` fix above supersedes it).
 
 ## References
 
