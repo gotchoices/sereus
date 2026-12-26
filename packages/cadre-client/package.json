@@ -9,7 +9,7 @@
 		"src",
 		"dist",
 		"examples",
-		"ADOPTING.md",
+		"docs/adopting.md",
 		"!**/*.tsbuildinfo"
 	],
 	"exports": {

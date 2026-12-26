@@ -481,9 +481,9 @@ interface SharedFolderModel {
 - **A password can be guessed offline** by an app that copies the sealed grant. scrypt slows each
   guess, and a guess is worth something only until the grant expires or is used.
 
-## What ADOPTING.md gains
+## What the adopter guide gains
 
-When this is built, `ADOPTING.md` gains a section **The Sereus folder**, in the form of its others:
+When this is built, [the adopter guide](adopting.md) gains a section **The Sereus folder**, in the form of its others:
 
 - **When:** the app should find the person's other Sereus apps, cadre and settings, or offer its own.
 - **Permission:** the offer to use the folder, the pick, "Stop using the Sereus folder", and a lost
@@ -536,4 +536,4 @@ Section 2 (creating the client) gains `sharedFolder(access, choices)`, and the c
     config plugin's `<queries>` entries)
   - `docs/cadre/apps.md` (a section on the folder, once built), `docs/platforms/react-native.md`,
     `docs/platforms/browser.md`
-  - `README.md`, `ADOPTING.md`, `examples/`
+  - `README.md`, [the adopter guide](adopting.md), `examples/`

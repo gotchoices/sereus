@@ -517,9 +517,9 @@ and `not-an-owner` as a reason of `not-supported` covers a device without an enr
 `exportOwnerKey` is removed from `cadre` rather than kept beside `owners.exportKey` (no backwards
 compatibility yet).
 
-## What ADOPTING.md gains
+## What the adopter guide gains
 
-When this is built, the adopter guide (`ADOPTING.md`) gains these sections, in the same form as its
+When this is built, the [adopter guide](adopting.md) gains these sections, in the same form as its
 others (when an app needs it; a show-or-do, call and store table; rules), and its "Not covered yet"
 item goes:
 
@@ -580,7 +580,7 @@ join with `client.join.join`.
   - new `src/sereus/credentials.ts`, `join.ts`, `cadre-invites.ts`, `join-requests.ts`, `owners.ts`
   - `src/model.ts`, `src/result.ts`, `src/stores.ts` (`joinProgressStore`)
   - `src/app-link/` (the answer path calls `joinRequests.answer`; `join-response.ts` gains `grant`)
-  - `ADOPTING.md`, `README.md`, `examples/` (a join screen per platform)
+  - [the adopter guide](adopting.md), `README.md`, `examples/` (a join screen per platform)
   - `docs/cadre/cadre-client.md` (the model: a "Joining a cadre" section, the new limits)
 - **Adopters:** health (`CadreService.inviteDevice`, `joinCadre`, `membershipWords.ts`,
   `CadreMembership.tsx`, the web's `record.ts` and `JoinScreen.svelte`) and the reference apps'

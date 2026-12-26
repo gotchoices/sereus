@@ -6,17 +6,19 @@ file before the branch merges: work status does not belong in docs.
 Order: shared folder, then cadre formation, then member backup. Approach: document as well as we
 can, implement, test, and revise the design where testing shows a problem.
 
-## Consumer guide ([ADOPTING.md](../ADOPTING.md))
+## Consumer guide ([adopting.md](adopting.md))
 
 The goal: an app's agent, told "make your Sereus network page use everything cadre-client offers",
-builds a reasonable UI within the app's own stories from ADOPTING.md alone.
+builds a reasonable UI within the app's own stories from adopting.md alone.
 
 - [x] Sections for the built features that had none: notices, other apps on this phone, the
   background runner; a table of sections with when an app needs each; "Not covered yet" points at
   the three specs.
-- [x] Each spec has a "What ADOPTING.md gains" section for its implementation.
+- [x] Each spec has a "What the adopter guide gains" section for its implementation.
 - [ ] Review the new sections against the reference apps' screens.
 - [ ] Examples for notices and app links (none yet).
+- [x] Moved to `docs/adopting.md` (still published); the README is install, entry points, a quick
+  start and links.
 
 ## [shared-folder.md](shared-folder.md)
 

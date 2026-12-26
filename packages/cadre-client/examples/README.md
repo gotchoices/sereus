@@ -14,7 +14,7 @@ and plain styles an app replaces with its own.
 | Binding a store | [`useStore.ts`](react-native/useStore.ts) (`useSyncExternalStore`) | `$store` (the store contract) | `subscribe` into an `Observable` |
 
 Each takes a `client`, `createCadreClient(...)` from `@serfab/cadre-client/sereus`. Wiring that
-client into an app, and minting invitations through it, is in [ADOPTING.md](../ADOPTING.md).
+client into an app, and minting invitations through it, is in [the adopter guide](../docs/adopting.md).
 
 Dependencies the examples assume, beyond the package: React Native and `react-native-qrcode-svg`;
 Svelte 5 and `qrcode`; `@nativescript/core`.

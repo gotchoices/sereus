@@ -402,9 +402,9 @@ addresses, and let admission by the membership key (an existing path) and replic
   summary from `inspect`, then progress from `onProgress`, then the outcome with "Remove the lost
   machine" and "Make a new backup".
 
-## What ADOPTING.md gains
+## What the adopter guide gains
 
-When this is built, `ADOPTING.md` gains a section **Backup and restore**, in the form of its others:
+When this is built, [the adopter guide](adopting.md) gains a section **Backup and restore**, in the form of its others:
 the backup action with its passphrase and what is included; the `backupStatus` store's reasons
 worded for people; the restore offer on first launch beside "New" and "Join", with `inspect`'s
 summary, progress and the outcome's two follow-ups ([UI guidance](#ui-guidance)). The checklist
@@ -468,7 +468,7 @@ gains its line.
   - a new `src/sereus/member-backup.ts` (codec, create, restore, status)
   - `src/model.ts` and `src/result.ts` (types, error kinds)
   - `src/index.ts`
-  - `ADOPTING.md` (a checklist line), `README.md` (replace "Planned, not built" once built)
+  - [the adopter guide](adopting.md) (a checklist line), `README.md` (replace "Planned, not built" once built)
   - `docs/cadre/cadre-client.md` (the repository-level description)
 - **Dependencies:** add `@noble/ciphers` and `@noble/hashes` to cadre-client, at the ranges
   cadre-core uses.

@@ -2,7 +2,7 @@
 
 For whoever wires cadre management into a Sereus app (a person or an agent). The model behind it
 is [The cadre client](https://github.com/gotchoices/sereus/blob/master/docs/cadre/cadre-client.md);
-the API summary is the [README](README.md); screens to copy are in [examples/](examples/README.md).
+the API summary is the [README](../README.md); screens to copy are in [examples/](../examples/README.md).
 
 An app builds its Sereus network page from the sections below, taking those its own stories need.
 Each section starts with when an app needs it. An app that uses every section offers everything the
@@ -131,6 +131,16 @@ const host: CadreHost = {
   is ever sent ([5. Notices](#5-notices)).
 - Create the client once, for the app's lifetime.
 
+### Binding a store
+
+A store follows the Svelte store contract plus `get()`, and is reference-counted: it reads,
+subscribes and polls only while something is subscribed.
+
+- **Svelte:** `$cadrons`.
+- **React / React Native:** `useSyncExternalStore(store.subscribe, store.get)`
+  ([`useStore.ts`](../examples/react-native/useStore.ts)).
+- **NativeScript:** copy each value into an `Observable` from `subscribe`.
+
 ## 3. The cadre screen
 
 | Show or do | Call | Store |
@@ -168,6 +178,9 @@ Rules for the screen:
   recent (amber) that it was seen within the last 15 minutes (label it "Seen recently", not
   "Running": it stays recent for a while after the machine stops). Another phone usually shows
   recent, not connected.
+- **Cadron preferences** (`CadronPreferences`): `preferred` (peer ids, in order), `names`,
+  `maxAddrs` (1–8, default 4), `thisDevice` (`'fallback'` default, `'always'`, `'never'`),
+  `allowPrivate` (default false).
 - **Relays:** `relays.set` returns at once and the node rebuilds behind it; a failure shows as
   `Reachability.relayError`, with a reachability change.
 
@@ -330,9 +343,9 @@ Planned, each with a spec that says what this guide gains when it is built:
 
 - **Joining a cadre and the owner keys:** first launch, joining with any credential, cadre
   invitations, join requests between devices, owner grants and keys, renting a node, membership
-  states ([docs/cadre-formation.md](docs/cadre-formation.md)). Until then, joining is cadre-core's
+  states ([cadre-formation.md](cadre-formation.md)). Until then, joining is cadre-core's
   `EdgeNode.joinCadre` ([Several apps in one cadre](https://github.com/gotchoices/sereus/blob/master/docs/cadre/apps.md)).
-- **Member backup and restore** ([docs/member-backup.md](docs/member-backup.md)).
+- **Member backup and restore** ([member-backup.md](member-backup.md)).
 - **The Sereus folder:** finding other apps, the person's cadre and cadrons, letting other apps
-  join, published settings ([docs/shared-folder.md](docs/shared-folder.md)).
+  join, published settings ([shared-folder.md](shared-folder.md)).
 - **Join approvals** (validation keys) and strand formation's redeeming side: no spec yet.

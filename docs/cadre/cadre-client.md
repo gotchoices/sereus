@@ -3,7 +3,7 @@
 `@serfab/cadre-client` is cadre management for an app, without UI: the person's cadrons (the
 machines of their cadre), claiming a node by its code, removing one, backing up the owner key,
 relays, whether anybody can reach this device, and which cadrons an invitation names. Usage is in
-the [package README](../../packages/cadre-client/README.md); this page is the model behind it.
+the [adopter guide](../../packages/cadre-client/docs/adopting.md); this page is the model behind it.
 
 ## Entry points
 
