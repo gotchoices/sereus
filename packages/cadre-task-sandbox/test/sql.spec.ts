@@ -96,6 +96,15 @@ describe('the code reaches a strand database through host.sql', () => {
 		`)).toEqual([{ amount: 5 }]);
 	});
 
+	it('runs inside a transaction the caller opened around the call', async () => {
+		await db.exec('begin');
+		await run(`await host.sql('insert into Ledger values (1, 5)'); return null;`);
+		await db.exec('rollback');
+		const rows: unknown[] = [];
+		for await (const row of db.eval('select * from Ledger')) rows.push(row);
+		expect(rows).toEqual([]);
+	});
+
 	it('refuses a statement kind the exposure leaves out', async () => {
 		expect(await refusalOf('delete from Post', {}, { ...EXPOSURE, statements: ['select', 'insert'] })).toMatch(/^Not authorized/);
 	});
