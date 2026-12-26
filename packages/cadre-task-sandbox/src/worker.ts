@@ -2,7 +2,8 @@
  * The worker thread a sandbox runs app code in (docs/design/cadre-task.md → "What runs in the
  * sandbox"). It locks the thread's JavaScript down with SES, then runs each handler call in a
  * fresh compartment that holds only what this file gives it: `register`, `host`, a console, a
- * clock and text encoding. Nothing of Node is reachable from the compartment.
+ * clock, text and base64 encoding, and random bytes. Nothing of Node is reachable from the
+ * compartment.
  *
  * One call at a time. The owning thread (`sandbox.ts`) enforces the time and memory limits by
  * stopping this thread, so nothing here needs to guard against code that never returns.
@@ -77,6 +78,9 @@ function load(message: RunMessage): Handler {
 			now: harden(() => Date.now()),
 			TextEncoder: harden(TextEncoder),
 			TextDecoder: harden(TextDecoder),
+			btoa: harden((text: string) => btoa(text)),
+			atob: harden((text: string) => atob(text)),
+			crypto: sandboxCrypto,
 		},
 		__options__: true,
 	});
@@ -102,6 +106,11 @@ function hostCall(name: string): HostCall {
 		}
 	});
 }
+
+/** Only `getRandomValues`: hashing, signing and keys are host functions (`crypto.ts`). */
+const sandboxCrypto = harden({
+	getRandomValues: <T extends Uint8Array<ArrayBuffer>>(array: T): T => globalThis.crypto.getRandomValues(array),
+});
 
 const sandboxConsole = harden({
 	log: (...args: unknown[]) => post({ kind: 'log', level: 'log', text: format(args) }),

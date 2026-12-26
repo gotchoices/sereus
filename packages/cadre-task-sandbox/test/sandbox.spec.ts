@@ -45,6 +45,23 @@ describe('the sandbox runs a handler', () => {
 		expect(seen).toEqual([[2, 3]]);
 	});
 
+	it('passes bytes to a host function and back as Uint8Array', async () => {
+		const result = await call(
+			`const back = await host.reverse(new Uint8Array([1, 2, 3]));
+			return { back, isBytes: back instanceof Uint8Array };`,
+			{ host: { reverse: ([bytes]) => (bytes as Uint8Array).slice().reverse() } },
+		);
+		expect(result).toEqual({ back: new Uint8Array([3, 2, 1]), isBytes: true });
+	});
+
+	it('offers base64 and random bytes', async () => {
+		const result = await call(
+			`const random = crypto.getRandomValues(new Uint8Array(16));
+			return { b64: btoa('hi'), text: atob('aGk='), randomLength: random.length, nonZero: random.some((b) => b !== 0) };`,
+		);
+		expect(result).toEqual({ b64: 'aGk=', text: 'hi', randomLength: 16, nonZero: true });
+	});
+
 	it('reports a handler that throws, with the error the code threw', async () => {
 		const error = await call('throw new RangeError("out of range");').catch((e: unknown) => e);
 		expect(error).toBeInstanceOf(SandboxCodeError);

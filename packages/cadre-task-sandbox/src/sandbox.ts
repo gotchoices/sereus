@@ -25,11 +25,14 @@ export interface SandboxLimits {
 	readonly timeMs: number;
 	/** The worker's heap for one call. */
 	readonly memoryMb: number;
+	/** The worker's stack. Parsing a large bundle needs more than Node's default of 4 MB. */
+	readonly stackMb: number;
 }
 
 export const SANDBOX_DEFAULTS: SandboxLimits & { readonly workers: number } = {
 	timeMs: 30_000,
 	memoryMb: 128,
+	stackMb: 8,
 	/** Calls beyond this many at once wait for a worker. */
 	workers: 2,
 };
@@ -63,7 +66,8 @@ export interface SandboxOptions {
 
 interface Slot {
 	readonly worker: Worker;
-	readonly memoryMb: number;
+	/** The limits the worker was started with; a call with others gets another worker. */
+	readonly size: string;
 	readonly ready: Promise<void>;
 }
 
@@ -78,11 +82,11 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
 	const waiting: Array<() => void> = [];
 	let closed = false;
 
-	async function acquire(memoryMb: number): Promise<Slot> {
+	async function acquire(limits: SandboxLimits): Promise<Slot> {
 		while (running.size >= maxWorkers) await new Promise<void>((resolve) => waiting.push(resolve));
 		if (closed) throw new SandboxAbortedError('the sandbox is closed');
-		const index = idle.findIndex((slot) => slot.memoryMb === memoryMb);
-		const slot = index >= 0 ? idle.splice(index, 1)[0]! : startSlot(memoryMb, forget);
+		const index = idle.findIndex((slot) => slot.size === slotSize(limits));
+		const slot = index >= 0 ? idle.splice(index, 1)[0]! : startSlot(limits, forget);
 		running.add(slot);
 		return slot;
 	}
@@ -103,7 +107,7 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
 	async function call(request: SandboxCall): Promise<SandboxValue> {
 		const limits: SandboxLimits = { ...defaults, ...request.limits };
 		request.signal?.throwIfAborted();
-		const slot = await acquire(limits.memoryMb);
+		const slot = await acquire(limits);
 		let keep = false;
 		try {
 			await slot.ready;
@@ -125,9 +129,14 @@ export function createSandbox(options: SandboxOptions = {}): Sandbox {
 	return { call, close };
 }
 
-function startSlot(memoryMb: number, onExit: (worker: Worker) => void): Slot {
+function slotSize(limits: SandboxLimits): string {
+	return `${limits.memoryMb}/${limits.stackMb}`;
+}
+
+function startSlot(limits: SandboxLimits, onExit: (worker: Worker) => void): Slot {
+	const { memoryMb, stackMb } = limits;
 	const worker = new Worker(WORKER_URL, {
-		resourceLimits: { maxOldGenerationSizeMb: memoryMb, maxYoungGenerationSizeMb: Math.max(4, Math.ceil(memoryMb / 8)) },
+		resourceLimits: { maxOldGenerationSizeMb: memoryMb, maxYoungGenerationSizeMb: Math.max(4, Math.ceil(memoryMb / 8)), stackSizeMb: stackMb },
 		stdout: false,
 		stderr: false,
 	});
@@ -145,7 +154,7 @@ function startSlot(memoryMb: number, onExit: (worker: Worker) => void): Slot {
 	// A worker that fails to start rejects `ready`, which its first call reports; this keeps the
 	// rejection from also surfacing as unhandled when no call is waiting on it yet.
 	ready.catch(() => undefined);
-	return { worker, memoryMb, ready };
+	return { worker, size: slotSize(limits), ready };
 }
 
 interface Outcome {

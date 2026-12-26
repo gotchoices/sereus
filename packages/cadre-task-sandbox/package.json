@@ -42,6 +42,8 @@
 		"dev:test": "vitest"
 	},
 	"dependencies": {
+		"@noble/curves": "^2.0.1",
+		"@noble/hashes": "^2.0.0",
 		"ses": "^2.4.1"
 	},
 	"peerDependencies": {
