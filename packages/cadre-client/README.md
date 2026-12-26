@@ -7,7 +7,9 @@ result instead of throwing; each piece of screen state is a store any UI framewo
 
 The model behind it: [The cadre client](https://github.com/gotchoices/sereus/blob/master/docs/cadre/cadre-client.md).
 Wiring it into an app, step by step: [ADOPTING.md](ADOPTING.md). Screens to copy (React Native,
-Svelte, NativeScript): [examples/](examples/README.md).
+Svelte, NativeScript): [examples/](examples/README.md). Planned, not built: a member backup that
+brings a device back into its cadre and strands as the same member,
+[docs/member-backup.md](docs/member-backup.md).
 
 ## Install
 
