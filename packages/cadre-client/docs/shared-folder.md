@@ -19,8 +19,9 @@ answers. It is written for whoever implements it.
 - **Entering hard configuration once:** the person sets something up in one app and publishes it
   to all their Sereus apps; another app offers to import it, and the same app offers to reload it
   after losing its storage.
-- **Letting the person's cadre host their other apps:** an owner app leaves an invitation in the
-  folder, open or sealed with a password, so another app joins with no other app open.
+- **Letting another app join the person's cadre:** at the person's request, an app in the cadre
+  leaves a short-lived owner grant in the folder, open or sealed with a password; the new app finds
+  it and joins through a cadron, with no other app open.
 - **Later kinds of entry,** added without changing the folder or breaking older apps.
 
 **What it is not:**
@@ -62,6 +63,9 @@ answers. It is written for whoever implements it.
   - Platform-neutral: the entry format, the scan, the merge, the remembered choices and the stores
     go in `@serfab/cadre-client/shared-folder`. Folder access is per platform, passed in through a
     small interface: `@serfab/cadre-rn` on React Native, the app's own code on the web.
+  - **cadre-client is the standard.** The entry formats are defined by this package, its source and
+    this document, and versioned with it. An app that wants the folder uses cadre-client, so every
+    app reads and writes the same formats.
   - Each file has one writer, and an app deletes only files it wrote.
   - An app asks before it uses anything it finds, and remembers the answer.
   - **Two sorts of entry.** *Facts* (`apps`, `cadres`) an app keeps current by itself once it is in
@@ -181,19 +185,18 @@ Unknown fields are ignored; a change of meaning bumps `version`. Each kind's fie
   "cadrons": [
     { "peerId": "12D3KooW…", "name": "home server", "source": "cadre-host", "addrs": ["/dns4/home.example.org/tcp/10003/ws/p2p/…"], "alwaysOn": true, "updatedAt": 1766700000000 }
   ],
-  "invitation": { "key": "…", "expiresAt": 1769292000000, "uses": 20,
-                  "text": "sereus-invite:1.…" } }        // open; or, sealed with a password:
-                  // "locked": { "kdf": { "name": "scrypt", … }, "nonce": "…", "sealed": "…" }
+  "grant": { "key": "…", "expiresAt": 1766703600000, "uses": 1,
+             "text": "sereus-owner-grant:1.…" } }    // open; or, sealed with a password:
+             // "locked": { "kdf": { "name": "scrypt", … }, "nonce": "…", "sealed": "…" }
 ```
 
 - **Written by every app in the cadre** whenever its machine list changes (`changes.cadre`), so a
   cadron added from any app reaches the folder.
 - **`source`** says how the cadron came: `cadre-host`, `provider`, `cadre-cli` or unknown. It is
   for the person's display only.
-- **`invitation`** is optional: the cadre's [hosting invitation](#hosting-the-persons-other-apps),
-  with exactly one of `text` (open) and `locked` (sealed with a password). `key`, `expiresAt` and
-  `uses` are outside the seal, so an app can tell a live invitation from a spent one without the
-  password.
+- **`grant`** is present only while the person has [offered a join](#letting-another-app-join), with
+  exactly one of `text` (open) and `locked` (sealed with a password). `key`, `expiresAt` and `uses`
+  are outside the seal, so an app can tell a live grant from a spent one without the password.
 
 ### Published settings
 
@@ -238,63 +241,65 @@ On iOS this adds owner apps to the ones `installedSereusApps(canOpenURL)` finds 
 
 ### Joining the person's cadre
 
+**Every app joins as an owner.** A cadron serves every app in its cadre: it runs the cadre's
+strands and answers for it while the apps are closed. What a cadron cannot do is write for an app.
+The rows that record a strand in the cadre (`Strand`, `StrandPartyKey`, `JoinedStrand`) are signed by
+an owner key, so founding or joining a strand needs one
+([What the publish writes](../../../docs/strands/lifecycle.md#what-the-publish-writes)), and so does
+moving the strands of a cadre the app founded before
+([Moving the app's strands](../../../docs/cadre/apps.md#moving-the-apps-strands)).
+
+An app that holds data of its own is therefore an owner of its cadre; a machine invitation, which makes a machine and no owner,
+is for cadrons and servers. The credential an app joins with is therefore an
+[owner grant](../../../docs/cadre/owner-keys.md#owner-grants), which seats the app's own key as an
+owner and admits its node in one step (`EdgeNode.joinCadre`).
+
+**The grant comes from an owner, and a cadron redeems it.** An owner signs the grant ahead of time;
+any cadron the grant names checks it and admits the app, while the app that made it is closed
+([Joining with a grant](../../../docs/cadre/owner-keys.md#joining-with-a-grant)). A cadron cannot mint
+one itself: a claimed cadron holds no owner key, and it could not tell which app the person wants
+admitted.
+
 On first launch with folder access (`firstLaunch` in [cadre-formation.md](cadre-formation.md#first-launch)):
 
 1. **Read the `cadres` entries.** Usually there is one cadre; show it with its name, owner
    fingerprint, cadrons and the apps in it ("Home: Health and Notes, home server and a provider
    node").
 2. **Offer "Join this cadre"** beside "New" and "Join another way".
-3. **Join with the cadre's hosting invitation** when the entry has a live one, asking for the
-   password when it is sealed. A cadron answers, so no other app needs to be open.
-4. **Without one,** the other ways to join remain: pasting or scanning an invitation made in an owner
-   app, or, where both apps support it, the join request by link
-   ([Between apps on one phone](../../../docs/cadre/apps.md#between-apps-on-one-phone)).
+3. **With a live `grant`:** join with it, asking for the password when it is sealed.
+4. **Without one:** tell the person what to do: "Open Health and choose *Let another app join*, then
+   come back." The app rescans the folder when it returns to the foreground, so nothing restarts.
+   Where the owner app takes a join request by link (`answers`), a button does the same round trip
+   for the person ([Between apps on one phone](../../../docs/cadre/apps.md#between-apps-on-one-phone)).
 
-A first launch that asks before founding has no strands, so a machine invitation is enough. An app
-that already founded a cadre with strands needs an owner grant to move them
-([Which credential the app joins with](../../../docs/cadre/apps.md#which-credential-the-app-joins-with)),
-which the folder does not hold.
+### Letting another app join
 
-### Hosting the person's other apps
+In any app that is an owner of the cadre, an action: **"Let another app join"**.
 
-In the app where the person set up their cadre, a setting: **"Let my other Sereus apps join this
-cadre"**, with two choices.
+- **The person chooses** how many apps (default one) and whether to set a password.
+- **The app writes an owner grant** into the cadre's entry: `uses` as chosen, valid for one hour
+  ([Minting, listing, withdrawing](../../../docs/cadre/owner-keys.md#minting-listing-withdrawing)).
+  Nothing renews it. When it has expired or been used, the app deletes it from the entry; a later app
+  that needs to join gets a new one the same way.
+- **Without a password,** any app in the folder that reads the entry within the hour can join.
+- **With a password,** the grant is sealed with the scheme of a locked owner-key export (scrypt over
+  the password, XChaCha20-Poly1305;
+  [Exporting and importing an owner key](../../../docs/cadre/owner-keys.md#exporting-and-importing-an-owner-key)),
+  and the joining app asks the person for it. Nothing stores the password.
+- **"Cancel"** withdraws the grant (`withdrawOwnerGrant`) and deletes it from the entry.
+- **Seeing who joined:** the grant's redemptions are listed (`listOwnerGrants`), and each app admitted
+  appears as a machine and an owner key of the cadre. An unexpected one is removed like any machine
+  and owner key (`removeMachine`, `removeOwner`).
 
-- **Any app in the folder.** The app writes the invitation open (`text`). Any app the person let into
-  the folder can join without asking anything.
-- **Only with a password.** The person chooses a password; the app writes the invitation sealed
-  (`locked`). Another app that finds it asks for the password, and joins only when the person enters
-  it there. A rogue app can read the sealed invitation and cannot use it without the password.
-
-**The invitation.** A cadre invitation, untargeted, 20 uses, 30 days
-([Cadre invitations](../../../docs/cadre/membership.md#cadre-invitations)). It admits machines and
-grants nothing else; it never makes an owner.
-
-**The seal** is the scheme of a locked owner-key export (scrypt over the password, XChaCha20-Poly1305;
-[Exporting and importing an owner key](../../../docs/cadre/owner-keys.md#exporting-and-importing-an-owner-key)),
-with the same refusal of a wrong password and of excessive scrypt cost. The password has at least 8
-characters: a rogue app can copy the file and guess offline, and scrypt makes each guess slow, not
-impossible.
-
-**Renewal.** When fewer than 7 days or 5 uses remain, any owner app in the cadre with the setting on
-mints a new invitation, writes it, and only then withdraws the old one, so a live invitation is
-always there. To seal the new one without asking, the owner app keeps the password in its secure
-store; an owner app that does not have it asks the person, or leaves renewal to one that does.
-
-**Turning it off** withdraws the invitation (`withdrawCadreInvitation`) and deletes the entry.
-**Changing the password** mints a new invitation and withdraws the old one, so the old password
-opens nothing live.
-
-**Seeing who joined.** Every app admitted appears as a machine of the cadre (`cadreStore`), and the
-owner app shows the invitation's redemptions (`listCadreInvitations`). An app the person does not
-recognise is removed like any machine (`removeMachine`), which also replaces the strand keys it
-held.
+**Why short-lived.** The person asks for the grant while setting up the next app, so an hour is
+enough. A spent or expired grant is worth nothing to anyone who copies it later, which bounds what a
+synced folder or an offline password guess can do.
 
 **What joining gives an app.** A machine of the cadre receives the cadre's control database, which
-holds every strand's membership key and every extension's rows. An app in the cadre can therefore
-open the strands of the person's other apps. That is true of every join; the hosting invitation
-removes only the confirmation in an owner app. The open choice leaves the folder grant as the only
-check; the password puts the person's confirmation back, in the joining app.
+holds every strand's membership key and every extension's rows, and an owner can remove machines and
+owners. That is true of every join; the grant in the folder removes only the step of carrying it from
+one app to the other. Without a password, the folder grant and the hour are the only checks; with
+one, the person confirms in the joining app.
 
 ### A cadron added in one app
 
@@ -433,17 +438,18 @@ interface SharedFolderModel {
 	/** The person's answer for one entry, and whether it changed since. */
 	choice(kind: string, id: string): Store<{ answer?: string; changedSince: boolean }>;
 	remember(kind: string, id: string, answer: string): Promise<CadreResult<void>>;
-	/** The person's hosting setting, in an owner app: off, open, or sealed with a password. */
-	setHosting(mode: { kind: 'off' } | { kind: 'open' } | { kind: 'password'; password: string }): Promise<CadreResult<void>>;
-	/** In a joining app: the invitation from a cadre entry, unsealed when it is locked. */
-	hostingInvitation(partyId: string, password?: string): Promise<CadreResult<string>>;
+	/** In an owner app: "Let another app join". Mints a one-hour owner grant and writes it to the cadre's entry. */
+	offerJoin(opts?: { uses?: number; password?: string }): Promise<CadreResult<{ key: string; expiresAt: number }>>;
+	cancelJoin(): Promise<CadreResult<void>>;
+	/** In a joining app: the grant from a cadre entry, unsealed when it is locked; then `client.join.join`. */
+	joinGrant(partyId: string, password?: string): Promise<CadreResult<string>>;
 }
 ```
 
 - `@serfab/cadre-client/sereus` builds `self` from a running client
   (`createCadreClient(host).sharedFolder(access, choices)`): the notice from the app's identity and
-  party, the cadre entry from `status()`, and the hosting invitation from `cadreInvites` when the
-  person turned it on.
+  party, the cadre entry from `status()`, and the join grant from `owners.createGrant` while one is
+  offered.
 - A scan runs on subscribe and on return to the foreground (the background runner's resume); never
   in the background.
 - New error kind `folder-unavailable`, reasons `no-access`, `lost`, `reconnect`, `write-failed`.
@@ -451,27 +457,24 @@ interface SharedFolderModel {
 
 ## Limits and accepted tradeoffs
 
-- **Every app in the folder reads everything in it,** API keys, notifier secrets and an open hosting
-  invitation included.
+- **Every app in the folder reads everything in it,** API keys, notifier secrets and an open join
+  grant included.
   That is the person's choice of apps; an app the person regrets letting in has already read what
   was there, and replacing the key with its provider is the remedy.
 - **A synced folder carries the secrets off the device.** A folder in iCloud Drive or a synced Android
-  folder copies published secrets and the hosting invitation to the sync service. An open one then admits
-  anyone who gets the file, on any device; a sealed one still needs the password. The pick screen suggests
+  folder copies published secrets and any join grant to the sync service. An open grant then admits whoever
+  gets the file within its hour, on any device; a sealed one also needs the password. The pick screen suggests
   a local folder; nothing prevents a synced one.
 - **The person can read and edit the files** in the Files app or a file manager. An edited entry is
   read like any other.
 - **Entries reveal which apps the person uses** to every app in the folder, and to anyone with the
   device unlocked. A health app's presence is itself sensitive; an app may write no `apps` entry and
   still read the folder.
-- **An app in the cadre can read the whole cadre:** every strand's membership key and every
-  extension's rows replicate to every machine. An open hosting invitation lets any app in the
-  folder join with no confirmation; a sealed one asks for the password.
-- **A password can be guessed offline** by an app that copies the sealed invitation. scrypt slows
-  each guess; the minimum length, the 30-day life and the person seeing every machine that joins
-  bound the rest.
-- **The owner app keeps the password** in its secure store to renew without asking. Revisit if
-  renewal should always ask.
+- **An app in the cadre can read the whole cadre, and as an owner change it:** every strand's
+  membership key and every extension's rows replicate to every machine. An open join grant lets any
+  app in the folder join within its hour with no confirmation; a sealed one asks for the password.
+- **A password can be guessed offline** by an app that copies the sealed grant. scrypt slows each
+  guess, and a guess is worth something only until the grant expires or is used.
 
 ## Tests
 
@@ -486,10 +489,9 @@ interface SharedFolderModel {
   - remembered choices: offered again only when the entry changed
 - **Settings:** nothing written without publish; import copies and remembers; a changed entry
   offered again; a reinstalled app offered its own entries first; stop publishing deletes.
-- **Hosting invitation:** open and sealed; a wrong password refused; renewed before expiry or
-  running out of uses, the old one withdrawn only after the new one is written; withdrawn when
-  turned off; a password change leaves the old invitation withdrawn; a second app joins with it
-  while no owner app runs.
+- **Join grant:** open and sealed; a wrong password refused; deleted from the entry once expired or
+  used; cancel withdraws it; a second app joins with it, as an owner, while no other app runs; an app
+  that finds none shows the instruction, and joins after the grant appears on its next foreground.
 - **Device (manual):**
   - Android: two apps pick the same folder; one survives the other's uninstall; releasing the grant
     in one leaves the other working.
@@ -497,13 +499,10 @@ interface SharedFolderModel {
 
 ## Open questions
 
-1. **Hosting apps that bring strands.** An app that founded its own cadre with strands needs an
-   owner grant to move them. Should the hosting setting offer a sealed owner grant too (password
-   always required), or do such apps keep asking an owner app?
-2. **Formats for published settings** need a home and versioning, like the strand schemas in
-   `schemas/`, since apps from any publisher read them. Which `ai` `provider` values, and who adds
-   one?
-3. **Should Android use the folder to find apps at all,** given the system chooser already finds every
+1. **One join grant for several apps.** Setting up three apps in a row needs three grants or one with
+   three uses; is asking "how many apps" worth the extra question, or is one use with a quick
+   "another" enough?
+2. **Should Android use the folder to find apps at all,** given the system chooser already finds every
    owner app? The cadre list and the published settings are what it adds there.
 
 ## Implementation notes
@@ -513,7 +512,7 @@ interface SharedFolderModel {
 - **Files likely to change:**
   - new `src/shared-folder/` (format, scan, merge, choices, model, stores) and its entry in
     `package.json` `exports`
-  - `src/sereus/client.ts` (supplying `self`, the hosting invitation and its renewal)
+  - `src/sereus/client.ts` (supplying `self`; minting, sealing and clearing the join grant)
   - `packages/cadre-rn` (the Android adapter over `expo-file-system`, the iOS native module, the
     config plugin's `<queries>` entries)
   - `docs/cadre/apps.md` (a section on the folder, once built), `docs/platforms/react-native.md`,

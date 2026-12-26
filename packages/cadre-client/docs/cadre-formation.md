@@ -42,6 +42,12 @@ and the states a screen must show (joining, joined, removed, unfinished).
   a `CadrePeer` row someone entitled wrote, an owner key the new machine trusts that arrives out of
   band, and an address at which one side reaches the other. The client's job in each flow is to say
   which of the three is missing when it fails.
+- **An app joins as an owner; a machine invitation is for machines that write nothing for the
+  party.** Founding or joining a strand writes owner-signed control rows
+  ([What the publish writes](../../../docs/strands/lifecycle.md#what-the-publish-writes)), so an app
+  admitted by a cadre invitation alone can neither found a strand nor join one until it becomes an
+  owner. Cadre invitations are for cadrons, servers and client nodes; an app joins with an owner
+  grant. `join` takes both, and says which the app got.
 - **Which flow fits is decided by who can be dialed** ([Choosing a flow](../../../docs/cadre/membership.md#choosing-a-flow)).
   A phone can be dialed by nobody, so a cadre whose only members are phones adds its first always-on
   machine by claim, and everything after that by invitation.
@@ -151,7 +157,9 @@ same client serves the join screen.
 
 ## Cadre invitations
 
-The issuing side, on an owner device. New model `client.cadreInvites`:
+The issuing side, on an owner device, for adding a machine that is not an app: a server joining by
+`cadre-host join --invitation` or `cadre start --invitation`, a provider container, a client node.
+An app joining is offered an [owner grant](#owner-grants) instead. New model `client.cadreInvites`:
 
 ```ts
 interface CadreInvitesModel {
@@ -243,7 +251,7 @@ type JoinOutcome = {
 	partyId: string; asOwner: boolean; ownerWired: boolean; answeredBy: string;
 	formerPartyId?: string; move?: MoveOutcome;
 	/** What the app does next, in order: finish the move, then dissolve the former party. */
-	next: ('finish-move' | 'dissolve-former' | 'wire-owner-later')[];
+	next: ('finish-move' | 'dissolve-former' | 'wire-owner-later' | 'needs-ownership')[];
 };
 ```
 
@@ -297,6 +305,10 @@ left.
 | `StrandsNeedOwnerJoinError` | `needs-owner-grant`: this app's own cadre has data to move, which only an owner can write |
 | aborted by `signal` | `join-cancelled` |
 | the start or stop failed | `unavailable` |
+
+**A join by machine invitation succeeds with `asOwner: false`,** and the outcome's `next` then
+includes `needs-ownership`: the app can show and replicate the cadre, and cannot found or join a
+strand until an owner grant makes it an owner ([Becoming an owner](#becoming-an-owner)).
 
 `needs-owner-grant` is not a failure to hide: the screen asks the person to make an owner grant on
 the owner device instead of an invitation, and says why.

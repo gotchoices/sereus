@@ -24,23 +24,24 @@ reloaded on request.
   entry. Is that enough, or does a cadre entry need one owner?
 - [ ] **Cadrons for all apps.** The answer offered is "join the person's cadre" (a cadron serves one
   cadre). A separate cadre needs its own hosted node. Confirm this matches the intent.
-- [x] **Hosting invitation.** Opt-in setting in an owner app: open (any app in the folder) or sealed
-  with a password the person enters in the joining app. Machine invitation only; renewed by any owner
-  app holding the password; withdrawn on off or password change.
-- [ ] **Hosting apps that bring strands** (open question 1): offer a sealed owner grant too?
+- [x] **Every app joins as an owner.** Founding or joining a strand needs an owner key, so the
+  credential an app joins with is an owner grant; cadrons redeem it, nobody needs to be open.
+- [x] **Join grant, on request.** "Let another app join" in an owner app writes a one-hour owner
+  grant, open or password-sealed, into the cadre entry. No renewal, no standing credential; an app
+  that finds none tells the person what to do (or uses the link round trip when offered).
+- [ ] **How many apps per grant** (open question 1).
 - [x] **AI settings stay on the device**, never in the cadre or a strand; published by the person,
   imported or reloaded on request.
 - [x] **Kinds now:** `ai`, `notifier`, `relays`, `cadron-names`. Rule: any configuration that is hard
   to enter.
 - [ ] **Published settings.** Import is a copy; a changed entry is offered again; a reinstalled app
   finds its own entries by app id. Confirm.
-- [ ] **Setting formats** need a home and versioning, readable by apps from any publisher (open
-  question 2).
+- [x] **Formats:** cadre-client and its docs are the standard; apps use the package.
 - [x] **Join by file** dropped: the hosting invitation covers it without opening an owner app.
 - [ ] **Platforms.** Android via expo-file-system SAF; iOS native module; web desktop Chromium only.
   Verify the API claims on devices before building.
 - [ ] **Privacy.** An app may read without writing an `apps` entry. Enough for sensitive apps?
-- [ ] **Android at all** (open question 3).
+- [ ] **Android at all** (open question 2).
 
 ## [cadre-formation.md](cadre-formation.md)
 
@@ -52,8 +53,9 @@ reloaded on request.
   Reconcile wording with shared-folder.md.
 - [ ] **Cadre invitations.** The client rewrites the bundle's member list with the cadron
   preferences (a `WORKAROUND`). Default to targeted? (Open question 1.)
-- [ ] **Hosting invitation** from shared-folder.md: does `cadreInvites` need a renew/withdraw
-  helper for it?
+- [ ] **Owner, not machine.** Revised: cadre invitations are for cadrons and servers; apps join
+  with owner grants; a machine-only join reports `needs-ownership`. Check the rest of the spec
+  (join requests, the link flow, tests) against this.
 - [ ] **Join.** Checks before anything stops, the progress table, the error table, `next` steps.
 - [ ] **Owner grants.** `expiresInMs: null` only with `backup: true`.
 - [ ] **Owner keys.** `owners.exportKey` replaces `cadre.exportOwnerKey` (removed, no back compat).
