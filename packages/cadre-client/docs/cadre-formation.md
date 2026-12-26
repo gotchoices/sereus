@@ -33,8 +33,8 @@ and the states a screen must show (joining, joined, removed, unfinished).
   parties, not machines; it is a separate spec.
 - **A node that holds no strand blocks** (`roles.strandCohortMember: false`). A build-time role, set
   where the app builds its node, not a client call.
-- **Discovering the person's other apps on the device.** That is [shared-folder.md](shared-folder.md);
-  it feeds the flows here and changes none of them.
+- **The Sereus folder** ([shared-folder.md](shared-folder.md)): where a new app finds the person's
+  cadre, its cadrons and a standing invitation. It feeds the flows here and changes none of them.
 
 ## Background and decisions
 
@@ -139,7 +139,8 @@ first ([Joining an existing cadre](../../../docs/platforms/reference-apps.md#joi
 - **`firstLaunch(edge)`** returns `{ needsChoice: boolean; identityPeerId: string; recommendedBy?: KnownApp }`.
   `needsChoice` is true when there is no saved start. `recommendedBy` comes from the app-link hints
   already parsed ([Recommending another app](../../../docs/cadre/apps.md#recommending-another-app)).
-  It can also come from a shared folder entry ([shared-folder.md](shared-folder.md)).
+  The Sereus folder adds the person's cadre, with a standing invitation when an owner app left
+  one ([Joining the person's cadre](shared-folder.md#joining-the-persons-cadre)).
 - **"New"** is the app's own `edge.start` with a new party id; the client does not choose party ids.
 - **"Join"** shows the join request and the credential field with no node running. `joinCadre` works
   from a stopped edge node, and `identityPeerId()` needs none.
