@@ -39,8 +39,9 @@ reloaded on request.
   entry. Is that enough, or does a cadre entry need one owner?
 - [ ] **Cadrons for all apps.** The answer offered is "join the person's cadre" (a cadron serves one
   cadre). A separate cadre needs its own hosted node. Confirm this matches the intent.
-- [x] **Every app joins as an owner.** Founding or joining a strand needs an owner key, so the
-  credential an app joins with is an owner grant; cadrons redeem it, nobody needs to be open.
+- [x] **Every app's key becomes a cadre owner key.** Recording a strand in the cadre needs one;
+  hosting does not. The credential an app joins with is an owner grant; cadrons redeem it, nobody
+  needs to be open. Cadre owner, strand manager and hosting are kept apart (cadre-formation.md).
 - [x] **Let other apps join.** In an owner app, for a time the person chooses (15 min, 1 h, 1 day),
   open or password-sealed; every app launched in that time joins. No renewal, no standing
   credential. An app that finds none asks the owner app by link (answered with an owner grant) or
@@ -68,6 +69,9 @@ reloaded on request.
   Reconcile wording with shared-folder.md.
 - [ ] **Cadre invitations.** The client rewrites the bundle's member list with the cadron
   preferences (a `WORKAROUND`). Default to targeted? (Open question 1.)
+- [x] **Owners, managers and hosting.** Three layers, named apart; a strand move copies
+  participation records, not data. Full-owner app keys accepted as a limit; a narrower key is
+  proposed to sereus as a GitHub issue, and the client adapts to today's single owner level.
 - [ ] **Owner, not machine.** Revised: cadre invitations are for cadrons and servers; apps join
   with owner grants; a machine-only join reports `needs-ownership`; a join request is answered with
   a single-use owner grant (by link or QR), which settles `decide-app-link-join-carries-ownership`.

@@ -242,16 +242,15 @@ On iOS this adds owner apps to the ones `installedSereusApps(canOpenURL)` finds 
 
 ### Joining the person's cadre
 
-**Every app joins as an owner.** A cadron serves every app in its cadre: it runs the cadre's
-strands and answers for it while the apps are closed. What a cadron cannot do is write for an app.
-The rows that record a strand in the cadre (`Strand`, `StrandPartyKey`, `JoinedStrand`) are signed by
-an owner key, so founding or joining a strand needs one
-([What the publish writes](../../../docs/strands/lifecycle.md#what-the-publish-writes)), and so does
-moving the strands of a cadre the app founded before
-([Moving the app's strands](../../../docs/cadre/apps.md#moving-the-apps-strands)).
+**Every app's key becomes an owner key of the cadre.** A cadron serves every strand its cadre
+records, whichever app founded it, and needs no key to do so. What a cadron cannot do is record a
+strand for an app: those control rows are signed by a cadre owner key, so the app needs one to found
+or join a strand, and to bring the strands of a cadre it founded before. No strand data moves; only
+those records do. [Owners, managers and hosting](cadre-formation.md#owners-managers-and-hosting)
+sets out the three layers; a strand's own managers are a separate matter.
 
-An app that holds data of its own is therefore an owner of its cadre; a machine invitation, which makes a machine and no owner,
-is for cadrons and servers. The credential an app joins with is therefore an
+A machine invitation, which makes a machine and no owner, is for cadrons and servers. The credential
+an app joins with is therefore an
 [owner grant](../../../docs/cadre/owner-keys.md#owner-grants), which seats the app's own key as an
 owner and admits its node in one step (`EdgeNode.joinCadre`).
 
@@ -475,7 +474,8 @@ interface SharedFolderModel {
 - **Entries reveal which apps the person uses** to every app in the folder, and to anyone with the
   device unlocked. A health app's presence is itself sensitive; an app may write no `apps` entry and
   still read the folder.
-- **An app in the cadre can read the whole cadre, and as an owner change it:** every strand's
+- **An app in the cadre can read the whole cadre, and with its owner key change it**
+  ([limits in cadre-formation.md](cadre-formation.md#limits-and-accepted-tradeoffs)): every strand's
   membership key and every extension's rows replicate to every machine. An open join grant lets any
   app in the folder join while it lasts with no confirmation; a sealed one asks for the password.
 - **A password can be guessed offline** by an app that copies the sealed grant. scrypt slows each

@@ -42,12 +42,10 @@ and the states a screen must show (joining, joined, removed, unfinished).
   a `CadrePeer` row someone entitled wrote, an owner key the new machine trusts that arrives out of
   band, and an address at which one side reaches the other. The client's job in each flow is to say
   which of the three is missing when it fails.
-- **An app joins as an owner; a machine invitation is for machines that write nothing for the
-  party.** Founding or joining a strand writes owner-signed control rows
-  ([What the publish writes](../../../docs/strands/lifecycle.md#what-the-publish-writes)), so an app
-  admitted by a cadre invitation alone can neither found a strand nor join one until it becomes an
-  owner. Cadre invitations are for cadrons, servers and client nodes; an app joins with an owner
-  grant. `join` takes both, and says which the app got.
+- **An app's key becomes a cadre owner key; a machine invitation is for machines that write
+  nothing for the party.** See [Owners, managers and hosting](#owners-managers-and-hosting). Cadre
+  invitations are for cadrons, servers and client nodes; an app joins with an owner grant. `join`
+  takes both, and says which the app got.
 - **Which flow fits is decided by who can be dialed** ([Choosing a flow](../../../docs/cadre/membership.md#choosing-a-flow)).
   A phone can be dialed by nobody, so a cadre whose only members are phones adds its first always-on
   machine by claim, and everything after that by invitation.
@@ -64,6 +62,45 @@ and the states a screen must show (joining, joined, removed, unfinished).
   - The host interface grows by optional members, so an app with its own host adds what it can and
     the client answers `not-supported` for the rest.
   - The new host members defined here are the ones member backup uses; that spec cites this one.
+
+## Owners, managers and hosting
+
+Three separate things decide what happens to a strand. The client keeps them apart in its names and
+in what it tells the person.
+
+| Layer | Recorded in | Decided by | Key |
+|---|---|---|---|
+| Who belongs to a strand and who administers it | The strand's own database (`Member`, `Manager`, `Invite`) | The strand's **managers** | The party's membership key for that strand (`StrandPartyKey`) |
+| That the party takes part in a strand | The party's control database (`Strand`, `JoinedStrand`, `StrandPartyKey`) | The cadre's **owner keys** | An owner key, held by the person |
+| Which of the party's machines run it | Each node's own settings (`nodeClass`, `strandFilter`) | Each machine | None |
+
+- **"Owner" in cadre-client always means a cadre owner key.** A strand never sees one; it sees the
+  party's membership key and its machines' peer ids. A strand's administrator is a **manager**
+  ([Closed-strand membership](../../../docs/strands/membership.md)), and this spec does not touch that
+  layer.
+- **Hosting needs no key.** A cadron runs every strand its party's control database names, whichever
+  app founded or joined it ([Strand filtering](../../../docs/cadre/node.md#strand-filtering)). A cadron
+  serves an app's strands once they are recorded in the cadron's party.
+- **An app needs an owner key for its ordinary work, not for hosting.** Founding a strand, joining a
+  closed strand, recording a join for the whole party, leaving a strand and minting a formation
+  invitation all write owner-signed control rows
+  ([What the publish writes](../../../docs/strands/lifecycle.md#what-the-publish-writes),
+  [Party keys](../../../docs/strands/keys.md)). A machine-only member syncs and serves, and cannot do
+  any of these. So every app that founds or joins strands has its key made an owner key of the
+  cadre, by an owner grant.
+
+### What joining another cadre moves
+
+When app B joins the cadre that app A holds, no strand data moves. What moves is B's records of
+taking part: its `Strand` and `JoinedStrand` rows and their membership keys, copied from B's control
+database into A's, and B's extension rows
+([Moving the app's strands](../../../docs/cadre/apps.md#moving-the-apps-strands)). B's node keeps its
+peer id and each strand keeps the same membership key, so the strands' other members see no change.
+A's cadrons see the new rows and start serving those strands. B's own one-node cadre is then empty,
+and the app deletes it ([Dissolving the party it left](../../../docs/cadre/apps.md#dissolving-the-party-it-left)).
+
+cadre-core calls this a strand move. Copying these rows needs an owner key in A, which is why an app
+that already holds strands cannot join with a machine invitation.
 
 ## The flows
 
@@ -200,8 +237,8 @@ the person's confirmation, answers with an owner grant for it. `app-link` alread
 and the answer between two apps on one phone by link; this adds the request carried between two
 devices by QR code or paste, and makes the answer an owner grant in both cases.
 
-**Why a grant, not a machine invitation.** Every request comes from an app, and an app joins as an
-owner (see [Background and decisions](#background-and-decisions)). A machine invitation would admit it
+**Why a grant, not a machine invitation.** Every request comes from an app, and an app's key must
+be an owner key of the cadre (see [Owners, managers and hosting](#owners-managers-and-hosting)). A machine invitation would admit it
 unable to found or join a strand. This settles ticket `decide-app-link-join-carries-ownership` for
 apps that use cadre-client.
 
@@ -304,8 +341,8 @@ The client adds only the checks before, the words during, and the mapping after.
 | `redeeming` | `{ state: 'redeeming', pass }` | Asking one of your machines. |
 | `waiting` | `{ state: 'waiting', reason: 'no-member-answered', retryAtMs }` | Waiting for one of your machines that stays on; trying again at a time. |
 | `waiting` | `{ state: 'waiting', reason: 'member-not-ready' }` | One of your machines answered and is not ready yet. |
-| `admitted` | `{ state: 'admitted', asOwner }` | Joined, as an owner or as a member. |
-| `moving` | `{ state: 'moving-strands' }` | Moving this app's data into your cadre. |
+| `admitted` | `{ state: 'admitted', asOwner }` | Joined; this app can (or cannot yet) add strands to your cadre. |
+| `moving` | `{ state: 'moving-strands' }` | Adding this app's strands to your cadre. No data is copied. |
 | `done` / `failed` | the call's result | — |
 
 Each `waiting` carries `machines`: the addresses tried and what each did (`outcomes`), named the way
@@ -320,7 +357,7 @@ left.
 | `CadreInviteRejectedError` / `OwnerGrantRejectedError`, final code | `join-refused` / the code: `invite-spent`, `grant-spent`, `invite-invalid`, `grant-invalid`, `party-mismatch` |
 | `CadreInviteUnreachableError` / `OwnerGrantUnreachableError` | `join-unreachable`, with the machines tried |
 | `OwnerGrantReplyInvalidError` | `join-refused` / `reply-invalid` (the answering machine is not a member) |
-| `StrandsNeedOwnerJoinError` | `needs-owner-grant`: this app's own cadre has data to move, which only an owner can write |
+| `StrandsNeedOwnerJoinError` | `needs-owner-grant`: this app's own cadre records strands, and recording them in yours needs an owner key |
 | aborted by `signal` | `join-cancelled` |
 | the start or stop failed | `unavailable` |
 
@@ -557,6 +594,16 @@ join with `client.join.join`.
      strand.
   3. A third app that founded a cadre with a strand is refused with an invitation
      (`needs-owner-grant`), joins with an owner grant, its strand moves, its former party dissolves.
+
+## Limits and accepted tradeoffs
+
+- **Every app's key is a full cadre owner key.** cadre-core has one level of owner, so an app that
+  only needs to record its own strands can also admit and remove machines, add and remove owner keys
+  and mint grants. A rogue app the person lets in can change the cadre itself, not just its own
+  strands. Accepted because it is what cadre-core offers, and because letting an app in is already
+  the person's decision ([shared-folder.md](shared-folder.md)). Revisit if cadre-core adds a narrower
+  key scoped to an app's own strands: the grant an app redeems would then carry less, and the
+  client's calls would not change.
 
 ## Open questions
 
