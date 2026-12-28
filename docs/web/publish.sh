@@ -18,7 +18,7 @@ set -euo pipefail
 #                  plus .well-known/stroc/ from taleus/contracts/publish.sh
 #   ipfs/          taleus/contracts/publish.sh  (published contract documents)
 #   join/          reserved: node-code landing page (https://sereus.org/join#sereus-join:…)
-#   bonum/ erp/    reserved for those apps' future pages
+#   bonum/ erp/ score/  reserved for those apps' future pages
 # A new app that publishes under sereus.org must be added to PROTECTED below.
 #
 # Before syncing, the script does a dry run and lists anything --delete would remove,
@@ -58,6 +58,7 @@ PROTECTED=(
   "/taleus/"
   "/bonum/"
   "/erp/"
+  "/score/"
   "/join/"
   "/ipfs/"
   "/.well-known/"
