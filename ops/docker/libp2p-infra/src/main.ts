@@ -17,8 +17,9 @@ import { ping } from '@libp2p/ping'
 import { circuitRelayServer } from '@libp2p/circuit-relay-v2'
 import { generateKeyPair, privateKeyFromProtobuf, privateKeyToProtobuf } from '@libp2p/crypto/keys'
 
-import { isWebSocketAddr, parseBooleanEnv, parseListenAddrs, parsePositiveIntEnv, parseStunPort, resolveAnnounce } from './env.js'
+import { isWebRtcDirectAddr, isWebSocketAddr, parseBooleanEnv, parseListenAddrs, parsePositiveIntEnv, parseStunPort, resolveAnnounce } from './env.js'
 import { startStunServer } from './stun.js'
+import { loadOrCreateCertificate } from './webrtc-direct.js'
 
 // This image runs a libp2p Circuit Relay v2 hop plus a STUN responder (`stun.ts`), so one
 // process both relays traffic and helps peers upgrade to a direct WebRTC connection.
@@ -112,13 +113,22 @@ const services: Record<string, any> = {
   })
 }
 
+// Loaded only when a listener asks for it: `@libp2p/webrtc` brings a native addon
+// (`node-datachannel`) that throws on a platform it has no prebuilt binary for, and a relay
+// without this listener must still start there.
+async function webRtcDirectTransports () {
+  if (!listen.some(isWebRtcDirectAddr)) return []
+  const { webRTCDirect } = await import('@libp2p/webrtc')
+  return [webRTCDirect({ certificate: await loadOrCreateCertificate(DATA_DIR) })]
+}
+
 const node = await createLibp2p({
   privateKey: await loadOrCreatePrivateKey(),
   addresses: {
     listen,
     ...(announce ? { announce } : {})
   },
-  transports: [tcp(), webSockets()],
+  transports: [tcp(), webSockets(), ...await webRtcDirectTransports()],
   connectionEncrypters: [noise()],
   streamMuxers: [yamux()],
   // Tolerate peers whose event loop is saturated, without giving up on dead ones.
@@ -234,5 +244,19 @@ if (wsAddrs.length > 0) {
     'ANNOUNCE_ADDRS replaces the advertised set, so clients without raw TCP (e.g. React',
     'Native) cannot reach this node. Add the address they should dial to ANNOUNCE_ADDRS -',
     'behind a TLS front that is /dns4/<host>/tcp/443/tls/ws.'
+  ].join('\n'))
+}
+
+// Web pages served over https can dial only this one, unless there is a TLS front.
+const webRtcDirectAddrs = addrs.filter(isWebRtcDirectAddr)
+if (webRtcDirectAddrs.length > 0) {
+  console.log('\nWebRTC-Direct addresses (for web pages served over https):')
+  webRtcDirectAddrs.forEach(ma => console.log(`  ${ma}`))
+} else if (listen.some(isWebRtcDirectAddr)) {
+  console.warn([
+    '',
+    'NOTE: listening on WebRTC-Direct but advertising no address for it, so web pages served over',
+    'https cannot find this relay. Its address needs an IP: set PUBLIC_IP, or add',
+    `/ip4/<ip>/udp/<port>/webrtc-direct to ANNOUNCE_ADDRS. The certhash is added for you.`
   ].join('\n'))
 }

@@ -10,7 +10,7 @@ Related: [what `ops/` is and why it is built this way](../README.md) · [DNS rec
 - Docker Engine with the Compose v2 plugin, started at boot. `svc` runs `docker compose`, so the standalone `docker-compose` v1 binary does not work. Follow [Docker's install instructions](https://docs.docker.com/engine/install/).
 - Git and Bash on the host.
 - A DNS name for the relay, with an A record (and AAAA if the host has IPv6) pointing at the host. The examples use `relay.example.org`.
-- The firewall open for TCP `4001` (raw TCP), TCP `4011` (WebSockets) and UDP `3478` (STUN). These are the default host ports; see [Stack settings](#stack-settings).
+- The firewall open for TCP `4001` (raw TCP), TCP `4011` (WebSockets), UDP `4011` (WebRTC-Direct) and UDP `3478` (STUN). These are the default host ports; see [Stack settings](#stack-settings).
 - Node.js on a second machine, to run the checks.
 
 ## Install and start
@@ -43,9 +43,10 @@ Edit `docker-relay/env.local` and set the name clients reach the relay at:
 
 ```bash
 PUBLIC_HOST=relay.example.org
+PUBLIC_IP=203.0.113.10
 ```
 
-Without `PUBLIC_HOST` the relay advertises the addresses it bound inside the container, which no client can dial. If a router in front of the host forwards different external ports, also set `PUBLIC_TCP_PORT` and `PUBLIC_WS_PORT` to the ports clients dial.
+`PUBLIC_IP` is the host's public address. Web pages served over https need it; see [WebRTC-Direct](libp2p-infra/README.md#webrtc-direct). Without `PUBLIC_HOST` the relay advertises the addresses it bound inside the container, which no client can dial. If a router in front of the host forwards different external ports, also set `PUBLIC_TCP_PORT`, `PUBLIC_WS_PORT` and `PUBLIC_WEBRTC_DIRECT_PORT` to the ports clients dial.
 
 ### 3. Start the relay
 
@@ -61,10 +62,11 @@ cd docker-relay
 relay peerId=12D3KooW...
 relay reservations: applyDefaultLimit=false maxReservations=500
 stun: answering Binding requests on udp 0.0.0.0:3478
-listening on: /ip4/0.0.0.0/tcp/4001, /ip4/0.0.0.0/tcp/4002/ws
+listening on: /ip4/0.0.0.0/tcp/4001, /ip4/0.0.0.0/tcp/4002/ws, /ip4/0.0.0.0/udp/4003/webrtc-direct
 advertising (from PUBLIC_HOST):
   /dns4/relay.example.org/tcp/4001/p2p/12D3KooW...
   /dns4/relay.example.org/tcp/4011/ws/p2p/12D3KooW...
+  /ip4/203.0.113.10/udp/4011/webrtc-direct/certhash/uEi.../p2p/12D3KooW...
 ```
 
 Check that the `advertising` lines carry the public host name and the host ports. The log then repeats the WebSocket address, which is the one phones and browsers are configured with. The `listening on` line shows container-internal addresses; never publish those. The value after `peerId=` is the relay's peer ID, which every address for this relay ends with.
@@ -110,19 +112,20 @@ These variables in `env.local` are read by the Compose file and never reach the 
 | --- | --- | --- |
 | `HOST_PORT` | `4001` | Host TCP port mapped to the container's raw-TCP listener (`4001`). |
 | `HOST_WS_PORT` | `4011` | Host TCP port mapped to the container's WebSocket listener (`4002`). Phones and browsers can reach the relay only here. |
+| `HOST_WEBRTC_DIRECT_PORT` | `4011` | Host UDP port mapped to the container's WebRTC-Direct listener (`4003`). Web pages served over https can reach the relay only here. |
 | `HOST_STUN_PORT` | `3478` | Host UDP port mapped to the STUN responder (`3478`). Apps assume `3478`; change it only if the apps are given an explicit STUN URL. |
-| `HOST_BIND_IP` | `0.0.0.0` | Host address the three ports are published on. |
-| `HOST_DATA_DIR` | the instance's `data/` | Host directory mounted at `/data`. It holds the identity key. |
+| `HOST_BIND_IP` | `0.0.0.0` | Host address the four ports are published on. |
+| `HOST_DATA_DIR` | the instance's `data/` | Host directory mounted at `/data`. It holds the identity key and the WebRTC-Direct certificate. |
 
 The installer writes `HOST_DATA_DIR` as an absolute path. Keep it absolute: Compose resolves a relative path against the Compose file's directory inside the clone, not against the instance directory.
 
 ### Variables passed to the container
 
-The Compose file forwards these from `env.local` to the relay process: `PUBLIC_HOST`, `PUBLIC_TCP_PORT`, `PUBLIC_WS_PORT`, `ANNOUNCE_ADDRS`, `LISTEN_ADDRS`, `RELAY_APPLY_DEFAULT_LIMIT`, `RELAY_MAX_RESERVATIONS` and `STUN_ENABLED`. [`libp2p-infra/README.md`](libp2p-infra/README.md#environment-variables) defines each one. An empty value means the image's default. The stack differs from the bare image in three ways:
+The Compose file forwards these from `env.local` to the relay process: `PUBLIC_HOST`, `PUBLIC_IP`, `PUBLIC_TCP_PORT`, `PUBLIC_WS_PORT`, `PUBLIC_WEBRTC_DIRECT_PORT`, `ANNOUNCE_ADDRS`, `LISTEN_ADDRS`, `RELAY_APPLY_DEFAULT_LIMIT`, `RELAY_MAX_RESERVATIONS` and `STUN_ENABLED`. [`libp2p-infra/README.md`](libp2p-infra/README.md#environment-variables) defines each one. An empty value means the image's default. The stack differs from the bare image in three ways:
 
-- **Public ports default to the host ports.** `PUBLIC_TCP_PORT` and `PUBLIC_WS_PORT` default to `HOST_PORT` and `HOST_WS_PORT`, so setting `PUBLIC_HOST` alone advertises the ports the stack publishes.
+- **Public ports default to the host ports.** `PUBLIC_TCP_PORT`, `PUBLIC_WS_PORT` and `PUBLIC_WEBRTC_DIRECT_PORT` default to the matching `HOST_*` ports, so setting `PUBLIC_HOST` alone advertises the ports the stack publishes.
 - **`DATA_DIR` and `STUN_PORT` are not forwarded.** The key must stay in `/data`, where `HOST_DATA_DIR` is mounted, and the STUN port is moved with `HOST_STUN_PORT`. A variable that the Compose file's `environment:` block does not list never reaches the process.
-- **The published container ports are fixed.** The stack maps container ports `4001`, `4002` and `3478` only. A `LISTEN_ADDRS` that binds other ports needs a matching change to `relay/docker-compose.yml`, or the listener is bound inside the container and unreachable, with no error.
+- **The published container ports are fixed.** The stack maps container ports `4001`, `4002`, `4003` and `3478` only. A `LISTEN_ADDRS` that binds other ports needs a matching change to `relay/docker-compose.yml`, or the listener is bound inside the container and unreachable, with no error.
 
 ## The instance directory
 

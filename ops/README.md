@@ -11,7 +11,7 @@ One process: a libp2p Circuit Relay v2 server that also answers STUN.
 - The **relay** forwards connections to nodes that cannot be dialled directly, such as phones, browser tabs and machines behind a home router.
 - The **STUN responder** tells a node its public address. Two nodes need that before they can replace a relayed connection with a direct WebRTC one.
 
-The relay belongs to no cadre and no strand and holds no database content. Its only state is its identity key.
+The relay belongs to no cadre and no strand and holds no database content. Its only state is its identity key and its WebRTC-Direct certificate.
 
 To run one, follow [`docker/README.md`](docker/README.md).
 
@@ -50,4 +50,4 @@ A headless cadre node (a drone) belongs to one party's cadre, so it is not share
 ## Limits and accepted tradeoffs
 
 - **Docker is the only supported deployment.** `scripts/install` accepts no mode other than `docker`. The relay process can be run directly with Node.js (see [Running without Docker](docker/libp2p-infra/README.md#running-without-docker)), but nothing here installs or supervises it that way.
-- **TLS is the operator's to provide.** The image listens on raw TCP and plain WebSockets. A browser page served over https can only dial `wss`, which needs a TLS reverse proxy in front of the relay; see [`docs/dnsaddr.md`](docs/dnsaddr.md#serving-browsers-over-https).
+- **TLS is the operator's to provide.** The image listens on raw TCP, plain WebSockets and WebRTC-Direct. A browser page served over https uses WebRTC-Direct, which needs no certificate from an authority. Serving `wss` as well takes a TLS reverse proxy in front of the relay; see [`docs/dnsaddr.md`](docs/dnsaddr.md#serving-browsers-over-https).

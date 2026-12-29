@@ -1,6 +1,6 @@
 # The relay's identity key
 
-A relay's peer ID is derived from its private key, and the key file is the only state a relay keeps. This page says where the key is, why it must not change, and how to back it up and restore it.
+A relay's peer ID is derived from its private key, and the key file is the main state a relay keeps. This page says where the key is, why it must not change, and how to back it up and restore it.
 
 Related: [relay runbook](../docker/README.md) · [DNSADDR records](dnsaddr.md)
 
@@ -22,9 +22,13 @@ A key file that exists but cannot be read or decoded stops the relay with an err
 
 Deleting the data directory gives the relay a new peer ID on its next start. Do that only when a new peer ID is intended.
 
+## The WebRTC-Direct certificate
+
+The same directory holds `webrtc-direct-certificate.pem`, a self-signed certificate and its private key. Its hash is part of the relay's [WebRTC-Direct address](../docker/libp2p-infra/README.md#webrtc-direct), so everything above applies to it too: it is generated only when the file is missing, and a damaged file stops the relay. Replacing it changes that one address and leaves the peer ID as it was.
+
 ## Backup and restore
 
-- **Back up** the data directory, or the key file alone, with the server's normal backups.
-- **Restore** by putting the file back at the same path before starting the relay. The peer ID then matches the one already published.
+- **Back up** the data directory with the server's normal backups.
+- **Restore** by putting the files back at the same paths before starting the relay. The peer ID and the addresses then match the ones already published.
 
 `./svc down`, rebuilding the image and updating the clone do not touch the key.

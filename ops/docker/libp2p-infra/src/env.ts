@@ -6,15 +6,19 @@
  * deserve. `../README.md` documents the same contract for operators.
  */
 
+import { isIP } from 'node:net'
+
 import { multiaddr, type Multiaddr } from '@multiformats/multiaddr'
 
 /**
  * Listen addresses when `LISTEN_ADDRS` is unset. TCP *and* WebSockets: React Native has no
  * raw TCP transport, so a phone can only reach this over `/ws` (or `/wss` behind a TLS
  * front — see `ANNOUNCE_ADDRS`). `4002/ws` is the port the RN client and the drone configs
- * in `docs/contributing/device-testing.md` already expect.
+ * in `docs/contributing/device-testing.md` already expect. WebRTC-Direct on `4003/udp` is for web
+ * pages: one served over https may not open a plain `/ws` connection, and this needs no
+ * certificate from an authority.
  */
-export const DEFAULT_LISTEN_ADDRS = ['/ip4/0.0.0.0/tcp/4001', '/ip4/0.0.0.0/tcp/4002/ws']
+export const DEFAULT_LISTEN_ADDRS = ['/ip4/0.0.0.0/tcp/4001', '/ip4/0.0.0.0/tcp/4002/ws', '/ip4/0.0.0.0/udp/4003/webrtc-direct']
 
 /** The multiaddrs to bind. Throws, naming `LISTEN_ADDRS`, when any entry is malformed. */
 export function parseListenAddrs (): string[] {
@@ -47,7 +51,9 @@ export function resolveAnnounce (listen: string[]): { addrs: string[] | undefine
   const addrs = deriveAnnounceAddrs(listen, {
     host,
     tcpPort: parsePortEnv('PUBLIC_TCP_PORT'),
-    wsPort: parsePortEnv('PUBLIC_WS_PORT')
+    wsPort: parsePortEnv('PUBLIC_WS_PORT'),
+    ip: parsePublicIp(),
+    webrtcDirectPort: parsePortEnv('PUBLIC_WEBRTC_DIRECT_PORT')
   })
   return { addrs, source: 'PUBLIC_HOST' }
 }
@@ -59,6 +65,10 @@ export interface PublicEndpoint {
   tcpPort?: number
   /** Port clients dial for the WebSocket listener; the bound port when absent. */
   wsPort?: number
+  /** The IP address clients reach this node at, when `host` is a name. WebRTC-Direct needs it. */
+  ip?: string
+  /** Port clients dial for the WebRTC-Direct listener; the bound port when absent. */
+  webrtcDirectPort?: number
 }
 
 /**
@@ -69,15 +79,31 @@ export interface PublicEndpoint {
  * port is its own setting, defaulting to the bound one (right for a process run directly on
  * the host). No `/p2p` suffix: libp2p appends this node's peer id itself.
  *
- * Only raw TCP and plain WebSockets are derived, since those are the transports this image
- * runs. Any other listener, or a port override that two differently-bound listeners would
+ * A WebRTC-Direct address must carry an IP address, because the browser is handed it as an ICE
+ * candidate and nothing resolves a name there. Without one (`PUBLIC_HOST` is a name and
+ * `PUBLIC_IP` is unset) that listener is left out, and `main.ts` says so. libp2p appends its
+ * `/certhash`.
+ *
+ * Only raw TCP, plain WebSockets and WebRTC-Direct are derived, since those are the transports
+ * this image runs. Any other listener, or a port override that two differently-bound listeners would
  * share, throws naming the variable — that is the point to write `ANNOUNCE_ADDRS` by hand.
  */
 export function deriveAnnounceAddrs (listen: string[], endpoint: PublicEndpoint): string[] {
   const hostPart = hostComponent(endpoint.host)
   const out = new Set<string>()
-  const boundPorts = { tcp: new Set<number>(), ws: new Set<number>() }
+  const ip = endpoint.ip ?? (isIpLiteral(endpoint.host) ? endpoint.host : undefined)
+  const boundPorts = { tcp: new Set<number>(), ws: new Set<number>(), webrtcDirect: new Set<number>() }
   for (const addr of listen) {
+    if (isWebRtcDirectAddr(addr)) {
+      const bound = Number(multiaddr(addr).getComponents().find(({ name }) => name === 'udp')?.value)
+      boundPorts.webrtcDirect.add(bound)
+      const port = endpoint.webrtcDirectPort ?? bound
+      if (port === 0) {
+        throw new Error(`PUBLIC_HOST cannot advertise listener ${JSON.stringify(addr)}: it binds an ephemeral port. Set PUBLIC_WEBRTC_DIRECT_PORT or ANNOUNCE_ADDRS.`)
+      }
+      if (ip !== undefined) out.add(`${hostComponent(ip)}/udp/${port}/webrtc-direct`)
+      continue
+    }
     const components = multiaddr(addr).getComponents()
     const shape = components.map(({ name }) => name).join('/')
     const kind = shape === 'ip4/tcp' || shape === 'ip6/tcp'
@@ -101,8 +127,23 @@ export function deriveAnnounceAddrs (listen: string[], endpoint: PublicEndpoint)
   if (endpoint.wsPort !== undefined && boundPorts.ws.size > 1) {
     throw new Error('PUBLIC_WS_PORT is ambiguous: WebSocket listeners bind more than one port. Set ANNOUNCE_ADDRS instead.')
   }
+  if (endpoint.webrtcDirectPort !== undefined && boundPorts.webrtcDirect.size > 1) {
+    throw new Error('PUBLIC_WEBRTC_DIRECT_PORT is ambiguous: WebRTC-Direct listeners bind more than one port. Set ANNOUNCE_ADDRS instead.')
+  }
   return [...out]
 }
+
+/** `PUBLIC_IP`, or `undefined` when unset. */
+function parsePublicIp (): string | undefined {
+  const raw = (process.env.PUBLIC_IP ?? '').trim()
+  if (!raw) return undefined
+  if (!isIpLiteral(raw)) {
+    throw new Error(`Invalid PUBLIC_IP. Expected an IP address (got ${JSON.stringify(process.env.PUBLIC_IP)})`)
+  }
+  return raw
+}
+
+const isIpLiteral = (host: string): boolean => isIP(host.replace(/^\[|\]$/g, '')) !== 0
 
 /** `PUBLIC_HOST`, or `undefined` when unset. Rejects values that cannot be one address component. */
 function parsePublicHost (): string | undefined {
@@ -169,6 +210,11 @@ export function parsePositiveIntEnv (name: string, defaultValue: number): number
  */
 export function isWebSocketAddr (addr: string): boolean {
   return multiaddr(addr).getComponents().some(({ name }) => name === 'ws' || name === 'wss')
+}
+
+/** Whether `addr` is a WebRTC-Direct address, the one a web page served over https can dial. */
+export function isWebRtcDirectAddr (addr: string): boolean {
+  return multiaddr(addr).getComponents().some(({ name }) => name === 'webrtc-direct')
 }
 
 /**

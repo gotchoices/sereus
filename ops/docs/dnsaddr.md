@@ -36,9 +36,11 @@ With the Docker stack, `./svc dns` prints the exact records. They are:
 | `_dnsaddr.relay.example.org` | `TXT` | `dnsaddr=/dns4/relay.example.org/tcp/<HOST_PORT>/p2p/<PEER_ID>` |
 | `_dnsaddr.relay.example.org` | `TXT` | `dnsaddr=/dns4/relay.example.org/tcp/<HOST_WS_PORT>/ws/p2p/<PEER_ID>` |
 
-Both records have the same name and the same peer ID. Some DNS providers want only the part of the name inside the zone, here `_dnsaddr.relay`.
+| `_dnsaddr.relay.example.org` | `TXT` | `dnsaddr=/ip4/<PUBLIC_IP>/udp/<HOST_WEBRTC_DIRECT_PORT>/webrtc-direct/certhash/<HASH>/p2p/<PEER_ID>` |
 
-Publish both. Servers and desktop machines dial the TCP record. Phones and browsers have no raw-TCP transport and can use only the WebSocket record, so a relay that publishes only its TCP record cannot be reached by them.
+The records have the same name and the same peer ID. Some DNS providers want only the part of the name inside the zone, here `_dnsaddr.relay`.
+
+Publish all three. Servers and desktop machines dial the TCP record. Phones have no raw-TCP transport and can use only the WebSocket record. Web pages served over https can use only the last one, which carries an IP address and must be published again if that address changes.
 
 ### Publish the host port, not the container port
 
@@ -46,14 +48,16 @@ Each port in a record is the port reachable from outside: the `HOST_PORT` and `H
 
 ## Serving browsers over https
 
-A browser page served over https cannot open a plain `ws` connection. To serve such pages:
+A browser page served over https cannot open a plain `ws` connection. The WebRTC-Direct record above serves such pages, and needs no certificate from an authority.
+
+A TLS front is another way, for a network that blocks UDP. To add one:
 
 1. Run a TLS reverse proxy in front of the relay's WebSocket port. It can listen on any port.
 2. Publish a third TXT record under the same name: `dnsaddr=/dns4/relay.example.org/tcp/<TLS_PORT>/tls/ws/p2p/<PEER_ID>`. Add it only once the proxy is running.
 3. Set `ANNOUNCE_ADDRS` on the relay so that it advertises the proxied address as well. `ANNOUNCE_ADDRS` replaces the whole advertised set, so list every address:
 
 ```bash
-ANNOUNCE_ADDRS=/dns4/relay.example.org/tcp/4001,/dns4/relay.example.org/tcp/4011/ws,/dns4/relay.example.org/tcp/443/tls/ws
+ANNOUNCE_ADDRS=/dns4/relay.example.org/tcp/4001,/dns4/relay.example.org/tcp/4011/ws,/ip4/203.0.113.10/udp/4011/webrtc-direct,/dns4/relay.example.org/tcp/443/tls/ws
 ```
 
 [`libp2p-infra/README.md`](../docker/libp2p-infra/README.md#advertised-addresses) explains how the relay chooses what it advertises.

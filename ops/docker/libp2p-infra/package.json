@@ -14,10 +14,14 @@
     "@libp2p/identify": "^4.1.5",
     "@libp2p/ping": "^3.1.4",
     "@libp2p/tcp": "^11.0.19",
+    "@libp2p/webrtc": "^8.0.5",
     "@libp2p/websockets": "^10.1.12",
     "@msimerson/stun": "^3.2.1",
     "@multiformats/multiaddr": "^13.0.3",
-    "libp2p": "^3.3.8"
+    "@peculiar/x509": "^1.13.0",
+    "libp2p": "^3.3.8",
+    "multiformats": "^13.4.0",
+    "reflect-metadata": "^0.2.2"
   },
   "devDependencies": {
     "@types/node": "^22",
