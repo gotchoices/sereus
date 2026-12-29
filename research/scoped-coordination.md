@@ -347,6 +347,8 @@ Filed 2026-12-24. Tickets marked "active" can run now. The rest wait on the meas
 6. Would you run your protocol over per-writer Optimystic collections? That would test the principle on our storage.
 7. What makes voting slow down beyond 4,096 votes?
 
+Risav's answers are in [`scoped-coordination-response.md`](scoped-coordination-response.md).
+
 ## Sources
 
 **Risav Karna**
