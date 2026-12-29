@@ -53,6 +53,92 @@ Thank you for the careful reading. I agree with the narrow version you propose: 
 
    I also found a separate delay. A pool formed only once voters stopped arriving, so in a steady stream nobody's vote went out until the last voter had come. With 128 voters arriving over a minute, the median wait was 35.8 s. [A change still under review](https://github.com/risavkarna/vt/pull/4) brings it down to 4.8 s, in one run each on one laptop. It has a cost: voters who arrive slowly now pool in groups of three or four, and a small pool hides a vote less well.
 
+## Remarks on the other sections
+
+These follow the headings of [`scoped-coordination.md`](scoped-coordination.md). Where I say nothing about a section, I agree with it.
+
+### Short answer
+
+I agree with all six points. The second is the one I would underline: the gain comes from giving up a single agreed order, and insert-only storage alone does not bring it. The test in answer 1 now shows this directly, since both kinds of Optimystic log in it are insert-only and still pay for agreement.
+
+### The idea in database terms
+
+- **Validity needs one more condition.** A row that carries its own proof can be checked anywhere, but some of its proof often sits in another row, such as the author's membership. The receiver then has three answers: valid, invalid, or waiting for a row it doesn't hold. If "waiting" is treated as "invalid", two machines disagree because of arrival order. I made that mistake in `vt` with device removals.
+- **`having count(*) >= 3` stays true only if the three rows can't be withdrawn.** A quorum of signatures qualifies if signatures have no revocation, or if the revocations that count are fixed by a seal.
+- **The seal in the officer example needs signatures, not a consensus round.** In `vt`, each officer signs the list it counted, and the list holds once enough officers have signed the same one. Two different lists with enough signatures each are reported as a conflict, and neither is used. The cost is that officers who hold different rows must exchange them before they can sign alike.
+
+### Decoding my vocabulary
+
+The table is fair, and I would use it myself. I would change two entries. Door validation gives the three answers above, so it is more than running the constraints again. A witness quorum bounds when a row existed. It says nothing about whether other rows are missing.
+
+### What my measurements show
+
+- **The mixed causes are a fair criticism.** The agreement test separates one of them. Your other rows are improvements any design can have, and I would take them first too.
+- **Please don't quote the "five months" line.** I agree with your reading of it.
+- **The bridge does not test Optimystic's consensus.** That is right. The agreement test does, but only for single rows and on version 1.32, not for a whole election.
+- **One correction, on a voter who submits from two devices.** What you describe is VoteTorrent's CLI, where a pool refuses both votes, and my post could have made that clearer. `vt` counts the voter's first block, leaves out the later one, and lists the voter as disputed.
+- **On the weaker acknowledgement, your inference was right** for the version you read. Answer 2 describes what "sent" means now.
+- **On officers who withhold rows,** a join's count and digest come from the officer, so they catch loss and not dishonesty, as you say. Answer 3 covers what can be proved afterwards.
+
+### Isn't this just a transaction log?
+
+I like the comparison with numbered checks and signed receipts. The numbered checks do have something the receipts lack: a missing number shows. A set of rows gets that only from a seal, or from each writer numbering its own rows.
+
+"A subset, perhaps one nobody else ever had" is the right warning. It is less severe when every row waits for the rows it names. A machine then never shows a row without its parents, though it may still lack unrelated rows.
+
+### Queryability and currency
+
+- **Say which rows an answer was computed from.** "Count so far" is easier to use if the result names its set. A digest shows two machines whether they counted the same rows. Comparing the row ids shows whether one of them is only behind.
+- **Refusal at write time is the loss users will notice.** I would keep agreement for a name someone is waiting to claim. For a duplicate that can be sorted out later, store both claims and let a view choose, as you suggest under "What the schema must declare".
+- **Last-writer-wins merges safely but loses data quietly.** Both machines converge, and one person's edit disappears without anyone being told. I would keep the replaced value as a row, [as a correction](https://risav.dev/pens#corrections-as-new-entries), so that it can be shown.
+
+### What your stack already has
+
+**The missing receiver check is the most urgent item in the document.** If only the writer checks constraints, one faulty or dishonest writer can store a row that breaks them, whatever the storage model. Set tables make this worse, because no agreement round is left in which another machine might object. I would settle it before building anything on sets.
+
+For `chat-simple.Message`, a participant who leaves can be recorded as a new row, with the original kept. The parent then never disappears, and the foreign key is safe.
+
+### Requesting and detecting set tables
+
+I agree that the tag should only request and the schema should prove, that the choice is fixed at creation, and that detection should suggest and never switch silently. The four detection rules are close to [the classifier I sketched](https://risav.dev/db#where-sql-needs-a-signer), and your fourth is one I had not stated clearly: a table is unsafe if some other rule relies on a row being absent from it. I would add three conditions:
+
+- **Every check gives the same answer on every machine at any time.** No clock, random value or local setting. Your note about the five-minute check in the chat schemas is this rule, and it belongs in the list.
+- **The receiver can check the key.** A generated id can't collide by accident, but a dishonest author can sign two different rows with one id, and each machine keeps whichever came first. Your risk list has the answer, which is to derive the id from the content. I would make it part of the test.
+- **A unit of several rows names its parts.** You say a transaction travels as one unit. In `vt` a block and its consents travel separately, and some blocks arrived without all their consents. Unless the unit is sent as one row, the receiver needs a list of what belongs to it.
+
+Rows that wait for a parent also need a limit for each sender, and a rule for when the space is full. Otherwise a stranger can fill it with rows whose parents never come.
+
+### Per-writer logs
+
+This is the prototype I would build too, and the agreement test ran it: one `Diary` for each writer, with Optimystic unchanged. I have one warning about the compact seal. "Officer A through revision 212" is enough only while agreement stops a writer from having two different revisions 212. Once receipts replace votes, a dishonest writer can show different logs to different readers. Each entry should then include the hash of the one before it, and the seal should name the hash as well as the number.
+
+### What gain to expect
+
+Your estimate of one or two round trips for receipts matches the test: about two at a 150 ms round trip, of which one opens the stream. At 300 ms, one writer took 612 ms with receipts and 1,884 ms with Optimystic 1.32 and four nodes. Your 1.36 figure for four parties at 300 ms is 2.3 s. The two setups differ, so I would not subtract one from the other.
+
+### What the schema must declare
+
+This is the section I would build from. "This machine has received a signed vote from V" is the right meaning for the table, and it is the reason `vt` now reports "sent" and "counted" separately.
+
+Two points on the example:
+
+- **`Counted` should stay empty until the contents match the seal.** `SealedBallot` arrives row by row, so a machine that holds the seal and half the list would show a low count as if it were final. The view needs the digest check you left out.
+- **`Late` has a meaning only once there is a seal.** Before that, every received row is simply not counted yet.
+
+I agree that a rule which may be broken for a while should not be declared as a constraint. Putting the key on the view that resolves the claims is cleaner than what I did.
+
+### Risks
+
+I would keep every item on the list. Three of them happened to me: the writer's own time decided whether a vote counted, a result could change after it was sealed, and "saved" meant only the voter's own machine. `vt` has no answer yet to growth. It never removes a record.
+
+### Order of work
+
+I would move step 4, receiver validation, ahead of step 3. It helps every table you have, and the per-writer prototype means more once the receiver checks what it stores. For step 2, the [test script](https://github.com/risavkarna/vt/blob/main/apps/vt/docs/review/2026-12-28-agreement-cost.md) already covers one, two and four writers on a delayed link, and could be the start of `debt-concurrent-writer-cost-is-unmeasured`.
+
+### Sources
+
+You note that you did not check the Lean proofs in the papers. `vt` has Lean models of its own, which you can check from its repository with `npm run vt:lean`. They prove things about the models, and the tests connect those to the code.
+
 ## Fair delivery
 
 My convergence result [assumes fair delivery](https://risav.dev/vt#door-validation-seals-and-the-bisimulation-contract): every record waiting for a machine is collected at least once while it waits. Records can arrive late, twice or in any order, as long as none is lost. For set tables, that has consequences.
