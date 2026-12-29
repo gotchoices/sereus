@@ -602,7 +602,7 @@ join with `client.join.join`.
   and mint grants. A rogue app the person lets in can change the cadre itself, not just its own
   strands. Accepted because it is what cadre-core offers, and because letting an app in is already
   the person's decision ([shared-folder.md](shared-folder.md)). Revisit if cadre-core adds a narrower
-  key scoped to an app's own strands: the grant an app redeems would then carry less, and the
+  key scoped to an app's own strands (proposed in gotchoices/sereus#106): the grant an app redeems would then carry less, and the
   client's calls would not change.
 
 ## Open questions

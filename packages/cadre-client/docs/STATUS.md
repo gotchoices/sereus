@@ -71,7 +71,7 @@ reloaded on request.
   preferences (a `WORKAROUND`). Default to targeted? (Open question 1.)
 - [x] **Owners, managers and hosting.** Three layers, named apart; a strand move copies
   participation records, not data. Full-owner app keys accepted as a limit; a narrower key is
-  proposed to sereus as a GitHub issue, and the client adapts to today's single owner level.
+  proposed to sereus as issue #106, and the client adapts to today's single owner level.
 - [ ] **Owner, not machine.** Revised: cadre invitations are for cadrons and servers; apps join
   with owner grants; a machine-only join reports `needs-ownership`; a join request is answered with
   a single-use owner grant (by link or QR), which settles `decide-app-link-join-carries-ownership`.
