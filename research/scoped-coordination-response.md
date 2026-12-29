@@ -49,9 +49,11 @@ Thank you for the careful reading. I agree with the narrow version you propose: 
 
 7. **Why does voting slow down?** I have found waste, but I can't yet say it caused the growth you ask about. To check one vote, an officer's machine read its whole log, and went through every registered device. Both checks [now use an index](https://github.com/risavkarna/vt/pull/3).
 
-   I compared the code before and after with 4,096 registered voters, 2,048 of them voting, one run each on one laptop. The officers' processor time fell from 153 s to 57 s, but the median wait only went from 2.8 s to 2.7 s. At that size, voters weren't waiting for those checks. The growth I published came at 8,192 registered voters.
+   I compared the code before and after with 8,192 registered voters, 5,120 of them voting, one run each on one laptop. The officers' processor time fell from 791 s to 215 s. The median wait went from 3.1 s to 2.8 s, and the longest from 6.1 s to 4.4 s. The wait still grows as votes are cast: with the fix, the median was 2.7 s around the thousandth vote and 3.0 s over the last thousand. Without it, the same growth was from 2.9 s to 3.4 s. So those checks explain at most part of the growth, and I haven't found the rest.
 
-   I also found a separate delay. A pool formed only once voters stopped arriving, so in a steady stream nobody's vote went out until the last voter had come. With 128 voters arriving over a minute, the median wait was 35.8 s. [A change still under review](https://github.com/risavkarna/vt/pull/4) brings it down to 4.8 s, in one run each on one laptop. It has a cost: voters who arrive slowly now pool in groups of three or four, and a small pool hides a vote less well.
+   I also couldn't reproduce the 4.6 s I published. Even the code before this fix, which was newer than the version I published, had a median of 3.1 s.
+
+   I also found a separate delay. A pool formed only once voters stopped arriving, so in a steady stream nobody's vote went out until the last voter had come. With 128 voters arriving over a minute, the median wait was 35.8 s. [A change now in `vt`](https://github.com/risavkarna/vt/pull/4) brings it down to 4.8 s, in one run each on one laptop. It has a cost: voters who arrive slowly now pool in groups of three or four, and a small pool hides a vote less well.
 
 ## Remarks on the other sections
 
