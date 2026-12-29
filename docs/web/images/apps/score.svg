@@ -1,7 +1,10 @@
-<?xml version="1.0" standalone="no"?>
-<svg version="1.0" xmlns="http://www.w3.org/2000/svg"
- viewBox="0 0 1181.000000 1151.000000"
- preserveAspectRatio="xMidYMid meet">
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Sereus Score web logo: the app-icon composite (peach tile + burnt-orange mark).
+     The mark is the <g> element of the master, ../../packages/resources/brand/logo.svg;
+     paste it here again if that file changes. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Sereus Score logo">
+  <rect width="1024" height="1024" rx="160" ry="160" fill="#fdf8f0"/>
+  <svg x="112" y="112" width="800" height="800" viewBox="0 0 1181 1151" preserveAspectRatio="xMidYMid meet">
 <g transform="translate(0.000000,1151.000000) scale(0.100000,-0.100000)"
 fill="#c2410c" stroke="none">
 <path d="M5690 11495 c-134 -25 -304 -93 -425 -170 -27 -17 -151 -110 -275
@@ -65,4 +68,5 @@ fill="#c2410c" stroke="none">
 -62 -270 -308 -283 -676 -17 -490 116 -794 347 -794 228 0 354 272 354 764 0
 309 -47 507 -149 629 -64 75 -183 109 -269 77z"/>
 </g>
+  </svg>
 </svg>
