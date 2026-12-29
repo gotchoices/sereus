@@ -93,6 +93,20 @@ const RELAY_APPLY_DEFAULT_LIMIT = parseBooleanEnv('RELAY_APPLY_DEFAULT_LIMIT', f
 // through at the same instant.
 const RELAY_MAX_RESERVATIONS = parsePositiveIntEnv('RELAY_MAX_RESERVATIONS', 500)
 
+// libp2p's own limits are sized for one ordinary node, and refuse clients long before the slots
+// above run out (gotchoices/sereus#104). A refused client sees only a closed connection.
+//
+// - MAX_CONNECTIONS (default 300): each reservation holds a connection, so this must exceed the
+//   slots, with room for clients that only dial through.
+// - INBOUND_PER_SECOND (default 5, for each remote address): people on one Wi-Fi share an address,
+//   and so does everyone behind a TLS proxy. The matching limit on connections still being set up
+//   (default 10) is checked just before it, so it has to rise too.
+// - MAX_INBOUND_HOP_STREAMS (default 32, for each connection): one client holds a stream for each
+//   peer it reaches through this relay, so this is the largest group one client can link to.
+const MAX_CONNECTIONS = Math.max(1_000, 2 * RELAY_MAX_RESERVATIONS)
+const INBOUND_PER_SECOND = 500
+const MAX_INBOUND_HOP_STREAMS = 300
+
 const services: Record<string, any> = {
   identify: identify(),
   // The handler that answers OTHER nodes' pings, kept strictly above the monitor deadline below.
@@ -106,6 +120,7 @@ const services: Record<string, any> = {
   // it, so twice the deadline costs nothing.
   ping: ping({ timeout: 60_000 }),
   relay: circuitRelayServer({
+    maxInboundHopStreams: MAX_INBOUND_HOP_STREAMS,
     reservations: {
       applyDefaultLimit: RELAY_APPLY_DEFAULT_LIMIT,
       maxReservations: RELAY_MAX_RESERVATIONS
@@ -191,7 +206,10 @@ const node = await createLibp2p({
   // slow connection sooner than the client's own node does.
   connectionManager: {
     dialTimeout: 17_500,
-    inboundUpgradeTimeout: 17_500
+    inboundUpgradeTimeout: 17_500,
+    maxConnections: MAX_CONNECTIONS,
+    inboundConnectionThreshold: INBOUND_PER_SECOND,
+    maxIncomingPendingConnections: INBOUND_PER_SECOND
   },
   services
 })
@@ -209,7 +227,7 @@ if (stunPort !== undefined) {
 }
 
 console.log(`relay peerId=${node.peerId.toString()}`)
-console.log(`relay reservations: applyDefaultLimit=${RELAY_APPLY_DEFAULT_LIMIT} maxReservations=${RELAY_MAX_RESERVATIONS}`)
+console.log(`relay reservations: applyDefaultLimit=${RELAY_APPLY_DEFAULT_LIMIT} maxReservations=${RELAY_MAX_RESERVATIONS} maxConnections=${MAX_CONNECTIONS}`)
 console.log(stunPort === undefined ? 'stun: disabled (STUN_ENABLED=false)' : `stun: answering Binding requests on udp ${STUN_BIND_IP}:${stunPort}`)
 console.log(`listening on: ${listen.join(', ')}`)
 console.log(`advertising (from ${announceSource}):`)

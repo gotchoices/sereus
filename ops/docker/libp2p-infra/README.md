@@ -74,6 +74,9 @@ The image changes the libp2p defaults in this table. The liveness and timeout va
 | --- | --- | --- |
 | Limit on each relayed connection | none | 128 KiB or 2 minutes |
 | Reservation slots | 500 | 15 |
+| Connections held | 1 000, or twice the slots if that is more | 300 |
+| New connections a second from one address, and connections being set up | 500, 500 | 5, 10 |
+| Peers one client can reach at a time over one connection to the relay | 300 | 32 |
 | Ping deadline, ping interval | 30 s, 35 s | adaptive from 5 s, 10 s |
 | Ping handler timeout | 60 s | 10 s |
 | `inboundUpgradeTimeout`, `dialTimeout` | 17 500 ms | 10 000 ms |
@@ -85,6 +88,14 @@ By default `@libp2p/circuit-relay-v2` stamps every reservation with a limit of 1
 Cadre traffic does not fit inside that limit. A database sync runs longer and carries more than the limit allows; one Optimystic cohort frame can be 512 KiB. Seed delivery does not use a limited connection at all, because a seed can be up to 1 MiB. With the limit on, nodes connect through the relay and then lose their reads and writes part-way.
 
 The image therefore sets `applyDefaultLimit: false`. cadre-core makes the same choice for the relay server a party's own node runs (`packages/cadre-core/src/relay-server.ts`).
+
+### Room for groups
+
+The defaults for connections and for peers reached refuse clients long before the reservation slots run out. The client sees only a closed connection or stream, and the relay logs the reason only with `DEBUG=libp2p:*`.
+
+- **Connections held.** Every reservation holds a connection, so 300 connections could never fill 500 slots.
+- **New connections from one address.** People on one Wi-Fi share a public address, as does everyone behind a TLS proxy. At 5 a second, most of a class that opens an app together is refused at the first try. The cost of raising it is that one address can open connections faster, so an operator who sees abuse should limit it in the firewall.
+- **Peers reached.** A client holds one stream for each peer it reaches through the relay, so this is the largest group one client can link to.
 
 ### 500 reservation slots
 
