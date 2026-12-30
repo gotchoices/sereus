@@ -140,7 +140,7 @@ const host: CadreHost = {
 A store follows the Svelte store contract plus `get()`, and is reference-counted: it reads,
 subscribes and polls only while something is subscribed.
 
-- **Svelte:** `$cadrons`.
+- **Svelte:** `$machines`.
 - **React / React Native:** `useSyncExternalStore(store.subscribe, store.get)`
   ([`useStore.ts`](../examples/react-native/useStore.ts)).
 - **NativeScript:** copy each value into an `Observable` from `subscribe`.
@@ -149,14 +149,14 @@ subscribes and polls only while something is subscribed.
 
 | Show or do | Call | Store |
 |---|---|---|
-| This device and its cadrons, with a status dot each | `client.cadre.status()` | `cadreStore(client)`; `cadronPresence(machine)` per row |
+| This device and the person's other machines (devices and cadrons), with a status dot each | `client.cadre.status()` | `cadreStore(client)`; `cadronPresence(machine)` per row |
 | Add a cadron from its code (scanned or pasted) | `cadre.inspectNodeCode(text)`, then after the person approves `cadre.claimNode(text)` | `nodeCodeInbox()` holds a code that arrives early |
 | Add a node listening for seeds, by its address | `cadre.connectNode(address)` (returns a seed to hand over when not delivered) | |
 | Whether an added cadron has received the cadre's settings yet | `actionId` from `claimNode` or `connectNode` | `actionProgressStore(client, actionId)`: `reached` is `held` |
 | A seed for a node not created yet | `cadre.createSeed()` (authorizes nothing) | |
-| Remove a cadron | `cadre.planRemoval(peerId)` for the confirmation, then `cadre.removeMachine(peerId)` | `client.changes.removed(peerId => …)` |
+| Remove a machine | `cadre.planRemoval(peerId)` for the confirmation, then `cadre.removeMachine(peerId)` | `client.changes.removed(peerId => …)` |
 | Back up the owner key (behind a confirmed, private reveal) | `cadre.exportOwnerKey()` | |
-| Show one cadron in full (a detail view, loaded when opened) | `cadre.detail(peerId)`: its addresses and their reach, how it came in, live connections, what it announced (software, whether it relays), the strands it serves | re-read on `client.changes.cadre` while open |
+| Show one machine in full (a detail view, loaded when opened) | `cadre.detail(peerId)`: its addresses and their reach, how it came in, live connections, what it announced (software, whether it relays), the strands it serves | re-read on `client.changes.cadre` while open |
 | Relays | `client.relays.get()` / `set(addrs)` | |
 | Whether anybody can reach this device | `client.reachability.get()` | `reachabilityStore(client)` |
 | Whether settings, a new strand, or anything at all has yet to reach another machine | `client.actions.list({ unfinished: true })` | `settingsSavedStore(client, extensionId)`, `actionProgressStore(client, actionId)`, `unfinishedActionsStore(client)`; see [Showing progress](https://github.com/gotchoices/sereus/blob/master/docs/cadre/cadre-client.md#showing-progress) |
@@ -164,21 +164,21 @@ subscribes and polls only while something is subscribed.
 
 Rules for the screen:
 
-- **Say which machine a cadron is.** Title a row with the person's name for it, else its host name
+- **Say which machine is which.** Title a row with the person's name for it, else its host name
   (`suggestedName(machine)`, e.g. `server.example.com`), and under it the host and the short id
   (`shortPeerId`) they can match against the machine's own host. Name a new cadron after its host
-  right after the claim. Mark a cadron whose `trusted` is false as not verified.
+  right after the claim. Mark a machine whose `trusted` is false as not verified.
 - **Never claim on a code alone.** A link or QR code can come from anyone: show what
   `inspectNodeCode` says (the cadron's short id, whether it is reachable from anywhere, and this
   cadre's network id and owner fingerprint, which the node shows once it joins) and claim only
   after the person approves.
 - **An honest removal:** confirm with what `planRemoval` says (the invitations it closes, the
-  closed strands re-keyed). Keep per-cadron state (saved addresses) in step with `changes.removed`.
+  closed strands re-keyed). Keep per-machine state (saved addresses) in step with `changes.removed`.
 - **A store kept subscribed app-wide** (a status badge): `cadreStore(client, { pollMs })` can poll
   less often; [What re-reads a store](https://github.com/gotchoices/sereus/blob/master/docs/cadre/cadre-client.md#what-re-reads-a-store)
   says what the poll is for.
 - **Never log a node code or an invitation link**; they carry secrets. Log peer ids.
-- **The status dot:** connected (green) means this device holds a connection to the cadron now;
+- **The status dot:** connected (green) means this device holds a connection to the machine now;
   recent (amber) that it was seen within the last 15 minutes (label it "Seen recently", not
   "Running": it stays recent for a while after the machine stops). Another phone usually shows
   recent, not connected.

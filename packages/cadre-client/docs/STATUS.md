@@ -20,6 +20,23 @@ builds a reasonable UI within the app's own stories from adopting.md alone.
 - [x] Moved to `docs/adopting.md` (still published); the README is install, entry points, a quick
   start and links.
 
+## Terminology: cadron
+
+A **cadron** is a headless machine (cadre-cli, cadre-host, cadre-provider); **device** is an app's
+node; **machine** is either. The glossary and the docs are updated.
+
+- [ ] **Code renames at implementation**, shipped with the next cadre-client release (apps see them
+  then):
+  - drop the `Cadron` alias of `CadreMachine`;
+  - `CadronDetail`, `CadronAddress`, `CadronConnection`, `CadronIdentity`, `CadronAdmission` become
+    `Machine…`;
+  - `cadronPresence` and `CadronPresence` become `machinePresence` and `MachinePresence`;
+  - the examples' `CadronList` and `cadrons-*` files become `MachineList` and `machines-*`;
+  - keep `CadronPreferences`, `no-cadron`, `already-a-cadron`, `CadronCandidate`, `knownCadrons`,
+    `InvitationCadronText` and the other names about headless machines or the machines an
+    invitation names. Check each remaining `cadron` identifier the same way.
+  - update `docs/cadre/cadre-client.md` and adopting.md where they name the renamed calls.
+
 ## [shared-folder.md](shared-folder.md)
 
 Revised twice: trust is the person's grant (no shared secret); a Sereus app is any app on the stack,

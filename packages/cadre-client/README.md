@@ -1,7 +1,7 @@
 # @serfab/cadre-client
 
-Cadre management for a Sereus app, without UI: the person's **cadrons** (the machines of their
-cadre), adding and removing them, relays, reachability, which cadrons an invitation names, notices,
+Cadre management for a Sereus app, without UI: the **machines** of the person's cadre (their
+devices and their **cadrons**, the headless nodes), adding and removing them, relays, reachability, which cadrons an invitation names, notices,
 apps on one phone joining one cadre, and the background lifecycle. Every operation returns a result
 instead of throwing; each piece of screen state is a store any UI framework binds to.
 
@@ -33,7 +33,7 @@ import { createCadreClient, edgeNodeHost } from '@serfab/cadre-client/sereus';
 import { cadreStore } from '@serfab/cadre-client';
 
 const client = createCadreClient(edgeNodeHost(phone, { ownerKeyStore, preferences }));
-const cadrons = cadreStore(client);            // bind it: $cadrons, useSyncExternalStore, an Observable
+const machines = cadreStore(client);           // bind it: $machines, useSyncExternalStore, an Observable
 await client.cadre.inspectNodeCode(scanned);   // show the preview; claim only after the person approves
 await client.cadre.claimNode(scanned);
 ```

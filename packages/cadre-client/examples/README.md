@@ -6,8 +6,8 @@ and plain styles an app replaces with its own.
 
 | | React Native | Svelte 5 | NativeScript |
 |---|---|---|---|
-| The person's cadrons with a status dot, a name (else the host name) and what to match them by (host, short id) | [`CadronList.tsx`](react-native/CadronList.tsx) | [`CadronList.svelte`](svelte/CadronList.svelte) | [`cadrons-view-model.ts`](nativescript/cadrons-view-model.ts) + [`cadrons-page.xml`](nativescript/cadrons-page.xml) |
-| Starring a cadron (preferred in invitations) | ✔ | ✔ | ✔ |
+| The person's machines with a status dot, a name (else the host name) and what to match them by (host, short id) | [`CadronList.tsx`](react-native/CadronList.tsx) | [`CadronList.svelte`](svelte/CadronList.svelte) | [`cadrons-view-model.ts`](nativescript/cadrons-view-model.ts) + [`cadrons-page.xml`](nativescript/cadrons-page.xml) |
+| Starring a machine (preferred in invitations) | ✔ | ✔ | ✔ |
 | Addresses per invitation | ✔ | ✔ | |
 | Renaming, removal (with its plan), adding one by its code (named after its host) | ✔ | | |
 | Beside a minted invitation: ready to hand out, the machines it names (each address a checkbox, the ones it could name unchecked), the QR code full screen | [`InvitationPanel.tsx`](react-native/InvitationPanel.tsx) | [`InvitationPanel.svelte`](svelte/InvitationPanel.svelte) | |
