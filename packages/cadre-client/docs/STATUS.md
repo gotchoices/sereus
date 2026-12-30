@@ -93,7 +93,8 @@ error kinds and the owner-key export.
 
 - [ ] **Scope.** Same member only with a surviving machine; otherwise a new member. Still the
   decision?
-- [x] **Folder.** Never the Sereus folder; the person chooses another place (a limit in the spec).
+- [x] **Folder.** Not the Sereus folder by default; stored wherever the person directs, with a
+  warning if that is the Sereus folder.
 - [x] **Payload.** Only what Sereus supports today: strand ids and `sAppId`, no strand keys or
   addresses; restore without a surviving machine is a limit, not a planned path. Layer C (device
   identity) opt-in.

@@ -51,7 +51,8 @@ What the design rests on, so the scope is not re-litigated:
   - No cadre-core change is part of this work.
   - The file supports only what Sereus supports today: no strand secrets are recorded for a restore
     path that does not exist. A later format version can add them if cadre-core gains one.
-  - The file is never kept in the [Sereus folder](shared-folder.md); the person chooses another place.
+  - The app does not store a backup in the [Sereus folder](shared-folder.md) by default, but stores
+    it wherever the person directs.
   - cadre-core changes, if pursued later, are proposed upstream separately.
 
 ## Terms
@@ -286,7 +287,7 @@ replaces it with `owners.exportKey`.
 
 **Automatic refresh.** When `status()` reports an urgent reason (`machines-changed`, `grant-spent`),
 the app prompts for a new backup. An app that has somewhere to keep files (a place the person chose,
-or the platform's document storage, never the Sereus folder) may re-create the backup itself under a passphrase it already
+or the platform's document storage; the Sereus folder only if the person picks it) may re-create the backup itself under a passphrase it already
 holds. cadre-client never stores the passphrase.
 
 ## Restore through the cadre
@@ -406,9 +407,9 @@ gains its line.
   whose private half lives only in the party's control database, and no cadre-core call seats a
   fresh cadre as a returning member. The person comes back as a new member. Revisit if cadre-core
   adds such a call; a new format version would then record the strand keys.
-- **The file is never offered to the Sereus folder.** It holds a grant with no expiry, and every
-  app in the folder could copy it and guess the passphrase at leisure. The person picks another
-  place.
+- **The Sereus folder is not the default place for a backup.** Every app in the folder could copy
+  the file and guess its passphrase at leisure, for as long as its credential stays valid. The app
+  stores it there only when the person picks it, and says so when they do.
 
 ## Open questions
 
