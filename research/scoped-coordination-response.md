@@ -184,7 +184,7 @@ TLA+ describes a system by its behaviours, and each behaviour is a single sequen
 - The fair delivery above is a fairness condition, used for liveness. Weak fairness on each delivery is enough while the sender can keep offering the row. If the link repeatedly drops and returns, the assumption has to be strong fairness.
 - A seal is a signed record that names one cut. Later rows extend the state and leave the named cut unchanged, so a statement about that cut is stable.
 
-I have not written a TLA+ specification of `vt`, whose models are in Lean. For your design, I would specify the set table first and check the per-writer logs as a refinement of it.
+I have specified `vt`'s log, count and result seal in [Spock](https://github.com/leostera/spock), a model checker with TLA+'s semantics, and cross-checked the models with TLC. [The specs](https://github.com/risavkarna/vt/tree/main/apps/vt/spec/spock) include a numbered log checked as a refinement of the set table. For your design, I would also specify the set table first and check the per-writer logs as a refinement of it.
 
 ## Sets, semilattices and semirings
 
