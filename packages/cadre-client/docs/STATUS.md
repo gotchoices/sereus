@@ -88,16 +88,18 @@ reloaded on request.
 
 ## [member-backup.md](member-backup.md)
 
-Written by another agent; edited only to cite cadre-formation.md for the shared host members, the
-error kinds and the owner-key export.
+Rewritten around backup modes: every mode cadre-core makes possible is supported, none forbidden.
 
-- [ ] **Scope.** Same member only with a surviving machine; otherwise a new member. Still the
-  decision?
+- [x] **Modes.** Backup owner key (default), strand layer (default), backup grant, device identity,
+  preferences. The daily owner key is never the backup key.
 - [x] **Folder.** Not the Sereus folder by default; stored wherever the person directs, with a
   warning if that is the Sereus folder.
-- [x] **Payload.** Only what Sereus supports today: strand ids and `sAppId`, no strand keys or
-  addresses; restore without a surviving machine is a limit, not a planned path. Layer C (device
-  identity) opt-in.
+- [x] **Credential text.** cadre-client's `inspectCredential` recognises the backup prefix; no
+  cadre-core change.
+- [ ] **Restore through a surviving machine** by backup key: composed from `importOwnerKey`, a
+  joined start, `signCadreInvite` and `joinCadre`. Confirm `signCadreInvite` on an empty store.
+- [ ] **Restore into a new cadre** from the strand layer: behind a warning, `not-supported` until an
+  integration test passes.
+- [ ] **Requests to cadre-core** 1–4: raise as GitHub issues on gotchoices/sereus.
 - [ ] **Freshness codes** and which are urgent.
-- [ ] **Restore** maps onto `join` from cadre-formation.md; confirm nothing restore-specific is lost.
-- [ ] **Open questions** 1–3.
+- [ ] **Open questions** 1–2.

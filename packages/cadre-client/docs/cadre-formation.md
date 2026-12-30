@@ -519,9 +519,9 @@ interface CadreHost {
   `CadreNode` methods, reached through `host.node.node` as the client reaches the others; no new
   member.
 - **`owners` is one member, not nine:** an app either has the edge node's owner calls or does not.
-- **Member backup uses** `owners.createOwnerGrant`, `owners.withdrawOwnerGrant`,
-  `owners.listOwnerGrants`, `owners.exportOwnerKey` and `joinCadre` from this list, and adds only its
-  own `exportIdentityKey`.
+- **Member backup uses** `owners.*` and `joinCadre` from this list, `addOwner` through
+  `host.node.node`, and adds its own `exportIdentityKey`, `importIdentityKey` and `startIn`
+  ([member-backup.md → API](member-backup.md#api)).
 
 ## Results
 
