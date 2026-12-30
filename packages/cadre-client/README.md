@@ -48,10 +48,10 @@ await client.cadre.claimNode(scanned);
 - **[The cadre client](https://github.com/gotchoices/sereus/blob/master/docs/cadre/cadre-client.md):**
   the model behind it.
 - **Planned, not built:**
-  [cadre formation](https://github.com/gotchoices/sereus/blob/master/packages/cadre-client/docs/cadre-formation.md)
+  [cadre formation](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-formation.md)
   (every way a machine joins a cadre),
-  [member backup](https://github.com/gotchoices/sereus/blob/master/packages/cadre-client/docs/member-backup.md),
-  [the Sereus folder](https://github.com/gotchoices/sereus/blob/master/packages/cadre-client/docs/shared-folder.md)
+  [member backup](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-member-backup.md),
+  [the Sereus folder](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-shared-folder.md)
   (apps on one device sharing what the person set up once).
 
 ## Rules the package keeps

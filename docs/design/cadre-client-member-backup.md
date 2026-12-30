@@ -1,5 +1,8 @@
 # Member backup
 
+Design, not built. Nothing here is implemented yet; when a part is built, its description moves to
+the package's documentation and leaves this file.
+
 An implementation spec for `@serfab/cadre-client`: one sealed file a person keeps off the device,
 from which an app whose data was lost gets back into its cadre and its strands as the **same
 member**. It says which backup modes the client supports, how each one uses `@serfab/cadre-core`,
@@ -18,6 +21,9 @@ it names is public in cadre-core as of sereus `ae3de952` unless this document sa
   recommends a default and forbids none.
 - **Two restore paths:** through a machine of the cadre that survived, and, when none survived,
   into a new cadre that takes the old one's place in every strand.
+- **A bare grant is not a backup.** A `sereus-owner-grant:1.` text kept on its own goes to `client.join`
+  ([cadre-client-formation.md → Joining](cadre-client-formation.md#joining)), which performs the same join; `restore`
+  takes only the backup file.
 - **Out of scope:**
   - an app's own data export;
   - the app's per-strand data, which comes back from the strand's other members;
@@ -31,12 +37,12 @@ What the design rests on:
 - **A strand knows a party only by its membership key.**
   - A closed strand serves a peer that holds a binding (`MemberPeer` under a live `Member` row) or
     offers an admission proof signed by the party's membership key
-    ([Strand admission](../../../docs/strands/admission.md)).
+    ([Strand admission](../strands/admission.md)).
   - No strand table names a party or an owner key
-    ([Owners, managers and hosting](cadre-formation.md#owners-managers-and-hosting)).
+    ([Owners, managers and hosting](cadre-client-formation.md#owners-managers-and-hosting)).
   - So whoever holds a party's membership key for a strand can act as that member there.
 - **The membership key lives in the party's control database**
-  ([Party keys](../../../docs/strands/keys.md)). It replicates to every machine of the party and is
+  ([Party keys](../strands/keys.md)). It replicates to every machine of the party and is
   never sent to another party. A surviving machine therefore holds every key, and a device that
   re-enters the cadre gets them back.
 - **cadre-core can already seat a party's strands in another party.**
@@ -46,7 +52,7 @@ What the design rests on:
   - `exportExtensionBundle` and `adoptExtensionBundle` do the same for control database extensions.
 
   These are the calls behind an app joining another cadre
-  ([Moving the app's strands](../../../docs/cadre/apps.md#moving-the-apps-strands)). A backup that
+  ([Moving the app's strands](../cadre/apps.md#moving-the-apps-strands)). A backup that
   carries the bundles can rebuild a party's place in every strand with no surviving machine.
 - **An owner key can let its own device back in.** Any owner key can sign a cadre invitation
   targeted at a peer id, and a member seats that row from the invitation's bundle if it judges the
@@ -56,7 +62,7 @@ What the design rests on:
 - **A backup grant is a different thing from a key.**
   - Whoever redeems it seats an owner key of their own choosing, which nobody saw before.
   - It has no expiry, so cadre-core does not let a live grant open the connection gate
-    ([Why an owner grant does not open the gate](../../../docs/cadre/control-security.md#why-an-owner-grant-does-not-open-the-gate)).
+    ([Why an owner grant does not open the gate](../cadre/control-security.md#why-an-owner-grant-does-not-open-the-gate)).
   - It carries the cadre's member addresses as they were when it was minted.
 
   The client supports grants as a mode, and does not make them the default.
@@ -64,7 +70,7 @@ What the design rests on:
   - Build in cadre-client, using only what cadre-core offers. Where a mode needs a cadre-core
     addition, the client composes public calls if it can, and the addition is proposed upstream.
   - The default backup is a dedicated backup owner key plus the strand layer.
-  - The app does not store a backup in the [Sereus folder](shared-folder.md) by default, but stores
+  - The app does not store a backup in the [Sereus folder](cadre-client-shared-folder.md) by default, but stores
     it wherever the person directs.
 
 ## Terms
@@ -128,7 +134,7 @@ sereus-member-backup:1.<base64url(canonicalJson(envelope))>
 
 - `canonicalJson` is exported by `@serfab/cadre-core`.
 - The prefix is cadre-client's. cadre-client's `inspectCredential`
-  ([cadre-formation.md → Credential text](cadre-formation.md#credential-text)) recognises it before
+  ([cadre-client-formation.md → Credential text](cadre-client-formation.md#credential-text)) recognises it before
   any text reaches a cadre-core decoder, so a backup pasted into the wrong field is named and
   refused there. cadre-core needs no change for this.
 - The file is always sealed. It holds private keys, so there is no plain form.
@@ -213,7 +219,7 @@ All reads run on the live node (`host.node.node`, a `CadreNode`) and its control
 | `party.machines` | `controlDb.queryCadrePeers()` and `queryPeerRecord(peerId)?.addrs`; `alwaysOn` from the records `status()` uses. Prefer `/dns4/` addresses, list always-on machines first, exclude this device. |
 | `party.relays` | `host.node.getRelayAddrs()` |
 | `credentials.backupOwnerKey` | Made at backup time: [Creating a backup](#creating-a-backup) step 3. |
-| `credentials.ownerGrant`, `.ownerGrantKey` | `owners.createGrant({ label, expiresInMs: null, uses: 1, backup: true })` ([cadre-formation.md → Owner grants](cadre-formation.md#owner-grants)) |
+| `credentials.ownerGrant`, `.ownerGrantKey` | `owners.createGrant({ label, expiresInMs: null, uses: 1, backup: true })` ([cadre-client-formation.md → Owner grants](cadre-client-formation.md#owner-grants)) |
 | `strandLayer.strands` | `exportStrandBundle(node)` |
 | `strandLayer.extensions` | `exportExtensionBundle(node)`. Covers only extensions this process has open; the bundle reports the rest. |
 | `strandLayer.apps` | `node.getStrand(id)?.sAppInfo?.id`, else `select sAppId from Strand.Header` on the strand's database; absent when neither answers. |
@@ -261,12 +267,12 @@ Re-evaluate on `changes.cadre` and on strand start and stop. Expose the result a
 
 ### `CadreHost` members
 
-The members this spec uses are defined in [cadre-formation.md → Host](cadre-formation.md#host):
+The members this spec uses are defined in [cadre-client-formation.md → Host](cadre-client-formation.md#host):
 `owners.*` and `joinCadre`, plus `CadreNode` calls reached through `host.node.node`. It adds:
 
 ```ts
 interface CadreHost {
-	// …members from cadre-formation.md…
+	// …members from cadre-client-formation.md…
 	/** Optional: the machine's identity key (protobuf, base64), for the device-identity mode. Never log. */
 	exportIdentityKey?(): Promise<string | null>;
 	/** Optional: write an identity key into the empty identity slot before the first start. */
@@ -327,13 +333,13 @@ type RestoreOutcome = {
 ```
 
 `RestoreProgress` reuses the join's progress states
-([cadre-formation.md → Progress](cadre-formation.md#progress)) and adds `adopting` and `syncing`
+([cadre-client-formation.md → Progress](cadre-client-formation.md#progress)) and adds `adopting` and `syncing`
 for the new-cadre path.
 
 New `CadreErrorKind` values (or reasons under existing kinds, matching `result.ts`):
 - **`backup-invalid`**, with reasons `not-a-backup`, `wrong-passphrase`, `cost-too-high`,
   `version-unsupported`, `damaged`, `no-way-in` (neither a key nor a grant).
-- **`join-unreachable` and `join-refused`** from [cadre-formation.md → Results](cadre-formation.md#results).
+- **`join-unreachable` and `join-refused`** from [cadre-client-formation.md → Results](cadre-client-formation.md#results).
   A restore through a surviving machine is a join, and it fails the same ways. `join-unreachable`
   carries `strandLayer: true` when the file could restore into a new cadre instead.
 - **`restore-not-empty`:** the device already holds a party with strands of its own.
@@ -375,7 +381,7 @@ On a fresh install before the app starts its own cadre, or from a recovery scree
 2. **Already in that party:** when the node runs in `party.partyId` as a member, return with nothing
    done.
 3. **Refuse a device that holds strands** in a cadre of its own with `restore-not-empty`. The person
-   either joins that cadre to the old one later ([cadre-formation.md → Joining](cadre-formation.md#joining))
+   either joins that cadre to the old one later ([cadre-client-formation.md → Joining](cadre-client-formation.md#joining))
    or starts over on a clean install.
 4. **Join**, using the file's backup owner key, or its grant when there is no key:
    - **Backup owner key:**
@@ -388,7 +394,7 @@ On a fresh install before the app starts its own cadre, or from a recovery scree
         node is already in the party, so the edge node redeems on it, and once admitted it wires
         the slot's key, because the party lists it.
    - **Grant:** `host.joinCadre(decodeOwnerGrant(text), …)`, as
-     [cadre-formation.md → Joining](cadre-formation.md#joining) does. The slot key, made when the
+     [cadre-client-formation.md → Joining](cadre-client-formation.md#joining) does. The slot key, made when the
      slot is empty, becomes the owner.
 5. **Wait for the strands:** poll `queryStrands()` and `queryJoinedStrands()` for the file's strand
    ids, every 2 s for up to 120 s. Report each as `present` or `missing`; `missing` is not a failure.
@@ -426,7 +432,7 @@ after the person confirms the warning below.
 6. **Wait for each strand to launch and sync.** The node presents admission proofs under the old
    membership keys, binds its own peer id under them, and receives the data from the strands' other
    members. The first-sync gate holds back the app's writes until each strand has synced
-   ([A joining machine's first sync](../../../docs/strands/first-sync.md)).
+   ([A joining machine's first sync](../strands/first-sync.md)).
 7. **Return the outcome** with each strand's report state (`adopted`, `refused`, `failed`). The app
    reopens its strands by `sAppId`, then offers `new-backup` and, once cadre-core offers it,
    `replace-membership-keys` (P2).
@@ -468,7 +474,7 @@ A failed check becomes a bug report on `gotchoices/sereus`, with the integration
 - **P2. Replace the party's membership keys on demand (pull request).** A `CadreNode` call that
   writes a `PendingStrandPartyKey` row for each closed strand, sealed to every current machine,
   under one owner approval. The existing driver then finishes each replacement, as it does after
-  `removeMachine` ([Replacing the party's key](../../../docs/strands/keys.md#replacing-the-partys-key)).
+  `removeMachine` ([Replacing the party's key](../strands/keys.md#replacing-the-partys-key)).
   The row's insert check asks only for an owner signature, so no schema change is needed; the work
   is separating the key minting from `removeMachine`. It closes the stolen-device gap after a
   restore into a new cadre, and gives an app a "my device was stolen" action in general.
@@ -512,7 +518,7 @@ Neither is part of this work. Each is written and submitted when the path that n
 
 ## What the adopter guide gains
 
-When this is built, [the adopter guide](adopting.md) gains a section **Backup and restore**, in the
+When this is built, [the adopter guide](../../packages/cadre-client/docs/adopting.md) gains a section **Backup and restore**, in the
 form of its others:
 - the backup action, its passphrase, and what is included;
 - the `backupStatus` reasons worded for people;
@@ -562,9 +568,16 @@ The checklist gains its line.
   the file and guess its passphrase at leisure. The app stores it there only when the person picks
   it, and says so when they do.
 - **Extensions no process has open are not carried,** as with a move between cadres
-  ([The app's extensions move as rows](../../../docs/cadre/apps.md#the-apps-extensions-move-as-rows)).
+  ([The app's extensions move as rows](../cadre/apps.md#the-apps-extensions-move-as-rows)).
   An app that wants its extensions in the backup makes it while its node runs with them open.
 - **The strand layer makes the file large,** usually too large for a QR code.
+- **Another party that loses everything comes back as a new member.** A backup restores only the
+  party that made it. When a person the user shares a strand with loses every machine and every
+  backup, a manager can only remove the old member and invite them again: the old membership key
+  is gone, and the party's own key replacement needs the old key to sign. Keeping their history
+  theirs is the app schema's matter. An app that records authors by an identity of its own, mapped
+  to keys under a rule about who may add one ([Writing an app schema](../schema-guide.md)),
+  lets a manager attach the new key to the old identity.
 
 ## Open questions
 
@@ -590,7 +603,7 @@ The checklist gains its line.
   - `src/sereus/client.ts` (wiring);
   - a new `src/sereus/member-backup.ts` (codec, create, restore, status), split by step;
   - `src/model.ts`, `src/result.ts`, `src/index.ts`;
-  - [the adopter guide](adopting.md), `README.md`, `docs/cadre/cadre-client.md`.
+  - [the adopter guide](../../packages/cadre-client/docs/adopting.md), `README.md`, `docs/cadre/cadre-client.md`.
 - **Dependencies:** add `@noble/ciphers` and `@noble/hashes` to cadre-client at the ranges
   cadre-core uses. Generate the backup seed with whatever cadre-core uses for owner keys.
 - **Sibling repositories** (`../optimystic`, `../quereus`) are linked through the root
@@ -604,4 +617,4 @@ The checklist gains its line.
 - `docs/strands/keys.md`: the membership key, where it is stored, key replacement
 - `docs/strands/admission.md`: what a closed strand's machines serve
 - `docs/strands/first-sync.md`: the first-sync gate
-- [cadre-formation.md](cadre-formation.md): the host members, `join`, owner keys and grants, results
+- [cadre-client-formation.md](cadre-client-formation.md): the host members, `join`, owner keys and grants, results

@@ -1,5 +1,8 @@
 # Apps sharing a folder
 
+Design, not built. Nothing here is implemented yet; when a part is built, its description moves to
+the package's documentation and leaves this file.
+
 An implementation spec for `@serfab/cadre-client` and the platform kits: one folder on the device,
 the **Sereus folder**, that any Sereus app may use once the person lets it in. Apps keep entries
 there about the things the person sets up once and wants every app to use: which Sereus apps are
@@ -42,7 +45,7 @@ answers. It is written for whoever implements it.
   - iOS `canOpenURL` answers only for schemes the app declared in `LSApplicationQueriesSchemes`, so
     an app cannot discover an app it does not already know.
   - A phone accepts no inbound connections, and iOS does not run two apps at once
-    ([Whether another machine could redeem it](../../../docs/cadre/apps.md#whether-another-machine-could-redeem-it)).
+    ([Whether another machine could redeem it](../cadre/apps.md#whether-another-machine-could-redeem-it)).
 
   A folder the person grants to each app (Android's Storage Access Framework, an iOS security-scoped
   bookmark, the File System Access API in a desktop browser) can be read while the app that wrote
@@ -227,7 +230,7 @@ Unknown fields are ignored; a change of meaning bumps `version`. Each kind's fie
 ```
 
 - `scheme` must pass `requireCadreJoinReply`'s check, so an entry cannot point an app at a web URL
-  ([The reply is a custom scheme, never a web URL](../../../docs/cadre/apps.md#the-reply-is-a-custom-scheme-never-a-web-url)).
+  ([The reply is a custom scheme, never a web URL](../cadre/apps.md#the-reply-is-a-custom-scheme-never-a-web-url)).
 - `role`: `owner` or `member` of `partyId`. `answers`: whether this app takes a join request by link.
 - An app rewrites its notice on start, on return to the foreground, and when its cadre changes.
 
@@ -276,13 +279,13 @@ Every setting entry adds to the envelope:
 | `hosting` | a provider's descriptor URL, its name, and a key or an account hint ([below](#hosting-a-hosting-account)) | the app's provider sign-in |
 
 `cadron-names` is per cadre: names mean something only for that cadre's cadrons. It exists because
-cadron preferences are kept per app today ([Limits](../../../docs/cadre/cadre-client.md#limits-and-accepted-tradeoffs));
+cadron preferences are kept per app today ([Limits](../cadre/cadre-client.md#limits-and-accepted-tradeoffs));
 once the cadre holds them, the kind is dropped.
 
 ### `hosting`: a hosting account
 
 A hosting account lets an app add a cadron on demand, by renting a container, and delete one the
-person no longer wants ([Renting a node from an app](../../../docs/hosting/provider.md#renting-a-node-from-an-app)).
+person no longer wants ([Renting a node from an app](../hosting/provider.md#renting-a-node-from-an-app)).
 Publishing it lets every Sereus app do that without its own sign-up. How much can be shared depends
 on how the provider authenticates:
 
@@ -292,7 +295,7 @@ on how the provider authenticates:
 ```
 
 - **An API key (`auth.kind: 'api-key'`)** is shared as it is. A provider in `api-key` mode accepts a
-  customer key with its own scopes and an optional expiry ([API keys](../../cadre-provider/README.md#api-keys)).
+  customer key with its own scopes and an optional expiry ([API keys](../../packages/cadre-provider/README.md#api-keys)).
   An app that imports the entry builds its provider client with a token source that returns the key.
   The provider has no route that issues such a key to a customer today: the operator's own site does.
 - **An OAuth sign-in (`auth.kind: 'oauth-account'`) is not shareable.** Its tokens are bound to the
@@ -301,10 +304,10 @@ on how the provider authenticates:
   an importing app runs its own sign-in, which the provider's pages complete in a tap when the
   person is already signed in there.
 - **Adding a cadron still makes the app claim it.** A rented container joins the cadre by claim or
-  invitation, which an owner app makes ([cadre-formation.md → Renting a node](cadre-formation.md#renting-a-node)).
+  invitation, which an owner app makes ([cadre-client-formation.md → Renting a node](cadre-client-formation.md#renting-a-node)).
   Deleting one is `DELETE /containers/:id` and then `removeMachine`.
 - **cadre-host has no remote API to share.** Its management API listens on loopback with no
-  credentials ([cadre-host's management API](../../../docs/hosting/cadre-host-api.md)). A future
+  credentials ([cadre-host's management API](../hosting/cadre-host-api.md)). A future
   cadre-host with remote management and keys of its own would publish under the same kind.
 
 **An addition to cadre-provider (pull request).** A customer signed in with OAuth mints an API key
@@ -326,7 +329,7 @@ app, the reader checks it is installed:
   `openURL` and treats a refusal as not installed.
 
 On iOS this adds owner apps to the ones `installedSereusApps(canOpenURL)` finds today
-([How B finds an owner app](../../../docs/cadre/apps.md#how-b-finds-an-owner-app)).
+([How B finds an owner app](../cadre/apps.md#how-b-finds-an-owner-app)).
 
 ### Joining the person's cadre
 
@@ -334,21 +337,21 @@ On iOS this adds owner apps to the ones `installedSereusApps(canOpenURL)` finds 
 records, whichever app founded it, and needs no key to do so. What a cadron cannot do is record a
 strand for an app: those control rows are signed by a cadre owner key, so the app needs one to found
 or join a strand, and to bring the strands of a cadre it founded before. No strand data moves; only
-those records do. [Owners, managers and hosting](cadre-formation.md#owners-managers-and-hosting)
+those records do. [Owners, managers and hosting](cadre-client-formation.md#owners-managers-and-hosting)
 sets out the three layers; a strand's own managers are a separate matter.
 
 A machine invitation, which makes a machine and no owner, is for cadrons and servers. The credential
 an app joins with is therefore an
-[owner grant](../../../docs/cadre/owner-keys.md#owner-grants), which seats the app's own key as an
+[owner grant](../cadre/owner-keys.md#owner-grants), which seats the app's own key as an
 owner and admits its node in one step (`EdgeNode.joinCadre`).
 
 **The grant comes from an owner, and a cadron redeems it.** An owner signs the grant ahead of time;
 any cadron the grant names checks it and admits the app, while the app that made it is closed
-([Joining with a grant](../../../docs/cadre/owner-keys.md#joining-with-a-grant)). A cadron cannot mint
+([Joining with a grant](../cadre/owner-keys.md#joining-with-a-grant)). A cadron cannot mint
 one itself: a claimed cadron holds no owner key, and it could not tell which app the person wants
 admitted.
 
-On first launch with folder access (`firstLaunch` in [cadre-formation.md](cadre-formation.md#first-launch)):
+On first launch with folder access (`firstLaunch` in [cadre-client-formation.md](cadre-client-formation.md#first-launch)):
 
 1. **Read the `cadres` entries.** Usually there is one cadre; show it with its name, owner
    fingerprint, cadrons and the apps in it ("Home: Health and Notes, home server and a provider
@@ -358,7 +361,7 @@ On first launch with folder access (`firstLaunch` in [cadre-formation.md](cadre-
 4. **Without one, either of two ways:**
    - **Ask the owner app,** where it takes a join request by link (`answers`): one button, and the
      owner app answers with an owner grant for this app alone
-     ([Answering a join request](cadre-formation.md#answering-a-join-request)).
+     ([Answering a join request](cadre-client-formation.md#answering-a-join-request)).
    - **Tell the person what to do:** "Open Health and choose *Let other apps join*, then come back."
      The app rescans the folder when it returns to the foreground, so nothing restarts.
 
@@ -370,13 +373,13 @@ In any app that is an owner of the cadre, an action: **"Let other apps join"**.
   set a password. Every Sereus app the person launches in that time joins.
 - **The app writes an owner grant** into the cadre's entry, valid for that time, with 20 uses as a
   bound rather than a choice
-  ([Minting, listing, withdrawing](../../../docs/cadre/owner-keys.md#minting-listing-withdrawing)).
+  ([Minting, listing, withdrawing](../cadre/owner-keys.md#minting-listing-withdrawing)).
   Nothing renews it. When it has expired or been used up, the app deletes it from the entry; apps
   launched later get a new one the same way.
 - **Without a password,** any app in the folder that reads the entry in that time can join.
 - **With a password,** the grant is sealed with the scheme of a locked owner-key export (scrypt over
   the password, XChaCha20-Poly1305;
-  [Exporting and importing an owner key](../../../docs/cadre/owner-keys.md#exporting-and-importing-an-owner-key)),
+  [Exporting and importing an owner key](../cadre/owner-keys.md#exporting-and-importing-an-owner-key)),
   and each joining app asks the person for it. Nothing stores the password.
 - **"Stop"** withdraws the grant (`withdrawOwnerGrant`) and deletes it from the entry.
 - **Seeing who joined:** the grant's redemptions are listed (`listOwnerGrants`), and each app admitted
@@ -404,7 +407,7 @@ What another app does with it depends on where that app stands:
   This is the way to one set of cadrons for all the person's apps.
 - **Keeping a separate cadre on purpose:** a cadron serves one cadre, so the app needs a node of its
   own. On cadre-host that is a second hosted node, claimed by its own code
-  ([cadre-host: Join a cadre](../../../docs/hosting/cadre-host.md#join-a-cadre)); the folder names the
+  ([cadre-host: Join a cadre](../hosting/cadre-host.md#join-a-cadre)); the folder names the
   host so the app can say where to get the code.
 
 ### Publishing and importing settings
@@ -423,7 +426,7 @@ What another app does with it depends on where that app stands:
 - **Several entries of one kind** are listed by label and publisher; the person chooses.
 
 Reloading settings does not bring back the app's cadre membership or owner key; that is
-[member-backup.md](member-backup.md).
+[cadre-client-member-backup.md](cadre-client-member-backup.md).
 
 ### Stale entries
 
@@ -506,7 +509,7 @@ the client moves to the next `seq`.
 ### Desktop and servers
 
 cadre-host and cadre-cli are not apps the person opens, and they join a cadre by claim or invitation
-([cadre-formation.md](cadre-formation.md)). They do not use the folder. A cadron reaches it through
+([cadre-client-formation.md](cadre-client-formation.md)). They do not use the folder. A cadron reaches it through
 the app that added it.
 
 ## API
@@ -569,7 +572,7 @@ interface SharedFolderModel {
   device unlocked. A health app's presence is itself sensitive; an app may write no `apps` entry and
   still read the folder.
 - **An app in the cadre can read the whole cadre, and with its owner key change it**
-  ([limits in cadre-formation.md](cadre-formation.md#limits-and-accepted-tradeoffs)): every strand's
+  ([limits in cadre-client-formation.md](cadre-client-formation.md#limits-and-accepted-tradeoffs)): every strand's
   membership key and every extension's rows replicate to every machine. An open join grant lets any
   app in the folder join while it lasts with no confirmation; a sealed one asks for the password.
 - **A published hosting key can spend the person's money and delete their cadrons,** within its
@@ -581,7 +584,7 @@ interface SharedFolderModel {
 
 ## What the adopter guide gains
 
-When this is built, [the adopter guide](adopting.md) gains a section **The Sereus folder**, in the form of its others:
+When this is built, [the adopter guide](../../packages/cadre-client/docs/adopting.md) gains a section **The Sereus folder**, in the form of its others:
 
 - **When:** the app should find the person's other Sereus apps, cadre and settings, or offer its own.
 - **Permission:** the offer to use the folder; the guiding screen with each platform's words for
@@ -621,7 +624,16 @@ Section 2 (creating the client) gains `sharedFolder(access, choices)`, and the c
 ## Open questions
 
 1. **Should Android use the folder to find apps at all,** given the system chooser already finds every
-   owner app? The cadre list and the published settings are what it adds there.
+   owner app? Recommended: yes; the cadres, published settings and join grants are what it adds.
+2. **To confirm before building,** each with the recommended answer:
+   - trust: folder access is the only boundary, and nothing is checked per writer, since any app in
+     the folder could fake a check;
+   - permission: an in-app "Stop using" is the revoke, since neither platform has a system screen;
+   - remembered choices: one answer per entry, plus a per-kind "don't ask again";
+   - merge: newest field wins, cadrons a union, and the app's own control database overrides the
+     folder;
+   - privacy: an app may read the folder without writing an `apps` entry;
+   - layout: subfolders and numbered files work on every provider (the device check confirms it).
 
 ## Implementation notes
 
@@ -641,4 +653,4 @@ Section 2 (creating the client) gains `sharedFolder(access, choices)`, and the c
     config plugin's `<queries>` entries)
   - `docs/cadre/apps.md` (a section on the folder, once built), `docs/platforms/react-native.md`,
     `docs/platforms/browser.md`
-  - `README.md`, [the adopter guide](adopting.md), `examples/`
+  - `README.md`, [the adopter guide](../../packages/cadre-client/docs/adopting.md), `examples/`

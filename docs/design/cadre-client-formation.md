@@ -1,12 +1,15 @@
 # Cadre formation
 
+Design, not built. Nothing here is implemented yet; when a part is built, its description moves to
+the package's documentation and leaves this file.
+
 An implementation spec for `@serfab/cadre-client`: every way sereus puts a machine into a cadre,
 both the side that adds and the side that joins, in the client's terms. It is written for whoever
 implements it. Each cadre-core call it names is public in `@serfab/cadre-core` as of sereus
 `ae3de952` unless this document says otherwise.
 
-The protocols themselves are described in [Adding and removing machines](../../../docs/cadre/membership.md),
-[Owner keys](../../../docs/cadre/owner-keys.md) and [Several apps in one cadre](../../../docs/cadre/apps.md).
+The protocols themselves are described in [Adding and removing machines](../cadre/membership.md),
+[Owner keys](../cadre/owner-keys.md) and [Several apps in one cadre](../cadre/apps.md).
 This spec does not restate them; it says which of them the client wraps, how, and what it adds.
 
 ## Scope
@@ -27,18 +30,18 @@ and the states a screen must show (joining, joined, removed, unfinished).
 
 **Out of scope here:**
 
-- **Recovery from a backup file.** That is [member-backup.md](member-backup.md), which builds on the
+- **Recovery from a backup file.** That is [cadre-client-member-backup.md](cadre-client-member-backup.md), which builds on the
   join and owner-grant calls defined here.
 - **Strand formation** (open invitations, `formStrand`, `requestJoin`, approval keys). A strand joins
   parties, not machines; it is a separate spec.
 - **A node that holds no strand blocks** (`roles.strandCohortMember: false`). A build-time role, set
   where the app builds its node, not a client call.
-- **The Sereus folder** ([shared-folder.md](shared-folder.md)): where a new app finds the person's
+- **The Sereus folder** ([cadre-client-shared-folder.md](cadre-client-shared-folder.md)): where a new app finds the person's
   cadre, its cadrons and a hosting invitation. It feeds the flows here and changes none of them.
 
 ## Background and decisions
 
-- **Every flow delivers three things** ([The cold start problem](../../../docs/cadre/membership.md#the-cold-start-problem)):
+- **Every flow delivers three things** ([The cold start problem](../cadre/membership.md#the-cold-start-problem)):
   a `CadrePeer` row someone entitled wrote, an owner key the new machine trusts that arrives out of
   band, and an address at which one side reaches the other. The client's job in each flow is to say
   which of the three is missing when it fails.
@@ -46,7 +49,7 @@ and the states a screen must show (joining, joined, removed, unfinished).
   nothing for the party.** See [Owners, managers and hosting](#owners-managers-and-hosting). Cadre
   invitations are for cadrons, servers and client nodes; an app joins with an owner grant. `join`
   takes both, and says which the app got.
-- **Which flow fits is decided by who can be dialed** ([Choosing a flow](../../../docs/cadre/membership.md#choosing-a-flow)).
+- **Which flow fits is decided by who can be dialed** ([Choosing a flow](../cadre/membership.md#choosing-a-flow)).
   A phone can be dialed by nobody, so a cadre whose only members are phones adds its first always-on
   machine by claim, and everything after that by invitation.
 - **The client already covers the owner adding always-on machines:** `inspectNodeCode`, `claimNode`,
@@ -76,16 +79,16 @@ in what it tells the person.
 
 - **"Owner" in cadre-client always means a cadre owner key.** A strand never sees one; it sees the
   party's membership key and its machines' peer ids. A strand's administrator is a **manager**
-  ([Closed-strand membership](../../../docs/strands/membership.md)), and this spec does not touch that
+  ([Closed-strand membership](../strands/membership.md)), and this spec does not touch that
   layer.
 - **Hosting needs no key.** A cadron runs every strand its party's control database names, whichever
-  app founded or joined it ([Strand filtering](../../../docs/cadre/node.md#strand-filtering)). A cadron
+  app founded or joined it ([Strand filtering](../cadre/node.md#strand-filtering)). A cadron
   serves an app's strands once they are recorded in the cadron's party.
 - **An app needs an owner key for its ordinary work, not for hosting.** Founding a strand, joining a
   closed strand, recording a join for the whole party, leaving a strand and minting a formation
   invitation all write owner-signed control rows
-  ([What the publish writes](../../../docs/strands/lifecycle.md#what-the-publish-writes),
-  [Party keys](../../../docs/strands/keys.md)). A machine-only member syncs and serves, and cannot do
+  ([What the publish writes](../strands/lifecycle.md#what-the-publish-writes),
+  [Party keys](../strands/keys.md)). A machine-only member syncs and serves, and cannot do
   any of these. So every app that founds or joins strands has its key made an owner key of the
   cadre, by an owner grant.
 
@@ -94,10 +97,10 @@ in what it tells the person.
 When app B joins the cadre that app A holds, no strand data moves. What moves is B's records of
 taking part: its `Strand` and `JoinedStrand` rows and their membership keys, copied from B's control
 database into A's, and B's extension rows
-([Moving the app's strands](../../../docs/cadre/apps.md#moving-the-apps-strands)). B's node keeps its
+([Moving the app's strands](../cadre/apps.md#moving-the-apps-strands)). B's node keeps its
 peer id and each strand keeps the same membership key, so the strands' other members see no change.
 A's cadrons see the new rows and start serving those strands. B's own one-node cadre is then empty,
-and the app deletes it ([Dissolving the party it left](../../../docs/cadre/apps.md#dissolving-the-party-it-left)).
+and the app deletes it ([Dissolving the party it left](../cadre/apps.md#dissolving-the-party-it-left)).
 
 cadre-core calls this a strand move. Copying these rows needs an owner key in A, which is why an app
 that already holds strands cannot join with a machine invitation.
@@ -121,7 +124,7 @@ that already holds strands cannot join with a machine invitation.
 | Server by invitation | `cadre-host join --invitation`, `cadre start --invitation` | [Cadre invitations](#cadre-invitations) | Not a client |
 
 **Not exposed: a phone receiving a seed** (`addPhoneWithRelay`). The receiver must pin the owner key
-by hand, and a cadre invitation does the same job with neither of those steps ([Adding a machine by seed](../../../docs/cadre/membership.md#adding-a-machine-by-seed)).
+by hand, and a cadre invitation does the same job with neither of those steps ([Adding a machine by seed](../cadre/membership.md#adding-a-machine-by-seed)).
 
 ## Credential text
 
@@ -135,7 +138,7 @@ recognises every Sereus text by its prefix and says what it is before anything a
 | `sereus-join-request:1.` | `join-request` | `joinRequests.answer` on an owner device |
 | `sereus-join:1.` | `node-code` | `cadre.claimNode` (existing) |
 | `sereus-owner-key:1.`, `sereus-owner-key-locked:1.` | `owner-key` | `owners.importKey` |
-| `sereus-member-backup:1.` | `member-backup` | `backup.restore` ([member-backup.md](member-backup.md)) |
+| `sereus-member-backup:1.` | `member-backup` | `backup.restore` ([cadre-client-member-backup.md](cadre-client-member-backup.md)) |
 | `sereus-join-response:1.` | `join-response` | `LinkRequestStore.take` (existing) |
 
 ### `inspectCredential(text)`
@@ -177,13 +180,13 @@ own parsers (`parseCadreLink`, `nodeCodeFromUrl`).
 A fresh install has no saved start (`EdgeNode.loadSavedStart()` is undefined) and must ask before it
 starts a node: a new cadre, or join one the person already has. A node founded first and then moved
 out of its party leaves a party to dissolve, which the React Native reference app avoids by asking
-first ([Joining an existing cadre](../../../docs/platforms/reference-apps.md#joining-an-existing-cadre)).
+first ([Joining an existing cadre](../platforms/reference-apps.md#joining-an-existing-cadre)).
 
 - **`firstLaunch(edge)`** returns `{ needsChoice: boolean; identityPeerId: string; recommendedBy?: KnownApp }`.
   `needsChoice` is true when there is no saved start. `recommendedBy` comes from the app-link hints
-  already parsed ([Recommending another app](../../../docs/cadre/apps.md#recommending-another-app)).
+  already parsed ([Recommending another app](../cadre/apps.md#recommending-another-app)).
   The Sereus folder adds the person's cadre, with a hosting invitation when an owner app left
-  one ([Joining the person's cadre](shared-folder.md#joining-the-persons-cadre)).
+  one ([Joining the person's cadre](cadre-client-shared-folder.md#joining-the-persons-cadre)).
 - **"New"** is the app's own `edge.start` with a new party id; the client does not choose party ids.
 - **"Join"** shows the join request and the credential field with no node running. `joinCadre` works
   from a stopped edge node, and `identityPeerId()` needs none.
@@ -222,7 +225,7 @@ type IssuedInviteStatus = { key: string; targeted: string | null; expiresAt: num
   only while this one is reachable, which for a phone means never once it is closed. The screen
   offers to add a cadron instead, as `readiness` does with `no-cadron` for strand invitations.
 - **The member list is the client's, as for strand invitations.** The bundle's `members` are unsigned
-  dial hints ([The bundle](../../../docs/cadre/membership.md#the-bundle)), so `create` reorders and
+  dial hints ([The bundle](../cadre/membership.md#the-bundle)), so `create` reorders and
   trims them with the same planner and the person's cadron preferences (`planBootstrap`), capped at
   `CADRE_INVITATION_MAX_ADDRS`. Mark the site `WORKAROUND(sereus: cadre invitation bootstrap policy)`;
   revisit when `createCadreInvitation` takes a list or a policy.
@@ -268,7 +271,7 @@ answer(text: string): Promise<CadreResult<IssuedGrant>>;
   machine list, so the screen says "already one of your machines" rather than minting.
 - `answer` is `owners.createGrant({ uses: 1, label: appName })` with cadre-core's 15-minute default.
   It refuses `this-device` for its own request (a device that both asks and answers,
-  [How B finds an owner app](../../../docs/cadre/apps.md#how-b-finds-an-owner-app)).
+  [How B finds an owner app](../cadre/apps.md#how-b-finds-an-owner-app)).
 - **By link,** the app-link screen calls the same `answer` and builds the response link from it, so
   minting is in one place. The join response (`sereus-join-response:1.`, cadre-client's own
   `join-response.ts`) gains a `grant` variant beside `invitation` and the refusals; the joining app's
@@ -279,7 +282,7 @@ answer(text: string): Promise<CadreResult<IssuedGrant>>;
 invitation it replaces. The answer is single-use and lasts 15 minutes, it is minted only after the
 person confirms in the owner app, and the app sees the redemption in `listGrants`. The risk that an
 app impersonating B's reply scheme takes the answer
-([Limits](../../../docs/cadre/apps.md#limits-and-accepted-tradeoffs)) is larger with a grant than with
+([Limits](../cadre/apps.md#limits-and-accepted-tradeoffs)) is larger with a grant than with
 a targeted invitation: such an app becomes an owner. The person's confirmation names the requesting
 app and its peer code, which the person compares with what B shows.
 
@@ -315,7 +318,7 @@ type JoinOutcome = {
 `join` decodes with `decodeCadreInvitation` or `decodeOwnerGrant` (through `inspectCredential`),
 then calls `EdgeNode.joinCadre(bundle, { signal, relayAddrs, onProgress })`. The edge node does the
 stop, the start in the other party, the redemption with `waitForMember`, the owner wiring, the
-strand and extension move, and the rollback ([The switch and its rollback](../../../docs/cadre/apps.md#the-switch-and-its-rollback)).
+strand and extension move, and the rollback ([The switch and its rollback](../cadre/apps.md#the-switch-and-its-rollback)).
 The client adds only the checks before, the words during, and the mapping after.
 
 ### Checks before anything stops
@@ -385,7 +388,7 @@ The outcome says what is left, and the screen offers each step:
 ## Becoming an owner
 
 A device already a member of the party, given an owner grant: `client.owners.redeemGrant(text)`,
-over `EdgeNode.redeemOwnerGrant(text)` (the local path, [Redeeming](../../../docs/cadre/owner-keys.md#redeeming)).
+over `EdgeNode.redeemOwnerGrant(text)` (the local path, [Redeeming](../cadre/owner-keys.md#redeeming)).
 Nothing stops or moves.
 
 - `alone` maps to `owner-refused` / `alone`: connect to another of the party's machines first.
@@ -435,7 +438,7 @@ type OwnerKeyRow = { key: string; fingerprint: string; label?: string; heldHere:
 - **`exportKey` replaces `cadre.exportOwnerKey`,** which returns the raw slot value that no importer
   reads. The new one returns the kit's text (`sereus-owner-key:1.` or, with a passphrase,
   `sereus-owner-key-locked:1.`). The raw value stays only behind `CadreHost.exportOwnerKey`, for an
-  app that keeps its key its own way. [member-backup.md](member-backup.md) depends on this change.
+  app that keeps its key its own way. [cadre-client-member-backup.md](cadre-client-member-backup.md) depends on this change.
 - **`importKey` reports a locked text** before asking for a passphrase: `inspectCredential` names it
   `owner-key` with `locked: true`, which the phone does by hand today (`isLockedOwnerKeyText`).
 - **Refusals** map to `owner-refused` with cadre-core's code as `reason`:
@@ -450,7 +453,7 @@ type OwnerKeyRow = { key: string; fingerprint: string; label?: string; heldHere:
 
 `client.cadre.rentNode(provider, opts)` over cadre-core's `rentNode`, which chooses claim or
 invitation by whether the party has an always-on member a container could dial
-([Provider flow](../../../docs/hosting/provider.md#provider-flow)).
+([Provider flow](../hosting/provider.md#provider-flow)).
 
 - `provider` is the app's `ProviderClient` (cadre-core's provider client, configured by the app with
   the provider's URL and credentials); the client does not know providers.
@@ -484,7 +487,7 @@ type Membership =
 - **`changes.cadre`** fires on each change of `state`.
 
 A device removed while the app was not running does not learn of it on the next start
-([The removed machine learns of it](../../../docs/cadre/removing-machines.md#the-removed-machine-learns-of-it)).
+([The removed machine learns of it](../cadre/removing-machines.md#the-removed-machine-learns-of-it)).
 The client reports what cadre-core reports and adds no guess.
 
 ## Host
@@ -521,7 +524,7 @@ interface CadreHost {
 - **`owners` is one member, not nine:** an app either has the edge node's owner calls or does not.
 - **Member backup uses** `owners.*` and `joinCadre` from this list, `addOwner` through
   `host.node.node`, and adds its own `exportIdentityKey`, `importIdentityKey` and `startIn`
-  ([member-backup.md → API](member-backup.md#api)).
+  ([cadre-client-member-backup.md → API](cadre-client-member-backup.md#api)).
 
 ## Results
 
@@ -556,7 +559,7 @@ compatibility yet).
 
 ## What the adopter guide gains
 
-When this is built, the [adopter guide](adopting.md) gains these sections, in the same form as its
+When this is built, the [adopter guide](../../packages/cadre-client/docs/adopting.md) gains these sections, in the same form as its
 others (when an app needs it; a show-or-do, call and store table; rules), and its "Not covered yet"
 item goes:
 
@@ -601,9 +604,16 @@ join with `client.join.join`.
   only needs to record its own strands can also admit and remove machines, add and remove owner keys
   and mint grants. A rogue app the person lets in can change the cadre itself, not just its own
   strands. Accepted because it is what cadre-core offers, and because letting an app in is already
-  the person's decision ([shared-folder.md](shared-folder.md)). Revisit if cadre-core adds a narrower
+  the person's decision ([cadre-client-shared-folder.md](cadre-client-shared-folder.md)). Revisit if cadre-core adds a narrower
   key scoped to an app's own strands (proposed in gotchoices/sereus#106): the grant an app redeems would then carry less, and the
   client's calls would not change.
+- **A join request answered by link carries a grant that names no device.** An app that registers the
+  requesting app's reply scheme can take the answer and become an owner
+  ([Answering a join request](#answering-a-join-request)). Accepted because the person confirms with
+  the requester's peer code in view, the grant is single-use and lasts 15 minutes, and choosing which
+  apps are installed is the person's. Revisit with the impostor-app limit in
+  [Several apps in one cadre](../cadre/apps.md#limits-and-accepted-tradeoffs), when Sereus
+  apps can use links bound to their signing identity.
 
 ## Open questions
 
@@ -614,8 +624,30 @@ join with `client.join.join`.
    tablet joined" by peer id? cadre-core records the usage; the name is only in the request.
 3. Is `rentNode` worth wrapping before an app offers a provider? It costs nothing in the host, so the
    cost is only the model surface.
+4. **Before implementing, check against current cadre-core:**
+   - the flow table, including what is left out (strand formation, the client-node role, a phone
+     receiving a seed);
+   - the join's checks, progress, errors and `next` steps;
+   - the host shape (one `owners` member, all new members optional);
+   - the error kinds and their reasons;
+   - `firstLaunch`, which the Sereus folder's `cadres` entries now also feed
+     ([cadre-client-shared-folder.md](cadre-client-shared-folder.md)).
 
 ## Implementation notes
+
+- **Also in the first cadre-client release built from these designs:**
+  - **Renames for "cadron",** which the glossary now keeps for headless machines
+    ([Glossary](../concepts.md#glossary)):
+    - drop the `Cadron` alias of `CadreMachine`;
+    - `CadronDetail`, `CadronAddress`, `CadronConnection`, `CadronIdentity` and `CadronAdmission`
+      become `Machine…`, and `cadronPresence` becomes `machinePresence`;
+    - the examples' `CadronList` and `cadrons-*` files become `MachineList` and `machines-*`;
+    - names about headless machines or the machines an invitation names stay
+      (`CadronPreferences`, `no-cadron`, `already-a-cadron`); check every other `cadron`
+      identifier by the same rule;
+    - update `docs/cadre/cadre-client.md` and the adopter guide where they name the renamed calls.
+  - **The adopter guide:** check its sections against the reference apps' screens, and add examples
+    for notices and app links, which have none.
 
 - **Baseline:** the calls named here were checked at sereus `ae3de952`. Confirm against current
   master before starting.
@@ -627,7 +659,7 @@ join with `client.join.join`.
   - new `src/sereus/credentials.ts`, `join.ts`, `cadre-invites.ts`, `join-requests.ts`, `owners.ts`
   - `src/model.ts`, `src/result.ts`, `src/stores.ts` (`joinProgressStore`)
   - `src/app-link/` (the answer path calls `joinRequests.answer`; `join-response.ts` gains `grant`)
-  - [the adopter guide](adopting.md), `README.md`, `examples/` (a join screen per platform)
+  - [the adopter guide](../../packages/cadre-client/docs/adopting.md), `README.md`, `examples/` (a join screen per platform)
   - `docs/cadre/cadre-client.md` (the model: a "Joining a cadre" section, the new limits)
 - **Adopters:** health (`CadreService.inviteDevice`, `joinCadre`, `membershipWords.ts`,
   `CadreMembership.tsx`, the web's `record.ts` and `JoinScreen.svelte`) and the reference apps'

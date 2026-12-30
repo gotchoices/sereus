@@ -347,9 +347,9 @@ Planned, each with a spec that says what this guide gains when it is built:
 
 - **Joining a cadre and the owner keys:** first launch, joining with any credential, cadre
   invitations, join requests between devices, owner grants and keys, renting a node, membership
-  states ([cadre-formation.md](cadre-formation.md)). Until then, joining is cadre-core's
+  states ([cadre-client-formation.md](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-formation.md)). Until then, joining is cadre-core's
   `EdgeNode.joinCadre` ([Several apps in one cadre](https://github.com/gotchoices/sereus/blob/master/docs/cadre/apps.md)).
-- **Member backup and restore** ([member-backup.md](member-backup.md)).
+- **Member backup and restore** ([cadre-client-member-backup.md](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-member-backup.md)).
 - **The Sereus folder:** finding other apps, the person's cadre and cadrons, letting other apps
-  join, published settings ([shared-folder.md](shared-folder.md)).
+  join, published settings ([cadre-client-shared-folder.md](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-shared-folder.md)).
 - **Join approvals** (validation keys) and strand formation's redeeming side: no spec yet.
