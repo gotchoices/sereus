@@ -8,6 +8,10 @@ An app builds its Sereus network page from the sections below, taking those its 
 Each section starts with when an app needs it. An app that uses every section offers everything the
 client has; one that leaves a section out should know what it leaves out.
 
+Sereus apps come from different publishers, and a person moves between them. Using the actions,
+states and wording in these tables, rather than an app's own, lets the person recognise the same
+features in every Sereus app.
+
 | Section | An app needs it when |
 |---|---|
 | [3. The cadre screen](#3-the-cadre-screen) | always: the person's machines, adding and removing cadrons, relays, reachability |

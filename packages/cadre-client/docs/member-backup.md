@@ -21,8 +21,8 @@ it names is public in cadre-core as of sereus `ae3de952` unless this document sa
 - **Out of scope:**
   - an app's own data export;
   - the app's per-strand data, which comes back from the strand's other members;
-  - any cadre-core change. What this spec needs from cadre-core is listed in
-    [Requests to cadre-core](#requests-to-cadre-core).
+  - any cadre-core change made as part of this work. The two additions it would use, and what we
+    verify ourselves, are in [cadre-core: what we verify and what we add](#cadre-core-what-we-verify-and-what-we-add).
 
 ## Background and decisions
 
@@ -113,10 +113,10 @@ would be lost or stolen with the phone, and removing it would end both at once.
 | Strand layer | `exportStrandBundle`, `exportExtensionBundle` on the running node | Public. |
 | Backup grant | `createOwnerGrant({ expiresInMs: null })`, `withdrawOwnerGrant`, `listOwnerGrants` | Public. |
 | Device identity | Read the key store's identity slot | Needs a host member (`exportIdentityKey`). |
-| Rejoin with a backup key | `importOwnerKey`; start in the party with `origin: 'joined'`; `ControlDatabase.signCadreInvite`; `EdgeNode.joinCadre(invitation)` | Composed from public calls; one call requested ([Requests](#requests-to-cadre-core) 1). |
+| Rejoin with a backup key | `importOwnerKey`; start in the party with `origin: 'joined'`; `ControlDatabase.signCadreInvite`; `EdgeNode.joinCadre(invitation)` | Composed from public calls (verify V1); a PR replaces the composition (P1). |
 | Rejoin with a grant | `EdgeNode.joinCadre(grant)` | Public. |
-| New cadre in the old one's place | `importOwnerKey` before the first start; start with `origin: 'founded'`; `adoptStrandBundle`, `adoptExtensionBundle` | Public; behaviour to confirm ([Requests](#requests-to-cadre-core) 2–3). |
-| Retire the lost machine | `removeMachine` (with a surviving machine) | Public. With none, no call ([Requests](#requests-to-cadre-core) 4). |
+| New cadre in the old one's place | `importOwnerKey` before the first start; start with `origin: 'founded'`; `adoptStrandBundle`, `adoptExtensionBundle` | Public; verify V2 and V3. |
+| Retire the lost machine | `removeMachine` (with a surviving machine) | Public. With none, a PR adds the call (P2). |
 
 ## The file
 
@@ -429,36 +429,51 @@ after the person confirms the warning below.
    ([A joining machine's first sync](../../../docs/strands/first-sync.md)).
 7. **Return the outcome** with each strand's report state (`adopted`, `refused`, `failed`). The app
    reopens its strands by `sAppId`, then offers `new-backup` and, once cadre-core offers it,
-   `replace-membership-keys` ([Requests](#requests-to-cadre-core) 4).
+   `replace-membership-keys` (P2).
 
 The old party id is not reused: a new party has a new control network, and nothing in a strand
 names a party, so the strands do not notice the change of cadre.
 
-**Before this path ships,** an integration test must show that requests 2 and 3 below hold. Until
-then `path: 'new-cadre'` answers `not-supported`.
+**Before this path ships,** an integration test must show that V2 and V3 hold. Until then
+`path: 'new-cadre'` answers `not-supported`.
 
-## Requests to cadre-core
+## cadre-core: what we verify and what we add
 
-To be raised as GitHub issues on `gotchoices/sereus`. The client composes what it can meanwhile.
+The client is built on cadre-core as it is. What this spec assumes about cadre-core and cannot
+read from its docs, we verify ourselves with integration tests before the dependent path ships.
+What it needs that cadre-core lacks, we add by pull request when the change is small and contained,
+or propose as a feature-request issue on `gotchoices/sereus` when it is not.
 
-1. **One join call for an owner key:** `EdgeNode.joinCadre` accepting
-   `{ ownerKey, partyId, members }`, which signs the self-invitation itself as `joinWithOwnerGrant`
-   does. Today the client composes this from `importOwnerKey`, a start with `origin: 'joined'`,
-   `signCadreInvite` and `joinCadre`, and it depends on `signCadreInvite` needing nothing from the
-   empty store but the party id. To confirm, or to replace with the one call.
-2. **A strand founded by the old party, adopted into a new cadre, on an empty store.**
-   `adoptStrandBundle` publishes such a strand with this device as `FounderPeerId`, and the founder
-   launch runs. It should find the strand's existing rows through the other members and write
-   nothing, rather than seat founding rows into an empty local store. The move between two cadres
-   never meets this case, because the moving app keeps its strand data.
-3. **`adoptStrandBundle` from a file** is a use the move was not written for: the bundle may be
-   months old, its routing table stale and its carried addresses gone. Confirm that adoption and
-   launch tolerate this, finding the strand through the other members' addresses, and say whether
-   the bundle should record each strand's `sAppId`.
-4. **Replacing the party's membership keys on demand.** After a restore into a new cadre, the lost
-   device, if it still exists, holds the same membership keys and can act as the member. cadre-core
-   replaces the keys only inside `removeMachine`, and the lost machine is not a member of the new
-   cadre. A call that replaces the party's key in every strand would close this.
+### Verified by us
+
+- **V1. `signCadreInvite` before the first sync.** The composed rejoin signs its self-invitation on
+  a node started in the party with an empty store. It assumes the signature needs only the party
+  id, which `joinWithOwnerGrant` suggests, since it signs before redeeming.
+- **V2. A founded strand adopted on an empty store.** `adoptStrandBundle` publishes a strand the old
+  party founded with this device as `FounderPeerId`, so the founder launch runs. It must find the
+  strand's rows through the other members and write no founding rows. A move between two cadres
+  never meets this, because the moving app keeps its strand data.
+- **V3. A months-old bundle.** Adoption and launch must find the strand through the other members
+  when the bundle's routing table and carried addresses are stale.
+
+A failed check becomes a bug report on `gotchoices/sereus`, with the integration test as its repro.
+
+### Additions to cadre-core
+
+- **P1. `joinCadre` with an owner key (pull request).** `JoinCredential` gains a third member,
+  `{ partyId, ownerKeys, members }`, joined with the owner slot's key. Inside, a
+  `CadreNode.joinWithOwnerKey` does steps 2–4 of `joinWithOwnerGrant`: sign a self-invitation,
+  redeem it, wire the key once its row syncs. It reuses that code and needs no schema change.
+  Until it lands, the client composes the same steps (V1).
+- **P2. Replace the party's membership keys on demand (pull request).** A `CadreNode` call that
+  writes a `PendingStrandPartyKey` row for each closed strand, sealed to every current machine,
+  under one owner approval. The existing driver then finishes each replacement, as it does after
+  `removeMachine` ([Replacing the party's key](../../../docs/strands/keys.md#replacing-the-partys-key)).
+  The row's insert check asks only for an owner signature, so no schema change is needed; the work
+  is separating the key minting from `removeMachine`. It closes the stolen-device gap after a
+  restore into a new cadre, and gives an app a "my device was stolen" action in general.
+
+Neither is part of this work. Each is written and submitted when the path that needs it is built.
 
 ## Security
 
@@ -470,7 +485,7 @@ To be raised as GitHub issues on `gotchoices/sereus`. The client composes what i
 - **After a restore through a surviving machine,** retire the lost machine. That replaces the
   membership keys in the cadre, which also retires those in every older file.
 - **After a restore into a new cadre,** an older file and the lost device still hold the old
-  membership keys until request 4 exists. The outcome says so.
+  membership keys until P2 exists. The outcome says so.
 - **A suspected stolen file:** make a new backup, which removes the old backup key and withdraws
   any old grant, then check `listOwnerGrants()` for redemptions and remove any owner key a thief
   seated.
@@ -533,12 +548,13 @@ The checklist gains its line.
   2. **Surviving machine, by grant:** the same with a grant-only backup.
   3. **New cadre:** stop and wipe the cadron as well, then restore with `path: 'new-cadre'`. The
      second party sees the same member. The restored phone reads earlier rows from the second party,
-     its write reaches it, and no founding row is written again (request 2).
+     its write reaches it, and no founding row is written again (V2).
+  4. **Stale bundle:** the same with a bundle whose saved addresses no longer answer (V3).
 
 ## Limits and accepted tradeoffs
 
 - **A restore into a new cadre leaves the lost device able to act as the member** until cadre-core
-  can replace a party's keys on demand (request 4). Accepted because the path is offered only when
+  can replace a party's keys on demand (P2). Accepted because the path is offered only when
   every machine is believed gone, behind a warning.
 - **Two cadres can act as one member** if a machine of the old cadre was alive after all. Nothing
   can detect this from the restoring device. The warning before the path is the protection.
@@ -560,7 +576,7 @@ The checklist gains its line.
 ## Implementation notes
 
 - **Baseline:** the cadre-core calls named here were checked at sereus `ae3de952`. Confirm them
-  against current master before starting, and check the requests' issues for answers.
+  against current master before starting, and whether P1 or P2 has landed.
 - **Repository rules:** read the repository's `AGENTS.md` first. Among them:
   - yarn;
   - tabs;

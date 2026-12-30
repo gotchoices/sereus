@@ -100,6 +100,8 @@ Rewritten around backup modes: every mode cadre-core makes possible is supported
   joined start, `signCadreInvite` and `joinCadre`. Confirm `signCadreInvite` on an empty store.
 - [ ] **Restore into a new cadre** from the strand layer: behind a warning, `not-supported` until an
   integration test passes.
-- [ ] **Requests to cadre-core** 1–4: raise as GitHub issues on gotchoices/sereus.
+- [x] **cadre-core.** No confirmation requests upstream: V1–V3 are our integration tests. P1
+  (`joinCadre` with an owner key) and P2 (replace membership keys on demand) are small pull
+  requests, written when the path that needs them is built.
 - [ ] **Freshness codes** and which are urgent.
 - [ ] **Open questions** 1–2.
