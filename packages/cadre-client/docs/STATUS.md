@@ -71,7 +71,12 @@ reloaded on request.
   finds its own entries by app id. Confirm.
 - [x] **Formats:** cadre-client and its docs are the standard; apps use the package.
 - [x] **Join by file** dropped: the hosting invitation covers it without opening an owner app.
-- [ ] **Platforms.** Android via expo-file-system SAF; iOS native module; web desktop Chromium only.
+- [x] **Where the folder is.** Default name `org.sereus` everywhere; default places
+  `Documents/org.sereus` (Android, web, desktop) and `On My iPhone/org.sereus` (iOS). Android creates it
+  and opens the picker there; iOS and web guide the person with fixed words. Judged by its marker,
+  so an expert's other folder works for all their apps.
+- [ ] **Platforms.** Android via expo-file-system SAF plus a MediaStore insert; iOS native module or a
+  library; web desktop Chromium only. First implementation step: the throwaway two-app probe.
   Verify the API claims on devices before building.
 - [ ] **Privacy.** An app may read without writing an `apps` entry. Enough for sensitive apps?
 - [ ] **Android at all** (open question 1).
