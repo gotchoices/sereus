@@ -93,10 +93,10 @@ error kinds and the owner-key export.
 
 - [ ] **Scope.** Same member only with a surviving machine; otherwise a new member. Still the
   decision?
-- [ ] **Folder.** Should a backup be offered to the Sereus folder (automatic refresh needs somewhere
-  to keep the file)? It holds an owner grant, so it would be readable by every app in the folder.
-- [ ] **Payload.** Layer B (strands) kept for a future cadre-core path; Layer C (device identity)
-  opt-in.
+- [x] **Folder.** Never the Sereus folder; the person chooses another place (a limit in the spec).
+- [x] **Payload.** Only what Sereus supports today: strand ids and `sAppId`, no strand keys or
+  addresses; restore without a surviving machine is a limit, not a planned path. Layer C (device
+  identity) opt-in.
 - [ ] **Freshness codes** and which are urgent.
 - [ ] **Restore** maps onto `join` from cadre-formation.md; confirm nothing restore-specific is lost.
 - [ ] **Open questions** 1–3.

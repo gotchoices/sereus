@@ -13,13 +13,10 @@ and with it every strand's membership key, so every strand comes back under the 
 
 **Does not restore the same member when no other machine of the party survives.** A strand admits a
 party by its membership key (`docs/strands/admission.md`), and today no public cadre-core call
-lets a fresh cadre adopt a membership key it did not found or join with (see
-[Forward compatibility](#forward-compatibility)). Without a surviving machine, the person starts
+lets a fresh cadre adopt a membership key it did not found or join with
+([Limits and accepted tradeoffs](#limits-and-accepted-tradeoffs)). Without a surviving machine, the person starts
 again as a new member: a new cadre, re-invited to shared strands, and the app's own data export
 for anything only their machines held.
-
-The file still records each strand's membership key and addresses, so that a later cadre-core
-change can restore without a surviving machine from files made now.
 
 Out of scope: an app's own data export, and any cadre-core change.
 
@@ -52,7 +49,9 @@ What the design rests on, so the scope is not re-litigated:
   - Build this in cadre-client only.
   - Same-member restore needs a surviving machine; with none, a new member is acceptable for now.
   - No cadre-core change is part of this work.
-  - The strand layer is still recorded, so a later cadre-core change can use files made now.
+  - The file supports only what Sereus supports today: no strand secrets are recorded for a restore
+    path that does not exist. A later format version can add them if cadre-core gains one.
+  - The file is never kept in the [Sereus folder](shared-folder.md); the person chooses another place.
   - cadre-core changes, if pursued later, are proposed upstream separately.
 
 ## Terms
@@ -63,7 +62,6 @@ What the design rests on, so the scope is not re-litigated:
 | Machine | A node of the party: a phone, a browser, a cadron. Identified by its peer id. |
 | Owner key | Ed25519 key that signs the party's control records. Several may exist. |
 | Membership key | The party's own signing key for **one** strand (`StrandPartyKey.PrivateKey`). Its public half is the party's `Member` row in that strand. Replaced when a machine is removed from the party. |
-| Read secret | A closed strand's shared key (`Strand.MemberPrivateKey` / `JoinedStrand.MemberPrivateKey`). Encrypts and gates nothing today; kept as part of the strand record. |
 | Backup grant | `createOwnerGrant({ expiresInMs: null })`: whoever redeems it seats an owner key of their own through a member machine. Single-use by default. |
 
 ## What the file restores
@@ -72,7 +70,6 @@ What the design rests on, so the scope is not re-litigated:
 |---|---|---|
 | A machine of the party answers at an address the grant names | [Restore through the cadre](#restore-through-the-cadre) | Same party, same member in every strand; the device is a new machine and an owner. |
 | No machine of the party answers | [No surviving machine](#no-surviving-machine) | Nothing restored by this file today. The app falls back to a new cadre plus its own data export. |
-| No machine answers, and a future cadre-core adds "adopt a membership" | [Forward compatibility](#forward-compatibility) | Same member in each strand, inside a new cadre. Not implemented. |
 
 ## The file
 
@@ -139,21 +136,13 @@ The same scheme as cadre-core's locked owner-key export (`packages/cadre-core/sr
     "ownerKey": "sereus-owner-key:1.…"        // optional, plain kit format (the whole file is sealed)
   },
 
-  // Layer B: strands. Not used by any restore path today; see Forward compatibility.
+  // Layer B: which strands the party had, so the restored app reopens its own. No keys.
   "strands": [
     {
       "strandId": "…",
       "type": "c",                            // 'o' | 'c'
       "sAppId": "…",                          // so the app reopens its strand instead of founding another
-      "founded": true,                        // this party founded it (Strand row) or joined it (JoinedStrand row)
-      "readSecret": "<b64 protobuf>",         // closed strands
-      "membershipKey": "<b64 protobuf>",
-      "membershipKeyStamp": "…",              // changes when the key is replaced
-      "pendingMembershipKey": true,           // a key replacement was in progress when this was made
-      "addrs": {
-        "self": ["…"],                        // this device's strand node, at the time
-        "peers": [{ "peerId": "…", "addrs": ["…"] }]
-      }
+      "founded": true                         // this party founded it (Strand row) or joined it (JoinedStrand row)
     }
   ],
 
@@ -182,13 +171,8 @@ All reads run on the live node (`host.node.node`, a `CadreNode`) and its control
 | `party.relays` | `host.node.getRelayAddrs()` |
 | `credentials.ownerGrant`, `.ownerGrantKey` | `owners.createGrant({ label, expiresInMs: null, uses: 1, backup: true })` ([cadre-formation.md → Owner grants](cadre-formation.md#owner-grants)); the grant's public key is in the result. |
 | `credentials.ownerKey` | `owners.exportKey({ label })` (plain kit format; the file is sealed). |
-| `strands[]` | `controlDb.queryStrands()` (`founded: true`) and `controlDb.queryJoinedStrands()` (`founded: false`); `Id`, `Type`, `MemberPrivateKey` (→ `readSecret`). |
-| `strands[].membershipKey` | `controlDb.queryStrandPartyKey(strandId)` |
-| `strands[].membershipKeyStamp` | `controlDb.queryStrandPartyKeyStampId(strandId)` |
-| `strands[].pendingMembershipKey` | `controlDb.queryPendingStrandPartyKeys()` has the strand id |
+| `strands[]` | `controlDb.queryStrands()` (`founded: true`) and `controlDb.queryJoinedStrands()` (`founded: false`); `Id`, `Type`. |
 | `strands[].sAppId` | `node.getStrand(strandId)?.sAppInfo?.id`; if the strand is not running, or `sAppInfo` is absent, run `select sAppId from Strand.Header` on `getStrand(id).database.getDatabase()` when there is a database; otherwise leave it absent. |
-| `strands[].addrs.self` | `node.getStrand(strandId)?.libp2pNode?.getMultiaddrs()` |
-| `strands[].addrs.peers` | From the strand node's peer store (`libp2pNode.peerStore.all()`), the peers it has addresses for. Best effort; cap at 16 peers. |
 | `device.identityKey` | New optional host call `exportIdentityKey()`; only when the person opts in. |
 | `preferences` | cadre-client's own `CadronPreferences` (`invitations.preferences()`). |
 
@@ -202,7 +186,6 @@ this device made:
     "createdAt": 1766700000000,
     "partyId": "…",
     "strandIds": ["…"],
-    "keyStamps": { "<strandId>": "<stamp>" },
     "machines": { "<peerId>": "<sorted addrs joined>" },
     "ownerKeys": ["…"],
     "ownerGrantKey": "…"
@@ -217,7 +200,6 @@ date, each as a code an app can word:
 | `none` | No backup made on this device. |
 | `strand-added` | A strand id now present is not in `strandIds`. |
 | `strand-removed` | Informational; the backup still works. |
-| `key-replaced` | A strand's `queryStrandPartyKeyStampId` differs from `keyStamps`, or a pending key exists. Blocks only the future strand-layer path; noted, not urgent. |
 | `machines-changed` | A machine was added or removed, or its addresses changed. **Urgent:** the grant's member list was fixed when it was minted. |
 | `grant-spent` | `listOwnerGrants()` shows the backup's grant withdrawn or used up. **Urgent.** |
 | `owner-keys-changed` | The owner key set differs. |
@@ -303,8 +285,8 @@ replaces it with `owners.exportKey`.
 7. Return the text. The app saves it: download, share sheet, or storage it chooses.
 
 **Automatic refresh.** When `status()` reports an urgent reason (`machines-changed`, `grant-spent`),
-the app prompts for a new backup. An app that has somewhere to keep files (a user-chosen folder,
-the platform's document storage) may re-create the backup itself under a passphrase it already
+the app prompts for a new backup. An app that has somewhere to keep files (a place the person chose,
+or the platform's document storage, never the Sereus folder) may re-create the backup itself under a passphrase it already
 holds. cadre-client never stores the passphrase.
 
 ## Restore through the cadre
@@ -354,36 +336,14 @@ cadre answered, names the machines it tried, and offers:
    parties of shared strands for new invitations. The person then returns to those strands as a new
    member; the old member stays in each strand until a manager removes it.
 
-The file is not discarded: its strand layer is what a future cadre-core path would use.
-
-## Forward compatibility
-
-Restoring the same member with no surviving machine needs cadre-core changes, which this spec does
-not make or depend on:
-
-- **Adopt a membership into a fresh cadre as a returning member**, not as founder. Today the
-  nearest public calls are `publishStrand(id, type, readSecret)` and
-  `ensureStrandPartyKey(id, key)`, but `publishStrand` records the publishing machine as the
-  strand's founder (`Strand.FounderPeerId`), which is wrong for a joined strand and doubtful for a
-  founded one.
-- **Seed a strand node with addresses** from outside formation (the `strands[].addrs` above), since
-  a fresh member has no sibling, formation result or saved network state to find the cohort with.
-- **Confirm the joiner's first-sync gate holds a blank returning member back from writing** until it
-  has synced.
-
-With those, a restore could create a new cadre, adopt each strand from `strands[]`, seed its
-addresses, and let admission by the membership key (an existing path) and replication do the rest.
-`key-replaced` would then matter: a key replaced after the backup no longer matches the strand's
-`Member` row.
-
 ## Security
 
-- **The file makes its holder an owner** (through the grant) and holds every strand's membership
-  key. Say so in the UI, require a passphrase, and enforce a minimum length.
+- **The file makes its holder an owner** (through the grant), and an owner's machine receives every
+  strand's membership key from the cadre. Say so in the UI, require a passphrase, and enforce a minimum length.
 - **One live backup grant at a time.** Each new backup withdraws the previous one's grant.
 - **After a restore,** the grant is spent and the lost machine should be removed. Removing it also
-  replaces the party's membership keys (cadre-core does this on `removeMachine`), which retires the
-  keys in any older backup file.
+  replaces the party's membership keys (cadre-core does this on `removeMachine`), so the lost
+  machine can no longer act for the party in any strand.
 - **A suspected stolen file or device:** remove the machine, make a new backup (withdrawing the old
   grant), and remove any owner key the thief could have seated (`listOwnerGrants()` shows
   redemptions).
@@ -434,11 +394,21 @@ gains its line.
   2. Wipe the phone's storage and key store.
   3. Restore on a fresh phone node.
   4. Assert:
-     - `queryStrandPartyKey(strandId)` equals the value before the wipe
+     - `queryStrandPartyKey(strandId)`, synced back from the cadron, equals the value before the wipe
      - the strand's `Member` rows are unchanged
      - the restored phone reads rows written before the wipe, and a write from it reaches the second party
 - **Integration, no surviving machine:** stop the cadron as well. `restore` fails with
   `join-unreachable` naming its address.
+
+## Limits and accepted tradeoffs
+
+- **No restore without a surviving machine.** A strand knows the party only by its membership key,
+  whose private half lives only in the party's control database, and no cadre-core call seats a
+  fresh cadre as a returning member. The person comes back as a new member. Revisit if cadre-core
+  adds such a call; a new format version would then record the strand keys.
+- **The file is never offered to the Sereus folder.** It holds a grant with no expiry, and every
+  app in the folder could copy it and guess the passphrase at leisure. The person picks another
+  place.
 
 ## Open questions
 
