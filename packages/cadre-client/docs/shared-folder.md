@@ -4,7 +4,7 @@ An implementation spec for `@serfab/cadre-client` and the platform kits: one fol
 the **Sereus folder**, that any Sereus app may use once the person lets it in. Apps keep entries
 there about the things the person sets up once and wants every app to use: which Sereus apps are
 installed, the person's cadre and its cadrons, and configuration that is hard to enter (AI assistant
-settings with their keys, notifier settings, relays, cadron names), and further kinds added later. An app reads the folder, offers the person what it found, and remembers the
+settings with their keys, notifier settings, relays, cadron names, a hosting account), and further kinds added later. An app reads the folder, offers the person what it found, and remembers the
 answers. It is written for whoever implements it.
 
 ## Scope
@@ -70,7 +70,7 @@ answers. It is written for whoever implements it.
   - Each file has one writer, and an app deletes only files it wrote.
   - An app asks before it uses anything it finds, and remembers the answer.
   - **Two sorts of entry.** *Facts* (`apps`, `cadres`) an app keeps current by itself once it is in
-    the folder. *Settings* (`ai`, `notifier`, `relays`, `cadron-names`) are written only when the person
+    the folder. *Settings* (`ai`, `notifier`, `relays`, `cadron-names`, `hosting`) are written only when the person
     chooses "Publish to all my Sereus apps", and a setting stays local to the app until then.
   - Settings never travel through the cadre or a strand: they are local to each app on the device,
     and the folder is how they reach another app on the same device.
@@ -166,6 +166,7 @@ Sereus/
   notifier/<entryId>.<writer>.<seq>.json a published notifier setting
   relays/<entryId>.<writer>.<seq>.json   a published relay list
   cadron-names/<partyId>.<writer>.<seq>.json   published cadron names and preferences
+  hosting/<entryId>.<writer>.<seq>.json   a published hosting account
   <kind>/…                               later kinds, the same naming
 ```
 
@@ -272,10 +273,46 @@ Every setting entry adds to the envelope:
 | `notifier` | the service and its settings | `NotifierSettings`, from `notifier.prepare` |
 | `relays` | relay addresses | `relays.get()` |
 | `cadron-names` | `partyId`, then names, preferred cadrons, cap, this-device and private-address choices | `CadronPreferences` |
+| `hosting` | a provider's descriptor URL, its name, and a key or an account hint ([below](#hosting-a-hosting-account)) | the app's provider sign-in |
 
 `cadron-names` is per cadre: names mean something only for that cadre's cadrons. It exists because
 cadron preferences are kept per app today ([Limits](../../../docs/cadre/cadre-client.md#limits-and-accepted-tradeoffs));
 once the cadre holds them, the kind is dropped.
+
+### `hosting`: a hosting account
+
+A hosting account lets an app add a cadron on demand, by renting a container, and delete one the
+person no longer wants ([Renting a node from an app](../../../docs/hosting/provider.md#renting-a-node-from-an-app)).
+Publishing it lets every Sereus app do that without its own sign-up. How much can be shared depends
+on how the provider authenticates:
+
+```jsonc
+{ "descriptorUrl": "https://hosting.example/descriptor", "name": "Example Hosting",
+  "auth": { "kind": "api-key", "key": "…", "scopes": ["containers:*", "billing:read"], "expiresAt": null } }
+```
+
+- **An API key (`auth.kind: 'api-key'`)** is shared as it is. A provider in `api-key` mode accepts a
+  customer key with its own scopes and an optional expiry ([API keys](../../cadre-provider/README.md#api-keys)).
+  An app that imports the entry builds its provider client with a token source that returns the key.
+  The provider has no route that issues such a key to a customer today: the operator's own site does.
+- **An OAuth sign-in (`auth.kind: 'oauth-account'`) is not shareable.** Its tokens are bound to the
+  signing app's client id, and each refresh uses up the refresh token, so two apps holding one pair
+  would sign each other out. The entry then carries only the descriptor URL and an account hint, and
+  an importing app runs its own sign-in, which the provider's pages complete in a tap when the
+  person is already signed in there.
+- **Adding a cadron still makes the app claim it.** A rented container joins the cadre by claim or
+  invitation, which an owner app makes ([cadre-formation.md → Renting a node](cadre-formation.md#renting-a-node)).
+  Deleting one is `DELETE /containers/:id` and then `removeMachine`.
+- **cadre-host has no remote API to share.** Its management API listens on loopback with no
+  credentials ([cadre-host's management API](../../../docs/hosting/cadre-host-api.md)). A future
+  cadre-host with remote management and keys of its own would publish under the same kind.
+
+**An addition to cadre-provider (pull request).** A customer signed in with OAuth mints an API key
+for itself (`POST /api-keys`, with scopes no wider than the token's and an expiry), lists and
+revokes its keys, and the provider accepts those keys beside its OAuth tokens. The store already
+holds key records (`saveApiKey`), so the work is the routes and accepting both kinds of bearer in
+`oauth` mode. With it, one app signs in once and publishes a key that every app can use. Written
+when the hosting kind is built.
 
 ## Uses
 
@@ -535,6 +572,10 @@ interface SharedFolderModel {
   ([limits in cadre-formation.md](cadre-formation.md#limits-and-accepted-tradeoffs)): every strand's
   membership key and every extension's rows replicate to every machine. An open join grant lets any
   app in the folder join while it lasts with no confirmation; a sealed one asks for the password.
+- **A published hosting key can spend the person's money and delete their cadrons,** within its
+  scopes and the plan's limits. The publishing app suggests the narrowest scopes the person needs
+  (`containers:create` and `containers:read` without `containers:delete`, say) and an expiry, and
+  the provider is where a key is revoked.
 - **A password can be guessed offline** by an app that copies the sealed grant. scrypt slows each
   guess, and a guess is worth something only until the grant expires or is used.
 

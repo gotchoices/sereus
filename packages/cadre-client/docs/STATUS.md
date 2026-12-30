@@ -65,8 +65,11 @@ reloaded on request.
   tells the person what to do.
 - [x] **AI settings stay on the device**, never in the cadre or a strand; published by the person,
   imported or reloaded on request.
-- [x] **Kinds now:** `ai`, `notifier`, `relays`, `cadron-names`. Rule: any configuration that is hard
-  to enter.
+- [x] **Kinds now:** `ai`, `notifier`, `relays`, `cadron-names`, `hosting`. Rule: any configuration that
+  is hard to enter.
+- [ ] **Hosting account.** An API key is shared as is; an OAuth sign-in is not shareable (bound to the
+  client id, single-use refresh), so each app signs in itself. Pull request to cadre-provider:
+  customer-minted API keys in `oauth` mode. cadre-host has no remote API yet.
 - [ ] **Published settings.** Import is a copy; a changed entry is offered again; a reinstalled app
   finds its own entries by app id. Confirm.
 - [x] **Formats:** cadre-client and its docs are the standard; apps use the package.
