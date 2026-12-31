@@ -38,37 +38,52 @@ A call fails with `SandboxCodeError` (the code threw, or registered no such hand
 ## SQL on a strand
 
 ```ts
-import { sqlHostFunction } from '@serfab/cadre-task-sandbox';
+import { sqlHostFunctions } from '@serfab/cadre-task-sandbox';
 
 const exposure = {
-	tables: { Tally: ['read'], Chit: ['read', 'insert', 'update'] },
+	tables: { Tally: ['read'], Chit: ['read', 'insert'] },
 	functions: ['digest', 'verify'],
 };
-// One per call: maxStatements counts what it has run.
-const sql = sqlHostFunction(strandDb, exposure, { maxRows: 1000, workLimit: 1_000_000 });
-await sandbox.call({ code, handler, input, host: { sql } });
-// in the code: const rows = await host.sql('select * from Chit where TallyId = ?', [id]);
+// Per call: maxStatements counts what they have run.
+const sql = sqlHostFunctions(strandDb, exposure, { maxRows: 1000, workLimit: 1_000_000 });
+await sandbox.call({ code, handler, input, host: { ...sql } });
+// in the code:
+//   const rows = await host.sql('select * from Chit where TallyId = ?', [id]);
+//   await host.sqlBatch(['insert into Chit … values (:id, …)', 'insert into …'], { ':id': id, … });
 ```
 
-- **Every statement is prepared with a Quereus statement authorizer** (`exposureAuthorizer`). It allows the exposure's statement kinds (`statements`, at most `select`, `values`, `insert`, `update` and `delete`, all by default); the actions each exposed table or view lists (`read`, `insert`, `update`, `delete`); the computation functions in `SAFE_FUNCTIONS` and the exposure's own `functions`; and whatever a table's own defaults, checks and foreign keys read. Anything else is refused while the statement plans, by any route: subqueries, joins, CTEs, views over other tables, catalog functions.
-- **One statement per `host.sql` call,** judged by Quereus's parser. Parameters are an array or an object.
-- **Each statement runs in its own transaction** unless the caller of the sandbox opened one on the database around the call.
-- **The database is probed once before its first statement,** and `host.sql` fails if its Quereus ignores the authorizer or the work limit: an older Quereus accepts both options and does nothing with them.
+- **`host.sql(statement, params?)`** runs one statement and returns its rows; it commits on its own. Parameters are an array or an object.
+- **`host.sqlBatch(statements, params?)`** runs several writes (`insert`, `update`, `delete`) as one transaction, with one object of named parameters shared by all. The transaction holds the database for its length, so no other caller's statement lands inside it; a hand-written `begin` … `commit` around a call would not keep them out. If any statement is refused, none runs; if one fails, all roll back.
+- **One statement per text,** judged by Quereus's parser.
+
+### What a statement may reach
+
+Each statement is prepared, checked, and then run. The check allows:
+- **The exposure's statement kinds** (`statements`; at most `select`, `values`, `insert`, `update` and `delete`, all by default).
+- **Each exposed table's actions** (`read`, `insert`, `update`, `delete`). Tables read come from Quereus's change scope, and tables written from its write scope, so a view, subquery or CTE is judged by the tables it reaches. An insert that can replace or update a row (`or replace`, `on conflict … do update`) needs `update` (and `delete` for a replace) as well as `insert`.
+- **What a write's schema checks read** (foreign keys, a check's subquery) without exposure, when the write reads nothing by its own choice.
+- **The functions in `SAFE_FUNCTIONS` and the exposure's own `functions`,** found by walking the whole parsed statement. Functions that read the catalog or run their own SQL (`schema`, `table_info`, `query_plan`, `execution_trace`, `row_trace`) are not among them.
 
 | Limit | Default | Meaning |
 |---|---|---|
 | `maxRows` | 10000 | A statement returning more rows fails. |
 | `workLimit` | 5000000 | Rows a statement's operators may produce between them before it fails. Quereus does not yield while a statement runs, so the sandbox's time limit cannot stop one; this does. |
-| `maxStatements` | 1000 | Statements one sandbox call may send. |
+| `maxStatements` | 1000 | Statements one sandbox call may send, a batch's each counted. |
 
-Needs a Quereus with `PrepareOptions.authorizer` ([gotchoices/quereus#41](https://github.com/gotchoices/quereus/pull/41)) and `StatementOptions.workLimit` ([gotchoices/quereus#42](https://github.com/gotchoices/quereus/pull/42)).
+### Limits
+
+- **The check is built from Quereus's reports about a prepared statement, not asked by Quereus as it resolves each name.** A route to data those reports miss would pass unnoticed. Revisit when Quereus offers a statement authorizer ([gotchoices/quereus#41](https://github.com/gotchoices/quereus/pull/41)) or a list of what a plan resolved.
+- **A view is judged by the tables under it,** so an app exposes those, not the view.
+- **A write that reads by its own choice** (`insert … select`, a subquery) needs `read` on every table its write reads, its schema checks' included, because Quereus's write scope does not say which reads are the schema's. Read first with `host.sql`, then write with values.
+- **The analysis plan is not the plan that runs,** though Quereus builds both from the same statement. A schema change while a statement runs fails it; a write it made stands.
+- **Without `StatementOptions.workLimit`** ([gotchoices/quereus#42](https://github.com/gotchoices/quereus/pull/42)) a statement's work has no bound, and `warn` (default `console.warn`) says so once per database. A statement over very many rows then holds the machine's thread.
 
 ## Hashing and signing
 
 ```ts
 import { cryptoHostFunctions, memoryKeyStore } from '@serfab/cadre-task-sandbox';
 
-const host = { sql, ...cryptoHostFunctions({ keys: memoryKeyStore(), identity: { publicKey, sign } }) };
+const host = { ...sql, ...cryptoHostFunctions({ keys: memoryKeyStore(), identity: { publicKey, sign } }) };
 // in the code:
 //   await host.sha256(bytesOrText)                        → Uint8Array(32)
 //   await host.ed25519Verify(publicKey, message, sig)     → boolean
