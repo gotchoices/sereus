@@ -452,6 +452,7 @@ export class NodeExtensionHost {
 			options: supervised.entry.options,
 			database: active.handle.database,
 			offline: active.handle.offline,
+			ownerKeys: () => active.handle.ownerKeys(),
 			local: namespacedLocalStore(store, id),
 			onStrandActivity: (listener) => this.addActivityListener(active, listener),
 			strands: this.strandsFor(supervised, active),

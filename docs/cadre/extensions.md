@@ -140,7 +140,7 @@ A package runs in the node's own process and can reach anything that process can
 
 What the host interface bounds is narrower: what a package can do with the **party's** data. Each bound is structural rather than a convention.
 
-- **No owner signature.** The context has no owner signer and no `signOwner`, so a package cannot mint an approval under `Ext.<id>`. Such an approval would be the package acting as the person, and loading a package is not the party's choice to let it sign.
+- **No owner signature.** The context has no owner signer and no `signOwner`, so a package cannot mint an approval under `Ext.<id>`. Such an approval would be the package acting as the person, and loading a package is not the party's choice to let it sign. It can read the owner keys (`ownerKeys()`), so it can check an approval an owner's device stored on one of its rows, as an app does ([the trust boundary](#the-trust-boundary)).
 - **No control tables.** The extension `Database` cannot see them at all, exactly as an app's handle cannot ([what an extension is](#what-an-extension-is)).
 - **No node, and no strands the operator did not grant.** The context never carries the `CadreNode`. It carries a way to reach strands only when the operator granted the package the strands of named apps ([strand access](#strand-access)). Without that, the arrival signal below reports a strand id, not a way to read that strand.
 - **No libp2p node.** Serving a protocol is the only network surface, and the node builds the protocol id itself.
