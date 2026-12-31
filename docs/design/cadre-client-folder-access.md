@@ -139,11 +139,13 @@ one small native module, Kotlin and Swift, as it does for Noise crypto.
 
 **NativeScript:** not built. NativeScript calls iOS and Android APIs from TypeScript, so the
 adapter is the same calls as the Swift and Kotlin above, written in TypeScript, with no compiled
-module. The open question is where it lives: there is no NativeScript kit package; the reference
-app keeps its platform code in `reference-app-ns/src`. The picker's result arrives through an
+module. Platform-neutral code stays in cadre-client, and a kit holds only what one platform must
+break out; this adapter is NativeScript-only, so it goes in a NativeScript kit (`cadre-ns`), created
+for it if nothing else needs one first. The picker's result arrives through an
 activity result (Android) and a picker delegate (iOS), both of which NativeScript exposes.
 
-**Web:** not built. The handle kept in IndexedDB. Web apps of different origins, and a desktop web app and a
+**Web:** not built. It belongs in a web kit (`cadre-web`), the browser counterpart of `cadre-rn`,
+which would also take the platform code the web apps now each carry. The handle kept in IndexedDB. Web apps of different origins, and a desktop web app and a
 native app on one computer, share one folder this way, each holding its own handle. Safari, Firefox
 and mobile browsers have no such API, and the origin-private file system is per origin; a web app
 there uses links and pasted text.

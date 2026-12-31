@@ -326,9 +326,9 @@ guide's steps follow the operating system, not the UI framework:
 
 - **React Native:** `createNativeFolderAccess()` from `@serfab/cadre-rn/shared-folder` (native
   module, autolinked; no permission or plist entry).
-- **NativeScript:** planned. No adapter yet; NativeScript calls the same iOS and Android APIs from
+- **NativeScript:** planned, in a NativeScript kit. No adapter yet; NativeScript calls the same iOS and Android APIs from
   TypeScript, so it needs no compiled module ([Platform code](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-folder-access.md#platform-code)).
-- **Web:** planned. No adapter yet; desktop Chromium only (File System Access), and the person
+- **Web:** planned, in a web kit. No adapter yet; desktop Chromium only (File System Access), and the person
   reconnects the folder in each new session (`state` `reconnect`).
 
 **The guide screen.** Show it whenever `state` is not `granted`, with the words in
