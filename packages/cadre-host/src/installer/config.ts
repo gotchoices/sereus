@@ -114,13 +114,13 @@ function exactClaimAddressProblem(addr: string): string | undefined {
  *
  * This is the SHAPE check cadre-cli's own configuration validator makes over the same list
  * (`config/schema.ts`'s `extensions` table) — `module` present and not blank, `options` a
- * mapping, `strandAccess` true or a list of app ids, no other key — repeated here because a list the host accepts becomes a child that
+ * mapping, `strandAccess` true or a list of app ids, `extensionAccess` true or a list of extension ids, no other key — repeated here because a list the host accepts becomes a child that
  * fails to start with no admin anywhere near it. What a package's `options` MEAN is the
  * package's own business and is checked only once the module is imported, in the child
  * (docs/cadre/extensions.md → "Naming the packages in a machine's configuration").
  */
 export function extensionSettingsProblem(value: unknown): string | undefined {
-  if (!Array.isArray(value)) return '"extensions" must be a list of { module, options?, strandAccess? } entries';
+  if (!Array.isArray(value)) return '"extensions" must be a list of { module, options?, strandAccess?, extensionAccess? } entries';
   for (const [index, entry] of (value as unknown[]).entries()) {
     const problem = extensionEntryProblem(entry, `extensions[${index}]`);
     if (problem) return problem;
@@ -134,7 +134,7 @@ export function extensionSettingsProblem(value: unknown): string | undefined {
  * compile error is the only thing that asks. Without it this checker would quietly refuse a
  * key the CLI had started accepting.
  */
-const EXTENSION_ENTRY_KEYS: Record<keyof Required<ExtensionConfig>, true> = { module: true, options: true, strandAccess: true };
+const EXTENSION_ENTRY_KEYS: Record<keyof Required<ExtensionConfig>, true> = { module: true, options: true, strandAccess: true, extensionAccess: true };
 
 /** Why one `extensions` entry is unacceptable, named at the key path it sits at. */
 function extensionEntryProblem(entry: unknown, at: string): string | undefined {
@@ -151,13 +151,16 @@ function extensionEntryProblem(entry: unknown, at: string): string | undefined {
   if (o.options !== undefined && o.options !== null && (typeof o.options !== 'object' || Array.isArray(o.options))) {
     return `"${at}.options" must be a mapping of settings for the package`;
   }
-  if (o.strandAccess !== undefined && o.strandAccess !== true && !isAppIdList(o.strandAccess)) {
+  if (o.strandAccess !== undefined && o.strandAccess !== true && !isIdList(o.strandAccess)) {
     return `"${at}.strandAccess" must be true (every app's strands) or a non-empty list of app ids`;
+  }
+  if (o.extensionAccess !== undefined && o.extensionAccess !== true && !isIdList(o.extensionAccess)) {
+    return `"${at}.extensionAccess" must be true (every extension) or a non-empty list of extension ids`;
   }
   return undefined;
 }
 
-function isAppIdList(value: unknown): boolean {
+function isIdList(value: unknown): boolean {
   return Array.isArray(value) && value.length > 0 && value.every((id) => typeof id === 'string' && id.trim() !== '');
 }
 

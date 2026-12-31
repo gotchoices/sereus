@@ -121,6 +121,13 @@ function fakeNode(): FakeNode {
 			// and reads neither.
 			return { id: def.id, schemaVersion: def.schemaVersion, database: {} as Database, ownerKeys: async () => new Set(['owner-key-a']) } as unknown as ExtensionHandle;
 		},
+		openAtLeast: async (def) => {
+			if (!rows.has(def.id)) {
+				throw new ExtensionNotInstalledError(def.id);
+			}
+			order.push(`openAtLeast:${def.id}@${def.schemaVersion}`);
+			return { id: def.id, schemaVersion: def.schemaVersion, database: {} as Database } as unknown as ExtensionHandle;
+		},
 		registerRelease: (id, release) => {
 			releases.set(id, release);
 			return () => { releases.delete(id); };
@@ -499,7 +506,22 @@ describe('the party\'s data a package context reaches beyond its own tables', ()
 		const node = fakeNode();
 		const { host, context } = await started(node, fakeEntry('tasks'));
 		expect(context.strands).toBeUndefined();
+		expect(context.extensions).toBeUndefined();
 		await host.stop();
+	});
+
+	it('opens only the granted extensions, at the definition the package brings', async () => {
+		const node = fakeNode();
+		node.rows.add('ledger');
+		node.rows.add('chat');
+		const { host, context } = await started(node, { ...fakeEntry('tasks'), extensionAccess: ['ledger'] });
+		const definition = (id: string) => ({ id, schemaVersion: 2, schema: `declare schema ${id} { table Note (Id text primary key) with tags ("sereus.extensionSchemaVersion" = 2); }` });
+
+		await context.extensions!.open(definition('ledger'));
+		await expect(context.extensions!.open(definition('chat'))).rejects.toThrow(/not granted that extension/);
+		expect(node.order.filter((step) => step.startsWith('openAtLeast'))).toEqual(['openAtLeast:ledger@2']);
+		await host.stop();
+		await expect(context.extensions!.open(definition('ledger'))).rejects.toThrow(/being stopped/);
 	});
 
 	it('reaches only the strands of the granted apps, and claims only with the strand\'s own app', async () => {

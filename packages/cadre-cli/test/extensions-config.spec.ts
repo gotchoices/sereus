@@ -66,6 +66,15 @@ describe('extensions entry shape, checked with the rest of the file', () => {
     );
   });
 
+  it.each([
+    { case: 'false', extensionAccess: false },
+    { case: 'an empty list', extensionAccess: [] },
+  ])('refuses an extension grant of $case, naming the key', ({ extensionAccess }) => {
+    expect(() => validate([{ module: '@example/tasks', extensionAccess }])).toThrow(
+      /extensions\[0\]\.extensionAccess must be true \(every extension\) or a non-empty list of extension ids/,
+    );
+  });
+
   // Absent and empty say the same thing for this key, unlike `network.publicPorts`, so neither is
   // refused and neither is a package.
   it('accepts an empty list, and loads nothing from it', async () => {
@@ -163,5 +172,11 @@ describe('a strand grant reaching the node', () => {
     const [entry] = await loadExtensions({ configFile: CONFIG_FILE, extensions: [{ module: './notifier.ts', options: NOTIFIER_OPTIONS }] });
     expect(entry).toBeDefined();
     expect(entry).not.toHaveProperty('strandAccess');
+    expect(entry).not.toHaveProperty('extensionAccess');
+  });
+
+  it('hands an extension grant to the loaded package', async () => {
+    const [entry] = await loadExtensions({ configFile: CONFIG_FILE, extensions: [{ module: './notifier.ts', options: NOTIFIER_OPTIONS, extensionAccess: ['ledger'] }] });
+    expect(entry?.extensionAccess).toEqual(['ledger']);
   });
 });

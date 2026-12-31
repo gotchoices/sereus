@@ -368,17 +368,19 @@ const extensionOptions: Checker<Record<string, unknown>> = Object.assign(
 );
 
 /**
- * An extension's strand grant: `true` for every app's strands, or a list of app ids. `false` is
+ * An extension's grant: `true` for every one of `what`, or a non-empty list of ids. `false` is
  * refused rather than read as no grant, so a grant is only ever written to give one.
  */
-const strandAccess: Checker<true | string[]> = (value: unknown, keyPath: string, ctx: ValidationContext): true | string[] | undefined => {
+const grant = (every: string, ids: string): Checker<true | string[]> => (value: unknown, keyPath: string, ctx: ValidationContext): true | string[] | undefined => {
   if (value === true) return true;
   if (Array.isArray(value) && value.length > 0 && value.every((id) => typeof id === 'string' && id.trim() !== '')) return value as string[];
-  return ctx.fail(keyPath, `${keyPath} must be true (every app's strands) or a non-empty list of app ids, got ${ctx.describe(keyPath, value)}`);
+  return ctx.fail(keyPath, `${keyPath} must be true (${every}) or a non-empty list of ${ids}, got ${ctx.describe(keyPath, value)}`);
 };
+const strandAccess = grant("every app's strands", 'app ids');
+const extensionAccess = grant('every extension', 'extension ids');
 
 const extensions = arrayOf(objectOf<ExtensionConfig>(
-  { module: nonEmptyString, options: extensionOptions, strandAccess },
+  { module: nonEmptyString, options: extensionOptions, strandAccess, extensionAccess },
   { required: ['module'] },
 ));
 

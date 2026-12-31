@@ -122,7 +122,7 @@ extensions:
   - module: "/opt/sereus/my-extension/index.js"
 ```
 
-Each entry names one `module` and may carry `options`, a mapping the package itself owns, and `strandAccess`, the strands it may claim ([strand access](#strand-access)). To cadre-cli, absent or empty means no packages. cadre-host fills an absent list with a default of its own, the notifier, when it writes a node's configuration ([Extension packages](../hosting/cadre-host.md#extension-packages)). The list is configuration, read fresh on every start: nothing about a package is persisted with it.
+Each entry names one `module` and may carry `options`, a mapping the package itself owns, `strandAccess`, the strands it may claim ([strand access](#strand-access)), and `extensionAccess`, the other extensions it may open ([extension access](#extension-access)). To cadre-cli, absent or empty means no packages. cadre-host fills an absent list with a default of its own, the notifier, when it writes a node's configuration ([Extension packages](../hosting/cadre-host.md#extension-packages)). The list is configuration, read fresh on every start: nothing about a package is persisted with it.
 
 **Where a module is found.** A relative or absolute `module` resolves against the configuration file's own directory, so a path means what the person reading the file thinks it means rather than depending on which directory the node was started in. A package NAME is left to Node, which resolves it from the location of the program doing the loading — so the package has to be installed where that program can see it, which on a server means beside the cadre-cli it runs.
 
@@ -190,6 +190,14 @@ A package that runs an app's work on the party's data needs that app's strands, 
 **A newer schema returns the strand to a storage replica.** When another member records a higher schema version, an app's claim stops the strand until the app is updated ([a running member stops](../strands/app-schema.md#a-running-member-stops)). A package's claim on a machine that hosts storage replicas instead hands the strand back to the strand watcher, which relaunches it as a replica, so the party keeps that machine's copy. The package claims it again with the newer schema when it has one.
 
 A claim lasts as long as the process. After a restart the machine runs the strand as a replica again until the package claims it.
+
+### Extension access
+
+An app's work on a machine can also need the app's own extension, such as per-party state the app keeps in the control database rather than in a strand. The operator grants it per package as for strands: `extensionAccess: true` for every extension, or a list of extension ids. A package without one has no `extensions` on its context.
+
+**The package brings the definition.** An extension's schema text is the app's and is replicated nowhere, so a machine that never ran the app has none. `extensions.open(definition)` opens the extension with the definition the package supplies, applying the schema to this machine's catalog on the first open, as any machine's first open does. The party must have installed the extension; its writes are queued as any extension's are, as this machine.
+
+**A newer version replaces an older one open here.** A machine that holds a newer version's catalog refuses to open an older one, so an open at an older version returns the newer handle, whose catalog adds to the older one's. An open at a newer version closes the older handle and opens again, which ends the `Database` every holder on this machine had. It is refused, leaving the older handle open, while this machine holds queued writes to the extension (a schema change cannot be applied under rows that have not reached the party yet; try again once they do), and when a loaded package runs as that extension.
 
 ## Limits and accepted tradeoffs
 
