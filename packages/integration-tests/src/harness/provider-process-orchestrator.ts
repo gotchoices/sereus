@@ -377,7 +377,7 @@ export class ProviderProcessOrchestrator implements RecoverableOrchestrator {
 			CADRE_LISTEN_ADDRS: '/ip4/0.0.0.0/tcp/4001,/ip4/0.0.0.0/tcp/4002/ws',
 			CADRE_HEALTH_PORT: '8080',
 			CADRE_METRICS_PORT: '9090',
-			CADRE_HIBERNATION_ENABLED: 'true',
+			CADRE_HIBERNATION_ENABLED: 'false',
 			// Layer 3: the two vars entrypoint.sh derives and exports.
 			CADRE_KEY_FILE: keyFile,
 			CADRE_NODE_STATE_DIR: volumeDir,
@@ -425,7 +425,7 @@ export class ProviderProcessOrchestrator implements RecoverableOrchestrator {
 			const config: CliConfigFile = {
 				controlNetwork: { bootstrapNodes: [] },
 				strandWatchInterval: 300000,
-				hibernation: { enabled: true, defaultLatencyHint: 'interactive' },
+				hibernation: { enabled: false, defaultLatencyHint: 'interactive' },
 			};
 			writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf8');
 		}

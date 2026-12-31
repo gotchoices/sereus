@@ -5,6 +5,7 @@
   "packageManager": "yarn@4.12.0",
   "workspaces": [
     "packages/config-check",
+    "packages/quereus-plugin-sereus",
     "packages/cadre-core",
     "packages/cadre-cli"
   ]

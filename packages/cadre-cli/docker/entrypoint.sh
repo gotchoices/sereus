@@ -113,7 +113,7 @@ EOF
   cat >> "$CADRE_CONFIG_FILE" << EOF
 
 hibernation:
-  enabled: ${CADRE_HIBERNATION_ENABLED:-true}
+  enabled: ${CADRE_HIBERNATION_ENABLED:-false}
   defaultLatencyHint: ${CADRE_LATENCY_HINT:-interactive}
 
 strandWatchInterval: ${CADRE_STRAND_WATCH_INTERVAL:-300000}
