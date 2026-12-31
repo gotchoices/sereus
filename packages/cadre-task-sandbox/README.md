@@ -76,7 +76,6 @@ Each statement is prepared, checked, and then run. The check allows:
 - **A view is judged by the tables under it,** so an app exposes those, not the view.
 - **A write that reads by its own choice** (`insert … select`, a subquery) needs `read` on every table its write reads, its schema checks' included, because Quereus's write scope does not say which reads are the schema's. Read first with `host.sql`, then write with values.
 - **The analysis plan is not the plan that runs,** though Quereus builds both from the same statement. A schema change while a statement runs fails it; a write it made stands.
-- **Without `StatementOptions.workLimit`** ([gotchoices/quereus#42](https://github.com/gotchoices/quereus/pull/42)) a statement's work has no bound, and `warn` (default `console.warn`) says so once per database. A statement over very many rows then holds the machine's thread.
 
 ## Hashing and signing
 

@@ -3,7 +3,7 @@
  * each statement checked against what the app exposed before it runs (`sql-check.ts`;
  * docs/design/cadre-task.md → "What the code can reach"). The code never holds the database.
  */
-import type { Database, ExecOptions, SqlValue, Statement, StatementOptions } from '@quereus/quereus';
+import type { Database, SqlValue, Statement, StatementOptions } from '@quereus/quereus';
 import { parseAll, type Statement as AstStatement } from '@quereus/quereus/parser';
 import type { HostFunction } from './sandbox.js';
 import type { SandboxValue } from './protocol.js';
@@ -16,8 +16,7 @@ export interface SqlLimits {
 	/**
 	 * Rows a statement's operators may produce between them before it fails (Quereus's
 	 * `workLimit`). Bounds a statement's time: Quereus does not yield while it runs, so the
-	 * sandbox's own timer cannot stop it. A Quereus without the option runs with no bound, and
-	 * `warn` says so once per database.
+	 * sandbox's own timer cannot stop it.
 	 */
 	readonly workLimit: number;
 	/** Statements one sandbox call may send, a batch's each counted. */
@@ -25,17 +24,6 @@ export interface SqlLimits {
 }
 
 export const SQL_DEFAULTS: SqlLimits = { maxRows: 10_000, workLimit: 5_000_000, maxStatements: 1_000 };
-
-export interface SqlHostOptions {
-	/** Told of a gap in what the database's Quereus can enforce. Defaults to `console.warn`. */
-	readonly warn?: (message: string) => void;
-}
-
-/**
- * Quereus's `workLimit` option (gotchoices/quereus#42), passed whether or not the linked Quereus
- * declares it: a Quereus without it ignores the field, which {@link probeWorkLimit} detects.
- */
-type WithWorkLimit<T> = T & { readonly workLimit?: number };
 
 /** The kinds of statement a batch may hold: writes, whose rows it does not return. */
 const BATCH_KINDS: ReadonlySet<string> = new Set(['insert', 'update', 'delete']);
@@ -53,10 +41,9 @@ const BATCH_KINDS: ReadonlySet<string> = new Set(['insert', 'update', 'delete'])
  * A refusal, a statement that fails or one past a limit rejects inside the sandbox with the
  * error's message.
  */
-export function sqlHostFunctions(db: Database, exposure: SqlExposure, limits: Partial<SqlLimits> = {}, options: SqlHostOptions = {}): { sql: HostFunction; sqlBatch: HostFunction } {
+export function sqlHostFunctions(db: Database, exposure: SqlExposure, limits: Partial<SqlLimits> = {}): { sql: HostFunction; sqlBatch: HostFunction } {
 	const checker = exposureCheck(exposure);
 	const { maxRows, workLimit, maxStatements } = { ...SQL_DEFAULTS, ...limits };
-	const warn = options.warn ?? ((message: string) => console.warn(message));
 	let sent = 0;
 	const count = (statements: number): void => {
 		sent += statements;
@@ -66,7 +53,6 @@ export function sqlHostFunctions(db: Database, exposure: SqlExposure, limits: Pa
 	const sql: HostFunction = async ([statement, params], { signal }) => {
 		const text = statementText(statement, 'sql');
 		count(1);
-		await noteWorkLimit(db, warn);
 		const ast = parseOne(text, 'sql');
 		const bound = sqlParams(params);
 		return await whileSchemaHolds(db, async () => {
@@ -83,7 +69,6 @@ export function sqlHostFunctions(db: Database, exposure: SqlExposure, limits: Pa
 	const sqlBatch: HostFunction = async ([statements, params], { signal }) => {
 		const texts = batchTexts(statements);
 		count(texts.length);
-		await noteWorkLimit(db, warn);
 		const bound = batchParams(params);
 		const asts = texts.map((text) => parseOne(text, 'sqlBatch'));
 		for (const ast of asts) {
@@ -91,8 +76,7 @@ export function sqlHostFunctions(db: Database, exposure: SqlExposure, limits: Pa
 		}
 		await whileSchemaHolds(db, async () => {
 			for (const [i, text] of texts.entries()) await checkPrepared(db, checker, asts[i]!, text, bound);
-			const run: WithWorkLimit<ExecOptions> = { transaction: true, signal, workLimit };
-			await db.exec(joinBatch(texts), bound, run);
+			await db.exec(joinBatch(texts), bound, { transaction: true, signal, workLimit });
 		});
 		return null;
 	};
@@ -109,7 +93,7 @@ async function checkPrepared(db: Database, checker: ExposureCheck, ast: AstState
 	}
 }
 
-async function collectRows(stmt: Statement, params: SqlValue[] | Record<string, SqlValue> | undefined, run: WithWorkLimit<StatementOptions>, maxRows: number): Promise<SandboxValue[]> {
+async function collectRows(stmt: Statement, params: SqlValue[] | Record<string, SqlValue> | undefined, run: StatementOptions, maxRows: number): Promise<SandboxValue[]> {
 	const rows: SandboxValue[] = [];
 	for await (const row of stmt.all(params, run)) {
 		if (rows.length >= maxRows) throw new Error(`sql: the statement returned more than ${maxRows} rows`);
@@ -173,34 +157,4 @@ function batchParams(params: SandboxValue): Record<string, SqlValue> | undefined
 	const bound = sqlParams(params);
 	if (Array.isArray(bound)) throw new TypeError('sqlBatch: parameters must be one object of named parameters');
 	return bound;
-}
-
-const supportsWorkLimit = new WeakMap<Database, Promise<boolean>>();
-
-/** Warns once per database whose Quereus ignores a work limit, which it does without complaint. */
-async function noteWorkLimit(db: Database, warn: (message: string) => void): Promise<void> {
-	let support = supportsWorkLimit.get(db);
-	if (!support) {
-		support = probeWorkLimit(db).then((supported) => {
-			if (!supported) warn('cadre-task-sandbox: this Quereus ignores StatementOptions.workLimit, so a statement from app code runs with no bound on its work (gotchoices/quereus#42)');
-			return supported;
-		});
-		supportsWorkLimit.set(db, support);
-	}
-	await support;
-}
-
-/** Whether `workLimit: 1` stops a statement that produces ten rows. */
-export async function probeWorkLimit(db: Database): Promise<boolean> {
-	const stmt = db.prepare('select value from generate_series(1, 10)');
-	try {
-		const run: WithWorkLimit<StatementOptions> = { workLimit: 1 };
-		for await (const _row of stmt.all(undefined, run)) { /* drain */ }
-		return false;
-	} catch (error) {
-		if (error instanceof Error && error.name === 'WorkLimitError') return true;
-		throw error;
-	} finally {
-		await stmt.finalize();
-	}
 }

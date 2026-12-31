@@ -5312,14 +5312,14 @@ __metadata:
   dependencies:
     "@noble/curves": "npm:^2.0.1"
     "@noble/hashes": "npm:^2.0.0"
-    "@quereus/quereus": "npm:^6.4.0"
+    "@quereus/quereus": "npm:^6.6.0"
     "@types/node": "npm:^25.0.10"
     rimraf: "npm:^6.1.2"
     ses: "npm:^2.4.1"
     typescript: "npm:^5.9.3"
     vitest: "npm:^4.0.17"
   peerDependencies:
-    "@quereus/quereus": ^6.4.0
+    "@quereus/quereus": ^6.6.0
   languageName: unknown
   linkType: soft
 

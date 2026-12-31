@@ -1,12 +1,9 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Database } from '@quereus/quereus';
-import { createSandbox, exposureCheck, probeWorkLimit, SandboxCodeError, sqlHostFunctions, type SandboxValue, type SqlExposure, type SqlHostOptions, type SqlLimits } from '../src/index.js';
+import { createSandbox, exposureCheck, SandboxCodeError, sqlHostFunctions, type SandboxValue, type SqlExposure, type SqlLimits } from '../src/index.js';
 
 const sandbox = createSandbox({ workers: 2 });
 afterAll(() => sandbox.close());
-
-/** Whether the linked Quereus has `StatementOptions.workLimit` (gotchoices/quereus#42). */
-const workLimitSupported = await probeWorkLimit(new Database());
 
 const ALL = ['read', 'insert', 'update', 'delete'] as const;
 const EXPOSURE: SqlExposure = { tables: { Post: ALL, Reply: ALL, Ledger: ['read', 'insert'] } };
@@ -37,16 +34,15 @@ describe('the code reaches a strand database through host.sql', () => {
 		readonly limits?: Partial<SqlLimits>;
 		readonly exposure?: SqlExposure;
 		readonly database?: Database;
-		readonly options?: SqlHostOptions;
 	}
 
 	/** Runs `body` as a handler with the SQL host functions over `db`, limited to {@link EXPOSURE}. */
-	function run(body: string, { limits = {}, exposure = EXPOSURE, database = db, options = { warn: () => undefined } }: RunOptions = {}): Promise<SandboxValue> {
+	function run(body: string, { limits = {}, exposure = EXPOSURE, database = db }: RunOptions = {}): Promise<SandboxValue> {
 		return sandbox.call({
 			code: `register({ run: async (input, host) => { ${body} } });`,
 			handler: 'run',
 			input: null,
-			host: sqlHostFunctions(database, exposure, limits, options),
+			host: sqlHostFunctions(database, exposure, limits),
 			limits: { timeMs: 10_000 },
 		});
 	}
@@ -152,15 +148,10 @@ describe('the code reaches a strand database through host.sql', () => {
 		expect(await refusalOf('select value from generate_series(1, 50)', { limits: { maxRows: 10 } })).toMatch(/more than 10 rows/);
 	});
 
-	it.skipIf(!workLimitSupported)('stops a statement past the work limit, which the sandbox timer could not', async () => {
+	it('stops a statement past the work limit, which the sandbox timer could not', async () => {
 		expect(await refusalOf('select count(*) from generate_series(1, 1000000000)', { limits: { workLimit: 100_000 } })).toMatch(/work limit/i);
 	});
 
-	it.skipIf(workLimitSupported)('warns once that this Quereus runs statements with no work limit', async () => {
-		const warnings: string[] = [];
-		await run(`await host.sql('select 1'); await host.sql('select 2'); return null;`, { options: { warn: (message) => warnings.push(message) } });
-		expect(warnings).toEqual([expect.stringMatching(/ignores StatementOptions\.workLimit/)]);
-	});
 
 	it('stops a call that sends too many statements', async () => {
 		expect(await failureOf(`for (let i = 0; i < 5; i++) await host.sql('select 1')`, { limits: { maxStatements: 3 } })).toMatch(/more than 3 statements/);
