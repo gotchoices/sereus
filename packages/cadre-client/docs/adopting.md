@@ -294,7 +294,7 @@ cadrons, and the settings the person published from another app, or offer its ow
 `org-sereus`, is shared by every Sereus app the person lets in; each app asks once
 ([design](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-shared-folder.md)). The calls are in `@serfab/cadre-client/shared-folder`
 and `@serfab/cadre-client/sereus`; the platform half comes from the kit (on React Native,
-`@serfab/cadre-rn/shared-folder`).
+`@serfab/cadre-rn/shared-folder`). On React Native:
 
 ```ts
 import { createClientSharedFolder } from '@serfab/cadre-client/sereus';
@@ -321,6 +321,16 @@ client.changes.cadre(() => { void sereusFolder.refresh(); });
 | Offer once, remember the answer | `choice(kind, id)` (the answer and `changedSince`), `remember(kind, id, answer)` |
 | Stop using the folder | `leave()`: deletes this app's files, releases the access, forgets the answers |
 
+**Platform setup.** Everything above is the same on every platform; only `access` differs, and the
+guide's steps follow the operating system, not the UI framework:
+
+- **React Native:** `createNativeFolderAccess()` from `@serfab/cadre-rn/shared-folder` (native
+  module, autolinked; no permission or plist entry).
+- **NativeScript:** planned. No adapter yet; NativeScript calls the same iOS and Android APIs from
+  TypeScript, so it needs no compiled module ([Platform code](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-folder-access.md#platform-code)).
+- **Web:** planned. No adapter yet; desktop Chromium only (File System Access), and the person
+  reconnects the folder in each new session (`state` `reconnect`).
+
 **The guide screen.** Show it whenever `state` is not `granted`, with the words in
 [Getting access to the Sereus folder](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-folder-access.md), so the person learns the
 steps once for every app:
@@ -333,7 +343,9 @@ steps once for every app:
   or "Create a New Folder named org-sereus (⋯ › New Folder)"; **Open**. After creating the folder
   the person taps it, then **Open**.
 
-Copy the screen from [examples/](../examples/README.md) and change the styles, not the steps.
+Copy the screen from [examples/](../examples/README.md) and change the styles, not the steps. The
+words are in `examples/shared/sereus-folder-words.ts`, for every framework. Which setting to offer,
+and in what order, is `settingOffer` and `offerOrder`, so every app asks the same question.
 
 Rules:
 
@@ -351,7 +363,7 @@ Rules:
 - **The folder is not a backup.** Owner keys and member backups never go there by default.
 
 Not built yet: joining a cadre found in the folder and "Let other apps join" (they need the
-[formation](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-formation.md) work), and the web's access.
+[formation](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-formation.md) work), and the NativeScript and web access adapters.
 
 ## 8. In the background
 
@@ -421,5 +433,5 @@ Planned, each with a spec that says what this guide gains when it is built:
   `EdgeNode.joinCadre` ([Several apps in one cadre](https://github.com/gotchoices/sereus/blob/master/docs/cadre/apps.md)).
 - **Member backup and restore** ([cadre-client-member-backup.md](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-member-backup.md)).
 - **The Sereus folder, the rest:** joining a cadre found there, letting other apps join, and the
-  web's access ([cadre-client-shared-folder.md](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-shared-folder.md)).
+  NativeScript and web access ([cadre-client-shared-folder.md](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-shared-folder.md)).
 - **Join approvals** (validation keys) and strand formation's redeeming side: no spec yet.

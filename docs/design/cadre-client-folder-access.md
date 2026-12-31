@@ -109,7 +109,8 @@ marker of a version it does not know reads nothing and says the folder needs a n
 
 ## Platform code
 
-`@serfab/cadre-rn` supplies `SharedFolderAccess`
+Each platform supplies `SharedFolderAccess`; everything else is cadre-client's and the same
+everywhere. On React Native, `@serfab/cadre-rn` supplies it
 ([The interface the client needs](cadre-client-shared-folder.md#the-interface-the-client-needs)) with
 one small native module, Kotlin and Swift, as it does for Noise crypto.
 
@@ -136,7 +137,13 @@ one small native module, Kotlin and Swift, as it does for Noise crypto.
 - **The podspec's iOS version must not exceed the app's deployment target,** or Expo's autolinking
   skips the pod as unsupported without an error.
 
-**Web:** the handle kept in IndexedDB. Web apps of different origins, and a desktop web app and a
+**NativeScript:** not built. NativeScript calls iOS and Android APIs from TypeScript, so the
+adapter is the same calls as the Swift and Kotlin above, written in TypeScript, with no compiled
+module. The open question is where it lives: there is no NativeScript kit package; the reference
+app keeps its platform code in `reference-app-ns/src`. The picker's result arrives through an
+activity result (Android) and a picker delegate (iOS), both of which NativeScript exposes.
+
+**Web:** not built. The handle kept in IndexedDB. Web apps of different origins, and a desktop web app and a
 native app on one computer, share one folder this way, each holding its own handle. Safari, Firefox
 and mobile browsers have no such API, and the origin-private file system is per origin; a web app
 there uses links and pasted text.

@@ -10,11 +10,13 @@
  *
  * `folder` is `createClientSharedFolder(...)` from `@serfab/cadre-client/sereus`, with access
  * granted. `use(setting)` copies the setting into the app's own storage: the folder entry is not
- * the app's copy, and it may change or go. Strings are inline English.
+ * the app's copy, and it may change or go. Which offer to make, and in what order, is the
+ * library's (`settingOffer`, `offerOrder`); the words come from `../shared/sereus-folder-words.ts`.
  */
 import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import type { FolderSetting, SharedFolderModel } from '@serfab/cadre-client/shared-folder';
+import { offerOrder, settingOffer, type FolderSetting, type SharedFolderModel } from '@serfab/cadre-client/shared-folder';
+import { OFFER_NO, offerQuestion, offerYes } from '../shared/sereus-folder-words';
 import { useStore } from './useStore';
 
 export function SettingOffers({ folder, kind, use }: {
@@ -24,36 +26,28 @@ export function SettingOffers({ folder, kind, use }: {
 }) {
 	const settings = useStore(useMemo(() => folder.settings(kind), [folder, kind]));
 	if (!settings.value?.length) return null;
-	// Reload offers before imports.
-	const ordered = [...settings.value].sort((a, b) => Number(b.mine) - Number(a.mine));
 	return (
 		<View style={styles.list}>
-			{ordered.map(s => <Offer key={`${s.writer.peerId}/${s.entryId}`} folder={folder} setting={s} use={use} />)}
+			{offerOrder(settings.value).map(s => <Offer key={`${s.writer.peerId}/${s.entryId}`} folder={folder} setting={s} use={use} />)}
 		</View>
 	);
 }
 
 function Offer({ folder, setting, use }: { folder: SharedFolderModel; setting: FolderSetting; use: (s: FolderSetting) => void }) {
-	const { kind, entryId, label, publishedBy } = setting;
+	const { kind, entryId } = setting;
 	const choice = useStore(useMemo(() => folder.choice(kind, entryId), [folder, kind, entryId]));
-	// Answered and unchanged since: nothing to offer.
-	if (choice.answer && !choice.changedSince) return null;
-
-	const question = setting.mine
-		? `Reload '${label}', which this app published before?`
-		: choice.changedSince
-			? `${publishedBy.name} updated '${label}'; use the new one?`
-			: `Use '${label}' from ${publishedBy.name}?`;
+	const offer = settingOffer(setting, choice);
+	if (!offer) return null;
 	const answer = (yes: boolean) => {
 		if (yes) use(setting);
 		void folder.remember(kind, entryId, yes ? 'yes' : 'no');
 	};
 	return (
 		<View style={styles.offer}>
-			<Text style={styles.question}>{question}</Text>
+			<Text style={styles.question}>{offerQuestion(setting, offer)}</Text>
 			<View style={styles.row}>
-				<Pressable onPress={() => answer(true)} style={styles.yes}><Text style={styles.yesText}>{setting.mine ? 'Reload' : 'Use it'}</Text></Pressable>
-				<Pressable onPress={() => answer(false)} style={styles.no}><Text>Not now</Text></Pressable>
+				<Pressable onPress={() => answer(true)} style={styles.yes}><Text style={styles.yesText}>{offerYes(offer)}</Text></Pressable>
+				<Pressable onPress={() => answer(false)} style={styles.no}><Text>{OFFER_NO}</Text></Pressable>
 			</View>
 		</View>
 	);

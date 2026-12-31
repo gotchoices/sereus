@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { appsView, cadresView, type ReadEntry } from '../../src/shared-folder/index.js';
+import { appsView, cadresView, offerOrder, settingOffer, type FolderSetting, type ReadEntry } from '../../src/shared-folder/index.js';
 import { APP_ENTRY_MAX_AGE_MS } from '../../src/shared-folder/views.js';
-import { appEntry, cadreEntry, cadron, NOW } from './fixtures.js';
+import { appEntry, cadreEntry, cadron, NOW, settingEntry } from './fixtures.js';
 
 const asRead = (entry: ReadEntry['entry']): ReadEntry => ({ name: { id: 'x', writer: entry.writer.peerId, seq: 1 }, entry });
 
@@ -33,5 +33,23 @@ describe('views', () => {
 		const stale = appEntry('w1', NOW - APP_ENTRY_MAX_AGE_MS - 1);
 		const view = appsView([asRead(stale), asRead(appEntry('w2', NOW - 5)), asRead(appEntry('w3', NOW))], NOW);
 		expect(view.map(a => a.peerId)).toEqual(['w3', 'w2']);
+	});
+
+	describe('setting offers', () => {
+		const setting = (writer: string, mine: boolean): FolderSetting => ({ ...settingEntry(writer, 'anthropic'), mine });
+
+		it('offers a reload for this app\'s own entry and an import for another app\'s', () => {
+			expect(settingOffer(setting('w1', true), { changedSince: false })).toBe('reload');
+			expect(settingOffer(setting('w2', false), { changedSince: false })).toBe('import');
+		});
+
+		it('offers nothing once answered, and an update when the entry changed since', () => {
+			expect(settingOffer(setting('w2', false), { answer: 'no', changedSince: false })).toBeNull();
+			expect(settingOffer(setting('w2', false), { answer: 'yes', changedSince: true })).toBe('update');
+		});
+
+		it('puts this app\'s own entries first', () => {
+			expect(offerOrder([setting('w2', false), setting('w1', true)]).map(s => s.writer.peerId)).toEqual(['w1', 'w2']);
+		});
 	});
 });

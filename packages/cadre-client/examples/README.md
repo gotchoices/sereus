@@ -11,9 +11,16 @@ and plain styles an app replaces with its own.
 | Addresses per invitation | ✔ | ✔ | |
 | Renaming, removal (with its plan), adding one by its code (named after its host) | ✔ | | |
 | Beside a minted invitation: ready to hand out, the machines it names (each address a checkbox, the ones it could name unchecked), the QR code full screen | [`InvitationPanel.tsx`](react-native/InvitationPanel.tsx) | [`InvitationPanel.svelte`](svelte/InvitationPanel.svelte) | |
-| The Sereus folder's guide screen: the platform's steps, the steps kept above the iOS picker, what a pick ended in, "Stop using the Sereus folder" | [`SereusFolderGuide.tsx`](react-native/SereusFolderGuide.tsx) | | |
-| Offering settings other apps published (reload this app's own first), remembering the answer | [`SettingOffers.tsx`](react-native/SettingOffers.tsx) | | |
+| The Sereus folder's guide screen: the platform's steps, the steps kept above the iOS picker, what a pick ended in, "Stop using the Sereus folder" | [`SereusFolderGuide.tsx`](react-native/SereusFolderGuide.tsx) | planned | planned |
+| Offering settings other apps published (reload this app's own first), remembering the answer | [`SettingOffers.tsx`](react-native/SettingOffers.tsx) | planned | planned |
 | Binding a store | [`useStore.ts`](react-native/useStore.ts) (`useSyncExternalStore`) | `$store` (the store contract) | `subscribe` into an `Observable` |
+
+What is the same in every framework is in [`shared/`](shared/): the Sereus folder's words
+([`sereus-folder-words.ts`](shared/sereus-folder-words.ts)), keyed by operating system rather than
+framework, since a NativeScript app on iOS shows the same picker as a React Native one. A Svelte or
+NativeScript screen for the folder imports them, takes its access from its platform
+([The Sereus folder](../docs/adopting.md#7-the-sereus-folder), "Platform setup"), and differs from
+the React Native one only in markup.
 
 Each takes a `client`, `createCadreClient(...)` from `@serfab/cadre-client/sereus`. Wiring that
 client into an app, and minting invitations through it, is in [the adopter guide](../docs/adopting.md).

@@ -442,7 +442,9 @@ In `@serfab/cadre-client/shared-folder`, which loads no stack code; signatures i
 - **Writing:** `refresh()` writes this app's facts, skipping a rewrite of unchanged ones, and says
   which happened (`written`, `unchanged`, or `no-self` before the device's node has started), so a
   "write now" button can answer; `publishSetting` and `unpublishSetting`.
-- **Answers:** `choice(kind, id)` (the answer, and whether the entry changed since) and `remember`.
+- **Answers:** `choice(kind, id)` (the answer, and whether the entry changed since) and `remember`;
+  `settingOffer(setting, choice)` says what to offer (`reload`, `import`, `update` or nothing) and
+  `offerOrder` lists this app's own entries first, so every app asks the same question.
 - **Over a running client** (`@serfab/cadre-client/sereus`): `createClientSharedFolder(client, opts)`
   builds `self` from `client.cadre.status()`: the notice from this device's peer id, party and owner
   enrolment, the cadre entry from its always-on machines, and a cadron the client saw removed as a

@@ -104,3 +104,21 @@ export function settingsView(read: ReadEntry[], ownAppId: string): FolderSetting
 		.sort((a, b) => b.updatedAt - a.updatedAt)
 		.map(e => ({ ...e, mine: e.publishedBy.app === ownAppId }));
 }
+
+/**
+ * What to offer the person for one published setting, given their remembered answer: `reload`
+ * this app's own from an earlier install, `import` another app's, `update` one answered before that
+ * changed since, or nothing (docs/design/cadre-client-shared-folder.md → "Publishing and importing
+ * settings"). Every framework's screen asks the same question for the same state.
+ */
+export type SettingOffer = 'reload' | 'import' | 'update';
+
+export function settingOffer(setting: FolderSetting, choice: { answer?: string; changedSince: boolean }): SettingOffer | null {
+	if (choice.answer === undefined) return setting.mine ? 'reload' : 'import';
+	return choice.changedSince ? 'update' : null;
+}
+
+/** Offers in the order to show them: this app's own (reload) before other apps'. */
+export function offerOrder(settings: readonly FolderSetting[]): FolderSetting[] {
+	return [...settings].sort((a, b) => Number(b.mine) - Number(a.mine));
+}

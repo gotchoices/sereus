@@ -8,43 +8,19 @@
  * - What a pick ended in: in, a name to confirm, the parent picked, a folder holding other files.
  * - Once in: `children` (the app's own use of the folder) and "Stop using the Sereus folder".
  *
- * The steps and their words are the ones every Sereus app uses, so the person learns them once
- * (docs/design/cadre-client-folder-access.md); change the styles, not the steps. `folder` is
+ * The words come from `../shared/sereus-folder-words.ts`, shared with the other frameworks'
+ * screens; change the styles, not the steps. `folder` is
  * `createClientSharedFolder(...)` from `@serfab/cadre-client/sereus`; `copy` puts text on the
  * clipboard (e.g. `@react-native-clipboard/clipboard`). Strings are inline English; an app maps
  * each error `kind` to its own catalog instead of showing `message`.
  */
 import React, { useCallback, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SEREUS_FOLDER_NAME, type PickOutcome, type SharedFolderModel } from '@serfab/cadre-client/shared-folder';
+import { SEREUS_FOLDER_NAME as NAME, type SharedFolderModel } from '@serfab/cadre-client/shared-folder';
+import {
+	confirmNameQuestion, copyNameLabel, GUIDE_STEPS, INTRO, IOS_MAKING_THE_FOLDER, IOS_WHILE_PICKING, LOST, PICK_WORDS, STOP_USING, WHY_THIS_FOLDER,
+} from '../shared/sereus-folder-words';
 import { useStore } from './useStore';
-
-const NAME = SEREUS_FOLDER_NAME;
-
-const IOS_STEPS = [
-	'Tap Choose the folder below.',
-	'In the picker, tap Browse at the bottom, then On My iPhone.',
-	`If ${NAME} is there, tap it, then tap Open. You are done.`,
-	`If it is not there (you are the first Sereus app on this phone), create a New Folder named ${NAME}: tap ⋯, then New Folder, paste or type the name, and tap Done.`,
-	`Tap the new ${NAME} folder to go into it, then tap Open.`,
-];
-const ANDROID_STEPS = [
-	`Tap Choose the folder below. It opens inside Documents › ${NAME}.`,
-	'Tap USE THIS FOLDER at the bottom.',
-	'Tap ALLOW.',
-];
-/** Shown above the part-height iOS picker while it is open. */
-const IOS_WHILE_PICKING: Array<[string, string]> = [
-	['Browse', 'at the bottom, then On My iPhone'],
-	[NAME, `tap it. Not there? Create a New Folder named ${NAME} (⋯ › New Folder)`],
-	['Open', 'at the top right'],
-];
-/** What to tell the person after a pick that did not end in a usable folder. */
-const PICK_WORDS: Partial<Record<PickOutcome['outcome'], string>> = {
-	'not-empty': 'That folder holds other files. Choose an empty folder or the Sereus folder.',
-	'parent': `You chose the folder that holds ${NAME}. Choose ${NAME} itself.`,
-	'newer-version': 'That Sereus folder was set up by a newer app. Update this app to use it.',
-};
 
 export function SereusFolderGuide({ folder, copy, children }: {
 	folder: SharedFolderModel;
@@ -82,11 +58,11 @@ export function SereusFolderGuide({ folder, copy, children }: {
 			<ScrollView style={styles.whilePicking} contentContainerStyle={styles.content}>
 				<Text style={styles.heading}>In the picker below</Text>
 				{IOS_WHILE_PICKING.map(([what, how], i) => <Step key={i} n={i + 1}><Text style={styles.bold}>{what}</Text> {how}</Step>)}
-				<Button label={copied ? 'Copied: paste it as the folder name' : `Copy the name ${NAME}`} onPress={copyName} />
+				<Button label={copyNameLabel(copied)} onPress={copyName} />
 				<Text style={styles.subheading}>Making the folder (first Sereus app only)</Text>
-				<Text style={styles.body}>In On My iPhone, create a New Folder (⋯ › New Folder) named exactly {NAME}. Tap the new folder to go into it, then tap Open.</Text>
+				<Text style={styles.body}>{IOS_MAKING_THE_FOLDER}</Text>
 				<Text style={styles.subheading}>Why this folder?</Text>
-				<Text style={styles.body}>Every Sereus app on this phone uses the same folder, so a cadre or setting you add in one app is offered in the others. It stays on this phone.</Text>
+				<Text style={styles.body}>{WHY_THIS_FOLDER}</Text>
 			</ScrollView>
 		);
 	}
@@ -95,26 +71,23 @@ export function SereusFolderGuide({ folder, copy, children }: {
 		return (
 			<View style={styles.content}>
 				{children}
-				<Button label="Stop using the Sereus folder" onPress={() => void folder.leave()} />
+				<Button label={STOP_USING} onPress={() => void folder.leave()} />
 			</View>
 		);
 	}
 
-	const steps = Platform.OS === 'ios' ? IOS_STEPS : ANDROID_STEPS;
+	const steps = GUIDE_STEPS[Platform.OS === 'ios' ? 'ios' : 'android'];
 	return (
 		<ScrollView contentContainerStyle={styles.content}>
 			<Text style={styles.heading}>Use the Sereus folder</Text>
-			<Text style={styles.body}>
-				Sereus apps on this phone share your cadre and settings through one folder named <Text style={styles.bold}>{NAME}</Text>.
-				Each app asks once; after that it finds the folder by itself.
-			</Text>
-			{access === 'lost' && <Text style={styles.warning}>This app can no longer reach the folder; it may have been moved or deleted. Choose it again.</Text>}
+			<Text style={styles.body}>{INTRO}</Text>
+			{access === 'lost' && <Text style={styles.warning}>{LOST}</Text>}
 			{steps.map((s, i) => <Step key={i} n={i + 1}>{s}</Step>)}
-			{Platform.OS === 'ios' && <Button label={copied ? `Copied ${NAME}` : `Copy the name ${NAME}`} onPress={copyName} />}
+			{Platform.OS === 'ios' && <Button label={copyNameLabel(copied)} onPress={copyName} />}
 			<Button label="Choose the folder" onPress={() => void choose()} />
 			{confirmName && (
 				<View style={styles.confirm}>
-					<Text style={styles.body}>“{confirmName}” is not the usual {NAME} folder. Your other Sereus apps must use this same folder. Use it?</Text>
+					<Text style={styles.body}>{confirmNameQuestion(confirmName)}</Text>
 					<Button label="Use it" onPress={() => void confirm()} />
 				</View>
 			)}

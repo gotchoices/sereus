@@ -11,8 +11,8 @@ export { MAX_FILES_PER_KIND, readKind, writeEntry, removeEntry, removeWriter } f
 export type { SharedFolder, SharedFolderAccess, OpenedFolder, FolderUnavailable, ReadEntry } from './folder.js';
 export { checkPick, writeMarker } from './check.js';
 export type { PickCheck } from './check.js';
-export { APP_ENTRY_MAX_AGE_MS, appsView, cadresView, settingsView } from './views.js';
-export type { FolderApp, FolderCadron, FolderCadre, FolderSetting } from './views.js';
+export { APP_ENTRY_MAX_AGE_MS, appsView, cadresView, settingsView, settingOffer, offerOrder } from './views.js';
+export type { FolderApp, FolderCadron, FolderCadre, FolderSetting, SettingOffer } from './views.js';
 export { createChoices } from './choices.js';
 export type { ChoicesSlot, Choice, Choices } from './choices.js';
 export { createSharedFolder } from './model.js';
