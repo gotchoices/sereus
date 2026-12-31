@@ -1,8 +1,7 @@
 /**
  * One machine's run of every sandboxed app's code: it reads the code rows, gives the runner a
  * task type per manifest type of every version held, claims the apps' strands and opens their
- * extensions, and derives tasks from triggers (docs/design/cadre-task.md → "App code the
- * operator did not install").
+ * extensions, and derives tasks from triggers (docs/cadre/app-code.md).
  */
 import type { Database } from '@quereus/quereus';
 import { describeThrown, type NodeExtensionContext } from '@serfab/cadre-core';
@@ -46,7 +45,7 @@ export class AppHost {
 	async start(): Promise<void> {
 		this.runner = await startExtensionTaskRunner(this.context, { types: [], ...(this.options.slotMs !== undefined ? { slotMs: this.options.slotMs } : {}) });
 		this.watchCodeRows();
-		this.context.onStrandActivity((activity) => this.wakeTriggers(activity.strandId));
+		this.context.onStrandActivity((activity) => this.onStrandActivity(activity.strandId));
 		this.context.signal.addEventListener('abort', () => this.stop(), { once: true });
 		await this.refresh();
 		this.armBackstop();
@@ -134,6 +133,16 @@ export class AppHost {
 			},
 			keys: localKeyStore(this.context.local, appId),
 		};
+	}
+
+	/** A strand of a held app that is not claimed yet is claimed now, rather than at the next backstop. */
+	private onStrandActivity(strandId: string): void {
+		const strand = this.context.strands?.list().find((s) => s.strandId === strandId);
+		if (strand && !strand.claimed && this.apps.has(strand.sAppId)) {
+			this.refreshing();
+			return;
+		}
+		this.wakeTriggers(strandId);
 	}
 
 	/** Runs the triggers of the strand's app on it, once now and once more for changes meanwhile. */

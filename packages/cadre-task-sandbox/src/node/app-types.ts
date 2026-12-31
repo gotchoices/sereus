@@ -1,7 +1,7 @@
 /**
  * One version of an app's code as the runner sees it: a task type per manifest type, whose handler
  * runs the bundle's handler in the sandbox with the host functions the manifest grants
- * (docs/design/cadre-task.md → "What runs in the sandbox").
+ * (docs/cadre/app-code.md → "What runs in the sandbox").
  */
 import type { Database } from '@quereus/quereus';
 import type { Task, TaskContext, TaskResult, TaskSpec, TaskType } from '@serfab/cadre-task';

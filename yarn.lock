@@ -5306,7 +5306,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@serfab/cadre-task-sandbox@workspace:packages/cadre-task-sandbox":
+"@serfab/cadre-task-sandbox@workspace:*, @serfab/cadre-task-sandbox@workspace:packages/cadre-task-sandbox":
   version: 0.0.0-use.local
   resolution: "@serfab/cadre-task-sandbox@workspace:packages/cadre-task-sandbox"
   dependencies:
@@ -5379,12 +5379,13 @@ __metadata:
     "@optimystic/db-p2p-storage-fs": "npm:^1.36.0"
     "@optimystic/quereus-plugin-crypto": "npm:^1.36.0"
     "@optimystic/quereus-plugin-optimystic": "npm:^1.36.0"
-    "@quereus/quereus": "npm:^6.4.0"
+    "@quereus/quereus": "npm:^6.6.0"
     "@serfab/cadre-cli": "workspace:*"
     "@serfab/cadre-core": "workspace:*"
     "@serfab/cadre-host": "workspace:*"
     "@serfab/cadre-provider": "workspace:*"
     "@serfab/cadre-task": "workspace:*"
+    "@serfab/cadre-task-sandbox": "workspace:*"
     "@types/debug": "npm:^4.1.12"
     "@types/node": "npm:^25.0.10"
     "@vitest/coverage-v8": "npm:^4.0.17"

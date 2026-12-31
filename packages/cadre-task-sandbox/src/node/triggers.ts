@@ -1,7 +1,7 @@
 /**
  * Triggers: data that becomes tasks. When a watched table of one of the app's strands changes, the
  * machine runs each trigger's select there, checked against the manifest's strand exposure, and
- * derives a task from each row (docs/design/cadre-task.md → "The manifest").
+ * derives a task from each row (docs/cadre/app-code.md → "The manifest").
  */
 import type { Database } from '@quereus/quereus';
 import type { TaskSpec } from '@serfab/cadre-task';

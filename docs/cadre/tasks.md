@@ -4,7 +4,7 @@ Built as `@serfab/cadre-task`, on the [extension](extensions.md) mechanism. How 
 
 Some work belongs to a party rather than to one of its machines: telling a person that a message arrived while their phone is off, or answering a request another party sent while the person is away. One of the party's always-on machines should do each piece of such work, while any of them is up, without the machines spending effort agreeing on who does it. A **task** is one such piece of work. The package decides which machine does a task, lets the next one do it when the first does not finish, and records the outcome. Sereus defines what a task is and how it is assigned; the app defines what its tasks do.
 
-The [notifier](notifier.md) sends each notice as a task. Parts not built yet (a claim that prevents duplicates, a shorter slot, and running an app's code on a machine whose operator did not install it) are in [the design](../design/cadre-task.md).
+The [notifier](notifier.md) sends each notice as a task. An app can also supply its handlers for the party's always-on machines to run in a sandbox ([app code on always-on machines](app-code.md)). Parts not built yet (a claim that prevents duplicates, a shorter slot) are in [the design](../design/cadre-task.md).
 
 ## What it promises
 

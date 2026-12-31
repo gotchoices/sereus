@@ -1,6 +1,6 @@
 /**
  * Whether a prepared statement stays within what an app exposed, judged before it runs
- * (docs/design/cadre-task.md → "What the code can reach"). Built from what Quereus reports
+ * (docs/cadre/app-code.md → "What the code can reach"). Built from what Quereus reports
  * about a prepared statement: its parsed form for the statement kind and the functions it names,
  * and its change and write scopes for the tables it reads and writes. Quereus offers no hook
  * asked as each name resolves (gotchoices/quereus#41), so the check has the gaps listed in the

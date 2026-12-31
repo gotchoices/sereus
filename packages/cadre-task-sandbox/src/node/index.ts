@@ -1,7 +1,7 @@
 /**
  * `@serfab/cadre-task-sandbox/node`: the package an operator loads on an always-on machine so it
  * runs the task code the party's apps supply, each app's signed by an owner, in a sandbox
- * (docs/design/cadre-task.md → "App code the operator did not install"). Its extension is
+ * (docs/cadre/app-code.md). Its extension is
  * cadre-task's own, `cadretask` (`APP_CODE_EXTENSION`), which an app installs from the device.
  *
  * The operator grants it the strands (`strandAccess`) and extensions (`extensionAccess`) of the

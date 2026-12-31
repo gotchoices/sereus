@@ -1,5 +1,5 @@
 /**
- * Hashing, signature checks and signing as host functions (docs/design/cadre-task.md → "Signing").
+ * Hashing, signature checks and signing as host functions (docs/cadre/app-code.md → "Signing").
  * They run in the machine's own thread, at native speed, and a private key never enters the
  * sandbox: the code names a key it had made by a handle, and the machine signs with it. A made key
  * signs exactly the bytes the code passes, so other systems can check its signatures; the

@@ -1,7 +1,7 @@
 /**
  * The code's one way to a strand's data: host functions that run SQL on the strand's database,
  * each statement checked against what the app exposed before it runs (`sql-check.ts`;
- * docs/design/cadre-task.md → "What the code can reach"). The code never holds the database.
+ * docs/cadre/app-code.md → "What the code can reach"). The code never holds the database.
  */
 import type { Database, SqlValue, Statement, StatementOptions } from '@quereus/quereus';
 import { parseAll, type Statement as AstStatement } from '@quereus/quereus/parser';

@@ -1,6 +1,6 @@
 /**
  * Reading an app's code rows on a machine: only a row an owner of the party approved, over exactly
- * the texts stored, is run (docs/design/cadre-task.md → "Where the code and its tasks live").
+ * the texts stored, is run (docs/cadre/app-code.md → "Where the code and its tasks live").
  */
 import type { Database, SqlValue } from '@quereus/quereus';
 import { ed25519 } from '@noble/curves/ed25519.js';

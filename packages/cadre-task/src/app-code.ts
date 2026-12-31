@@ -1,7 +1,6 @@
 /**
  * `@serfab/cadre-task/app-code`: an app's task code, supplied by the app and signed by an owner, for
- * the party's always-on machines to run in a sandbox (docs/design/cadre-task.md → "App code the
- * operator did not install").
+ * the party's always-on machines to run in a sandbox (docs/cadre/app-code.md).
  *
  * Platform-neutral: the app's device publishes code with {@link publishAppCode}, and an always-on
  * machine's `@serfab/cadre-task-sandbox/node` package reads and runs it. Both declare the same
@@ -73,7 +72,7 @@ export interface AppLimits {
 	readonly maxStatements?: number;
 }
 
-/** The signers the code may ask the host for (docs/design/cadre-task.md → "Signing"). */
+/** The signers the code may ask the host for (docs/cadre/app-code.md → "Signing"). */
 export type AppSigner = 'made';
 export const APP_SIGNERS: readonly AppSigner[] = ['made'];
 

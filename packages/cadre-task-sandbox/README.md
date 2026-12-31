@@ -2,7 +2,7 @@
 
 Runs a Sereus app's task handlers, supplied by the app rather than installed by the machine's operator, in a sandbox on a party's always-on machines. Node.js only.
 
-Two parts: the engine and its host functions (`@serfab/cadre-task-sandbox`), and the package an operator loads to run apps' code with them (`@serfab/cadre-task-sandbox/node`). The design is [App code the operator did not install](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-task.md#app-code-the-operator-did-not-install).
+Two parts: the engine and its host functions (`@serfab/cadre-task-sandbox`), and the package an operator loads to run apps' code with them (`@serfab/cadre-task-sandbox/node`). How it works is [App code on always-on machines](https://github.com/gotchoices/sereus/blob/master/docs/cadre/app-code.md).
 
 ## Running apps' code on a machine
 

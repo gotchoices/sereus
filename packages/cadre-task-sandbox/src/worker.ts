@@ -1,5 +1,5 @@
 /**
- * The worker thread a sandbox runs app code in (docs/design/cadre-task.md → "What runs in the
+ * The worker thread a sandbox runs app code in (docs/cadre/app-code.md → "What runs in the
  * sandbox"). It locks the thread's JavaScript down with SES, then runs each handler call in a
  * fresh compartment that holds only what this file gives it: `register`, `host`, a console, a
  * clock, text and base64 encoding, and random bytes. Nothing of Node is reachable from the

@@ -1,6 +1,6 @@
 /**
  * The operator's options for the app-code package: the most any app's code may use on this
- * machine. A manifest may ask for less, never more (docs/design/cadre-task.md → "What the code
+ * machine. A manifest may ask for less, never more (docs/cadre/app-code.md → "What the code
  * can reach").
  */
 import { objectOf, positiveInteger, positiveNumber, type Checker } from '@serfab/config-check';

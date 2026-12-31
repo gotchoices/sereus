@@ -1,5 +1,5 @@
 /**
- * Runs app code's handlers in worker threads locked down with SES (docs/design/cadre-task.md →
+ * Runs app code's handlers in worker threads locked down with SES (docs/cadre/app-code.md →
  * "What runs in the sandbox"). Each call gets a fresh compartment in a worker that runs one call
  * at a time, so nothing one call leaves in memory reaches the next. The workers are kept between
  * calls, because starting one and locking it down costs several times what a call's own
