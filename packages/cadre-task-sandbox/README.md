@@ -2,7 +2,37 @@
 
 Runs a Sereus app's task handlers, supplied by the app rather than installed by the machine's operator, in a sandbox on a party's always-on machines. Node.js only.
 
-Not built yet beyond the engine, its SQL function and its crypto functions: the manifest, the code rows and the runner wiring are designed in [Cadre tasks: what is not built](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-task.md#app-code-the-operator-did-not-install).
+Two parts: the engine and its host functions (`@serfab/cadre-task-sandbox`), and the package an operator loads to run apps' code with them (`@serfab/cadre-task-sandbox/node`). The design is [App code the operator did not install](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-task.md#app-code-the-operator-did-not-install).
+
+## Running apps' code on a machine
+
+An app publishes its code from the person's device with `publishAppCode` from `@serfab/cadre-task/app-code`, into cadre-task's own extension (`cadretask`), which the app installs. An owner approves each version. On each always-on machine the operator loads this package and grants it the app's strands and extension:
+
+```yaml
+extensions:
+  - module: '@serfab/cadre-task-sandbox/node'
+    strandAccess: [app.ledger]
+    extensionAccess: [ledger]
+    options: { workers: 2, timeMs: 30000, maxRows: 10000 }
+```
+
+The package then, for every code row an owner of the party approved:
+
+- **runs each manifest type's handler** as a cadre-task task type named `<appId>@<version>:<type>`, so a task stays with the code version it began under;
+- **claims the app's storage replicas** with the code's strand schema, and opens the app's extension with its definition;
+- **derives tasks from triggers**: when a watched strand table changes, it runs the trigger's select there and derives a task from each row.
+
+A handler receives `input` (`type`, `key`, `payload`, `origin`, `failures`, `notBefore`, `deadline`, `eligible`, `machine`, `version`, `strands`) and these host functions, as the manifest grants them:
+
+| Function | Does |
+|---|---|
+| `strandSql(strandId, statement, params?)`, `strandSqlBatch(strandId, statements, params?)` | SQL on one of the app's strands, under the manifest's strand exposure ([SQL on a strand](#sql-on-a-strand)). |
+| `extensionSql(statement, params?)`, `extensionSqlBatch(statements, params?)` | The same on the app's own extension. |
+| `sha256`, `ed25519Verify`, and with the `made` signer `keyCreate`, `keyPublicKey`, `keySign`, `keyDelete` | [Hashing and signing](#hashing-and-signing), keys kept per app in the package's node-local slot. |
+
+It returns nothing or `{ outcome: 'done' }` when done, `{ outcome: 'failed', detail }` when not, and may add `record: [{ type, key, deadline, payload?, notBefore?, affinity?, eligible? }]`: tasks of the same code version to record, such as the next step at a later time, pinned to `input.machine`.
+
+The operator's `options` cap every app's limits (`timeMs`, `memoryMb`, `maxRows`, `workLimit`, `maxStatements`); a manifest may ask for less. `workers` is how many calls run at once, and `slotMs` the runner's wait per rank.
 
 ## The engine
 

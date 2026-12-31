@@ -231,6 +231,19 @@ export function parseAppTaskTypeName(name: string): { appId: string; version: nu
 }
 
 /**
+ * The key a sandboxed app's task is kept under: the app's key, prefixed with the app, since every
+ * sandboxed app's tasks share one set of tables. Its handler sees the app's key alone.
+ */
+export function appTaskKey(appId: string, key: string): string {
+	return `${appId}/${key}`;
+}
+
+/** The app's own key within a key {@link appTaskKey} made. */
+export function appKeyOf(appId: string, taskKey: string): string {
+	return taskKey.startsWith(`${appId}/`) ? taskKey.slice(appId.length + 1) : taskKey;
+}
+
+/**
  * The fields an owner approves for a code row: the app, the version, and a hash of each stored
  * text, so a machine checks exactly the texts it will run. The texts are hashed as stored.
  */
