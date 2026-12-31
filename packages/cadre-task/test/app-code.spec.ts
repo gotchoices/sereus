@@ -10,6 +10,7 @@ import {
 	manifestProblems,
 	parseAppTaskTypeName,
 	publishAppCode,
+	recordAppTask,
 	type AppCode,
 	type AppManifest,
 } from '../src/app-code.js';
@@ -109,3 +110,17 @@ describe('publishing code from a device', () => {
 		await db.close();
 	});
 });
+
+describe('recording a task for sandboxed code', () => {
+	it('writes it under the app\'s versioned type and key', async () => {
+		const db = new Database();
+		await db.exec(APP_CODE_EXTENSION.schema);
+		await db.exec(`apply schema ${APP_CODE_EXTENSION.id}`);
+		await recordAppTask({ database: db }, 'phone', 'app.ledger', 3, { type: 'post-entry', key: 'pay:1', payload: { amount: 5 }, deadline: 1000, eligible: ['m1'] }, () => 7);
+		expect(await db.get('select * from cadretask.TaskRecord')).toMatchObject({
+			Key: 'app.ledger/pay:1', Type: 'app.ledger@3:post-entry', Affinity: 'app.ledger/pay:1', Payload: '{"amount":5}', NotBefore: 7, Deadline: 1000, Eligible: '["m1"]', RecordedBy: 'phone', At: 7,
+		});
+		await db.close();
+	});
+});
+

@@ -28,6 +28,7 @@ The app-facing API (`publishAppCode`, the manifest's fields) is in `@serfab/cadr
 - **An owner approves each row** with `ExtensionHandle.signOwner` over the app, the version and a hash of each stored text. A machine checks the approval against the party's live owner keys before it runs anything. The approval names the app, so code approved for one app cannot run as another's.
 - **Each version's task types are distinct:** a manifest type `post` of version 3 of `app.ledger` runs as `app.ledger@3:post`. A machine runs every version it holds, so a task started under version 3 finishes under it while new work starts under the newest. A machine that has not received a version advertises none of its types, so it is not ranked for them.
 - **Task keys carry the app** (`app.ledger/<key>`), because every sandboxed app's tasks share one set of tables. A handler sees the app's key alone.
+- **A device can leave work for the code** with `recordAppTask`, which records a task of a named version's type; whichever always-on machine's turn comes does it.
 
 ## The manifest
 

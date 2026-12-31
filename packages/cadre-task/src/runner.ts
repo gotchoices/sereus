@@ -127,17 +127,7 @@ class Runner implements TaskRunner {
 	}
 
 	async record(spec: TaskSpec): Promise<void> {
-		const row: TaskRow = {
-			Key: spec.key,
-			Type: spec.type,
-			Affinity: spec.affinity ?? spec.key,
-			Payload: JSON.stringify(spec.payload ?? null),
-			NotBefore: spec.notBefore ?? this.now(),
-			Deadline: spec.deadline,
-			Eligible: spec.eligible ? JSON.stringify(spec.eligible) : null,
-			RecordedBy: this.options.machine,
-			At: this.now(),
-		};
+		const row = taskRowOf(spec, this.options.machine, this.now());
 		await this.options.store.putTask(row);
 		this.follow(specFromRow(row), 'recorded');
 	}
@@ -557,6 +547,21 @@ class Runner implements TaskRunner {
 			}
 		});
 	}
+}
+
+/** The `TaskRecord` row that records `spec`, written by `recordedBy` at `now`. */
+export function taskRowOf(spec: TaskSpec, recordedBy: string, now: number): TaskRow {
+	return {
+		Key: spec.key,
+		Type: spec.type,
+		Affinity: spec.affinity ?? spec.key,
+		Payload: JSON.stringify(spec.payload ?? null),
+		NotBefore: spec.notBefore ?? now,
+		Deadline: spec.deadline,
+		Eligible: spec.eligible ? JSON.stringify(spec.eligible) : null,
+		RecordedBy: recordedBy,
+		At: now,
+	};
 }
 
 function typesByName(types: readonly TaskType<never>[]): Map<string, TaskType<unknown>> {

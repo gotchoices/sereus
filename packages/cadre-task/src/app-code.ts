@@ -11,7 +11,9 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { EXTENSION_SCHEMA_VERSION_TAG, type ExtensionApproval, type ExtensionDefinition, type ExtensionHandle, type SAppConfig } from '@serfab/cadre-core';
 import { TASK_TABLES, TASK_TABLES_VERSION } from './schema.js';
-import type { Eligibility } from './types.js';
+import { createQuereusTaskStore } from './store.js';
+import { taskRowOf } from './runner.js';
+import type { Eligibility, TaskSpec } from './types.js';
 
 /** What the code may do to one exposed table. */
 export type TableAction = 'read' | 'insert' | 'update' | 'delete';
@@ -284,4 +286,20 @@ export async function publishAppCode(handle: AppCodeHandle, code: AppCode, now: 
 		[row.AppId, row.Version, row.Manifest, row.Bundle, row.SApp, row.Extension, row.OwnerKey, row.Signature, row.At],
 	);
 	return row;
+}
+
+/**
+ * Records a task for one version of an app's sandboxed code, from a device or any machine with the
+ * extension open: `spec` names the manifest's type and the app's own key, as a handler's `record`
+ * does. Whichever always-on machine's turn comes does it. `recordedBy` is the writer's peer id.
+ */
+export async function recordAppTask(handle: Pick<ExtensionHandle, 'database'>, recordedBy: string, appId: string, version: number, spec: TaskSpec, now: () => number = Date.now): Promise<void> {
+	const store = createQuereusTaskStore(handle.database, APP_CODE_EXTENSION_ID);
+	const scoped: TaskSpec = {
+		...spec,
+		type: appTaskTypeName(appId, version, spec.type),
+		key: appTaskKey(appId, spec.key),
+		...(spec.affinity !== undefined ? { affinity: appTaskKey(appId, spec.affinity) } : {}),
+	};
+	await store.putTask(taskRowOf(scoped, recordedBy, now()));
 }
