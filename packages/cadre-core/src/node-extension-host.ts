@@ -58,6 +58,7 @@
 
 import debug from 'debug';
 import type { Connection, Libp2p } from '@libp2p/interface';
+import type { Database } from '@quereus/quereus';
 import type { IKVStore } from '@optimystic/db-p2p';
 import { assertExtensionId } from '@serfab/quereus-plugin-sereus';
 import { type ControlStream, withTimeout } from './control-stream.js';
@@ -70,8 +71,11 @@ import {
 	type NodeExtensionLocalStore,
 	type NodeExtensionRequestHandler,
 	type NodeExtensionStatus,
+	type NodeExtensionStrand,
 	type NodeExtensionStrandActivity,
+	type NodeExtensionStrands,
 } from './node-extension.js';
+import type { SAppConfig } from './types.js';
 import { answerExtensionRequest, extensionProtocolId } from './node-extension-protocol.js';
 import { defaultTimeoutScheduler, type TimeoutScheduler } from './timeout-scheduler.js';
 
@@ -154,6 +158,8 @@ export interface NodeExtensionHostDeps {
 	readonly siblings: () => readonly string[];
 	/** Call `protocolId` on `peerId` over an open connection; `timeoutMs` undefined takes the node's default. */
 	readonly callSibling: (peerId: string, protocolId: string, request: Uint8Array, timeoutMs: number | undefined) => Promise<Uint8Array>;
+	/** The node's strands, behind a granted package's {@link NodeExtensionContext.strands}. */
+	readonly strands: NodeExtensionStrandDeps;
 	/** A live `Extension` row appeared for an id this node had none for (`extension:installed`). */
 	readonly onInstalled: (id: string) => void;
 	readonly scheduler?: TimeoutScheduler;
@@ -161,6 +167,19 @@ export interface NodeExtensionHostDeps {
 	readonly retryMs?: number;
 	/** Defaults to {@link EXTENSION_STOP_TIMEOUT_MS}. */
 	readonly stopTimeoutMs?: number;
+}
+
+/**
+ * What `CadreNode` does for a package's strand access, for every app: the host narrows it to the
+ * apps the package's grant names before a package sees it.
+ */
+export interface NodeExtensionStrandDeps {
+	/** Every strand this node runs whose app it knows, with the schema attached here if any. */
+	list(): readonly NodeExtensionStrand[];
+	/** Claim the strand with `sApp` for the package `extensionId`. */
+	claim(strandId: string, sApp: SAppConfig, extensionId: string): Promise<void>;
+	/** The claimed strand's database, woken and writable. */
+	database(strandId: string, timeoutMs: number | undefined): Promise<Database>;
 }
 
 /** One package's live run: what has to be put down again to deactivate it. */
@@ -435,6 +454,7 @@ export class NodeExtensionHost {
 			offline: active.handle.offline,
 			local: namespacedLocalStore(store, id),
 			onStrandActivity: (listener) => this.addActivityListener(active, listener),
+			strands: this.strandsFor(supervised, active),
 			registerProtocol: (name, handler) => this.registerProtocol(supervised, active, name, handler),
 			siblings: () => this.deps.siblings(),
 			onSiblingsChanged: (listener) => {
@@ -445,6 +465,43 @@ export class NodeExtensionHost {
 			log: (message, ...args) => log(`[${id}] ${message}`, ...args),
 			warn: (message, ...args) => console.warn(`[sereus] extension ${id}: ${message}`, ...args),
 			signal: active.abort.signal,
+		};
+	}
+
+	/**
+	 * {@link NodeExtensionContext.strands}, narrowed to the apps the operator granted; undefined
+	 * without a grant. Every call is refused once the package is being stopped.
+	 */
+	private strandsFor(supervised: Supervised, active: ActivePackage): NodeExtensionStrands | undefined {
+		const grant = supervised.entry.strandAccess;
+		if (grant === undefined) {
+			return undefined;
+		}
+		const id = supervised.extensionId;
+		const granted = (strand: NodeExtensionStrand): boolean => grant === true || grant.includes(strand.sAppId);
+		const reachable = (strandId: string): NodeExtensionStrand => {
+			if (active.abort.signal.aborted) {
+				throw new Error(`Extension ${JSON.stringify(id)} cannot reach strand ${strandId}: this package is being stopped`);
+			}
+			const strand = this.deps.strands.list().find((candidate) => candidate.strandId === strandId);
+			if (!strand || !granted(strand)) {
+				throw new Error(`Extension ${JSON.stringify(id)} cannot reach strand ${strandId}: this node runs no strand of an app it was granted by that id`);
+			}
+			return strand;
+		};
+		return {
+			list: () => this.deps.strands.list().filter(granted),
+			claim: async (strandId, sApp) => {
+				const strand = reachable(strandId);
+				if (sApp.id !== strand.sAppId) {
+					throw new Error(`Extension ${JSON.stringify(id)} cannot claim strand ${strandId} with app ${sApp.id}: the strand is app ${strand.sAppId}'s`);
+				}
+				await this.deps.strands.claim(strandId, sApp, id);
+			},
+			database: async (strandId, options) => {
+				reachable(strandId);
+				return await this.deps.strands.database(strandId, options?.timeoutMs);
+			},
 		};
 	}
 

@@ -56,6 +56,16 @@ describe('extensions entry shape, checked with the rest of the file', () => {
     );
   });
 
+  it.each([
+    { case: 'false', strandAccess: false },
+    { case: 'an empty list', strandAccess: [] },
+    { case: 'a blank app id', strandAccess: [' '] },
+  ])('refuses a strand grant of $case, naming the key', ({ strandAccess }) => {
+    expect(() => validate([{ module: '@example/tasks', strandAccess }])).toThrow(
+      /extensions\[0\]\.strandAccess must be true \(every app's strands\) or a non-empty list of app ids/,
+    );
+  });
+
   // Absent and empty say the same thing for this key, unlike `network.publicPorts`, so neither is
   // refused and neither is a package.
   it('accepts an empty list, and loads nothing from it', async () => {
@@ -137,5 +147,21 @@ describe('loading the configured extension packages', () => {
     expect(entry?.module).toBe(module);
     expect(entry?.exports.definition.id).toBe('testnotifier');
     expect(entry?.options).toEqual(options);
+  });
+});
+
+describe('a strand grant reaching the node', () => {
+  it.each([
+    { case: 'every app', strandAccess: true as const },
+    { case: 'named apps', strandAccess: ['app.ledger'] },
+  ])('hands the grant for $case to the loaded package', async ({ strandAccess }) => {
+    const [entry] = await loadExtensions({ configFile: CONFIG_FILE, extensions: [{ module: './notifier.ts', options: NOTIFIER_OPTIONS, strandAccess }] });
+    expect(entry?.strandAccess).toEqual(strandAccess);
+  });
+
+  it('hands none for an entry without one', async () => {
+    const [entry] = await loadExtensions({ configFile: CONFIG_FILE, extensions: [{ module: './notifier.ts', options: NOTIFIER_OPTIONS }] });
+    expect(entry).toBeDefined();
+    expect(entry).not.toHaveProperty('strandAccess');
   });
 });
