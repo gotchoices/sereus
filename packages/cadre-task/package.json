@@ -21,6 +21,10 @@
 			"types": "./dist/schema.d.ts",
 			"import": "./dist/schema.js"
 		},
+		"./app-code": {
+			"types": "./dist/app-code.d.ts",
+			"import": "./dist/app-code.js"
+		},
 		"./node": {
 			"types": "./dist/node/index.d.ts",
 			"import": "./dist/node/index.js"

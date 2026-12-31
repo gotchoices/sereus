@@ -5313,6 +5313,7 @@ __metadata:
     "@noble/curves": "npm:^2.0.1"
     "@noble/hashes": "npm:^2.0.0"
     "@quereus/quereus": "npm:^6.6.0"
+    "@serfab/cadre-task": "workspace:^"
     "@types/node": "npm:^25.0.10"
     rimraf: "npm:^6.1.2"
     ses: "npm:^2.4.1"

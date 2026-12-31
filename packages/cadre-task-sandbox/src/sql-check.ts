@@ -8,29 +8,9 @@
  */
 import type { Statement, TableWatch, WriteScope } from '@quereus/quereus';
 import type { Statement as AstStatement } from '@quereus/quereus/parser';
+import { STATEMENT_KINDS, TABLE_ACTIONS, type SqlExposure, type StatementKind, type TableAction } from '@serfab/cadre-task/app-code';
 
-/** What the code may do to one exposed table. */
-export type TableAction = 'read' | 'insert' | 'update' | 'delete';
-
-/** The kinds of statement an exposure can allow. DDL, pragmas, transaction control and analysis never are. */
-export type StatementKind = 'select' | 'values' | 'insert' | 'update' | 'delete';
-
-export const TABLE_ACTIONS: readonly TableAction[] = ['read', 'insert', 'update', 'delete'];
-export const STATEMENT_KINDS: readonly StatementKind[] = ['select', 'values', 'insert', 'update', 'delete'];
-
-/** What a strand's database shows the code: the app chooses it, so nothing in it is fixed here. */
-export interface SqlExposure {
-	/**
-	 * The tables the code may reach, as `schema.name` or `name` for one in `main`, each with what
-	 * it may do there. A chit table a handler only adds to is `['read', 'insert']`. A view is
-	 * judged by the tables it reads, so those are the ones to list.
-	 */
-	readonly tables: Readonly<Record<string, readonly TableAction[]>>;
-	/** Functions allowed beyond {@link SAFE_FUNCTIONS}, such as a plugin's `digest` or `verify`. */
-	readonly functions?: readonly string[];
-	/** The kinds of statement allowed. Defaults to all of {@link STATEMENT_KINDS}. */
-	readonly statements?: readonly StatementKind[];
-}
+export { STATEMENT_KINDS, TABLE_ACTIONS, type SqlExposure, type StatementKind, type TableAction };
 
 /**
  * Functions any exposure allows: Quereus's built-ins that compute from their arguments. Left out
