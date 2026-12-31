@@ -85,7 +85,7 @@ answers. It is written for whoever implements it.
   and the person picks it in the platform's picker. The grant lasts until it is revoked; the app
   does not ask again.
 - **Which folder.** The app judges the picked folder by its `sereus-folder.json` marker, not its
-  name ([Checking the pick](#checking-the-pick)). The marker is a plain file, not a dotfile: the iOS
+  name ([Checking the pick](cadre-client-folder-access.md#checking-the-pick)). The marker is a plain file, not a dotfile: the iOS
   Files app and some Android providers hide or refuse names starting with a dot.
 - **Revoking from inside the app.** "Stop using the Sereus folder" deletes the app's own files,
   releases the grant (`releasePersistableUriPermission` on Android, the bookmark deleted on iOS, the
@@ -99,7 +99,7 @@ answers. It is written for whoever implements it.
     the app's storage removes it.
   - **iOS** has none either.
   - **Chromium** lists the grant under the site's settings, and asks again in every new session
-    anyway ([Web](#web)).
+    anyway ([Web](cadre-client-folder-access.md#web)).
 
   So an app always offers its own "Stop using" action.
 - **Remembered choices.** An app keeps, in its own node-local storage, what the person answered for
@@ -109,54 +109,13 @@ answers. It is written for whoever implements it.
 
 ## Where the folder is
 
-Every app must be given the same folder, and no app can see another app's grant. So cadre-client
-names one default folder and one default place on each platform, and every app's pick screen leads
-the person there. An expert may use a different folder for all their apps; the apps recognise it by
-its marker, so nothing depends on the name.
-
-**The name is `org.sereus`** (`SEREUS_FOLDER_NAME`), on every platform: reverse-DNS, so no other
-software is likely to use it, and plain enough to type in a picker's "New folder" box.
-
-| Platform | Default place | Who creates it |
-|---|---|---|
-| Android | `Documents/org.sereus` in the device's shared storage | The first app, without asking, where the platform allows it; else the person, in the picker |
-| iOS, iPadOS | `On My iPhone/org.sereus` (`On My iPad/…`) | The person, in the picker; an app cannot write outside its own container before the grant |
-| Web (desktop Chromium) | `Documents/org.sereus` | The person, in the picker |
-| A desktop app (no picker needed) | `~/Documents/org.sereus` | The app, directly |
-
-The default place is local on purpose: it keeps published secrets on the device
-([Limits](#limits-and-accepted-tradeoffs)). An expert who wants it synced picks a folder in iCloud
-Drive or another provider instead.
-
-### Guiding the pick
-
-The pick screen says where the folder is before it opens the picker, and opens the picker as close
-to it as the platform allows:
-
-- **Android:** the app first creates `Documents/org.sereus` and its marker if it is absent: a
-  MediaStore insert of the marker with relative path `Documents/org.sereus` creates the folder with
-  no permission (Android 10 and later). It then opens the tree picker at that folder
-  (`EXTRA_INITIAL_URI`), and the person taps "Use this folder" and "Allow". Where the folder cannot
-  be created first, the picker opens at `Documents` and the screen says "Create a folder named
-  org.sereus and choose it".
-- **iOS:** the picker cannot be pointed at "On My iPhone". The screen says: "Tap On My iPhone, then
-  org.sereus. If it is not there, tap New Folder and name it org.sereus." It offers a button that
-  copies the name.
-- **Web:** `showDirectoryPicker({ id: 'org.sereus', startIn: 'documents', mode: 'readwrite' })`,
-  with the same words as iOS.
-
-### Checking the pick
-
-| What the person picked | What the app does |
-|---|---|
-| A folder with a marker | Uses it. |
-| An empty folder named `org.sereus` | Writes the marker and uses it: the first app here. |
-| An empty folder of another name | Asks "Your other Sereus apps must use this same folder. Use it?", then writes the marker. The expert's path. |
-| A folder holding other files and no marker | Refuses: every Sereus app could read those files. Asks for an empty folder or the Sereus folder. |
-| A folder whose child `org.sereus` has a marker (the parent was picked) | Asks the person to pick the child instead, so the grant covers only the Sereus folder. |
-
-The marker holds `{ "format": "sereus-folder", "version": 1, "createdAt": … }`. An app that finds a
-marker of a version it does not know reads nothing and says the folder needs a newer version.
+The folder is `org-sereus` in a default place on each platform: `Documents/org-sereus` on Android and
+the web, `On My iPhone/org-sereus` on iOS. Every app's screens lead the person there, and an app
+recognises the folder by its marker, so an expert's other folder works for all their apps. Android
+creates the folder and opens the picker inside it; on iOS the person creates it in the picker,
+guided by steps the app keeps on screen above a part-height picker.
+[Getting access to the Sereus folder](cadre-client-folder-access.md) gives the name, the places,
+each platform's pick and the reasons for them, and the checks on what was picked.
 
 ## Layout
 
@@ -465,46 +424,11 @@ interface SharedFolderAccess {
 `create` must detect a provider that renamed the file (Android) and report it as an existing name, so
 the client moves to the next `seq`.
 
-### Android (`@serfab/cadre-rn`)
+### Each platform
 
-- **Pick:** `Intent.ACTION_OPEN_DOCUMENT_TREE` with `EXTRA_INITIAL_URI` at the default place, then
-  `takePersistableUriPermission` with read and write. Keep the tree URI in the node-local store.
-  Expo's `expo-file-system` legacy `StorageAccessFramework` (`requestDirectoryPermissionsAsync` with
-  an initial URI, `readDirectoryAsync`, `createFileAsync`, `deleteAsync`) covers the access.
-- **Creating the default folder** needs a MediaStore insert (`MediaStore.Files`, `RELATIVE_PATH`),
-  which Expo does not expose: a few lines of native code in the kit. On Android 9 and earlier the
-  person creates the folder in the picker.
-- **List:** a query on `DocumentsContract.buildChildDocumentsUriUsingTree` is much faster than
-  `DocumentFile.listFiles()`, which makes one query per file.
-- **Lost access:** the folder was deleted or moved, or the grant released; `open()` returns null and
-  the app offers to pick again.
-
-### iOS (`@serfab/cadre-rn`, a native module)
-
-- **Pick:** `UIDocumentPickerViewController(forOpeningContentTypes: [.folder])`, after the guiding
-  screen ([Guiding the pick](#guiding-the-pick)). Inside
-  `startAccessingSecurityScopedResource()`, make a bookmark with `bookmarkData(options: [])` and keep
-  it. `.withSecurityScope` is macOS only; on iOS the picker's URL already carries its scope.
-- **Open:** resolve the bookmark; when `bookmarkDataIsStale` is true, make and keep a new one. Every
-  read and write runs between `startAccessingSecurityScopedResource()` and its stop, under
-  `NSFileCoordinator`.
-- **iCloud Drive:** a file another device wrote may be a placeholder not yet downloaded. The module
-  starts the download (`startDownloadingUbiquitousItem`) and reports the file as absent until it is
-  there. "On My iPhone" avoids this and keeps the keys on the device, so the pick screen suggests
-  it.
-- **No expo module covers persistent folder bookmarks,** so the kit ships a small native module, as
-  it does for Noise crypto.
-
-### Web
-
-- **Chromium on the desktop:** the File System Access API. `showDirectoryPicker({ id: 'org.sereus', startIn: 'documents', mode: 'readwrite' })`,
-  the handle kept in IndexedDB. The permission must be confirmed again in each new session
-  (`requestPermission`, from a user gesture), so the app shows "Reconnect the Sereus folder" rather
-  than scanning silently.
-- **Web apps of different origins, and a desktop web app and a native app on the same computer,**
-  share one folder this way: each holds its own handle to the same directory.
-- **Not available:** Safari, Firefox and every mobile browser. The origin-private file system is per
-  origin, which defeats the purpose. A web app there uses links and pasted text, as today.
+`@serfab/cadre-rn` supplies the interface on Android and iOS with one small native module, and a
+web app uses the File System Access API on desktop Chromium only
+([Platform code](cadre-client-folder-access.md#platform-code)).
 
 ### Desktop and servers
 
@@ -587,9 +511,12 @@ interface SharedFolderModel {
 When this is built, [the adopter guide](../../packages/cadre-client/docs/adopting.md) gains a section **The Sereus folder**, in the form of its others:
 
 - **When:** the app should find the person's other Sereus apps, cadre and settings, or offer its own.
-- **Permission:** the offer to use the folder; the guiding screen with each platform's words for
-  finding `org.sereus`; the pick and its checks; "Stop using the Sereus folder"; a lost or
-  reconnect state (`state`). Every app uses the same words, so the person learns them once.
+- **Permission:** the offer to use the folder; the guide screen and, on iOS, the panel shown above
+  the part-height picker, with the words and reasons in
+  [Getting access to the Sereus folder](cadre-client-folder-access.md); the pick and its checks;
+  "Stop using the Sereus folder"; a lost or reconnect state (`state`). The example screen in
+  `examples/` carries the same words, so every app says the same thing and the person learns the
+  steps once.
 - **First launch:** the cadres found, "Join this cadre", the password prompt, and the instruction or
   the request button when there is no grant.
 - **Let other apps join:** the action, for how long, the password, stop, who joined.
@@ -637,12 +564,14 @@ Section 2 (creating the client) gains `sharedFolder(access, choices)`, and the c
 
 ## Implementation notes
 
-- **First step: prove folder access in React Native.** Choose how the kit gets iOS folder access
-  with a bookmark (a community picker library or the kit's own native module) and the Android
-  MediaStore insert, then prove the whole pick in a throwaway Expo app outside every repository:
-  two builds under two bundle ids, each picking `org.sereus`, writing a file, and seeing the
-  other's after a relaunch. Simulator and emulator first; a real phone for iCloud Drive, provider
-  apps and a reboot.
+- **Start from the probe.** A throwaway Expo app, kept outside the repository, proved the pick on
+  both platforms ([What has been checked](cadre-client-folder-access.md#what-has-been-checked)). Its
+  native module (Kotlin and Swift) is the starting point for the kit's, and its guide screen for
+  the examples. Then check the remaining items on real phones.
+- **Building with Xcode 16.4:** Expo SDK 55 and later need a newer Xcode (Swift 6.2). A shell
+  profile that changes directory breaks Expo's `[Expo] Configure project` build phase, which runs
+  in a login shell. Keep `xcodebuild`'s derived data outside `ios/`, where `pod install` would
+  otherwise read the built `Info.plist` files and fail.
 - **Repository rules:** read `AGENTS.md`. In particular: think cross-platform; no hand-rolled
   parsers (JSON only, and the platform's `URL`); small single-purpose functions.
 - **Files likely to change:**
