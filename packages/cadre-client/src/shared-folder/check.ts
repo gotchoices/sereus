@@ -25,8 +25,8 @@ export type PickCheck =
 
 /** The folder's marker version, or undefined when it has none. */
 async function markerVersion(folder: SharedFolder, kind: string): Promise<number | undefined> {
-	const bytes = await folder.read(kind, SEREUS_FOLDER_MARKER, 4096);
-	return bytes ? parseMarker(new TextDecoder().decode(bytes))?.version : undefined;
+	const text = await folder.read(kind, SEREUS_FOLDER_MARKER, 4096);
+	return text === null ? undefined : parseMarker(text)?.version;
 }
 
 /** What the picked folder is, and so what the app does with it. */
@@ -41,5 +41,5 @@ export async function checkPick(folder: SharedFolder): Promise<PickCheck> {
 /** Make the folder the Sereus folder. A marker another app wrote meanwhile is left as it is. */
 export async function writeMarker(folder: SharedFolder, now: number): Promise<void> {
 	const marker: FolderMarker = { format: 'sereus-folder', version: 1, createdAt: now };
-	await folder.create('', SEREUS_FOLDER_MARKER, new TextEncoder().encode(JSON.stringify(marker)));
+	await folder.create('', SEREUS_FOLDER_MARKER, JSON.stringify(marker));
 }

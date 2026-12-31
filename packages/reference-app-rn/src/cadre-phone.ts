@@ -68,7 +68,10 @@ import { buildNoiseCrypto, type NoiseCryptoMode } from '@serfab/cadre-rn/noise-c
 import { AppRecommendationStore, LinkRequestStore, type SereusApp } from '@serfab/cadre-rn/app-link';
 import { providerTokensSlot, rentalStore, type ProviderTokensSlot } from '@serfab/cadre-rn/provider';
 import { unfinishedActionsStore } from '@serfab/cadre-client';
-import { createCadreClient, edgeNodeHost } from '@serfab/cadre-client/sereus';
+import { createCadreClient, createClientSharedFolder, edgeNodeHost } from '@serfab/cadre-client/sereus';
+import { createNativeFolderAccess } from '@serfab/cadre-rn/shared-folder';
+import * as Application from 'expo-application';
+import { Platform } from 'react-native';
 import { defaultNoiseCryptoMode } from './noise-crypto-config';
 import { NODE_LOCAL_DB_NAME, NODE_LOCAL_KV_PREFIX, START_OPTIONS_KV_KEY, STORAGE_PREFIX } from './node-local-names';
 import { QueuedMessageRecord } from './queued-messages';
@@ -281,8 +284,40 @@ export const rentals = rentalStore(phone.nodeLocalRecords());
  */
 export const queuedMessages = new QueuedMessageRecord(phone.nodeLocalRecords());
 
+/** The cadre client over this phone's node, for the stores and the Sereus folder below. */
+const cadreClient = createCadreClient(edgeNodeHost(phone));
+
 /** Everything this phone was asked to do that the cadre's other machines do not hold yet, from which the strand list marks a new strand. */
-export const unfinishedActions = unfinishedActionsStore(createCadreClient(edgeNodeHost(phone)));
+export const unfinishedActions = unfinishedActionsStore(cadreClient);
+
+/** The scheme other apps open this one by: the config's first. */
+function appScheme(): string | undefined {
+  const scheme = Constants.expoConfig?.scheme;
+  return Array.isArray(scheme) ? scheme[0] : scheme;
+}
+
+/**
+ * The Sereus folder, where the Sereus apps on this phone find each other and the person's cadre
+ * (docs/design/cadre-client-shared-folder.md). The person's answers to what it offers are kept in the
+ * secure store under one key: small, and nothing secret.
+ */
+export const sereusFolder = createClientSharedFolder(cadreClient, {
+  access: createNativeFolderAccess(),
+  app: {
+    id: Application.applicationId ?? 'org.gotchoices.sereus.chat',
+    name: Constants.expoConfig?.name ?? 'Sereus P2P Chat',
+    platform: Platform.OS,
+    ...(appScheme() ? { scheme: appScheme() } : {}),
+  },
+  answers: ['join-request-link'],
+  choices: {
+    load: async () => (await SecureStore.getItemAsync('sereus-folder-choices')) ?? undefined,
+    save: (text) => SecureStore.setItemAsync('sereus-folder-choices', text),
+  },
+});
+
+/** Re-read the cadre and rewrite this app's entries in the Sereus folder when the cadre changes. */
+cadreClient.changes.cadre(() => { void sereusFolder.refresh(); });
 
 /**
  * Where this app keeps its tokens for the provider `providerId`: the secure store, ungated, with the

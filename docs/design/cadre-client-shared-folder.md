@@ -407,7 +407,8 @@ Each platform supplies two small objects (`SharedFolder` and `SharedFolderAccess
 `src/shared-folder/folder.ts`):
 
 - **The folder:** its name; list, read, create and remove files in one kind's subfolder, `''` being the
-  folder itself. `create` reports a taken name as false, including when the provider stored the file
+  folder itself. Files pass as text, since every file in the folder is UTF-8 JSON; no layer converts
+  to bytes, so the folder code needs no `TextEncoder` (Hermes has no `TextDecoder`). `create` reports a taken name as false, including when the provider stored the file
   under another name (Android's `… (1).json`), so the client moves to the next `seq`.
 - **The access:** open the kept access, or say why there is none (`none`, `lost`, or `reconnect` on the
   web); create the default folder where the platform allows it; open the picker; release the access.

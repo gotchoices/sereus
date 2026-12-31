@@ -15,6 +15,12 @@
 // under `<queries>`. iOS: the same schemes are listed in LSApplicationQueriesSchemes. On both,
 // that lets `canOpenURL` report which known apps are installed.
 //
+// iOS: React Native 0.83 and earlier ship glog's headers as a module, and react-native-nitro-modules
+// (react-native-quick-crypto's dependency) then fails to build with "import of module
+// 'glog.glog.log_severity' appears within namespace 'google'" (margelo/nitro#1573). The plugin adds a
+// Podfile post_install step that makes those headers textual. A bare app adds the same step to its
+// own Podfile (README → "iOS: glog headers").
+//
 // CommonJS because Expo loads config plugins with require(). It imports nothing from Expo
 // at load time, as metro/index.cjs imports nothing from metro: the kit does not install
 // Expo, so Expo's helpers are resolved from the app's own project root when the plugin runs.
@@ -37,6 +43,7 @@ const { createRequire } = require('node:module');
  * @typedef {{ manifest: { queries?: ManifestQuery[], [key: string]: unknown } }} AndroidManifest
  * @typedef {ExpoConfig & { modResults: AndroidManifest }} AndroidManifestModConfig
  * @typedef {ExpoConfig & { modResults: Record<string, unknown> }} InfoPlistModConfig
+ * @typedef {ExpoConfig & { modResults: { contents: string } }} PodfileModConfig
  * @typedef {{
  * 	withAndroidManifest: (
  * 		config: ExpoConfig,
@@ -45,6 +52,10 @@ const { createRequire } = require('node:module');
  * 	withInfoPlist: (
  * 		config: ExpoConfig,
  * 		action: (config: InfoPlistModConfig) => InfoPlistModConfig,
+ * 	) => ExpoConfig,
+ * 	withPodfile: (
+ * 		config: ExpoConfig,
+ * 		action: (config: PodfileModConfig) => PodfileModConfig,
  * 	) => ExpoConfig,
  * 	AndroidConfig: {
  * 		Manifest: {
@@ -97,9 +108,70 @@ function withCadre(config, props) {
 	const appLinks = appLinksOption(props);
 	const plugins = appConfigPlugins(config);
 	const withCleartext = withAndroidCleartextWebSocket(config, plugins);
-	return appLinks ? withAppLinks(withCleartext, plugins, appLinks) : withCleartext;
+	const withGlog = needsGlogHook(config) ? withGlogModulemap(withCleartext, plugins) : withCleartext;
+	return appLinks ? withAppLinks(withGlog, plugins, appLinks) : withGlog;
 }
 withCadre.KNOWN_SEREUS_APPS = KNOWN_SEREUS_APPS;
+
+/** Marks the step in the Podfile, so a second prebuild does not add it again. */
+const GLOG_HOOK_MARK = '@serfab/cadre-rn: textual glog headers';
+
+/** The post_install step: glog's modulemap rewritten with every header textual (margelo/nitro#1573). */
+const GLOG_HOOK = `
+    # ${GLOG_HOOK_MARK} (margelo/nitro#1573). React Native 0.84+ ships them textual.
+    glog_modulemap = File.join(installer.sandbox.public_headers.root, 'glog', 'glog.modulemap')
+    if File.exist?(glog_modulemap)
+      File.delete(glog_modulemap)
+      File.write(glog_modulemap, <<~MODULEMAP)
+        module glog {
+          textual header "glog/log_severity.h"
+          textual header "glog/logging.h"
+          textual header "glog/raw_logging.h"
+          textual header "glog/stl_logging.h"
+          textual header "glog/vlog_is_on.h"
+          export *
+        }
+      MODULEMAP
+    end
+`;
+
+/**
+ * The Podfile with the glog step added after `react_native_post_install(…)`; unchanged when the step
+ * is there already, or when the Podfile has no such call to follow.
+ *
+ * @param {string} podfile
+ * @returns {string}
+ */
+function addGlogModulemapHook(podfile) {
+	if (podfile.includes(GLOG_HOOK_MARK)) return podfile;
+	return podfile.replace(/(\n[ \t]*react_native_post_install\([\s\S]*?\n[ \t]*\)[ \t]*\n)/, `$1${GLOG_HOOK}`);
+}
+withCadre.addGlogModulemapHook = addGlogModulemapHook;
+
+/**
+ * Whether the app's React Native still ships glog's headers as a module: 0.83 and earlier.
+ *
+ * @param {ExpoConfig} config
+ * @returns {boolean}
+ */
+function needsGlogHook(config) {
+	const projectRoot = /** @type {string} */ (config._internal?.projectRoot);
+	const { version } = createRequire(path.join(projectRoot, 'package.json'))('react-native/package.json');
+	const [major, minor] = String(version).split('.').map(Number);
+	return major === 0 && minor <= 83;
+}
+
+/**
+ * @param {ExpoConfig} config
+ * @param {ConfigPlugins} plugins
+ * @returns {ExpoConfig}
+ */
+function withGlogModulemap(config, { withPodfile }) {
+	return withPodfile(config, (modConfig) => {
+		modConfig.modResults.contents = addGlogModulemapHook(modConfig.modResults.contents);
+		return modConfig;
+	});
+}
 
 /**
  * Sets `android:usesCleartextTraffic="true"` on the app's `<application>` element, so

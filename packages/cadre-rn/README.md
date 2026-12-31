@@ -25,6 +25,7 @@ React Native links native code only for an app's own direct dependencies, so the
 | `/lifecycle`, `/node-local`, `/key-store` | `@serfab/cadre-core` (and `@serfab/cadre-client` for `/lifecycle`); the secure-store module for the last two |
 | `/app-link` (deprecated: re-exports `@serfab/cadre-client/app-link`) | `@serfab/cadre-client`, and the config plugin's `appLinks` option |
 | `/provider` | `@serfab/cadre-core`, and `expo-web-browser` or the bare app's own in-app browser |
+| `/shared-folder` | `@serfab/cadre-client`. Its native code is the kit's own, autolinked, so adding the kit needs a native rebuild |
 | `/boot-check` | Nothing beyond `react-native` |
 | `/metro`, the config plugin | Nothing |
 
@@ -90,6 +91,7 @@ After a native rebuild, a first launch ends with `phone.status.state` at `runnin
 | `@serfab/cadre-rn/lifecycle` | `phoneNodeLifecycle(phone)`; `createBackgroundRunner` re-exported from `@serfab/cadre-client/lifecycle` (deprecated here) |
 | `@serfab/cadre-rn/app-link` | Deprecated: re-exports `@serfab/cadre-client/app-link` (link builders and parser, the response codec, `installedSereusApps`, `LinkRequestStore`, `AppRecommendationStore`) |
 | `@serfab/cadre-rn/provider` | `signInWithProvider`, `providerTokensSlot`, `rentalStore` |
+| `@serfab/cadre-rn/shared-folder` | `createNativeFolderAccess()`: the Sereus folder's `SharedFolderAccess` over the kit's native module; `folderAccessOver(native)` for tests |
 | `@serfab/cadre-rn/key-store` | `SecureStoreKeyStore`: cadre-core's `KeyStore` over the platform secure store |
 | `@serfab/cadre-rn/node-local` | `secureStoreSlot`, `kvStoreSlot` and the record keys, for cadre-core's node-local stores |
 | `@serfab/cadre-rn/noise-crypto` | `buildNoiseCrypto(mode)`, `NoiseCryptoMode`, `DEFAULT_NOISE_CRYPTO_MODE` |
@@ -431,6 +433,29 @@ const result = await rentNode(phone.node!, client);
 
 cadre-core's `rentNode` persists nothing. An app records the container when the provider creates it (`finished: false`), marks it finished when `rentNode` or `finishRental` returns, and on its next launch offers to finish any record still unfinished, as `recordingClient` in `packages/reference-app-rn/src/rentals.ts` does.
 
+## Sereus folder
+
+The folder the Sereus apps on one device share, for finding each other, the person's cadre and the
+settings the person publishes ([design](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-shared-folder.md)).
+The kit supplies the platform half: the picker, the kept access, and file access in the folder
+([how each platform picks it](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-folder-access.md)).
+
+```ts
+import { createClientSharedFolder } from '@serfab/cadre-client/sereus';
+import { createNativeFolderAccess } from '@serfab/cadre-rn/shared-folder';
+
+export const sereusFolder = createClientSharedFolder(cadreClient, {
+	access: createNativeFolderAccess(),
+	app: { id: 'org.example.health', name: 'Health', scheme: 'health', platform: Platform.OS },
+	choices: { load: () => storage.get('sereus-folder-choices'), save: (text) => storage.set('sereus-folder-choices', text) },
+});
+cadreClient.changes.cadre(() => { void sereusFolder.refresh(); });  // and on start and return to the foreground
+```
+
+- **Android** creates `Documents/org-sereus` without asking and opens the folder picker inside it.
+- **iOS** shows the picker as a part-height sheet, leaving the top of the app's screen for the steps.
+- **No permission or plist entry is needed** on either platform.
+
 ## Key store and node-local records
 
 These two subpaths are for an app that builds its node without `createPhoneNode`, which wires all of this itself.
@@ -487,13 +512,40 @@ An Expo app lists the kit under `plugins` in `app.json`. At prebuild the plugin 
 - **Against another plugin, the one listed first wins**, as with `expo-build-properties`' `android.usesCleartextTraffic`, because Expo runs manifest changes in reverse order of the list.
 - **A network security config takes precedence.** Android follows an `android:networkSecurityConfig` file over the manifest flag, so an app whose file forbids cleartext must permit it there. The plugin does not edit that file.
 
-The plugin changes nothing on iOS, and installs nothing from Expo: it resolves `expo/config-plugins` from the app's project root.
+On iOS, with React Native 0.83 or earlier, the plugin adds a `post_install` step to the Podfile that
+makes glog's headers textual. Without it, `react-native-nitro-modules` fails to build with "import of
+module 'glog.glog.log_severity' appears within namespace 'google'" ([margelo/nitro#1573](https://github.com/margelo/nitro/issues/1573));
+React Native 0.84 fixes this itself.
+
+The plugin installs nothing from Expo: it resolves `expo/config-plugins` from the app's project root.
 
 A bare React Native app, with no prebuild, adds the attribute by hand:
 
 ```xml
 <!-- android/app/src/main/AndroidManifest.xml -->
 <application android:usesCleartextTraffic="true" ...>
+```
+
+### iOS: glog headers
+
+A bare app on React Native 0.83 or earlier adds the step to `post_install` in its own Podfile, after
+`react_native_post_install(…)`:
+
+```ruby
+glog_modulemap = File.join(installer.sandbox.public_headers.root, 'glog', 'glog.modulemap')
+if File.exist?(glog_modulemap)
+  File.delete(glog_modulemap)
+  File.write(glog_modulemap, <<~MODULEMAP)
+    module glog {
+      textual header "glog/log_severity.h"
+      textual header "glog/logging.h"
+      textual header "glog/raw_logging.h"
+      textual header "glog/stl_logging.h"
+      textual header "glog/vlog_is_on.h"
+      export *
+    }
+  MODULEMAP
+end
 ```
 
 ### `appLinks`: links between Sereus apps
@@ -543,6 +595,8 @@ The LevelDB names are the defaults (`DEFAULT_PHONE_NODE_NAMES`), which the `name
 | Secure store | keys under `sereus.ks.` | The identity, the owner key, joined-strand and strand-move records |
 | Secure store | `sereus.anchor.<party>` | The party's trusted-owner anchor |
 | Secure store | `sereus.provider-tokens.<provider>` | One provider's tokens |
+| iOS `UserDefaults` | `org.sereus.folder.bookmark` | The Sereus folder's bookmark |
+| Android shared preferences | `org.sereus.folder` | The Sereus folder's tree URI (its grant is the system's) |
 | LevelDB | `sereus-node-local` | The saved start and the other node-local records |
 | LevelDB | `sereus-<scope>` | One per storage scope — the control database and each strand — holding that scope's blocks, its node-local records, its blob pieces and, for a strand, its offline queue |
 

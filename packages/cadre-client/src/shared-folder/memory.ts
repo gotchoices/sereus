@@ -15,6 +15,16 @@ export interface MemoryFolder extends SharedFolder {
 
 const pathOf = (kind: string, name: string) => (kind ? `${kind}/${name}` : name);
 
+/** How many bytes a string takes as UTF-8, for the read limit. */
+function utf8Length(text: string): number {
+	let bytes = 0;
+	for (const ch of text) {
+		const cp = ch.codePointAt(0) ?? 0;
+		bytes += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+	}
+	return bytes;
+}
+
 /** A renamed copy's name: `a.b.json` to `a.b (1).json`. */
 const renamed = (name: string) => name.replace(/(\.[^.]*)?$/, ' (1)$1');
 
@@ -33,11 +43,9 @@ export function createMemoryFolder(name = 'org-sereus'): MemoryFolder {
 		async read(kind, fileName, maxBytes) {
 			const text = files.get(pathOf(kind, fileName));
 			if (text === undefined) return null;
-			const bytes = new TextEncoder().encode(text);
-			return bytes.length > maxBytes ? null : bytes;
+			return utf8Length(text) > maxBytes ? null : text;
 		},
-		async create(kind, fileName, data) {
-			const text = new TextDecoder().decode(data);
+		async create(kind, fileName, text) {
 			if (!files.has(pathOf(kind, fileName))) {
 				files.set(pathOf(kind, fileName), text);
 				return true;

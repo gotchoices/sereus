@@ -1,7 +1,7 @@
 /**
  * Root layout — Expo Router tab navigator.
  *
- * Two tabs: Chat (index) and Settings.
+ * Three tabs: Chat (index), the Sereus folder, and Settings.
  */
 
 import { Tabs } from 'expo-router';
@@ -29,6 +29,16 @@ export default function RootLayout() {
             tabBarLabel: 'Chat',
             tabBarIcon: ({ color, size }) => (
               <Ionicons name="chatbubble-outline" size={size} color={color} />
+            ),
+          }}
+        />
+        <Tabs.Screen
+          name="sereus-folder"
+          options={{
+            title: 'Sereus folder',
+            tabBarLabel: 'Folder',
+            tabBarIcon: ({ color, size }) => (
+              <Ionicons name="folder-outline" size={size} color={color} />
             ),
           }}
         />

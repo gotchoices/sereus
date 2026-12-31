@@ -5248,6 +5248,7 @@ __metadata:
     buffer: "npm:^6.0.3"
     event-target-polyfill: "npm:^0.0.4"
     metro-resolver: "npm:0.82.5"
+    react-native: "npm:0.79.6"
     react-native-quick-crypto: "npm:^1.1.7"
     readable-stream: "npm:^4.7.0"
     rimraf: "npm:^6.1.2"

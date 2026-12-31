@@ -8,19 +8,22 @@
 import { MAX_ENTRY_BYTES, parseEntry, type FolderEntry } from './entries.js';
 import { entryFileName, parseEntryFileName, type EntryName } from './names.js';
 
-/** The folder as a platform gives it: files in one kind's subfolder; `''` is the folder itself. */
+/**
+ * The folder as a platform gives it: files in one kind's subfolder; `''` is the folder itself. Files
+ * pass as text: every file in the folder is UTF-8 JSON, so no layer needs bytes.
+ */
 export interface SharedFolder {
 	/** The folder's own name, as the person sees it. */
 	readonly name: string;
 	/** File names in one kind's subfolder; empty when the subfolder does not exist. */
 	list(kind: string): Promise<string[]>;
-	/** A file's bytes, or null when it is gone since the list or larger than `maxBytes`. */
-	read(kind: string, name: string, maxBytes: number): Promise<Uint8Array | null>;
+	/** A file's text (UTF-8), or null when it is gone since the list or larger than `maxBytes` bytes. */
+	read(kind: string, name: string, maxBytes: number): Promise<string | null>;
 	/**
 	 * Create a new file, making the kind's subfolder when needed. False when the name is taken,
 	 * including when the provider stored the file under another name (Android's `… (1).json`).
 	 */
-	create(kind: string, name: string, data: Uint8Array): Promise<boolean>;
+	create(kind: string, name: string, text: string): Promise<boolean>;
 	remove(kind: string, name: string): Promise<void>;
 }
 
@@ -73,9 +76,9 @@ async function groupedNames(folder: SharedFolder, kind: string): Promise<EntryNa
 /** The newest file of one group that reads and parses, falling back to older ones. */
 async function newestParsed(folder: SharedFolder, kind: string, group: EntryName[], now: number): Promise<ReadEntry | undefined> {
 	for (const name of group) {
-		const bytes = await folder.read(kind, entryFileName(kind, name), MAX_ENTRY_BYTES);
-		if (!bytes) continue;
-		const entry = parseEntry(kind, new TextDecoder().decode(bytes), now);
+		const text = await folder.read(kind, entryFileName(kind, name), MAX_ENTRY_BYTES);
+		if (text === null) continue;
+		const entry = parseEntry(kind, text, now);
 		if (entry) return { name, entry };
 	}
 	return undefined;
@@ -106,10 +109,10 @@ async function removeNames(folder: SharedFolder, kind: string, names: EntryName[
  */
 export async function writeEntry(folder: SharedFolder, kind: string, id: string, writer: string, entry: FolderEntry): Promise<number> {
 	const older = await ownNames(folder, kind, id, writer);
-	const data = new TextEncoder().encode(JSON.stringify(entry));
+	const text = JSON.stringify(entry);
 	let seq = Math.max(0, ...older.map(n => n.seq)) + 1;
 	for (let attempt = 0; attempt < MAX_CREATE_ATTEMPTS; attempt++, seq++) {
-		if (await folder.create(kind, entryFileName(kind, { id, writer, seq }), data)) {
+		if (await folder.create(kind, entryFileName(kind, { id, writer, seq }), text)) {
 			await removeNames(folder, kind, older);
 			return seq;
 		}

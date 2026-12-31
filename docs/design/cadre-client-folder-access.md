@@ -153,6 +153,17 @@ Checked with two apps under different bundle ids, on the iOS 18.5 simulator and 
 - iOS shows the picker as a part-height sheet with the app's screen above it usable and scrolling;
 - a dotted name brings up the extension prompt on iOS.
 
+cadre-rn's native module, through `createNativeFolderAccess` and the cadre-client model, was checked
+with two apps in a bare React Native 0.82 app on the Android emulator: the default folder created, the
+picker inside it, the grant kept across a reinstall and a force-stop, each app reading the other's
+entries and published settings, and "Stop using" deleting only the leaving app's files. On iOS it
+builds and starts in the reference app (React Native 0.79).
+
+Two build constraints came out of it. A native call named `create` clashes with the generated C++
+base class, which React Native 0.82 builds with `-Werror`, so the calls end in `File`. And React Native
+0.83 or earlier with `react-native-nitro-modules` 0.37 needs glog's headers made textual
+(margelo/nitro#1573), which cadre-rn's config plugin does for an Expo app.
+
 The two apps shared nothing that only one developer's apps share: no App Group or Keychain group,
 each its own grant and bookmark, and the iOS builds unsigned. The simulator does not enforce the app
 sandbox as a phone does, though, so it shows the picker and bookmark work, not that an app without a
