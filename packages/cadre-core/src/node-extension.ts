@@ -27,7 +27,8 @@
  *
  *  - **No owner signer and no `signOwner`.** A package that could mint an owner approval under
  *    `Ext.<id>` would be acting as the person. An operator's choice to install a package is not
- *    the party's choice to let it sign for them.
+ *    the party's choice to let it sign for them. It can read the owner keys, to check an approval
+ *    an owner's device stored on a row.
  *  - **No `CadreControl` handle.** The extension `Database` cannot see the control tables at all —
  *    the composition drops them from its catalog (docs/cadre/extensions.md → "What an extension
  *    is").
@@ -111,6 +112,12 @@ export interface NodeExtensionContext {
 	readonly database: Database;
 	/** The extension handle's write queue, so a package can report what is still waiting. */
 	readonly offline: ExtensionHandle['offline'];
+	/**
+	 * The party's live owner keys, as `ExtensionHandle.ownerKeys`: what a package checks an owner
+	 * approval stored on one of its rows against (`buildExtensionApprovalMessage` gives the signed
+	 * bytes; docs/cadre/extensions.md → "The trust boundary").
+	 */
+	ownerKeys(): Promise<ReadonlySet<string>>;
 	/** This package's own slice of the node's local key-value store: node-local, never replicated. */
 	readonly local: NodeExtensionLocalStore;
 	/**

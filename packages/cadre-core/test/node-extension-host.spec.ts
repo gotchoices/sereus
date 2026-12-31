@@ -119,7 +119,7 @@ function fakeNode(): FakeNode {
 			order.push(`open:${def.id}`);
 			// The handle is a pass-through: the host hands `database` and `offline` to the package
 			// and reads neither.
-			return { id: def.id, schemaVersion: def.schemaVersion, database: {} as Database } as ExtensionHandle;
+			return { id: def.id, schemaVersion: def.schemaVersion, database: {} as Database, ownerKeys: async () => new Set(['owner-key-a']) } as unknown as ExtensionHandle;
 		},
 		registerRelease: (id, release) => {
 			releases.set(id, release);
@@ -475,7 +475,7 @@ describe('when a loaded extension package may act for the party', () => {
 	});
 });
 
-describe('a package\'s strand access', () => {
+describe('the party\'s data a package context reaches beyond its own tables', () => {
 	const sApp = (id: string): SAppConfig => ({ id, version: '1', schemaVersion: 1, schema: 'table Note (Id text primary key);' });
 
 	async function started(node: FakeNode, entry: NodeExtensionEntry): Promise<{ host: NodeExtensionHost; context: NodeExtensionContext }> {
@@ -486,6 +486,14 @@ describe('a package\'s strand access', () => {
 		await host.runActivationPass('spec');
 		return { host, context: context! };
 	}
+
+	it('lets any package read the owner keys, to check an approval stored on a row', async () => {
+		const node = fakeNode();
+		const { host, context } = await started(node, fakeEntry('tasks'));
+		expect(await context.ownerKeys()).toEqual(new Set(['owner-key-a']));
+		expect(context).not.toHaveProperty('signOwner');
+		await host.stop();
+	});
 
 	it('is absent unless the operator granted it', async () => {
 		const node = fakeNode();
