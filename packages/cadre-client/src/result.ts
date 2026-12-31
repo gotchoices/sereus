@@ -37,13 +37,15 @@ export type CadreErrorKind =
 	| 'notifier-unreachable'
 	/** What was asked for is not there (a cadron no record names). */
 	| 'not-found'
+	/** The Sereus folder cannot be used. `reason`: `no-access` (never picked), `lost`, `reconnect` (the web asks again), `write-failed`. */
+	| 'folder-unavailable'
 	/** Anything else. */
 	| 'unexpected';
 
 const KINDS: Record<CadreErrorKind, true> = {
 	'unreachable': true, 'unavailable': true, 'invalid-node-code': true, 'node-unreachable': true,
 	'claim-refused': true, 'claim-failed': true, 'removal-refused': true, 'invalid-address': true, 'not-supported': true,
-	'invalid-notifier': true, 'notifier-unreachable': true, 'not-found': true, 'unexpected': true,
+	'invalid-notifier': true, 'notifier-unreachable': true, 'not-found': true, 'folder-unavailable': true, 'unexpected': true,
 };
 /** Every kind, for catalogs and tools that must cover them all. */
 export const CADRE_ERROR_KINDS = Object.keys(KINDS) as readonly CadreErrorKind[];

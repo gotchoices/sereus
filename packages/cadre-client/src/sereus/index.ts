@@ -7,3 +7,4 @@ export * from './node-code.js';
 export * from './client.js';
 export * from './edge-host.js';
 export { createExtensionNotifierBackend, type ExtensionNotifierBackend, type ExtensionNotifierBackendOptions } from './notifier-backend.js';
+export { createClientSharedFolder, selfFactsOf, type ClientSharedFolderOptions, type FolderAppIdentity } from './shared-folder.js';

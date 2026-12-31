@@ -29,6 +29,10 @@
 			"types": "./dist/lifecycle/index.d.ts",
 			"import": "./dist/lifecycle/index.js"
 		},
+		"./shared-folder": {
+			"types": "./dist/shared-folder/index.d.ts",
+			"import": "./dist/shared-folder/index.js"
+		},
 		"./package.json": "./package.json"
 	},
 	"repository": {

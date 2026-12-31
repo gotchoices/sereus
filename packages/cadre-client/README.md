@@ -25,6 +25,9 @@ a sereus clone before a release:
   answer to each other by link, and recommending an app.
 - **`@serfab/cadre-client/lifecycle`**: `createBackgroundRunner`, hibernating the node in the
   background and resuming it on return.
+- **`@serfab/cadre-client/shared-folder`**: the Sereus folder, where Sereus apps on one device find
+  each other, the person's cadre and published settings. Loads no stack code; platform adapters are
+  not built yet ([design](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-shared-folder.md)).
 
 ## Quick start
 

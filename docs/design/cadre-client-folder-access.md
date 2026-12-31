@@ -153,9 +153,16 @@ Checked with two apps under different bundle ids, on the iOS 18.5 simulator and 
 - iOS shows the picker as a part-height sheet with the app's screen above it usable and scrolling;
 - a dotted name brings up the extension prompt on iOS.
 
-**Not yet checked,** on real phones: iCloud Drive placeholders, provider apps, access after a reboot
-and after an app update, iPad layout, iOS 15's `.medium` sheet, and manufacturers' own Android
-pickers.
+The two apps shared nothing that only one developer's apps share: no App Group or Keychain group,
+each its own grant and bookmark, and the iOS builds unsigned. The simulator does not enforce the app
+sandbox as a phone does, though, so it shows the picker and bookmark work, not that an app without a
+grant is refused.
+
+**Not yet checked,** on real phones: the iOS sandbox refusing an app with no grant; apps from
+different developers (a shipping app that opens folders the same way, such as Working Copy, reading
+what a Sereus app wrote, and the reverse); iCloud Drive placeholders; provider apps; access after a
+reboot and after an app update; iPad layout; iOS 15's `.medium` sheet; and manufacturers' own
+Android pickers.
 
 ## Example screen
 

@@ -1,7 +1,10 @@
 # Apps sharing a folder
 
-Design, not built. Nothing here is implemented yet; when a part is built, its description moves to
-the package's documentation and leaves this file.
+Design, partly built. The folder core is in `@serfab/cadre-client/shared-folder`
+(`packages/cadre-client/src/shared-folder/`) and its wiring to a running client in
+`src/sereus/shared-folder.ts`; their source comments own the signatures. Not built: the platform
+adapters in `@serfab/cadre-rn`, letting other apps join, and the example screens. Once an app can use
+the folder, each built part's description moves to the package's documentation and leaves this file.
 
 An implementation spec for `@serfab/cadre-client` and the platform kits: one folder on the device,
 the **Sereus folder**, that any Sereus app may use once the person lets it in. Apps keep entries
@@ -400,29 +403,17 @@ Reloading settings does not bring back the app's cadre membership or owner key; 
 
 ### The interface the client needs
 
-```ts
-interface SharedFolder {
-	/** File names in one kind's subfolder. */
-	list(kind: string): Promise<string[]>;
-	read(kind: string, name: string, maxBytes: number): Promise<Uint8Array | null>;   // null: gone since the list
-	/** Create a new file; refuses if the name exists (the platform must not rename it). */
-	create(kind: string, name: string, data: Uint8Array): Promise<void>;
-	remove(kind: string, name: string): Promise<void>;
-}
-interface SharedFolderAccess {
-	/** The folder, or null when the person has not picked one or the access was lost. */
-	open(): Promise<SharedFolder | null>;
-	/** Create the default folder and its marker where the platform allows it without asking; false where it cannot. */
-	prepareDefault(): Promise<boolean>;
-	/** Open the platform's picker, as near the default place as it allows; keeps the access. */
-	pick(): Promise<SharedFolder | null>;
-	/** Release the access. */
-	forget(): Promise<void>;
-}
-```
+Each platform supplies two small objects (`SharedFolder` and `SharedFolderAccess` in
+`src/shared-folder/folder.ts`):
 
-`create` must detect a provider that renamed the file (Android) and report it as an existing name, so
-the client moves to the next `seq`.
+- **The folder:** its name; list, read, create and remove files in one kind's subfolder, `''` being the
+  folder itself. `create` reports a taken name as false, including when the provider stored the file
+  under another name (Android's `… (1).json`), so the client moves to the next `seq`.
+- **The access:** open the kept access, or say why there is none (`none`, `lost`, or `reconnect` on the
+  web); create the default folder where the platform allows it; open the picker; release the access.
+
+`createMemoryFolder` and `createMemoryAccess` implement both in memory, for cadre-client's tests and
+an app's tests of its folder screens.
 
 ### Each platform
 
@@ -438,47 +429,30 @@ the app that added it.
 
 ## API
 
-In `@serfab/cadre-client/shared-folder`, stack-free:
+In `@serfab/cadre-client/shared-folder`, which loads no stack code; signatures in `src/shared-folder/model.ts`.
 
-```ts
-function createSharedFolder(opts: {
-	access: SharedFolderAccess;
-	self: () => SelfFacts | null;          // this app's notice and cadre facts; null to write nothing
-	choices: { load(): Promise<string | undefined>; save(text: string): Promise<void> };   // remembered answers
-}): SharedFolderModel;
+- **`createSharedFolder({ access, self, choices })`** gives the model. `self` returns this app's facts,
+  or null for an app that reads without writing. `choices` is a text slot in the app's own storage.
+- **Access:** `state` (`none`, `granted`, `lost`, `reconnect`); `pick()`, which creates the default
+  folder where it can, opens the picker and returns the [check's outcome](cadre-client-folder-access.md#checking-the-pick)
+  or `cancelled`; `confirmFolder()` after `confirm-name`; `leave()`.
+- **Reading:** `apps`, `cadres` (merged across writers) and `settings(kind)` are loader stores, like
+  `cadreStore`. They read on first subscribe and again after every write through the model.
+- **Writing:** `refresh()` writes this app's facts, skipping a rewrite of unchanged ones;
+  `publishSetting` and `unpublishSetting`.
+- **Answers:** `choice(kind, id)` (the answer, and whether the entry changed since) and `remember`.
+- **Over a running client** (`@serfab/cadre-client/sereus`): `createClientSharedFolder(client, opts)`
+  builds `self` from `client.cadre.status()`: the notice from this device's peer id, party and owner
+  enrolment, the cadre entry from its always-on machines, and a cadron the client saw removed as a
+  removal. The app calls `refresh()` on start, on return to the foreground (the background runner's
+  resume) and on `client.changes.cadre`; never in the background.
+- **Errors:** `folder-unavailable`, reasons `no-access`, `lost`, `reconnect`, `write-failed`.
 
-interface SharedFolderModel {
-	readonly state: Store<{ access: 'none' | 'granted' | 'lost' | 'reconnect' }>;
-	pick(): Promise<CadreResult<void>>;
-	/** Delete this app's files, release the access, forget the choices. */
-	leave(): Promise<CadreResult<void>>;
-	/** Write this app's facts (`apps`, `cadres`) now; also run on start, on foreground and on `changes.cadre`. */
-	refresh(): Promise<CadreResult<void>>;
-	readonly apps: Store<FolderApp[]>;
-	readonly cadres: Store<FolderCadre[]>;          // merged across writers
-	/** Published settings of one kind, newest first; this app's own earlier ones marked. */
-	settings(kind: string): Store<FolderSetting[]>;
-	publishSetting(kind: string, entryId: string, label: string, body: object): Promise<CadreResult<void>>;
-	unpublishSetting(kind: string, entryId: string): Promise<CadreResult<void>>;
-	/** The person's answer for one entry, and whether it changed since. */
-	choice(kind: string, id: string): Store<{ answer?: string; changedSince: boolean }>;
-	remember(kind: string, id: string, answer: string): Promise<CadreResult<void>>;
-	/** In an owner app: "Let other apps join". Mints an owner grant for `forMs` and writes it to the cadre's entry. */
-	offerJoin(opts: { forMs: number; password?: string }): Promise<CadreResult<{ key: string; expiresAt: number }>>;
-	cancelJoin(): Promise<CadreResult<void>>;
-	/** In a joining app: the grant from a cadre entry, unsealed when it is locked; then `client.join.join`. */
-	joinGrant(partyId: string, password?: string): Promise<CadreResult<string>>;
-}
-```
-
-- `@serfab/cadre-client/sereus` builds `self` from a running client
-  (`createCadreClient(host).sharedFolder(access, choices)`): the notice from the app's identity and
-  party, the cadre entry from `status()`, and the join grant from `owners.createGrant` while one is
-  offered.
-- A scan runs on subscribe and on return to the foreground (the background runner's resume); never
-  in the background.
-- New error kind `folder-unavailable`, reasons `no-access`, `lost`, `reconnect`, `write-failed`.
-  A wrong password is `invalid-credential` / `wrong-passphrase`, as for a locked owner key.
+**Not built: letting other apps join.** `offerJoin({ forMs, password? })` mints an owner grant and
+writes it into the cadre's entry, `cancelJoin()` withdraws it, and `joinGrant(partyId, password?)`
+returns the grant from an entry, unsealed when locked, for `client.join`. They need the owner-grant
+calls of [cadre-client-formation.md](cadre-client-formation.md), and are built with them. A wrong
+password is `invalid-credential` / `wrong-passphrase`, as for a locked owner key.
 
 ## Limits and accepted tradeoffs
 
