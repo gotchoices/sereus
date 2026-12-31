@@ -263,9 +263,10 @@ export async function start(ctx: NodeExtensionContext): Promise<void> {
 			return encodeNotifierMessage({ ok: false, error: { kind: 'invalid-notifier', retryable: false, message: 'Not a request this machine knows', reason: 'unknown-request' } });
 		}
 		if (request.kind === 'presence') {
+			const arrived = Date.now();
 			reported.set(`${from.peerId}\u0000${request.sAppId}`, {
-				mark: { Device: from.peerId, SAppId: request.sAppId, At: Date.now(), Present: request.present ? 1 : 0 },
-				visit: { Device: from.peerId, SAppId: request.sAppId, At: request.at },
+				mark: { Device: from.peerId, SAppId: request.sAppId, At: arrived, Present: request.present ? 1 : 0 },
+				visit: { Device: from.peerId, SAppId: request.sAppId, At: request.at ?? arrived },
 			});
 			ctx.log('%s %s (%s)', from.peerId.slice(-8), request.present ? 'is in the app' : 'left the app', request.sAppId);
 			// The device is reachable now, so a read refreshes this machine's view of the tables.

@@ -205,6 +205,19 @@ describe('the notifier package', () => {
 		expect(received).toHaveLength(1);
 	});
 
+	it('a device from before presence carried its time is still heard, timed by its arrival', async () => {
+		const { base, received } = service();
+		const db = await extensionDb();
+		const { ctx, arrive, call } = context(db);
+		await register(db, 'phone', `ntfys://${base}/a`, Date.now() - 60_000);
+		await seen(db, 'phone', Date.now() - 60_000, true);
+		await pkg.start(ctx);
+		expect(await call({ kind: 'presence', sAppId: 'chat', present: false }, 'phone')).toEqual({ ok: true, value: undefined });
+		arrive({ at: new Date(Date.now() + 20_000) });
+		await settle();
+		expect(received).toHaveLength(1);
+	});
+
 	it('a device that says it is in the app is not told', async () => {
 		const { base, received } = service();
 		const db = await extensionDb();
