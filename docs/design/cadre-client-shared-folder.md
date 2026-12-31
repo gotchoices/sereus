@@ -439,8 +439,9 @@ In `@serfab/cadre-client/shared-folder`, which loads no stack code; signatures i
   or `cancelled`; `confirmFolder()` after `confirm-name`; `leave()`.
 - **Reading:** `apps`, `cadres` (merged across writers) and `settings(kind)` are loader stores, like
   `cadreStore`. They read on first subscribe and again after every write through the model.
-- **Writing:** `refresh()` writes this app's facts, skipping a rewrite of unchanged ones;
-  `publishSetting` and `unpublishSetting`.
+- **Writing:** `refresh()` writes this app's facts, skipping a rewrite of unchanged ones, and says
+  which happened (`written`, `unchanged`, or `no-self` before the device's node has started), so a
+  "write now" button can answer; `publishSetting` and `unpublishSetting`.
 - **Answers:** `choice(kind, id)` (the answer, and whether the entry changed since) and `remember`.
 - **Over a running client** (`@serfab/cadre-client/sereus`): `createClientSharedFolder(client, opts)`
   builds `self` from `client.cadre.status()`: the notice from this device's peer id, party and owner

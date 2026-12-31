@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { AppState, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import { SEREUS_FOLDER_NAME, type PickOutcome } from '@serfab/cadre-client/shared-folder';
+import { SEREUS_FOLDER_NAME, type PickOutcome, type RefreshOutcome } from '@serfab/cadre-client/shared-folder';
 import type { CadreResult } from '@serfab/cadre-client';
 import { sereusFolder } from '../src/cadre-phone';
 import { Btn, Section } from '../src/settings-controls';
@@ -32,6 +32,12 @@ const IOS_WHILE_PICKING: Array<[string, string]> = [
 ];
 
 /** What to tell the person after a pick that did not end in a usable folder. */
+const REFRESH_WORDS: Record<RefreshOutcome, string> = {
+	written: "Wrote this app's entries to the folder.",
+	unchanged: "The folder already has this app's current entries.",
+	'no-self': "Nothing to write yet: this app's node has not started.",
+};
+
 const PICK_WORDS: Partial<Record<PickOutcome['outcome'], string>> = {
 	'not-empty': 'That folder holds other files. Choose an empty folder or the Sereus folder.',
 	'parent': `You chose the folder that holds ${SEREUS_FOLDER_NAME}. Choose ${SEREUS_FOLDER_NAME} itself.`,
@@ -58,6 +64,9 @@ export default function SereusFolderScreen() {
 	}, []);
 
 	const refresh = useCallback(() => { void sereusFolder.refresh().then(show); }, [show]);
+	const writeNow = useCallback(() => {
+		void sereusFolder.refresh().then(result => setNotice(result.ok ? REFRESH_WORDS[result.value] : result.error.message));
+	}, []);
 
 	useEffect(() => {
 		refresh();
@@ -130,7 +139,7 @@ export default function SereusFolderScreen() {
 					</View>
 				))}
 			</Section>
-			<Btn label="Write my entries now" onPress={refresh} />
+			<Btn label="Write my entries now" onPress={writeNow} />
 			<Btn label="Stop using the Sereus folder" onPress={() => void sereusFolder.leave().then(show)} color="#8b3a3a" />
 			{notice && <Text style={styles.warning}>{notice}</Text>}
 		</ScrollView>

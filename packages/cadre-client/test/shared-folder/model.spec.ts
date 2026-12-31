@@ -71,8 +71,23 @@ describe('createSharedFolder', () => {
 		const folder = createMemoryFolder();
 		const m = model(facts('w1'), createMemoryAccess([folder]));
 		await m.pick();
-		await m.refresh();
+		expect(await m.refresh()).toEqual({ ok: true, value: 'unchanged' });
 		expect(folder.files.has('apps/w1.2.json')).toBe(false);
+	});
+
+	it('says it wrote when a fact changed', async () => {
+		const folder = createMemoryFolder();
+		let self = facts('w1');
+		const m = createSharedFolder({ access: createMemoryAccess([folder]), self: () => self, choices: slot(), now: () => NOW });
+		await m.pick();
+		self = { ...self, cadre: { partyId: PARTY, name: 'Home', cadrons: [cadron('c1'), cadron('c2')] } };
+		expect(await m.refresh()).toEqual({ ok: true, value: 'written' });
+	});
+
+	it('says it has nothing to write before the app knows itself', async () => {
+		const m = model(null, createMemoryAccess([createMemoryFolder()]));
+		await m.pick();
+		expect(await m.refresh()).toEqual({ ok: true, value: 'no-self' });
 	});
 
 	it('writes nothing for an app that only reads, but still reads', async () => {

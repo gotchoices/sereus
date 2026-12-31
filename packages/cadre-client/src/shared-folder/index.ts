@@ -16,6 +16,6 @@ export type { FolderApp, FolderCadron, FolderCadre, FolderSetting } from './view
 export { createChoices } from './choices.js';
 export type { ChoicesSlot, Choice, Choices } from './choices.js';
 export { createSharedFolder } from './model.js';
-export type { SelfFacts, SharedFolderOptions, FolderAccessState, PickOutcome, SharedFolderModel } from './model.js';
+export type { SelfFacts, SharedFolderOptions, FolderAccessState, PickOutcome, RefreshOutcome, SharedFolderModel } from './model.js';
 export { createMemoryFolder, createMemoryAccess } from './memory.js';
 export type { MemoryFolder, MemoryAccess } from './memory.js';

@@ -15,6 +15,12 @@ import { readKind, removeEntry, removeWriter, writeEntry, type ReadEntry, type S
 import { FACT_KINDS, SETTING_KINDS, isNamePart, type FolderKind } from './names.js';
 import { appsView, cadresView, settingsView, type FolderApp, type FolderCadre, type FolderSetting } from './views.js';
 
+/**
+ * What `refresh` did with this app's own entries: `written` when one changed, `unchanged` when the
+ * folder already holds them, `no-self` when the app has nothing to say yet (its node has not started).
+ */
+export type RefreshOutcome = 'written' | 'unchanged' | 'no-self';
+
 /** What this app says about itself; `client.sharedFolder` builds it from the running client. */
 export interface SelfFacts {
 	/** This app instance's node identity: the writer of its files. */
@@ -50,7 +56,8 @@ export interface SharedFolderModel {
 	/** Delete this app's files, release the access, forget the answers. */
 	leave(): Promise<CadreResult<void>>;
 	/** Write this app's facts now; run on start, on return to the foreground, and on a cadre change. */
-	refresh(): Promise<CadreResult<void>>;
+	/** Rewrite this app's own entries where they changed, then re-read; says what it wrote. */
+	refresh(): Promise<CadreResult<RefreshOutcome>>;
 	readonly apps: Loader<FolderApp[]>;
 	readonly cadres: Loader<FolderCadre[]>;
 	settings(kind: string): Loader<FolderSetting[]>;
@@ -132,12 +139,13 @@ export function createSharedFolder(opts: SharedFolderOptions): SharedFolderModel
 	}
 
 	/** Write one of this app's entries unless its content is what it last wrote. */
-	async function writeOwn(folder: SharedFolder, kind: string, id: string, entry: FolderEntry): Promise<void> {
+	async function writeOwn(folder: SharedFolder, kind: string, id: string, entry: FolderEntry): Promise<boolean> {
 		const key = `${kind}/${id}`;
 		const content = contentOf(entry);
-		if (written.get(key) === content) return;
+		if (written.get(key) === content) return false;
 		await writeEntry(folder, kind, id, entry.writer.peerId, entry);
 		written.set(key, content);
+		return true;
 	}
 
 	const settingsLoaders = new Map<string, Loader<FolderSetting[]>>();
@@ -150,15 +158,21 @@ export function createSharedFolder(opts: SharedFolderOptions): SharedFolderModel
 		await refreshFacts();
 	}
 
-	async function refreshFacts(): Promise<void> {
-		const facts = opts.self();
-		if (facts) {
-			await writing(async folder => {
-				await writeOwn(folder, 'apps', facts.peerId, appEntryOf(facts, now()));
-				if (facts.cadre) await writeOwn(folder, 'cadres', facts.cadre.partyId, cadreEntryOf(facts, facts.cadre, now()));
-			});
-		}
+	async function refreshFacts(): Promise<RefreshOutcome> {
+		const outcome = await writeFacts();
 		signal();
+		return outcome;
+	}
+
+	async function writeFacts(): Promise<RefreshOutcome> {
+		const facts = opts.self();
+		if (!facts) return 'no-self';
+		const wrote = await writing(async folder => {
+			const app = await writeOwn(folder, 'apps', facts.peerId, appEntryOf(facts, now()));
+			const cadre = facts.cadre ? await writeOwn(folder, 'cadres', facts.cadre.partyId, cadreEntryOf(facts, facts.cadre, now())) : false;
+			return app || cadre;
+		});
+		return wrote ? 'written' : 'unchanged';
 	}
 
 	return {
