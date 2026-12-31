@@ -213,9 +213,9 @@ describe('/api/settings routes', () => {
       payload: JSON.stringify(payload),
     });
 
-    const granted = await put({ extensions: [{ module: '@example/tasks', strandAccess: ['app.ledger'] }] });
+    const granted = await put({ extensions: [{ module: '@example/tasks', strandAccess: ['app.ledger'], extensionAccess: ['ledger'] }] });
     expect(granted.statusCode).toBe(200);
-    expect(settingsStore.read().extensions).toEqual([{ module: '@example/tasks', strandAccess: ['app.ledger'] }]);
+    expect(settingsStore.read().extensions).toEqual([{ module: '@example/tasks', strandAccess: ['app.ledger'], extensionAccess: ['ledger'] }]);
 
     const ok = await put({ extensions: [{ module: '@example/sereus-notifier', options: { topic: 'home' } }] });
     expect(ok.statusCode).toBe(200);
@@ -229,6 +229,7 @@ describe('/api/settings routes', () => {
       [{ extensions: [{ module: 'x', extra: 1 }] }, /Unknown setting "extensions\[0\]\.extra"/],
       [{ extensions: [{ module: 'x', strandAccess: false }] }, /extensions\[0\]\.strandAccess/],
       [{ extensions: [{ module: 'x', strandAccess: [] }] }, /extensions\[0\]\.strandAccess/],
+      [{ extensions: [{ module: 'x', extensionAccess: false }] }, /extensions\[0\]\.extensionAccess/],
     ] as const) {
       const res = await put(payload);
       expect(res.statusCode).toBe(400);

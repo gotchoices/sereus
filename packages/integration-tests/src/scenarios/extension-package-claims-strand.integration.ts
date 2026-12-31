@@ -13,6 +13,9 @@
  *    applies: the strand goes back to being a storage replica rather than stopping.
  * 3. A claim with v1 is refused and leaves the replica as it was; a claim with v2 succeeds, and
  *    the package writes v2's new column.
+ * 4. The same package, also granted the app's own extension, opens it with the definition it
+ *    brings, reads the phone's row there and writes one the phone reads
+ *    (docs/cadre/extensions.md → "Extension access").
  *
  *   yarn workspace @serfab/integration-tests exec vitest run extension-package-claims-strand
  */
@@ -49,6 +52,20 @@ const TASKS: ExtensionDefinition = {
 			table Setting (
 				Name text primary key,
 				Value text
+			) with tags ("${EXTENSION_SCHEMA_VERSION_TAG}" = 1);
+		}
+	`,
+};
+
+/** The app's own extension, which the package is granted beside the app's strands. */
+const LEDGER: ExtensionDefinition = {
+	id: 'ledger',
+	schemaVersion: 1,
+	schema: `
+		declare schema ledger {
+			table Entry (
+				Id text primary key,
+				Body text
 			) with tags ("${EXTENSION_SCHEMA_VERSION_TAG}" = 1);
 		}
 	`,
@@ -101,7 +118,16 @@ function tasksPackage(run: { context?: NodeExtensionContext }, appId: string): N
 			},
 		},
 		strandAccess: [appId],
+		extensionAccess: [LEDGER.id],
 	};
+}
+
+async function entryIds(db: Database): Promise<string[]> {
+	const ids: string[] = [];
+	for await (const row of db.eval('select Id from ledger.Entry order by Id')) {
+		ids.push(row.Id as string);
+	}
+	return ids;
 }
 
 async function readRows(db: Database): Promise<Map<string, string>> {
@@ -118,7 +144,7 @@ function claimedOf(strands: NodeExtensionStrands, strandId: string): number | 'r
 	return strand === undefined ? 'absent' : strand.claimed?.schemaVersion ?? 'replica';
 }
 
-describe('A package granted strand access', () => {
+describe('A package granted an app\'s strands and extension', () => {
 	it('claims a storage replica, writes through it, and falls back to a replica on a newer schema', async () => {
 		const partyId = `ext-claims-strand-${Date.now()}`;
 		const ownerKey = createTestOwnerKey();
@@ -198,6 +224,20 @@ describe('A package granted strand access', () => {
 			await (await strands.database(strandId)).exec(`insert into App.Data (Key, Val, Note) values ('from-package-v2', 'v2', 'noted')`);
 			await waitUntil(async () => (await readRows(upgraded.database!.getDatabase())).has('from-package-v2'), {
 				timeoutMs: CONVERGE_MS, intervalMs: 500, description: "the phone reads the package's v2 row",
+			});
+
+			// ── 4. The app's own extension, through the extension grant ──
+			await expect(run.context!.extensions!.open({ ...LEDGER, id: 'other' })).rejects.toThrow(/not granted/);
+			await alwaysOn.node.installExtension(LEDGER);
+			const phoneLedger = await phone.node.openExtension(LEDGER);
+			await phoneLedger.database.exec(`insert into ledger.Entry (Id, Body) values ('from-phone', 'kept')`);
+			const packageLedger = await run.context!.extensions!.open(LEDGER);
+			await waitUntil(async () => (await entryIds(packageLedger)).includes('from-phone'), {
+				timeoutMs: CONVERGE_MS, intervalMs: 500, description: "the package reads the phone's extension row",
+			});
+			await packageLedger.exec(`insert into ledger.Entry (Id, Body) values ('from-package', 'kept')`);
+			await waitUntil(async () => (await entryIds(phoneLedger.database)).includes('from-package'), {
+				timeoutMs: CONVERGE_MS, intervalMs: 500, description: "the phone reads the package's extension row",
 			});
 		} finally {
 			await Promise.allSettled([phone.node?.stop(), alwaysOn.node?.stop()]);

@@ -68,6 +68,7 @@ import {
 	NODE_EXTENSION_API_VERSION,
 	type NodeExtensionContext,
 	type NodeExtensionEntry,
+	type NodeExtensionExtensions,
 	type NodeExtensionLocalStore,
 	type NodeExtensionRequestHandler,
 	type NodeExtensionStatus,
@@ -135,6 +136,8 @@ const MAX_LOCAL_KEY_LENGTH = 200;
 export interface NodeExtensionManagerHandle {
 	/** Open the extension, which refuses with {@link ExtensionNotInstalledError} while the party has no live row. */
 	open(def: ExtensionDefinition): Promise<ExtensionHandle>;
+	/** {@link open} at `def`'s version or a newer one, for a granted package (`ExtensionManager.openAtLeast`). */
+	openAtLeast(def: ExtensionDefinition): Promise<ExtensionHandle>;
 	/** Register what is awaited before this id's handle is closed; returns a disposer. */
 	registerRelease(id: string, release: () => Promise<void>): () => void;
 }
@@ -456,6 +459,7 @@ export class NodeExtensionHost {
 			local: namespacedLocalStore(store, id),
 			onStrandActivity: (listener) => this.addActivityListener(active, listener),
 			strands: this.strandsFor(supervised, active),
+			extensions: this.extensionsFor(supervised, active),
 			registerProtocol: (name, handler) => this.registerProtocol(supervised, active, name, handler),
 			siblings: () => this.deps.siblings(),
 			onSiblingsChanged: (listener) => {
@@ -502,6 +506,33 @@ export class NodeExtensionHost {
 			database: async (strandId, options) => {
 				reachable(strandId);
 				return await this.deps.strands.database(strandId, options?.timeoutMs);
+			},
+		};
+	}
+
+	/**
+	 * {@link NodeExtensionContext.extensions}, narrowed to the extension ids the operator granted;
+	 * undefined without a grant. Every call is refused once the package is being stopped.
+	 */
+	private extensionsFor(supervised: Supervised, active: ActivePackage): NodeExtensionExtensions | undefined {
+		const grant = supervised.entry.extensionAccess;
+		if (grant === undefined) {
+			return undefined;
+		}
+		const id = supervised.extensionId;
+		return {
+			open: async (definition) => {
+				if (active.abort.signal.aborted) {
+					throw new Error(`Extension ${JSON.stringify(id)} cannot open extension ${JSON.stringify(definition.id)}: this package is being stopped`);
+				}
+				if (grant !== true && !grant.includes(definition.id)) {
+					throw new Error(`Extension ${JSON.stringify(id)} cannot open extension ${JSON.stringify(definition.id)}: it was not granted that extension`);
+				}
+				const manager = this.deps.extensions();
+				if (!manager) {
+					throw new Error(`Extension ${JSON.stringify(id)} cannot open extension ${JSON.stringify(definition.id)}: this node is not running`);
+				}
+				return (await manager.openAtLeast(definition)).database;
 			},
 		};
 	}

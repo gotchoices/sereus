@@ -329,6 +329,50 @@ describe('opening a control database extension', () => {
 	}, CASE_TIMEOUT_MS);
 });
 
+describe('opening an extension for a package granted it', () => {
+	const MEMOS_2: ExtensionDefinition = {
+		id: 'memos',
+		schemaVersion: 2,
+		schema: `
+			declare schema memos {
+				table Memo (
+					Id text primary key,
+					Body text,
+					Tag text null
+				) with tags ("${EXTENSION_SCHEMA_VERSION_TAG}" = 2);
+			}
+		`,
+	};
+
+	it('opens a newer version over an older one open here, and keeps the newer for an older definition', async () => {
+		const party = await startParty('extension-open-at-least');
+		await within('record install', OP_TIMEOUT_MS, () => recordInstalledElsewhere(party, MEMOS));
+		const manager = party.manager();
+
+		const first = await within('open v1', GENESIS_TIMEOUT_MS, () => manager.openAtLeast(MEMOS));
+		await within('insert', OP_TIMEOUT_MS, () => first.database.exec("insert into memos.Memo (Id, Body) values ('m1', 'kept')"));
+		// A schema change cannot be applied under rows still queued, so the upgrade waits for them.
+		await within('whenDrained', OP_TIMEOUT_MS, () => first.offline.whenDrained());
+
+		const second = await within('open v2', OP_TIMEOUT_MS, () => manager.openAtLeast(MEMOS_2));
+		expect(second.schemaVersion).toBe(2);
+		expect(await rows(second.database, 'select Id, Body, Tag from memos.Memo')).toEqual([{ Id: 'm1', Body: 'kept', Tag: null }]);
+		await expect(rows(first.database, 'select Id from memos.Memo'), 'the older handle was closed').rejects.toThrow();
+
+		expect(await manager.openAtLeast(MEMOS), 'an older definition gets the newer handle').toBe(second);
+	}, CASE_TIMEOUT_MS);
+
+	it('refuses to open a newer version over a loaded package that runs as the extension', async () => {
+		const party = await startParty('extension-open-at-least-held');
+		await within('record install', OP_TIMEOUT_MS, () => recordInstalledElsewhere(party, MEMOS));
+		const manager = party.manager();
+		await within('open v1', GENESIS_TIMEOUT_MS, () => manager.open(MEMOS));
+		manager.registerRelease(MEMOS.id, async () => undefined);
+
+		await expect(manager.openAtLeast(MEMOS_2)).rejects.toThrow(/for the package that runs as it/);
+	}, CASE_TIMEOUT_MS);
+});
+
 describe('uninstalling a control database extension', () => {
 	it('refuses while the write queue holds transactions, and discards them when told to', async () => {
 		const party = await startParty('extension-uninstall-queue');

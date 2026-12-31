@@ -29,6 +29,9 @@
  *    `Ext.<id>` would be acting as the person. An operator's choice to install a package is not
  *    the party's choice to let it sign for them. It can read the owner keys, to check an approval
  *    an owner's device stored on a row.
+ *  - **No other extension unless the operator grants one.** An operator may grant a package other
+ *    apps' extensions by id ({@link NodeExtensionEntry.extensionAccess}), and only then does the
+ *    context carry {@link NodeExtensionContext.extensions}.
  *  - **No `CadreControl` handle.** The extension `Database` cannot see the control tables at all —
  *    the composition drops them from its catalog (docs/cadre/extensions.md → "What an extension
  *    is").
@@ -133,6 +136,11 @@ export interface NodeExtensionContext {
 	 * to claim and run SQL on (docs/cadre/extensions.md → "Strand access"). Absent without a grant.
 	 */
 	readonly strands?: NodeExtensionStrands;
+	/**
+	 * Other apps' extensions the operator granted this package ({@link NodeExtensionEntry.extensionAccess}),
+	 * to read and write as this machine (docs/cadre/extensions.md → "Extension access"). Absent without a grant.
+	 */
+	readonly extensions?: NodeExtensionExtensions;
 	/**
 	 * Serve one request/response protocol under this extension's own id prefix: the node registers
 	 * `/sereus/ext/<extensionId>/<name>` on the party's control network, where only authorized
@@ -288,4 +296,29 @@ export interface NodeExtensionEntry {
 	 * the party's data in it.
 	 */
 	readonly strandAccess?: true | readonly string[];
+	/**
+	 * The other extensions this package may open ({@link NodeExtensionContext.extensions}): `true`
+	 * for every extension, or their ids. Absent, it opens none. The operator's choice, for the
+	 * reason {@link strandAccess} is.
+	 */
+	readonly extensionAccess?: true | readonly string[];
+}
+
+/**
+ * A package's reach into the extensions its grant names. The package brings the definition: an
+ * extension's schema text is the app's, recorded nowhere the party replicates.
+ */
+export interface NodeExtensionExtensions {
+	/**
+	 * The extension's tables, as `<id>.<Table>`, opened at `definition`'s version or at a newer one
+	 * already open on this machine. Writes are queued as any extension's are. An older version open
+	 * here is closed and opened again at this one, which ends the `Database` any other holder on
+	 * this machine has for it.
+	 *
+	 * Throws when the id was not granted, the party has not installed the extension
+	 * (`ExtensionNotInstalledError`), a loaded package runs as it at an older version, this machine
+	 * still holds queued writes to the older version (try again once they reach the party), or the
+	 * package is being stopped.
+	 */
+	open(definition: ExtensionDefinition): Promise<Database>;
 }
