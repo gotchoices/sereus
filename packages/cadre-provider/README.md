@@ -25,11 +25,12 @@ This installs the `cadre-provider` command. To embed the server in your own proc
 
 These steps start a provider on one machine and create a container that waits to be claimed.
 
-1. Build the node image from a checkout of the repository. The build context is the repository root.
+1. Build the node image from a checkout of the repository, at the release of the provider you installed ([The node image ships with the provider](#the-node-image-ships-with-the-provider)). The build context is the repository root.
 
 	```bash
 	git clone https://github.com/gotchoices/sereus.git
 	cd sereus
+	git checkout v$(cadre-provider --version)
 	docker build -f packages/cadre-cli/docker/Dockerfile -t sereus-cadre-node:latest .
 	```
 
@@ -121,6 +122,18 @@ These steps start a provider on one machine and create a container that waits to
 	curl -X DELETE -H "Authorization: Bearer $KEY" http://localhost:3000/api/v1/containers/ctr_V1StGXR8_Z5jdHi6
 	# {"ok":true,"message":"Container terminated"}
 	```
+
+## Deploying on a public machine
+
+First run serves plain HTTP on every interface and announces containers at `localhost`. On a machine phones reach:
+
+- **Run it as a service.** [`service/README.md`](./service/README.md) installs it under systemd, launchd or NSSM, with `storage.type: file`.
+- **Set `docker.publicHost`** to the machine's public DNS name or IP address, so phones can dial containers and a claim join is accepted ([Phones dial containers at the public host](#phones-dial-containers-at-the-public-host)).
+- **Open `docker.portRange` in every firewall in front of the machine**, the hosting provider's included: each container publishes five ports from it. Docker routes published ports before ufw sees the traffic, so ufw rules do not apply to them ([Docker and ufw](https://docs.docker.com/engine/network/packet-filtering-firewalls/#docker-and-ufw)).
+- **Keep the API off the open internet until TLS fronts it:** set `server.host: 127.0.0.1` and put a TLS proxy in front, since the API hands out bearer tokens and claim secrets.
+- **On a machine that also runs cadre-host,** move `docker.portRange` clear of cadre-host's ranges, 10000–20000 for node ports and 21000–21255 for strand ports. The provider's default is the same 10000–20000.
+
+To claim a container from a phone by hand, draw its node code as a QR code, for example `qrencode -t ansiutf8 '<code>'`, and scan it in the app as you would a code cadre-host shows.
 
 ## Commands
 

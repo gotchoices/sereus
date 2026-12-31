@@ -35,7 +35,6 @@ With the Docker stack, `./svc dns` prints the exact records. They are:
 | --- | --- | --- |
 | `_dnsaddr.relay.example.org` | `TXT` | `dnsaddr=/dns4/relay.example.org/tcp/<HOST_PORT>/p2p/<PEER_ID>` |
 | `_dnsaddr.relay.example.org` | `TXT` | `dnsaddr=/dns4/relay.example.org/tcp/<HOST_WS_PORT>/ws/p2p/<PEER_ID>` |
-
 | `_dnsaddr.relay.example.org` | `TXT` | `dnsaddr=/ip4/<PUBLIC_IP>/udp/<HOST_WEBRTC_DIRECT_PORT>/webrtc-direct/certhash/<HASH>/p2p/<PEER_ID>` |
 
 The records have the same name and the same peer ID. Some DNS providers want only the part of the name inside the zone, here `_dnsaddr.relay`.
@@ -52,7 +51,7 @@ A browser page served over https cannot open a plain `ws` connection. The WebRTC
 
 A TLS front is another way, for a network that blocks UDP. To add one:
 
-1. Run a TLS reverse proxy in front of the relay's WebSocket port. It can listen on any port.
+1. Run a TLS reverse proxy in front of the relay's WebSocket port, the host's `HOST_WS_PORT` (`4011` by default). It can listen on any port.
 2. Publish a third TXT record under the same name: `dnsaddr=/dns4/relay.example.org/tcp/<TLS_PORT>/tls/ws/p2p/<PEER_ID>`. Add it only once the proxy is running.
 3. Set `ANNOUNCE_ADDRS` on the relay so that it advertises the proxied address as well. `ANNOUNCE_ADDRS` replaces the whole advertised set, so list every address:
 

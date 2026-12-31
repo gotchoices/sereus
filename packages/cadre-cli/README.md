@@ -28,15 +28,6 @@ npm init -y && npm install @serfab/cadre-cli
 
 The npm package holds `dist` and `src` only. The other files this README names are linked in the repository: [`example.cadre.yaml`](https://github.com/gotchoices/sereus/blob/master/packages/cadre-cli/example.cadre.yaml), [`contrib/cadre-node.service`](https://github.com/gotchoices/sereus/blob/master/packages/cadre-cli/contrib/cadre-node.service) and [`docker/`](https://github.com/gotchoices/sereus/tree/master/packages/cadre-cli/docker).
 
-To build from a clone:
-
-```bash
-# needs ../optimystic and ../quereus cloned and built: the root package.json links their packages
-corepack enable && yarn install
-yarn workspaces foreach -Rt --from '@serfab/cadre-cli' run build
-node packages/cadre-cli/dist/bin/cadre.js --help
-```
-
 ## Quick Start
 
 This sets up an always-on node and adds it to the cadre on a phone by scanning a code.
@@ -59,16 +50,32 @@ npx cadre code --qr     # scan this with the Sereus app on the phone that owns t
 
 When the phone has claimed the node, the first terminal prints `✓ Claimed by owner <key> into party <id>` and then `✓ Restarted into party <id>`, and `curl -s http://localhost:8080/status` shows `"claim": "claimed"`. Every later `cadre start` serves the phone's cadre. To run the node at boot, stop it and follow what `npx cadre service` prints.
 
+Next, depending on the machine:
+
+- **Behind a firewall or a router:** open or forward the ports in [Ports](#ports), the strand port included.
+- **Started at boot:** [`cadre service`](#cadre-service), or the sandboxed [Linux server deployment](#linux-server-deployment).
+- **In a container:** [Docker](#docker).
+- **Joined from a machine rather than a phone:** [Join with a seed](#join-with-a-seed) or [Join by invitation](#join-by-invitation).
+- **Several nodes on one machine, with a web UI:** [`@serfab/cadre-host`](https://github.com/gotchoices/sereus/blob/master/packages/cadre-host/README.md) instead.
+
 ## Ports
 
 | Port | Open it to |
 |---|---|
 | 4001, libp2p TCP | Servers and desktop nodes that dial this node |
 | 4002, libp2p WebSocket | Phones and browsers, which have no TCP transport. Forward it for phones away from home |
+| `network.strandWsPort`, strand WebSocket | Machines that sync a strand with this node from outside its network. `cadre init` leaves it unset, and then each strand listens on a port the OS picks, which no firewall rule or forward covers. Set it, then open it |
 | 8080, health and status; 9090, Prometheus metrics | Loopback or a management network only |
 | `--admin-port`, admin channel | Nothing: it binds 127.0.0.1, and only when asked for |
 
-`cadre init` and the Docker image listen on 4001 and 4002. `example.cadre.yaml` listens on TCP 4001 only, so a phone cannot dial a node configured from it until `network.listenAddrs` gains a `/ws` entry or `cadre start --ws-port` is given.
+`cadre init` and the Docker image listen on 4001 and 4002. To give strands a fixed port, add it to the `network` block of `cadre.yaml` (or set `CADRE_STRAND_WS_PORT`), choosing a number the listen addresses don't use:
+
+```yaml
+network:
+  strandWsPort: 4003
+```
+
+`example.cadre.yaml` listens on TCP 4001 only, so a phone cannot dial a node configured from it until `network.listenAddrs` gains a `/ws` entry or `cadre start --ws-port` is given.
 
 The health and metrics servers bind every interface and have no bind-address option. Keep them behind a firewall: `/status` reveals the node's addresses and party, and the health port serves `POST /seed` with `CADRE_SEED_TOKEN` set and `PUT /public-reach` with `CADRE_STARTUP_TOKEN` set. A reverse proxy in front of it makes forwarded requests look local, defeating that route's same-machine check.
 
@@ -204,7 +211,7 @@ Starts the node and runs until SIGINT or SIGTERM, then stops its servers, the no
 - `--invitation <encoded>`, `--owner-grant <encoded>`: Redeem a cadre invitation or an owner grant at start-up. `CADRE_INVITATION` and `CADRE_OWNER_GRANT` carry the same values.
 - `--owner`, `--owner-label <text>`: Hold an owner key for the party, and label it when it founds the party ([Make this server an owner](#make-this-server-an-owner)).
 - `--owner-key-file <path>`: The owner key file, over `owner.keyFile`. Only with `--owner` or an owner grant.
-- `--admin-port <port>`: Bind the [admin channel](#admin-channel) on 127.0.0.1. Requires `CADRE_STARTUP_TOKEN`. `CADRE_ADMIN_PORT` overrides the flag.
+- `--admin-port <port>`: Bind the [admin channel](https://github.com/gotchoices/sereus/blob/master/packages/cadre-cli/http-endpoints.md#admin-channel) on 127.0.0.1. Requires `CADRE_STARTUP_TOKEN`. `CADRE_ADMIN_PORT` overrides the flag.
 - `--startup-token-file <path>`: Write `CADRE_STARTUP_TOKEN` to this file before any port is bound, for an orchestrator that checks a live process is the one it started.
 
 ### cadre code
@@ -403,7 +410,7 @@ roles:                      # optional, and so is every role in it
 | `network.stunUrls` | `CADRE_STUN_URLS` | Comma-separated `stun:` URLs for `network.webrtc`, replacing the ones derived from the relays |
 | `network.enableRelay` | `CADRE_ENABLE_RELAY` | Run a circuit-relay server. Default: the [`alwaysOn` role](#node-roles), so on for a `server` and off for a `device` |
 
-With `publicHosts` but no `publicPorts`, every bound port is advertised at its own number, a strand node's unopened TCP port included. A machine whose interface holds a public address needs neither key. A manager that learns the mapping at run time sends it to [`PUT /public-reach`](#public-reach). See [A node's own public address](https://github.com/gotchoices/sereus/blob/master/docs/network/strand-addressing.md#a-nodes-own-public-address).
+With `publicHosts` but no `publicPorts`, every bound port is advertised at its own number, a strand node's unopened TCP port included. A machine whose interface holds a public address needs neither key. A manager that learns the mapping at run time sends it to [`PUT /public-reach`](https://github.com/gotchoices/sereus/blob/master/packages/cadre-cli/http-endpoints.md#public-reach). See [A node's own public address](https://github.com/gotchoices/sereus/blob/master/docs/network/strand-addressing.md#a-nodes-own-public-address).
 
 A page served over HTTPS cannot open the node's plain `/ws` port. Run a proxy that ends TLS and passes the WebSocket on with its path unchanged, and name it under that port by DNS name and TCP port:
 
@@ -487,49 +494,7 @@ Besides the variables in the [Configuration](#configuration) tables, the command
 
 ## HTTP endpoints
 
-### Health and status
-
-Served on the health port without a credential.
-
-- `GET /health`, `GET /`: 200 with `{ "status": "healthy" }` while the node runs. 503 with `starting` before that, or `unhealthy` on a node removed from its cadre.
-- `GET /ready`: 200 with `{ "ready": true }` while the node runs, else 503.
-- `GET /status`: 200 with the status object.
-
-The status object is `HealthStatus` in [`src/server/health.ts`](src/server/health.ts). Under `node`, besides the strand and connection counts, it carries `strandPorts.sharedWsPort`, the one strand port to open, `publicReach` (where the node says it is reachable from outside), the `claim` state (`none`, `awaiting` or `claimed`, with `claimedBy`) and the `invitation`, `ownerGrant` and `removed` records.
-
-### Metrics
-
-`GET /metrics` on the metrics port answers in Prometheus text format: `cadre_node_running`, `cadre_node_uptime_seconds`, and gauges named `cadre_strands_*` (total and by state), `cadre_strand_ports_bound` and `cadre_connections_*` (total, relayed, direct, stuck on a relay, and by transport).
-
-### Seed delivery
-
-`POST /seed` on the health port exists only when `CADRE_SEED_TOKEN` is set. An orchestrator uses it to deliver a seed to a running node.
-
-```bash
-curl -X POST http://localhost:8080/seed \
-  -H "Authorization: Bearer $CADRE_SEED_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"seed":"<encoded seed>"}'
-```
-
-It answers 200 with the result of applying the seed, 400 when the seed is malformed or refused, 401 without a matching token, and 413 for a body over 256 KiB. The token decides who may deliver a seed; the seed's signer must still be an owner key the node trusts or has pinned.
-
-### Public reach
-
-`PUT /public-reach` exists only when `CADRE_STARTUP_TOKEN` is set, and only answers a request from this machine; anything else gets a 404. A manager tells the node through it which ports are reachable from outside, and how.
-
-```bash
-curl -X PUT http://localhost:8080/public-reach \
-  -H "Authorization: Bearer $CADRE_STARTUP_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"hosts":["/dns4/home.example.net"],"ports":{"10003":10003,"21000":31000}}'
-```
-
-The body replaces the whole value, in `network.publicHosts` and `network.publicPorts`' shapes, and lasts as long as the process; `/status` reports what is in force. The `handlePublicReachRequest` comment in [`src/server/health.ts`](src/server/health.ts) gives each answer.
-
-### Admin channel
-
-`cadre start --admin-port <port>` binds an HTTP server on 127.0.0.1 for the `cadre enroll` commands and cadre-host. Every request carries `Authorization: Bearer <CADRE_STARTUP_TOKEN>`. Answers are `{ "ok": true, "data": … }` or `{ "ok": false, "error": { "code", "message" } }`, with the codes `not_authorized` (401), `bad_request` (400), `confirmation_required` (428), `not_ready` (503: the node is not started, or holds no owner key for a route that signs) and `internal` (500).
-
-The routes, all under `/admin`, are `GET identity`, `GET multiaddrs`, `GET members[/:peerId]`, `DELETE members/:peerId`, `GET authorized-members[/:peerId]`, `POST add-drone`, `GET` and `POST invites`, `DELETE invites/:key`, `GET` and `POST owner-grants`, `DELETE owner-grants/:key`, `GET strands`, `DELETE strands/:id` (a closed strand needs `?confirm=1`) and `PUT invite-addresses`. The `AdminServer` comment in [`src/server/admin-server.ts`](src/server/admin-server.ts) gives each route's purpose, request body and answer.
+The health, metrics, seed-delivery, public-reach and admin servers are described in [HTTP endpoints](https://github.com/gotchoices/sereus/blob/master/packages/cadre-cli/http-endpoints.md).
 
 ## Files it writes
 
@@ -656,6 +621,15 @@ await node.start();
 - **A start-up invitation or owner grant is tried once.** The node does not retry a `retryable` failure; start it again.
 - **A provider-hosted node runs no extension packages:** the module has to be in the container image, and nothing there names one.
 - **The identity key file carries no checksum.** A file damaged inside the key bytes still loads, as a different peer ID (ticket `debt-identity-key-file-has-no-integrity-check`).
+
+## Building from a clone
+
+```bash
+# needs ../optimystic and ../quereus cloned and built: the root package.json links their packages
+corepack enable && yarn install
+yarn workspaces foreach -Rt --from '@serfab/cadre-cli' run build
+node packages/cadre-cli/dist/bin/cadre.js --help
+```
 
 ## License
 

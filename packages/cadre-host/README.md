@@ -142,7 +142,7 @@ cadre-host node reset <id>    # remove it and start a fresh one with a new code
 A phone away from home reaches a node through two ports: the node's TCP port and its WebSocket port. cadre-host works out where the machine sits and acts accordingly.
 
 - **Behind a router.** cadre-host asks the router to map both ports over UPnP when a node starts. If that does not work, forward them yourself.
-- **On a public IP address** (a VPS). Nothing needs mapping; the status shows the nodes as `direct`. Allow the two ports through the machine's firewall and your hosting provider's. The status prints a `ufw` command for them.
+- **On a public IP address** (a VPS). Nothing needs mapping; the status shows the nodes as `direct`. Allow the two ports through the machine's firewall and your hosting provider's. The status prints a `ufw` command for them. Allow the [strand port range](#forward-the-strand-port-range) too (`sudo ufw allow 21000:21255/tcp`), which that command leaves out.
 
 Check the result after installing and whenever your network changes:
 
@@ -152,6 +152,8 @@ cadre-host nat test     # run the probes again now
 ```
 
 Each node reads `mapped` (UPnP), `manual` (forwarded by you, or reached only through your [TLS proxy](#reach-a-node-from-a-web-page-over-https)), `direct` (public IP) or `unreachable`. An `unreachable` node says why and what to do. The **Connectivity** page shows the same.
+
+The verdict is worked out on this machine: nothing dials the node from outside ([Limits](https://github.com/gotchoices/sereus/blob/master/docs/hosting/cadre-host-nat.md#limits-and-accepted-tradeoffs)). To confirm a firewall or forward, test a port from another network, for example `nc -vz <public name> <port>`.
 
 Three cases need a setting made by hand:
 
