@@ -49,8 +49,8 @@ export function createQuereusTaskStore(database: Database, schemaName: string): 
 		)).map(taskRow),
 		putTask: (r) => put(
 			TASK_TABLE.task,
-			['Key', 'Type', 'Affinity', 'Payload', 'NotBefore', 'Deadline', 'PinnedTo', 'RecordedBy', 'At'],
-			[r.Key, r.Type, r.Affinity, r.Payload, r.NotBefore, r.Deadline, r.PinnedTo, r.RecordedBy, r.At],
+			['Key', 'Type', 'Affinity', 'Payload', 'NotBefore', 'Deadline', 'Eligible', 'RecordedBy', 'At'],
+			[r.Key, r.Type, r.Affinity, r.Payload, r.NotBefore, r.Deadline, r.Eligible, r.RecordedBy, r.At],
 		),
 		attempts: async (key) => (await rows(`select * from ${t(TASK_TABLE.attempt)} where Key = ?`, [key])).map(attemptRow),
 		putAttempt: (r) => put(TASK_TABLE.attempt, ['Key', 'Machine', 'At', 'Until'], [r.Key, r.Machine, r.At, r.Until]),
@@ -77,7 +77,7 @@ function workerRow(r: Record<string, SqlValue>): WorkerRow {
 function taskRow(r: Record<string, SqlValue>): TaskRow {
 	return {
 		Key: str(r.Key), Type: str(r.Type), Affinity: str(r.Affinity), Payload: str(r.Payload),
-		NotBefore: num(r.NotBefore), Deadline: num(r.Deadline), PinnedTo: strOrNull(r.PinnedTo), RecordedBy: str(r.RecordedBy), At: num(r.At),
+		NotBefore: num(r.NotBefore), Deadline: num(r.Deadline), Eligible: strOrNull(r.Eligible), RecordedBy: str(r.RecordedBy), At: num(r.At),
 	};
 }
 function attemptRow(r: Record<string, SqlValue>): AttemptRow {

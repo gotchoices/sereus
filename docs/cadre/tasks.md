@@ -22,7 +22,7 @@ A task has:
 - **an affinity key**, which decides the order of machines ([who does a task](#who-does-a-task)); it is the task key unless the app gives another;
 - **a payload**, which is the handler's own data;
 - **a not-before time and a deadline**: no machine acts before the first, and the task is given up after the second;
-- **an eligibility**: always-on machines (the default), any machine of the party that runs the handler, or one named machine ([pinned tasks](#pinned-tasks)).
+- **an eligibility**: always-on machines (the default), any machine of the party that runs the handler, or the machines the task names ([naming the eligible machines](#naming-the-eligible-machines)).
 
 A task type also sets how long one machine's attempt counts, and how many machines may fail the task before it is given up (by default, every eligible machine once).
 
@@ -57,7 +57,7 @@ Optimystic's own coordinator choice (`findCoordinator`) is not used: its view co
 
 ### Which machines are counted
 
-The eligible machines are those with a `TaskWorker` row ([tables](#tables)) that runs the task's type and, for the default eligibility, declares itself always on. A machine always counts itself, whether or not its own row has replicated back to it.
+The eligible machines are those with a `TaskWorker` row ([tables](#tables)) that runs the task's type and, for the default eligibility, declares itself always on, or for a task that names its machines, is one of them. A machine always counts itself when it is eligible, whether or not its own row has replicated back to it.
 
 A machine does not know which of the others are up, so the order includes machines that are down, and each one ranked above the first machine that is up delays the task by one slot.
 
@@ -68,7 +68,7 @@ An app places the task tables (`TASK_TABLES`) inside its own extension's schema,
 | Table | Key | Written by | Holds |
 |---|---|---|---|
 | `TaskWorker` | machine | that machine | the task types it runs, whether it is always on, when it started |
-| `TaskRecord` | task key | whoever records the task | type, affinity key, payload, not-before, deadline, the machine it is pinned to |
+| `TaskRecord` | task key | whoever records the task | type, affinity key, payload, not-before, deadline, the machines it names as eligible |
 | `TaskAttempt` | task key, machine | the machine attempting | when it started, and until when the attempt counts |
 | `TaskDone` | task key, machine, outcome | that machine | when, the outcome (`done`, `failed` or `abandoned`), and a detail |
 
@@ -106,9 +106,11 @@ A machine that asks pays one round trip per machine above it that it can reach; 
 
 A runner re-reads recorded tasks once a minute even when it heard no change, because a table watch can miss the first rows a table receives on a machine ([what it hears and does not hear](control-convergence.md#what-it-hears-and-does-not-hear)).
 
-### Pinned tasks
+### Naming the eligible machines
 
-Some work can be done by only one machine, because only that machine holds what it needs, such as a key. A pinned task names that machine as its only eligible one. Only that machine follows the task, so if it is down the task waits for it; nobody records the task given up until that machine comes back.
+A task can name the machines that may do it (`eligible`), in place of its type's eligibility, when only some machines hold what the work needs, such as a key the app made on each. Only the named machines that run the task's type are ranked, always on or not, and only they follow the task. A machine the task does not name never acts on it, so naming machines also saves the failure each other machine would record by declining.
+
+A task that names one machine is **pinned** to it. Nobody else follows it, so if that machine is down the task waits for it, and nobody records it given up until that machine comes back.
 
 An app that signs for the party can avoid needing a claim by giving each machine its own key:
 
@@ -149,7 +151,7 @@ A handler receives the task and a context, and reaches nothing else: the context
 - **A `TaskWorker` row outlives its machine.** A machine removed from the party, or one that stopped running the app's package, stays in the order and costs its slot. Revisit with reachability above, which would let the runner drop machines the party no longer authorizes.
 - **Every `TaskAttempt` and `TaskDone` row is a control-network commit,** which every machine of the party, phones included, stores. This suits tasks that happen a few times an hour, not many per second. Revisit if an app needs that rate.
 - **Rows are not removed.** Optimystic cannot drop a collection, and deleting old rows leaves tombstones, so the tables grow with the number of tasks.
-- **A pinned task waits for its machine,** and is recorded given up only once that machine comes back.
+- **A task that names its machines waits for them,** and is recorded given up only by one of them, so when none of them comes back before its deadline, no row says it was given up.
 
 ## Open questions
 

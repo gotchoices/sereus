@@ -12,7 +12,7 @@
  */
 
 /** Raised with every change to {@link TASK_TABLES}. */
-export const TASK_TABLES_VERSION = 1;
+export const TASK_TABLES_VERSION = 2;
 
 /** The table names, unqualified. Prefixed so they cannot meet an app's own tables. */
 export const TASK_TABLE = {
@@ -37,7 +37,7 @@ export const TASK_TABLES = `
 		Payload text not null,
 		NotBefore integer not null,
 		Deadline integer not null,
-		PinnedTo text null,
+		Eligible text null,
 		RecordedBy text not null,
 		At integer not null,
 		primary key (Key)
@@ -66,7 +66,7 @@ export interface WorkerRow {
 	Types: string;
 	At: number;
 }
-/** A recorded task, written by whoever recorded it. `Payload` is JSON. */
+/** A recorded task, written by whoever recorded it. `Payload` is JSON; `Eligible`, when present, a JSON array of machine ids. */
 export interface TaskRow {
 	Key: string;
 	Type: string;
@@ -74,7 +74,7 @@ export interface TaskRow {
 	Payload: string;
 	NotBefore: number;
 	Deadline: number;
-	PinnedTo: string | null;
+	Eligible: string | null;
 	RecordedBy: string;
 	At: number;
 }

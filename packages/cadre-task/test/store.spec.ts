@@ -33,7 +33,7 @@ const STORES: Array<[string, () => Promise<TaskStore>]> = [
 	['the memory store', async () => createMemoryTaskStore().view('m1')],
 ];
 
-const task = (Key: string) => ({ Key, Type: 'notice', Affinity: Key, Payload: '{"a":1}', NotBefore: 1, Deadline: 100, PinnedTo: null, RecordedBy: 'phone', At: 1 });
+const task = (Key: string) => ({ Key, Type: 'notice', Affinity: Key, Payload: '{"a":1}', NotBefore: 1, Deadline: 100, Eligible: null, RecordedBy: 'phone', At: 1 });
 
 describe.each(STORES)('%s', (_name, make) => {
 	it('reads back what it writes', async () => {

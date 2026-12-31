@@ -53,6 +53,13 @@ export interface TaskRunner {
 	 * this rather than from the store alone (docs/cadre/tasks.md → "Choosing keys").
 	 */
 	results(keyPrefix: string): Promise<DoneRow[]>;
+	/**
+	 * Replaces the task types this machine runs, as when an app's code arrives or changes, and
+	 * republishes its worker row so the other machines rank it for exactly these. It stops
+	 * following tasks of a type no longer run, leaving them to the next machine; a handler already
+	 * running finishes.
+	 */
+	setTypes(types: readonly TaskType<never>[]): Promise<void>;
 	/** Stops waiting and aborts running handlers. Resolves when they have returned. */
 	stop(): Promise<void>;
 }
@@ -60,7 +67,7 @@ export interface TaskRunner {
 /** One task this machine is following. */
 interface Followed {
 	readonly task: Task;
-	readonly type: TaskType<unknown>;
+	type: TaskType<unknown>;
 	timer?: unknown;
 	/** A turn is being taken now; a wake that arrives meanwhile runs once after it. */
 	busy: boolean;
@@ -91,7 +98,7 @@ export function createTaskRunner(options: TaskRunnerOptions): TaskRunner {
 }
 
 class Runner implements TaskRunner {
-	private readonly types = new Map<string, TaskType<unknown>>();
+	private types: ReadonlyMap<string, TaskType<unknown>>;
 	private readonly followed = new Map<string, Followed>();
 	/** Keys settled here, with the deadline after which they are forgotten. */
 	private readonly settled = new Map<string, number>();
@@ -103,12 +110,7 @@ class Runner implements TaskRunner {
 	private backstop?: unknown;
 
 	constructor(private readonly options: TaskRunnerOptions) {
-		for (const type of options.types) {
-			if (this.types.has(type.name)) {
-				throw new Error(`cadre-task: two task types are named '${type.name}'`);
-			}
-			this.types.set(type.name, type as unknown as TaskType<unknown>);
-		}
+		this.types = typesByName(options.types);
 		this.log = options.log ?? silent;
 	}
 
@@ -132,7 +134,7 @@ class Runner implements TaskRunner {
 			Payload: JSON.stringify(spec.payload ?? null),
 			NotBefore: spec.notBefore ?? this.now(),
 			Deadline: spec.deadline,
-			PinnedTo: spec.pinnedTo ?? null,
+			Eligible: spec.eligible ? JSON.stringify(spec.eligible) : null,
 			RecordedBy: this.options.machine,
 			At: this.now(),
 		};
@@ -169,6 +171,24 @@ class Runner implements TaskRunner {
 			}
 		}
 		return [...byId.values()];
+	}
+
+	async setTypes(types: readonly TaskType<never>[]): Promise<void> {
+		this.types = typesByName(types);
+		for (const f of [...this.followed.values()]) {
+			const type = this.types.get(f.task.type);
+			if (type) {
+				f.type = type;
+			} else {
+				this.clearWake(f);
+				this.followed.delete(f.task.key);
+			}
+		}
+		if (this.stopping.signal.aborted) {
+			return;
+		}
+		await this.options.store.putWorker(this.workerRow());
+		await this.pickUpRecorded();
 	}
 
 	async stop(): Promise<void> {
@@ -223,8 +243,8 @@ class Runner implements TaskRunner {
 	}
 
 	private eligibleHere(spec: TaskSpec, type: TaskType<unknown>): boolean {
-		if (spec.pinnedTo !== undefined) {
-			return spec.pinnedTo === this.options.machine;
+		if (spec.eligible !== undefined) {
+			return spec.eligible.includes(this.options.machine);
 		}
 		return (type.eligibility ?? 'always-on') === 'any' || this.options.alwaysOn;
 	}
@@ -311,15 +331,17 @@ class Runner implements TaskRunner {
 		});
 	}
 
-	/** The machines that may do this task, by their worker rows. This machine counts whether or not its own row has been read back. */
+	/**
+	 * The machines that may do this task, by their worker rows: those the task names, or else those
+	 * its type's eligibility admits. This machine counts whether or not its own row has been read back.
+	 */
 	private eligibleMachines(f: Followed, workers: readonly WorkerRow[]): string[] {
-		if (f.task.pinnedTo !== undefined) {
-			return [f.task.pinnedTo];
-		}
+		const named = f.task.eligible ? new Set(f.task.eligible) : undefined;
 		const anyMachine = (f.type.eligibility ?? 'always-on') === 'any';
+		const admits = (w: WorkerRow): boolean => (named ? named.has(w.Machine) : anyMachine || w.AlwaysOn === 1);
 		const others = workers
 			.filter((w) => w.Machine !== this.options.machine)
-			.filter((w) => runsType(w, f.task.type) && (anyMachine || w.AlwaysOn === 1))
+			.filter((w) => runsType(w, f.task.type) && admits(w))
 			.map((w) => w.Machine);
 		return [...others, this.options.machine];
 	}
@@ -537,6 +559,17 @@ class Runner implements TaskRunner {
 	}
 }
 
+function typesByName(types: readonly TaskType<never>[]): Map<string, TaskType<unknown>> {
+	const byName = new Map<string, TaskType<unknown>>();
+	for (const type of types) {
+		if (byName.has(type.name)) {
+			throw new Error(`cadre-task: two task types are named '${type.name}'`);
+		}
+		byName.set(type.name, type as unknown as TaskType<unknown>);
+	}
+	return byName;
+}
+
 function resultId(r: DoneRow): string {
 	return `${r.Key}\u0000${r.Machine}\u0000${r.Outcome}`;
 }
@@ -551,6 +584,16 @@ function runsType(worker: WorkerRow, type: string): boolean {
 	}
 }
 
+/** A row's `Eligible` list. One no machine can read names no machine, so nobody does the task. */
+function machineList(text: string): string[] {
+	try {
+		const list: unknown = JSON.parse(text);
+		return Array.isArray(list) ? list.filter((m): m is string => typeof m === 'string') : [];
+	} catch {
+		return [];
+	}
+}
+
 function specFromRow(row: TaskRow): TaskSpec {
 	return {
 		type: row.Type,
@@ -559,6 +602,6 @@ function specFromRow(row: TaskRow): TaskSpec {
 		payload: JSON.parse(row.Payload) as unknown,
 		notBefore: row.NotBefore,
 		deadline: row.Deadline,
-		...(row.PinnedTo !== null ? { pinnedTo: row.PinnedTo } : {}),
+		...(row.Eligible !== null ? { eligible: machineList(row.Eligible) } : {}),
 	};
 }

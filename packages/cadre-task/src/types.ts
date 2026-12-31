@@ -27,8 +27,12 @@ export interface TaskSpec<P = unknown> {
 	readonly notBefore?: number;
 	/** Epoch ms after which the task is abandoned, done or not. */
 	readonly deadline: number;
-	/** The one machine that may do this task (docs/cadre/tasks.md → "Pinned tasks"). */
-	readonly pinnedTo?: string;
+	/**
+	 * The machines that may do this task, by id, in place of its type's {@link Eligibility}: only
+	 * those that run the type are ranked. One machine pins the task to it (docs/cadre/tasks.md →
+	 * "Naming the eligible machines").
+	 */
+	readonly eligible?: readonly string[];
 }
 
 /** A task as its handler receives it. */

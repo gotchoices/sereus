@@ -29,7 +29,7 @@ import type { Notice, NotifierProviderId, NotifierSettings } from './service.js'
 /** The extension id: its Quereus schema name. */
 export const NOTIFIER_EXTENSION_ID = 'notifier';
 /** Raised with every change to {@link NOTIFIER_EXTENSION_SCHEMA}. */
-export const NOTIFIER_EXTENSION_SCHEMA_VERSION = 2;
+export const NOTIFIER_EXTENSION_SCHEMA_VERSION = 3;
 /**
  * cadre-core's `EXTENSION_SCHEMA_VERSION_TAG`, repeated so this module loads no cadre-core; a
  * test pins the two equal.

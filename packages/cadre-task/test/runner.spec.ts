@@ -210,19 +210,72 @@ describe('a recorded task', () => {
 describe('a pinned task', () => {
 	it('is done only by the machine it names', async () => {
 		const p = await party(['m1', 'm2', 'm3']);
-		deriveEverywhere(p, spec('signed:1', { pinnedTo: 'm3' }));
+		deriveEverywhere(p, spec('signed:1', { eligible: ['m3'] }));
 		await p.clock.advance(3 * SLOT);
 		expect(p.ran).toEqual(['m3']);
 	});
 
 	it('waits for its machine, and is given up at the deadline if that machine never comes', async () => {
 		const p = await party(['m1', 'm2'], { up: ['m1'] });
-		const s = spec('signed:2', { pinnedTo: 'm2', deadline: 1_000_000 + 20_000 });
+		const s = spec('signed:2', { eligible: ['m2'], deadline: 1_000_000 + 20_000 });
 		await p.runners.get('m1')!.record(s);
 		await p.clock.advance(30_000);
 		expect(p.ran).toEqual([]);
 		// Only the pinned machine follows the task, so nobody records it given up until it comes back.
 		expect(p.store.allResults).toEqual([]);
+	});
+});
+
+describe('a task naming its eligible machines', () => {
+	it('is ranked among those it names, always on or not, and no others', async () => {
+		const p = await party(['m1', 'm2', 'm3', 'phone'], { alwaysOn: (m) => m !== 'phone' });
+		deriveEverywhere(p, spec('agents:1', { eligible: ['m2', 'phone'] }));
+		await p.clock.advance(5 * SLOT);
+		expect(p.ran).toHaveLength(1);
+		const order = rankMachines('agents:1', ['m2', 'phone']);
+		expect(p.ran).toEqual([order[0]]);
+	});
+
+	it('passes to the next named machine when the first fails', async () => {
+		const order = rankMachines('agents:2', ['m1', 'm3']);
+		const p = await party(['m1', 'm2', 'm3'], { behaviour: async (m) => (m === order[0] ? { outcome: 'failed', detail: 'no' } : { outcome: 'done' }) });
+		await p.runners.get('m2')!.record(spec('agents:2', { eligible: ['m1', 'm3'] }));
+		await p.clock.advance(5 * SLOT);
+		expect(p.ran).toEqual(order);
+	});
+
+	it('keeps the list through the recorded row', async () => {
+		const p = await party(['m1', 'm2']);
+		await p.runners.get('m1')!.record(spec('agents:3', { eligible: ['m2'] }));
+		await p.clock.advance(3 * SLOT);
+		expect(p.ran).toEqual(['m2']);
+	});
+});
+
+describe('changing the task types a machine runs', () => {
+	it('picks up a waiting recorded task once the machine runs its type, and is ranked for it', async () => {
+		const p = await party(['m1']);
+		const late = createTaskRunner({ store: p.store.view('m2'), machine: 'm2', alwaysOn: true, types: [], clock: p.clock, slotMs: SLOT });
+		await late.start();
+		p.runners.set('m2', late);
+		await p.runners.get('m1')!.stop();
+		p.runners.delete('m1');
+		await late.record(spec('notice:typed'));
+		await p.clock.advance(3 * SLOT);
+		expect(p.ran).toEqual([]);
+		await late.setTypes([noticeType(async (m) => { p.ran.push(m); return { outcome: 'done' }; })]);
+		await p.clock.advance(3 * SLOT);
+		expect(p.ran).toEqual(['m2']);
+	});
+
+	it('leaves a task to the next machine once it no longer runs the type', async () => {
+		const p = await party(['m1', 'm2']);
+		const s = spec('notice:dropped');
+		const [first, second] = rankMachines(s.key, ['m1', 'm2']) as [string, string];
+		await p.runners.get(first)!.setTypes([]);
+		deriveEverywhere(p, s);
+		await p.clock.advance(5 * SLOT);
+		expect(p.ran).toEqual([second]);
 	});
 });
 

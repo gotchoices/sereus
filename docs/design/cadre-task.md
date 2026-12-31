@@ -80,7 +80,7 @@ Verifying a signature and hashing need no key, and every manifest gets them.
 
 The signers:
 
-- **Keys the code asks to have made** (built in the sandbox package). The code asks the host for a new key and gets a handle, and later signs with it by that handle. The key is made on this machine and kept in the app's part of cadre-task's node-local slot, so a later step that signs with it must run here too: a [pinned task](../cadre/tasks.md#pinned-tasks). A key lives until the code deletes it, so it can serve one piece of work or stand as the machine's key for the app; it is lost with the machine.
+- **Keys the code asks to have made** (built in the sandbox package). The code asks the host for a new key and gets a handle, and later signs with it by that handle. The key is made on this machine and kept in the app's part of cadre-task's node-local slot, so a later step that signs with it must run here too: a [pinned task](../cadre/tasks.md#naming-the-eligible-machines). A key lives until the code deletes it, so it can serve one piece of work or stand as the machine's key for the app; it is lost with the machine.
 
   A made key signs exactly the bytes the code passes. It belongs to one app and signs nothing else, so there is no other use its signatures could be mistaken for, and other parties check them without knowing Sereus.
 - **The party's membership key for a strand** ([closed-strand member key handling](../strands/keys.md#closed-strand-member-key-handling)), to sign as the party in that strand, only for strands of the manifest's app. Not built. That key also signs the strand's own membership rows, so its signatures would be domain-separated by the app.
