@@ -2,26 +2,30 @@
  * Message-cost ACCOUNTING — opt-in, and never part of `yarn test`.
  *
  * What forming and idling a two-member Sereus network costs, phase by phase: the streams each
- * libp2p node opens, per protocol (Optimystic, Sereus, and the libp2p / FRET upkeep), and the
- * block reads each Sereus caller makes. Three cases:
+ * libp2p node opens, per protocol (Optimystic, Sereus, and the libp2p / FRET upkeep), the
+ * block reads each Sereus caller makes, and the commits each node saves. Four cases:
  * - `strand`: two single-machine parties, both relay-only through one dedicated loopback relay;
  *   A founds a closed strand, B forms and joins it, both write, then settle, idle and one steady
  *   write each side;
  * - `cadre`: one party, a phone-shaped owner admitting an always-on pinning member
  *   (`admitMember`: addDrone + seed + reconcile), then settle and idle;
- * - `invite`: the same party shape, the second machine redeeming a cadre invitation.
+ * - `invite`: the same party shape, the second machine redeeming a cadre invitation;
+ * - `grant`: the `cadre` pair, then a holder H with no machine redeeming an owner grant through the
+ *   member (`redeemOwnerGrant`), and after H has left a new device N joining with a second grant
+ *   (`joinWithOwnerGrant`).
  *
  * It exists so the message-reduction tickets that cite `message-cost-accounting` (GitHub #50,
  * gotchoices/Optimystic#39) can each show a before and after against one instrument, instead of
- * each writing a throwaway one. It asserts nothing but completion; budgets belong in the pinned
- * cadre-core specs listed in docs/contributing/gates.md. Change what it measures only when you
- * mean to make older numbers incomparable, and say so in the ticket that does it.
+ * each writing a throwaway one. It asserts nothing but completion, and that each grant seated a new
+ * owner; budgets belong in the pinned cadre-core specs listed in docs/contributing/gates.md. Change
+ * what it measures only when you mean to make older numbers incomparable, and say so in the ticket
+ * that does it.
  *
  * ── Running it ──
  *
  *   MESSAGE_COST_MEASURE=1 yarn workspace @serfab/integration-tests exec vitest run message-cost-accounting
  *
- * - `MESSAGE_COST_CASE=strand|cadre|invite` runs one case (default: all three, about 4 minutes).
+ * - `MESSAGE_COST_CASE=strand|cadre|invite|grant` runs one case (default: all four, about 6 minutes).
  * - `MESSAGE_COST_IDLE_S=<s>` sets the idle phase (default 60).
  * - `MESSAGE_COST_STRANDS=<n>` (strand case) forms and joins n strands before idling; strands
  *   after the first are formed in one phase each, so the per-step breakdown is for the first only.
@@ -37,6 +41,16 @@
  * - Block reads: `NetworkTransactor.prototype.get` is wrapped; calls and block ids are counted
  *   per node (`localPeerId`) and per the first three cadre-core frames on the stack. `dupBlocks`
  *   is the number of block ids one node read more than once in the phase.
+ * - Commits: `harness/commit-tally.ts`. A write belongs to the phase it began in, and all attempts of
+ *   one write are one commit. Each phase lists its writes: offset from its start, duration, node,
+ *   group, attempts, tables (`+n`: with n of the table's index trees) and caller. `alone` means
+ *   nobody but the writer took part: storage work and no round trip. The summary's last column counts
+ *   the saved ones, and the lines under it repeat the writes that outlasted their phase, as they
+ *   ended. A refused write is listed as `NOT SAVED` and not counted; where Sereus repeats one, the
+ *   repeat is a write of its own.
+ * - A caller is as much of the stack as reaches the commit. A control write's ends at the write queue
+ *   (`ControlDatabase.runWriteBody`), so the frames before that name the writer, some only by line.
+ *   A write by this file shows a frame of the test runner. The tables and the phase settle the rest.
  * - A phase covers one awaited call; background work spills into the next phase, which is why
  *   the settle and idle phases exist.
  *
@@ -211,6 +225,78 @@
  * - The cadre and invite joins also fell (27 -> 10 and 51 -> 33 app streams), but the cadre case's settle
  *   window rose 16 -> 26, so part of that is background work landing in the next phase. This is one run,
  *   and the 2026-10-21 block has no per-protocol breakdown to attribute the rest, or B addStrand's 7 -> 9.
+ *
+ * ── Commits per action ──
+ *
+ * MEASURED_ON 2026-12-25 (`commits-per-user-action-counted`; sereus `bc989c5e` plus that ticket's change,
+ * `@optimystic/*` linked at `2d75fd2d`, 1.36.0, Quereus at `0ce7277da`). Three runs of each case with
+ * `MESSAGE_COST_IDLE_S=5`, side by side on a machine that other programs kept busy, so no time is given.
+ * Every count below was the same in all three. No write fell back to one request per collection.
+ * Repeated in review the same day (`invite` once, `strand` twice, `cadre` three times, `grant` four):
+ * the same counts, except the background commits of adding a machine by seed, which depend on timing.
+ *
+ * `alone` and `shared` (other machines took part) as above. The commits of one cell are in the order
+ * made, each after the one before had returned.
+ *
+ *   action                          before the call returns             in the background
+ *   A founds a party                38 alone, A control                 -
+ *   A founds a closed strand        1 alone, A control                  1 alone, A control
+ *                                   10 alone, A strand
+ *   A publishes an invitation to it 1 alone, A control                  -
+ *   B accepts it: formStrand        1 alone, A strand                   -
+ *                                   1 alone, A control
+ *                                   1 alone, B control
+ *     ... addStrand until writable  1 shared, B strand                  1 alone, B control
+ *     ... B's first insert          1 shared, B strand                  1 shared, B strand
+ *   A adds machine M by seed        1 alone, A control                  1-2 shared, A control; 1 shared, M control
+ *   A mints a machine invitation    1 alone, A control                  -
+ *   B redeems it                    1 shared, A control                 1 shared, A control, before the other
+ *   A mints an owner grant          1 shared, A control                 -
+ *   H redeems it, no machine        1 shared, M control                 -
+ *   N joins with one                3 shared, M control                 -
+ *
+ * Not in the table, since neither delays an action: a node's first start commits its control schema
+ * (1 alone), and the machine that founded a party saves its own `CadrePeer` record about a second after
+ * its start, whichever phase is running then (1 alone, unless another machine has connected by then).
+ *
+ * Which of them could be one commit, which takes one machine, one database and nothing needed from
+ * another machine in between:
+ *
+ * - Founding a party: 37 empty collections, then the owner key. The 37 could be one
+ *   (`report-control-genesis-commits-one-collection-at-a-time`, which waits for Optimystic).
+ * - Founding a strand, in the strand's database: the `Strand` schema, `AppSchemaVersion`, the `App`
+ *   schema, 6 empty collections (4 membership tables, and one for each of the 2 tables of this app),
+ *   and the founding rows. The 6 could be one, under the same ticket. The first three cannot: `apply
+ *   schema` commits by itself, and the version has to be stored before the schema it announces
+ *   (`gateAppSchemaVersion`). The control commit (`Strand`, `StrandPartyKey`) is in another database.
+ *   The one in the background is this machine's `StrandPeer` row, at `addStrand` as well.
+ * - Publishing the invitation: `foundStrand`'s `formationInvite` option already writes it with the
+ *   founding, at no commit of its own. This case publishes separately to have the step by itself.
+ * - `formStrand`: the membership invitation (A's strand), the use of the token (A's control database) and
+ *   B's membership key (B's control database). Three databases, so three commits. They are alone only
+ *   because each party here has one machine.
+ * - Joining a closed strand: the redemption (`Member`, `ConsumedInvite`), then this machine's binding
+ *   (`MemberPeer`). The schema accepts the three rows in one transaction (tried once on a single node,
+ *   not kept as a test). They stay two by an accepted tradeoff, whose reasons and revisit
+ *   conditions are at `StrandMembershipReconciler.attempt`. Neither condition holds yet: Optimystic
+ *   has no all-or-nothing commit over several collections, and the revocation enforcer still reads a
+ *   binding without its member as a removed machine. The user does not wait for the binding: in every
+ *   run it began after B's first insert was saved.
+ * - Binding sibling machines (`bindSiblings`): not run, since no party here has two machines in a strand.
+ *   One commit for each machine by its code, kept apart so that one refusal does not hold up the rest.
+ * - Adding a machine by seed: A re-sends its own record (or saves it for the first time, if M connected
+ *   before it had) and then M's row, saved while A was alone, and M publishes its address record. The
+ *   last two write one table at about the same time. Over the 13 bring-ups of `cadre` and `grant`, M's
+ *   first try was refused and repeated in 8; A's re-send of M's row was refused in 1 and not repeated,
+ *   the only one with 2 background commits; nothing was refused in 4. A's two could be one, and its
+ *   second may not be needed at all (`debt-seeded-machine-row-revouched-before-it-publishes`).
+ * - Redeeming a machine invitation or an owner grant: one commit, the least there can be. A member that
+ *   lacks the row stores it first, in a commit of its own that the schema requires. The background
+ *   commit at A is the re-send of its own record on its first contact with another machine. It had
+ *   returned before the redemption's write was asked for.
+ * - Joining with an owner grant: M seats the key (`OwnerKey`, `OwnerGrantUsage`), stores the invitation the
+ *   device signed for itself (`CadreInvite`), then admits the machine (`CadrePeer`, `CadreInviteUsage`).
+ *   Could be one, with no schema change: `debt-owner-grant-join-makes-three-commits`.
  */
 
 import { describe, it } from 'vitest'
@@ -234,6 +320,12 @@ import {
 	type InviteMember,
 	buildPartyDevice,
 	redeemWaitingForMember,
+	readCaller,
+	createTestOwnerKey,
+	waitingForMember,
+	tallyCommits,
+	type CommitTally,
+	type TalliedTransaction,
 } from '../harness/index.js'
 
 const SCHEMA = `
@@ -254,6 +346,9 @@ const TOP_CALLERS = 8
 interface PhaseRecord {
 	name: string
 	wallMs: number
+	/** The phase's bounds on the tally's clock. */
+	from: number
+	to: number
 	streams: Map<string, number>          // `${label}\t${protocol}`
 	readsByNode: Map<string, { calls: number; blocks: number }>
 	readsByCaller: Map<string, number>
@@ -274,10 +369,14 @@ class Accounting {
 	private readonly sources: Array<[string, CadreNode]> = []
 	private readonly poller: ReturnType<typeof setInterval>
 	private phaseStart = Date.now()
+	private phaseFrom = performance.now()
+	private readonly tally: CommitTally
 	readonly phases: PhaseRecord[] = []
 	private readonly replacements: Array<[string, string]> = []
 
 	constructor() {
+		// First, since it throws when Optimystic has renamed what it wraps, and nothing would undo `get`.
+		this.tally = tallyCommits()
 		const proto = NetworkTransactor.prototype as unknown as { get: (...args: unknown[]) => Promise<unknown> }
 		const original = proto.get
 		// eslint-disable-next-line @typescript-eslint/no-this-alias
@@ -342,7 +441,7 @@ class Accounting {
 		entry.calls += 1
 		entry.blocks += ids.length
 		this.readsByNode.set(node, entry)
-		this.bump(this.readsByCaller, `${node}\t${asker()}`)
+		this.bump(this.readsByCaller, `${node}\t${readCaller()}`)
 		for (const id of ids) this.bump(this.blockHits, `${node} ${id}`)
 	}
 
@@ -375,6 +474,7 @@ class Accounting {
 	end(name: string): PhaseRecord {
 		this.discover()
 		const now = Date.now()
+		const to = performance.now()
 		let dupBlocks = 0
 		let maxSameBlock = { key: '', n: 0 }
 		for (const [k, n] of this.blockHits) {
@@ -382,7 +482,7 @@ class Accounting {
 			if (n > maxSameBlock.n) maxSameBlock = { key: `${this.who(k.split(' ')[0]!)} ${k.split(' ').slice(1).join(' ')}`, n }
 		}
 		const rec: PhaseRecord = {
-			name, wallMs: now - this.phaseStart,
+			name, wallMs: now - this.phaseStart, from: this.phaseFrom, to,
 			streams: this.resolveKeys(this.streams, (a, b) => a + b, [1]),
 			readsByNode: this.resolveKeys(this.readsByNode, (a, b) => ({ calls: a.calls + b.calls, blocks: a.blocks + b.blocks }), [0]),
 			readsByCaller: this.resolveKeys(this.readsByCaller, (a, b) => a + b, [0]),
@@ -394,8 +494,28 @@ class Accounting {
 		this.readsByCaller = new Map()
 		this.blockHits = new Map()
 		this.phaseStart = now
-		print(rec)
+		this.phaseFrom = to
+		print(rec, this.commitsBegunIn(rec).map((transaction) => this.commitLine(rec, transaction)))
 		return rec
+	}
+
+	/** Every write that began in the phase, saved or not, as the tally knows it now. */
+	commitsBegunIn({ from, to }: PhaseRecord): TalliedTransaction[] {
+		return this.tally.transactions(from, to)
+	}
+
+	/** One write: offset from the phase's start, duration, node, group, attempts, collections, caller. */
+	commitLine(rec: PhaseRecord, transaction: TalliedTransaction): string {
+		const { startedAt, endedAt, attempts, fallbacks, saved, collections, caller, calls } = transaction
+		const took = endedAt === undefined ? 'running' : `${Math.round(endedAt - startedAt)} ms`
+		const trouble = [
+			...(saved || endedAt === undefined ? [] : ['NOT SAVED']),
+			...(fallbacks > 0 ? [`${fallbacks} fallback(s)`] : []),
+			...calls.flatMap(({ method, detail }) => detail === undefined ? [] : [`${method}: ${detail}`]),
+		]
+		return `    +${String(Math.round(startedAt - rec.from)).padStart(6)} ms ${took.padStart(8)}  ${this.who(transaction.node).padEnd(9)}`
+			+ ` ${groupOf(transaction).padEnd(5)} ${attempts}x`
+			+ `  ${this.norm(tableNames(collections))}  <- ${caller}${trouble.length > 0 ? `  [${trouble.join('; ')}]` : ''}`
 	}
 
 	async phase<T>(name: string, fn: () => Promise<T>): Promise<T> {
@@ -408,32 +528,39 @@ class Accounting {
 	stop(): void {
 		clearInterval(this.poller)
 		this.restoreGet()
+		this.tally.restore()
 		for (const u of this.unsub) u()
 		for (const [c, orig] of this.wrapped) c.newStream = orig
 		this.wrapped.clear()
 	}
 }
 
-/** The first cadre-core frames on the stack (async frames included), or the first non-library one. */
-function asker(): string {
-	const limit = Error.stackTraceLimit
-	Error.stackTraceLimit = 80
-	const stack = new Error().stack ?? ''
-	Error.stackTraceLimit = limit
-	const frames = stack.split('\n').slice(1).map(line => line.trim()).filter(line => !line.includes('integration.ts'))
-	const cadre = frames.filter(line => /cadre-core[/\\](dist|src)[/\\]/.test(line)).slice(0, 3)
-	const chosen = cadre.length ? cadre : [frames.find(line => !/@optimystic|optimystic[/\\]packages|@quereus|quereus[/\\]packages|node:internal|<anonymous>/.test(line)) ?? '?']
-	return chosen.map(frame => {
-		const named = frame.match(/at (?:async )?([\w.$<>]+) \(/)?.[1]
-		const file = frame.match(/([\w.-]+\.[mc]?[jt]s):(\d+)/)
-		const where = file ? `${file[1]}:${file[2]}` : '?'
-		return named && named.length > 2 ? named : `${named ?? ''}@${where}`
-	}).join(' < ')
-}
-
 function sum(m: Map<string, number>): number { return [...m.values()].reduce((a, b) => a + b, 0) }
 
-function print(rec: PhaseRecord): void {
+/** Nobody but the writer took part in any call of the write, so it cost storage and no round trip. */
+function isAlone({ calls }: TalliedTransaction): boolean {
+	const accepted = calls.filter(({ answer }) => answer === 'accepted')
+	return accepted.length > 0 && accepted.every(({ alone }) => alone)
+}
+
+/** `alone`, or the size of the write's group; `-` while no call has been accepted. */
+function groupOf(transaction: TalliedTransaction): string {
+	if (isAlone(transaction)) return 'alone'
+	const sizes = transaction.calls.flatMap(({ cohort }) => cohort ?? [])
+	return sizes.length > 0 ? `of ${Math.max(...sizes)}` : '-'
+}
+
+/** The tables a write touched, each followed by how many of its index trees were written with it. */
+function tableNames(collections: readonly string[]): string {
+	const trees = new Map<string, number>()
+	for (const id of collections) {
+		const [table, index] = id.split('/index/')
+		trees.set(table!, (trees.get(table!) ?? 0) + (index === undefined ? 0 : 1))
+	}
+	return [...trees].map(([table, indexes]) => indexes > 0 ? `${table}+${indexes}` : table).join(', ')
+}
+
+function print(rec: PhaseRecord, commitLines: readonly string[]): void {
 	const lines: string[] = []
 	const readCalls = [...rec.readsByNode.values()].reduce((a, b) => a + b.calls, 0)
 	const readBlocks = [...rec.readsByNode.values()].reduce((a, b) => a + b.blocks, 0)
@@ -456,12 +583,14 @@ function print(rec: PhaseRecord): void {
 			lines.push(`    ${String(n).padStart(5)}  ${node!.padEnd(9)} ${caller}`)
 		}
 	}
+	if (commitLines.length) lines.push(`  commits begun (${commitLines.length}):`, ...commitLines)
 	console.log(lines.join('\n'))
 }
 
-function printSummary(title: string, phases: PhaseRecord[]): void {
-	const lines = [`\n##### [acct-summary] ${title}`, '  phase | wall ms | streams (non-maint) | maint streams | get calls | block ids']
-	for (const p of phases) {
+function printSummary(title: string, acct: Accounting): void {
+	const lines = [`\n##### [acct-summary] ${title}`, '  phase | wall ms | streams (non-maint) | maint streams | get calls | block ids | commits']
+	const outlasting: string[] = []
+	for (const p of acct.phases) {
 		let maint = 0
 		let other = 0
 		for (const [k, n] of p.streams) {
@@ -470,8 +599,15 @@ function printSummary(title: string, phases: PhaseRecord[]): void {
 		}
 		const calls = [...p.readsByNode.values()].reduce((a, b) => a + b.calls, 0)
 		const blocks = [...p.readsByNode.values()].reduce((a, b) => a + b.blocks, 0)
-		lines.push(`  ${p.name} | ${p.wallMs} | ${other} | ${maint} | ${calls} | ${blocks}`)
+		const begun = acct.commitsBegunIn(p)
+		const saved = begun.filter((transaction) => transaction.saved)
+		const alone = saved.filter(isAlone).length
+		lines.push(`  ${p.name} | ${p.wallMs} | ${other} | ${maint} | ${calls} | ${blocks} | ${saved.length}${alone > 0 ? ` (${alone} alone)` : ''}`)
+		for (const transaction of begun) {
+			if (transaction.endedAt === undefined || transaction.endedAt > p.to) outlasting.push(`  ${p.name}:${acct.commitLine(p, transaction)}`)
+		}
 	}
+	if (outlasting.length) lines.push('  commits that outlasted the phase they began in, as they ended:', ...outlasting)
 	console.log(lines.join('\n'))
 }
 
@@ -552,7 +688,7 @@ insert into App.Ledger (Id, Body) values ('a-1', 'founder');`, undefined, { tran
 		await acct.phase('B steady write', () => bDb.exec(`insert into App.Ledger (Id, Body) values ('b-2', 'steady');`, undefined, { transaction: true }))
 		await acct.phase('A sees B write', () => waitUntil(async () => (await rows(aDb, "select Id from App.Ledger where Id = 'b-2'")).length === 1,
 			{ timeoutMs: 120_000, intervalMs: 250, description: "B's steady write reaches A" }))
-		printSummary('two-party strand', acct.phases)
+		printSummary('two-party strand', acct)
 	} finally {
 		acct.stop()
 		await Promise.allSettled([B?.stop(), A?.stop()])
@@ -574,38 +710,49 @@ async function joinExtraStrand(founder: CadreNode, joiner: CadreNode, joinerPart
 
 // ── case 2: two-machine cadre, one party ─────────────────────────────────────
 
+/** The nodes of {@link bringUpOwnerAndMember}, set as each is built so that the caller can stop them. */
+interface OwnerAndMember { owner?: CadreNode; member?: InviteMember }
+
+/** A phone-shaped owner A and the always-on member M it admits, one phase per step. */
+async function bringUpOwnerAndMember(acct: Accounting, partyId: string, rig: OwnerAndMember): Promise<Required<OwnerAndMember>> {
+	const aKey = await generateKeyPair('Ed25519')
+	const nodeA = new CadreNode(controlNodeConfig({ partyId, privateKey: aKey, nodeClass: 'device', strandFilter: 'none', listenAddrs: [] }))
+	rig.owner = nodeA
+	acct.label(peerIdFromPrivateKey(aKey).toString(), 'A.ctl')
+	acct.addCadre('A', nodeA)
+	await acct.phase('A start', () => nodeA.start())
+	const owner = await acct.phase('A make owner', () => makeOwnOwner(nodeA))
+	const mKey = await generateKeyPair('Ed25519')
+	acct.label(peerIdFromPrivateKey(mKey).toString(), 'M.ctl')
+	const member = await acct.phase('M start (pinning)', () => startPinningMember(partyId, owner.publicKey, { key: mKey }))
+	rig.member = member
+	acct.addCadre('M', member.node)
+	await acct.phase('A admits M (addDrone+seed+reconcile)', () => admitMember(nodeA, member, 60_000))
+	await acct.phase('both list both machines', () => allListEachOther([nodeA, member.node]))
+	return { owner: nodeA, member }
+}
+
+/** Resolves once every one of `nodes` lists all of them as machines of the party. */
+async function allListEachOther(nodes: readonly CadreNode[]): Promise<void> {
+	await waitUntil(async () => {
+		const listed = await Promise.all(nodes.map((node) => machinePeerIds(node)))
+		return listed.every((ids) => nodes.every((node) => ids.includes(node.peerId!.toString())))
+	}, { timeoutMs: 120_000, intervalMs: 250, description: `${nodes.length} machines list each other` })
+}
+
 async function cadreCase(): Promise<void> {
 	const acct = new Accounting()
-	let A: CadreNode | undefined
-	let M: InviteMember | undefined
+	const rig: OwnerAndMember = {}
 	try {
-		const runTag = Date.now()
-		const partyId = `acct-cadre-${runTag}`
+		const partyId = `acct-cadre-${Date.now()}`
 		acct.alias(partyId, '<party>')
-		const aKey = await generateKeyPair('Ed25519')
-		const nodeA = new CadreNode(controlNodeConfig({ partyId, privateKey: aKey, nodeClass: 'device', strandFilter: 'none', listenAddrs: [] }))
-		A = nodeA
-		acct.label(peerIdFromPrivateKey(aKey).toString(), 'A.ctl')
-		acct.addCadre('A', nodeA)
-		await acct.phase('A start', () => nodeA.start())
-		const owner = await acct.phase('A make owner', () => makeOwnOwner(nodeA))
-		const mKey = await generateKeyPair('Ed25519')
-		acct.label(peerIdFromPrivateKey(mKey).toString(), 'M.ctl')
-		const member = await acct.phase('M start (pinning)', () => startPinningMember(partyId, owner.publicKey, { key: mKey }))
-		M = member
-		acct.addCadre('M', member.node)
-		await acct.phase('A admits M (addDrone+seed+reconcile)', () => admitMember(nodeA, member, 60_000))
-		const both = [nodeA.peerId!.toString(), member.peerId].sort()
-		await acct.phase('both list both machines', () => waitUntil(async () => {
-			const [a, m] = await Promise.all([machinePeerIds(nodeA), machinePeerIds(member.node)])
-			return both.every(p => a.includes(p)) && both.every(p => m.includes(p))
-		}, { timeoutMs: 120_000, intervalMs: 250, description: 'both machines list both' }))
+		await bringUpOwnerAndMember(acct, partyId, rig)
 		await acct.phase(`settle ${SETTLE_MS / 1000}s`, () => sleep(SETTLE_MS))
 		await acct.phase(`idle ${IDLE_MS / 1000}s`, () => sleep(IDLE_MS))
-		printSummary('two-machine cadre', acct.phases)
+		printSummary('two-machine cadre', acct)
 	} finally {
 		acct.stop()
-		await Promise.allSettled([M?.node.stop(), A?.stop()])
+		await Promise.allSettled([rig.member?.node.stop(), rig.owner?.stop()])
 	}
 }
 
@@ -634,18 +781,72 @@ async function cadreInviteCase(): Promise<void> {
 		acct.addCadre('B', nodeB)
 		await acct.phase('B start (phone-shaped)', () => nodeB.start())
 		await acct.phase('B redeemCadreInvitation', () => redeemWaitingForMember(nodeB, created.invitation, 120_000, 'acct-invite'))
-		const both = [nodeA.peerId!.toString(), nodeB.peerId!.toString()].sort()
-		await acct.phase('both list both machines', () => waitUntil(async () => {
-			const [a, b] = await Promise.all([machinePeerIds(nodeA), machinePeerIds(nodeB)])
-			return both.every(p => a.includes(p)) && both.every(p => b.includes(p))
-		}, { timeoutMs: 120_000, intervalMs: 250, description: 'both machines list both' }))
+		await acct.phase('both list both machines', () => allListEachOther([nodeA, nodeB]))
 		await acct.phase(`settle ${SETTLE_MS / 1000}s`, () => sleep(SETTLE_MS))
 		await acct.phase(`idle ${IDLE_MS / 1000}s`, () => sleep(IDLE_MS))
-		printSummary('two-machine cadre (invitation)', acct.phases)
+		printSummary('two-machine cadre (invitation)', acct)
 	} finally {
 		acct.stop()
 		await Promise.allSettled([B?.stop(), A?.stop()])
 	}
+}
+
+// ── case 4: owner grants, redeemed by a holder with no machine and by a joining machine ─
+
+async function grantCase(): Promise<void> {
+	const acct = new Accounting()
+	const rig: OwnerAndMember = {}
+	let H: CadreNode | undefined
+	let N: CadreNode | undefined
+	try {
+		const partyId = `acct-grant-${Date.now()}`
+		acct.alias(partyId, '<party>')
+		const { owner, member } = await bringUpOwnerAndMember(acct, partyId, rig)
+		// A grant names the members' addresses, and A learns M's only from M's own record.
+		await acct.phase("M's address record reaches A", () => waitUntil(async () => (await owner.resolvePeerAddrs(member.peerId)).length > 0,
+			{ timeoutMs: 60_000, intervalMs: 250, description: "M's signed address record reaches A" }))
+		await acct.phase('settle after bring-up', () => sleep(SETTLE_MS))
+
+		const { grant } = await acct.phase('A createOwnerGrant', () => owner.createOwnerGrant({ label: 'hardware key' }))
+		const holder = await startPartyDevice(acct, partyId, 'H', (node) => { H = node })
+		const seated = await acct.phase('H redeemOwnerGrant', () => waitingForMember(60_000, 'acct-grant',
+			(options) => holder.redeemOwnerGrant(grant, createTestOwnerKey().signer, options)))
+		requireNewOwner('H', seated)
+		await acct.phase('settle after the redemption', () => sleep(SETTLE_MS))
+		// A holder that has what it came for leaves. Kept, it would vote on the writes of the join below.
+		await acct.phase('H stop', () => holder.stop())
+
+		// A grant of its own: the first one's single use is spent.
+		const { grant: joinGrant } = await acct.phase('A createOwnerGrant #2', () => owner.createOwnerGrant({ label: 'new phone' }))
+		const joiner = await startPartyDevice(acct, partyId, 'N', (node) => { N = node })
+		const joined = await acct.phase('N joinWithOwnerGrant', () => waitingForMember(60_000, 'acct-grant-join',
+			(options) => joiner.joinWithOwnerGrant(joinGrant, createTestOwnerKey().signer, options)))
+		requireNewOwner('N', joined)
+		await acct.phase('all list all machines', () => allListEachOther([owner, member.node, joiner]))
+		await acct.phase(`settle ${SETTLE_MS / 1000}s`, () => sleep(SETTLE_MS))
+		await acct.phase(`idle ${IDLE_MS / 1000}s`, () => sleep(IDLE_MS))
+		printSummary('owner grants', acct)
+	} finally {
+		acct.stop()
+		await Promise.allSettled([N?.stop(), H?.stop(), rig.owner?.stop(), rig.member?.node.stop()])
+	}
+}
+
+/** Start a device no one has admitted. `built` gets the node before it starts, to stop it whatever follows. */
+async function startPartyDevice(acct: Accounting, partyId: string, label: string, built: (node: CadreNode) => void): Promise<CadreNode> {
+	const key = await generateKeyPair('Ed25519')
+	acct.label(peerIdFromPrivateKey(key).toString(), `${label}.ctl`)
+	const node = await buildPartyDevice(partyId, key)
+	built(node)
+	acct.addCadre(label, node)
+	await acct.phase(`${label} start`, () => node.start())
+	return node
+}
+
+/** A final refusal throws by itself. A key that was an owner already would have written nothing, and the case no redemption. */
+function requireNewOwner(label: string, { result, passes }: { result: { alreadyOwner: boolean }; passes: number }): void {
+	if (result.alreadyOwner) throw new Error(`${label}'s redemption seated nothing: its key was an owner already`)
+	console.log(`[acct] ${label}'s grant was redeemed on pass ${passes}`)
 }
 
 describe.runIf(MEASURE)('message-cost accounting (opt-in: MESSAGE_COST_MEASURE=1)', () => {
@@ -653,4 +854,5 @@ describe.runIf(MEASURE)('message-cost accounting (opt-in: MESSAGE_COST_MEASURE=1
 	it.runIf(wants('strand'))('two-party strand: form + idle', async () => { await strandCase() }, 900_000)
 	it.runIf(wants('cadre'))('two-machine cadre: form + idle', async () => { await cadreCase() }, 900_000)
 	it.runIf(wants('invite'))('two-machine cadre by invitation: form + idle', async () => { await cadreInviteCase() }, 900_000)
+	it.runIf(wants('grant'))('owner grants: redeem without a machine, then join with one', async () => { await grantCase() }, 900_000)
 })

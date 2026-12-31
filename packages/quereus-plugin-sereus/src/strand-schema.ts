@@ -59,6 +59,9 @@ export const STRAND_SCHEMA = `    table Header (
         EngineVersion text,
 
         primary key (/* empty - singleton */),
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.Header)
+        ),
         constraint InsertOnly check on update, delete (false),  -- One-time insert only for now - TODO: revisit for versioning
     ) with tags ("optimystic.offline" = 'network');
 
@@ -69,6 +72,9 @@ export const STRAND_SCHEMA = `    table Header (
     table AppSchemaVersion (
         Version integer not null check (Version >= 1),
         primary key (/* empty - singleton */),
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.AppSchemaVersion)
+        ),
         constraint Rises check on update (new.Version > old.Version),
         constraint NoDelete check on delete (false),
     ) with tags ("optimystic.offline" = 'network', "optimystic.network_watch" = true);
@@ -77,6 +83,9 @@ export const STRAND_SCHEMA = `    table Header (
     table Invite (
         Key text primary key,
         Expiration datetime null,
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.Invite C where C.Key = new.Key)
+        ),
         -- Deactivation is a CancelledInvite tombstone (below), not a delete of this row
         -- or a state column on it — rationale on that table.
         constraint InsertOnly check on update, delete (false),
@@ -100,6 +109,9 @@ export const STRAND_SCHEMA = `    table Header (
     table ConsumedInvite (
         InviteKey text primary key,
         MemberKey text,
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.ConsumedInvite C where C.InviteKey = new.InviteKey)
+        ),
         constraint InsertOnly check on update, delete (false),
         constraint InviteExists check (exists (select 1 from Invite I where I.Key = new.InviteKey)),
         constraint MemberExists check (exists (select 1 from Member M where M.Key = new.MemberKey)),
@@ -172,6 +184,9 @@ export const STRAND_SCHEMA = `    table Header (
     -- seal-propagation note; not solved here.
     table CancelledInvite (
         InviteKey text primary key,
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.CancelledInvite C where C.InviteKey = new.InviteKey)
+        ),
         constraint OnlyClosed check (
             exists (select 1 from Header H where H.Type = 'c')
         ),
@@ -326,6 +341,11 @@ export const STRAND_SCHEMA = `    table Header (
                                         -- digests below; retired into Revocation on delete
                                         -- (same idiom as Member.StampId, rationale there).
         primary key (MemberKey, PeerId),
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.MemberPeer C
+                where ((C.MemberKey = new.MemberKey and C.PeerId = new.PeerId) or C.StampId = new.StampId)
+                    and not exists (select 1 from Revocation R where R.TableName = 'MemberPeer' and R.StampId = C.StampId))
+        ),
         -- Refuses any insert naming a retired stamp — see Member.NotRevoked.
         constraint NotRevoked check on insert (
             not exists (select 1 from Revocation R where R.TableName = 'MemberPeer' and R.StampId = new.StampId)
@@ -577,6 +597,9 @@ export const STRAND_SCHEMA = `    table Header (
         TableName text,             -- 'Member' | 'Manager' | 'MemberPeer' (confined by RowIsGone below)
         StampId text,               -- the retired nonce
         primary key (TableName, StampId),
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.Revocation C where C.TableName = new.TableName and C.StampId = new.StampId)
+        ),
         constraint OnlyClosed check (
             exists (select 1 from Header H where H.Type = 'c')
         ),

@@ -1,9 +1,9 @@
 # The cadre client
 
-`@serfab/cadre-client` is cadre management for an app, without UI: the person's cadrons (the
-machines of their cadre), claiming a node by its code, removing one, backing up the owner key,
+`@serfab/cadre-client` is cadre management for an app, without UI: the machines of the person's
+cadre (their devices and their cadrons, the headless nodes), claiming a cadron by its code, removing one, backing up the owner key,
 relays, whether anybody can reach this device, and which cadrons an invitation names. Usage is in
-the [package README](../../packages/cadre-client/README.md); this page is the model behind it.
+the [adopter guide](../../packages/cadre-client/docs/adopting.md); this page is the model behind it.
 
 ## Entry points
 
@@ -32,14 +32,14 @@ New platform-neutral logic belongs here, not in a kit.
 Every operation returns a result with a stable error `kind` rather than throwing, and each piece of
 screen state comes as a store that any UI framework binds to.
 
-## Which machine a cadron is
+## Which machine is which
 
-A person matches a cadron to the machine it runs on by what both sides show. The client gives an
-app three things to show: the cadron's host name (`suggestedName`: the first DNS host it is reached
+A person matches a machine in the list to the computer it runs on by what both sides show. The
+client gives an app three things to show: the machine's host name (`suggestedName`: the first DNS host it is reached
 at directly, `server.example.com`; a relayed address names the relay, so it is skipped), its short peer id
 (`shortPeerId`: an ellipsis and the last 8 characters), and the network id and owner fingerprint,
-which match across the person's devices. Each cadron's addresses come from its member row, or its
-address record when the row has none. A cadron carries `trusted`: whether it passes this device's
+which match across the person's devices. Each machine's addresses come from its member row, or its
+address record when the row has none. A machine carries `trusted`: whether it passes this device's
 membership check, so a row that does not is shown as such.
 
 ## Adding a cadron
@@ -63,14 +63,14 @@ which for a node code can be after the call has returned.
 A code arriving while the screen is not ready, or while a claim runs, waits in a `nodeCodeInbox`:
 one slot, the latest arrival kept. Listening for the links is the platform's.
 
-## Removing a cadron
+## Removing a machine
 
 `removeMachine` is cadre-core's complete removal ([Removing a machine](removing-machines.md)): the
-cadron's record, the invitations it could come back through, and the party's key in each closed
+machine's record, the invitations it could come back through, and the party's key in each closed
 strand, so it reads nothing new there. It is refused for this device itself and on a device with no
 owner key. `planRemoval` says beforehand what it will do, for an honest confirmation.
 
-`changes.removed` reports a cadron leaving: removed through this client, or found gone when the
+`changes.removed` reports a machine leaving: removed through this client, or found gone when the
 machine list is read again (a removal on another device). Comparing needs two complete reads, so a
 read that timed out reports nothing.
 
@@ -81,20 +81,20 @@ reservation. A device also counts as reachable when one of its always-on cadrons
 that reaches from anywhere, because an invitation names that cadron and it answers a join for the
 party. A relay is then not needed to invite anybody.
 
-## Whether a cadron is alive
+## Whether a machine is alive
 
-Each cadron in the status carries `connected` and `lastSeenAt`, and `cadronPresence` reads them
+Each machine in the status carries `connected` and `lastSeenAt`, and `cadronPresence` reads them
 as one state for a status dot:
 
-- **Connected:** this device holds a control-network connection to the cadron now. Every machine
-  dials the always-on machines, so for an always-on cadron this is the answer.
+- **Connected:** this device holds a control-network connection to the machine now. Every machine
+  dials the always-on machines, so for a cadron this is the answer.
 - **Recent:** not connected, but its address record was published within 15 minutes, the record's
   freshness window; a running machine re-publishes every 7.5. A screen says "seen recently", not
-  "running": a cadron stays recent for up to 15 minutes after it stops. Two phones rarely connect
+  "running": a machine stays recent for up to 15 minutes after it stops. Two phones rarely connect
   to each other even while both run, so a phone usually reads this way.
 - **Quiet:** heard from, longer ago. **Unknown:** its record has not reached this device.
 
-This device counts as connected while its own node runs. The machine list re-reads when a cadron
+This device counts as connected while its own node runs. The machine list re-reads when a machine
 connects or drops: cadre-core emits no per-peer event, so the client listens to the control
 node's libp2p connection events.
 
@@ -193,11 +193,11 @@ What a screen has to allow for:
 
 ## What re-reads a store
 
-`cadreStore` re-reads on every change that has an event: this node starting or stopping, a cadron
+`cadreStore` re-reads on every change that has an event: this node starting or stopping, a machine
 connecting or dropping, the cadron preferences. Two changes have none, and a poll (30 s by default,
-`pollMs`) catches them: a cadron added or removed on another device, which arrives by control
-replication, and a cadron's record ageing, which turns its presence from recent to quiet.
-`reachabilityStore` re-reads when this device's addresses change and polls for a cadron of the
+`pollMs`) catches them: a machine added or removed on another device, which arrives by control
+replication, and a machine's record ageing, which turns its presence from recent to quiet.
+`reachabilityStore` re-reads when this device's addresses change and polls for a machine of the
 party coming up or going quiet.
 
 ## Limits and accepted tradeoffs

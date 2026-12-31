@@ -52,6 +52,7 @@ Terms used in the rows:
 | Two machines on file-backed storage; one installs a control database extension and writes its rows, the other opens it and reads them; a row written while alone is held, survives the writer's restart and drains when the sibling returns | `extension-rows-converge.integration.ts` | The two refusals, an install and a machine's first open while alone (cadre-core unit spec); forming the cohort after the restart: the test hand-dials |
 | Three machines run one extension package with a cadre task; all up, the first-ranked one failing, then the first-ranked one stopped | `cadre-task-one-machine-acts.integration.ts` | Machines that cannot reach each other, and a hung handler (cadre-task unit spec); a recorded task; the notifier's own tasks |
 | Two machines run one extension package; each sees the other as a sibling, one calls the other's package, then hears it leave when it stops | `extension-package-calls-sibling.integration.ts` | The refusals before any stream and the caller's deadline (cadre-core unit spec); a sibling reached over a relay |
+| An always-on machine's package, granted strand access, claims a storage replica, writes through it, falls back to a replica when the phone moves to a newer schema, and claims again with it | `extension-package-claims-strand.integration.ts` | The grant's narrowing to named apps (cadre-core unit spec); a closed strand; a claim surviving a restart |
 
 ## One party: forming the control cohort
 
@@ -181,10 +182,12 @@ These files are skipped unless their environment switch is set. The switches, an
 
 | Shape measured | Scenario |
 |---|---|
-| The relay-only pair forming a strand and idling; a phone-shaped owner admitting an always-on member, by seed and by invitation | `message-cost-accounting.integration.ts` |
+| The relay-only pair forming a strand and idling; a phone-shaped owner admitting an always-on member, by seed and by invitation; owner grants redeemed through that member by a holder with no machine and by a joining machine | `message-cost-accounting.integration.ts` |
 | The relay-only pair with one party's link to the relay counted, and optionally delayed, by a proxy | `relay-round-trip-measure.integration.ts` |
 | Bare libp2p nodes, no cadre, dialing each other through a relay at chosen delays | `relayed-dial-cost-by-latency.integration.ts` |
 | The relay-only pair; the joiner's first attach and its re-attach on a delayed link | `strand-reattach-first-sync-measure.integration.ts` |
+| Two and four relay-only parties on one closed strand, every link delayed, writing one at a time and all at once | `strand-concurrent-writers-measure.integration.ts` |
+| One always-on founder of a closed strand with many members as rows, and one joiner that dials it directly | `strand-join-cost-by-size.integration.ts` |
 
 ## Not covered
 

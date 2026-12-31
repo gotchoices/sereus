@@ -124,7 +124,7 @@ const GATE_WATCH_SETTLE_MS = 100;
  * with no provenance cannot tell the next reader whether the count grew or the budget was
  * always wrong.
  */
-const MEASURED_ON = '2026-12-09';
+const MEASURED_ON = '2026-12-24';
 /**
  * The `../optimystic` commit these figures were measured against. Quote it, not just the date,
  * when the next reader asks whether a count grew or the dependency changed underneath. Two
@@ -249,16 +249,20 @@ const MEASURED_ON = '2026-12-09';
  *  - version 6's `Extension` table: the cold start consults its main block and its `StampId`
  *    unique tree once each as the schema is applied (44 → 46 over 36 → 38), and genesis commits
  *    both collections (36 → 38 commits) and consults the main block once (28 → 29 over 27 → 28).
+ *
+ * Re-measured whole at `30fd050b` (unreleased, after 1.36.0) on 2026-12-24, two runs identical, for
+ * the `NoReplace` rules of control schema version 8 and the strand schema: they moved no figure.
+ * Only `foundStrand`'s control side moved, from upstream: see {@link FOUNDING_CONTROL}.
  */
-const BASELINE_UPSTREAM = 'optimystic a1ad9169 (1.32.0)';
+const BASELINE_UPSTREAM = 'optimystic 30fd050b (after 1.36.0)';
 
 /**
  * Cold: `start()` against empty storage, plus the membership-gate seed and the strand
- * watcher's first poll it leaves running. 44 consults over 36 blocks, 1 commit. Every
+ * watcher's first poll it leaves running. 46 consults over 38 blocks, 1 commit. Every
  * control table and index block is consulted once as the schema is applied (all missing),
  * the schema catalog (`optimystic/schema`) 5 times, and four never-written tables once
  * more each: `CadrePeer` and `Revocation` by the gate seed's `queryCadrePeers`, `Strand` and
- * `JoinedStrand` by the watcher's `queryStrands` / `queryJoinedStrands`. 35 + 5 + 4 = 44.
+ * `JoinedStrand` by the watcher's `queryStrands` / `queryJoinedStrands`. 37 + 5 + 4 = 46.
  * History: 24 over 18 blocks in the trace that motivated this spec (snapshotted at `start()`'s
  * return, before the seed and the poll), 30 on 2026-09-15, 25 over 18 at optimystic
  * `03ffadc4` — the catalog went 7 → 5 and each of the three never-written tables 3 → 2 — 26
@@ -274,7 +278,7 @@ const BASELINE_UPSTREAM = 'optimystic a1ad9169 (1.32.0)';
  * and the `OwnerGrantUsageByGrant` index), read by nothing at start: +4 over 4, then 44 over 36
  * with `PendingStrandPartyKey` (its table and stamp index) and `StrandPeer` (its table), read by
  * nothing at start: +3 over 3, then 46 over 38 with the 20-table schema at
- * {@link BASELINE_UPSTREAM} (control schema version 6's `Extension` table and its stamp index,
+ * `a1ad9169` (control schema version 6's `Extension` table and its stamp index,
  * read by nothing at start: +2 over 2; Optimystic 1.32.0 moved this phase not at all).
  */
 const COLD: Budget = { consults: 46, blocks: 38, commits: 1, consultBudget: 50, blockBudget: 41, commitBudget: 2 };
@@ -303,9 +307,9 @@ const COLD: Budget = { consults: 46, blocks: 38, commits: 1, consultBudget: 50, 
 const GENESIS: Budget = { consults: 29, blocks: 28, commits: 38, consultBudget: 32, blockBudget: 30, commitBudget: 39 };
 /**
  * `foundStrand`, control network side: the `Strand` row published, and this machine's
- * `StrandPeer` row attempted. 3 consults over 3 blocks, 1 commit, carrying all three `Strand`
- * trees (3 commits, one per tree, before Optimystic 1.19.0, GitHub #42). One consult is a tree
- * block of the publish's own commit, none on a table's main block, since genesis committed
+ * `StrandPeer` row attempted. 4 consults over 4 blocks, 1 commit, carrying all three `Strand`
+ * trees (3 commits, one per tree, before Optimystic 1.19.0, GitHub #42). Two consults are tree
+ * blocks of the publish's own commit, none on a table's main block, since genesis committed
  * every control table's collection, and none for its membership reads, whose views the gate
  * watch's refresh loaded at genesis. The other two, over two tree blocks and with no commit,
  * are the `StrandPeer` row's insert, which every strand launch makes since open strands got a
@@ -323,7 +327,11 @@ const GENESIS: Budget = { consults: 29, blocks: 28, commits: 38, consultBudget: 
  * the membership read beside `CadrePeer` ×1) and a tree block ×1; then 4 over 4 on 2026-10-20
  * (three causes, see {@link BASELINE_UPSTREAM}), then 1 over 1 later that day once the gate
  * watch's refresh at genesis loaded the views (`control-reconcile-woken-by-changes-reads-once`).
- * Control and strand together now sum to 32 consults and 15 commits, against 30 and 15 before
+ * Then 4 over 4 at optimystic `30fd050b`, where a transaction's commit refreshes every collection
+ * it is about to write before its first attempt (`TransactionCoordinator.refreshStaged`): with that
+ * step disabled the phase measures 3 over 3 again.
+ * Control and strand together now sum to 37 consults and 16 commits, against 36 and 16 before that
+ * refresh, 32 and 15 before the App schema version record, 30 and 15 before
  * the `StrandPeer` row, 30 and 17 before
  * Optimystic 1.19.0, 33 and 17 before that, 34 and 18 before the founder's strand rows landed in one
  * transaction (`strand-founding-writes-batched`), 38 and 18 before genesis committed the control collections,
@@ -332,7 +340,7 @@ const GENESIS: Budget = { consults: 29, blocks: 28, commits: 38, consultBudget: 
  * and 12 at `03ffadc4`, 50 and 12 on 2026-09-15, and 47 and 12 in the trace taken before
  * upstream removed the absence memo.
  */
-const FOUNDING_CONTROL: Budget = { consults: 3, blocks: 3, commits: 1, consultBudget: 4, blockBudget: 4, commitBudget: 2 };
+const FOUNDING_CONTROL: Budget = { consults: 4, blocks: 4, commits: 1, consultBudget: 5, blockBudget: 5, commitBudget: 2 };
 /**
  * `foundStrand`, strand side: strand node up, membership and sApp schemas applied, founder
  * bootstrap. 33 consults over 17 blocks, 15 commits: the strand's schema catalog ×5,

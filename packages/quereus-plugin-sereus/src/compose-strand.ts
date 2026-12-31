@@ -288,13 +288,15 @@ export async function composeStrand(
 		//
 		// NOTE: unlike step 7, this apply is not deferred behind the offline queue. Every `Strand`
 		// table is tagged `"optimystic.offline" = 'network'`, so the only queued transactions that
-		// write one are network-acknowledged commits waiting behind app transactions, and the only
-		// change this schema has made since is a tag, which the queue does not refuse. If a
-		// later strand schema changes how a table's rows are stored (an index, a column), this apply
-		// can be refused by `QueuedEntriesBlockSchemaChangeError` the same way and needs step 7's path.
-		// NOTE: nor is it deferred for the cohort. On a strand whose catalog lacks a table or column this
-		// schema has (one founded before `AppSchemaVersion` or `Header.sAppSchemaVersion`), the apply writes
-		// the catalog, so a member alone fails its connect until a peer is reachable
+		// write one are network-acknowledged commits waiting behind app transactions. The queue refuses
+		// only a change to how a table's rows are stored (an index, a column) while it holds such a
+		// commit on that table; a tag, a check or a new table passes. The one stored change since the
+		// tag, `Header.sAppSchemaVersion`, is on a table only the founding transaction writes. If a
+		// later strand schema changes the storage of a table members go on writing, this apply can be
+		// refused by `QueuedEntriesBlockSchemaChangeError` the same way and needs step 7's path.
+		// NOTE: nor is it deferred for the cohort. On a strand whose catalog differs from this schema in
+		// any way, a check included (one last opened by a release before the `NoReplace` rules), the apply
+		// writes the catalog, so a member whose cohort is unreachable fails its connect until a peer returns
 		// (docs/strands/app-schema.md → "Limits and accepted tradeoffs"). If strands founded before such a
 		// change must open alone, give this apply step 7's cohort deferral.
 		log('Applying Strand membership schema for strand %s', strandId);

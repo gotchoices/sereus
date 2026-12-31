@@ -19,6 +19,21 @@
 -- per-row StampId (the control layer's retired-stamp idiom — see OwnerKey there);
 -- the Invite/ConsumedInvite handshake still signs single '|'-joined payloads.
 --
+-- `insert or replace` removes every stored row that shares a unique key with the new one and
+-- runs only the insert checks, so the update and delete rules below never see that removal.
+-- Each table therefore leads with NoReplace, which refuses an insert whose primary key or any
+-- `unique` column matches a committed row; a table that gains a unique column names it there.
+--   * Header and AppSchemaVersion hold one row, so any committed row is the one replaced.
+--   * MemberPeer rows can be deleted, and one transaction may delete a row, file its tombstone
+--     and insert the same key again. `committed.MemberPeer` still shows the deleted row, so a
+--     committed row whose stamp is retired does not count.
+--   * Member and Manager have none: Authorized counts the table's own live rows, and the engine
+--     refuses `or replace` on a table with such an insert check. If Authorized stops reading
+--     them, they need the rule.
+-- A plain insert of a stored key is still refused by the unique key itself, before these
+-- deferred checks run.
+-- What the rule does not cover: docs/strands/membership.md → "Limits and accepted tradeoffs".
+--
 -- Population of these tables (Header, founding Manager/Member, invite/peer
 -- flows) is a separate concern owned by strand-membership-lifecycle-population.
 declare schema Strand {
@@ -53,6 +68,9 @@ declare schema Strand {
         EngineVersion text,
 
         primary key (/* empty - singleton */),
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.Header)
+        ),
         constraint InsertOnly check on update, delete (false),  -- One-time insert only for now - TODO: revisit for versioning
     ) with tags ("optimystic.offline" = 'network');
 
@@ -63,6 +81,9 @@ declare schema Strand {
     table AppSchemaVersion (
         Version integer not null check (Version >= 1),
         primary key (/* empty - singleton */),
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.AppSchemaVersion)
+        ),
         constraint Rises check on update (new.Version > old.Version),
         constraint NoDelete check on delete (false),
     ) with tags ("optimystic.offline" = 'network', "optimystic.network_watch" = true);
@@ -71,6 +92,9 @@ declare schema Strand {
     table Invite (
         Key text primary key,
         Expiration datetime null,
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.Invite C where C.Key = new.Key)
+        ),
         -- Deactivation is a CancelledInvite tombstone (below), not a delete of this row
         -- or a state column on it — rationale on that table.
         constraint InsertOnly check on update, delete (false),
@@ -94,6 +118,9 @@ declare schema Strand {
     table ConsumedInvite (
         InviteKey text primary key,
         MemberKey text,
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.ConsumedInvite C where C.InviteKey = new.InviteKey)
+        ),
         constraint InsertOnly check on update, delete (false),
         constraint InviteExists check (exists (select 1 from Invite I where I.Key = new.InviteKey)),
         constraint MemberExists check (exists (select 1 from Member M where M.Key = new.MemberKey)),
@@ -166,6 +193,9 @@ declare schema Strand {
     -- seal-propagation note; not solved here.
     table CancelledInvite (
         InviteKey text primary key,
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.CancelledInvite C where C.InviteKey = new.InviteKey)
+        ),
         constraint OnlyClosed check (
             exists (select 1 from Header H where H.Type = 'c')
         ),
@@ -320,6 +350,11 @@ declare schema Strand {
                                         -- digests below; retired into Revocation on delete
                                         -- (same idiom as Member.StampId, rationale there).
         primary key (MemberKey, PeerId),
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.MemberPeer C
+                where ((C.MemberKey = new.MemberKey and C.PeerId = new.PeerId) or C.StampId = new.StampId)
+                    and not exists (select 1 from Revocation R where R.TableName = 'MemberPeer' and R.StampId = C.StampId))
+        ),
         -- Refuses any insert naming a retired stamp — see Member.NotRevoked.
         constraint NotRevoked check on insert (
             not exists (select 1 from Revocation R where R.TableName = 'MemberPeer' and R.StampId = new.StampId)
@@ -571,6 +606,9 @@ declare schema Strand {
         TableName text,             -- 'Member' | 'Manager' | 'MemberPeer' (confined by RowIsGone below)
         StampId text,               -- the retired nonce
         primary key (TableName, StampId),
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.Revocation C where C.TableName = new.TableName and C.StampId = new.StampId)
+        ),
         constraint OnlyClosed check (
             exists (select 1 from Header H where H.Type = 'c')
         ),

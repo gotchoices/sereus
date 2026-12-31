@@ -9,8 +9,10 @@ import {
 	type NodeExtensionContext,
 	type NodeExtensionEntry,
 	type NodeExtensionModule,
+	type NodeExtensionStrand,
 	type NodeExtensionStrandActivity,
 } from '../src/node-extension.js';
+import type { SAppConfig } from '../src/types.js';
 
 /**
  * **What this protects: when a package an operator loaded is allowed to act for the party, and
@@ -83,6 +85,10 @@ interface FakeNode {
 	siblings: string[];
 	/** Every call a package made to another machine, as the node was asked to send it. */
 	readonly calls: Array<{ readonly peerId: string; readonly protocolId: string; readonly timeoutMs: number | undefined }>;
+	/** The strands the node runs, of every app; a case sets it. */
+	strands: NodeExtensionStrand[];
+	/** Every claim and database request that reached the node, past the host's grant check. */
+	readonly strandCalls: string[];
 	host(entries: readonly NodeExtensionEntry[]): NodeExtensionHost;
 }
 
@@ -122,9 +128,11 @@ function fakeNode(): FakeNode {
 	};
 
 	const calls: FakeNode['calls'] = [];
+	const strandCalls: string[] = [];
 	const fake: FakeNode = {
-		rows, manager, order, installed, keys, calls,
+		rows, manager, order, installed, keys, calls, strandCalls,
 		siblings: [],
+		strands: [],
 		holdHandle(next) { hold = next; },
 		arrive(activity) { for (const listener of [...arrivals]) listener(activity); },
 		async tombstone(id) {
@@ -153,6 +161,14 @@ function fakeNode(): FakeNode {
 				callSibling: async (peerId, protocolId, request, timeoutMs) => {
 					calls.push({ peerId, protocolId, timeoutMs });
 					return new Uint8Array([...request].reverse());
+				},
+				strands: {
+					list: () => fake.strands,
+					claim: async (strandId, sApp, extensionId) => { strandCalls.push(`claim:${strandId}:${sApp.id}:${extensionId}`); },
+					database: async (strandId) => {
+						strandCalls.push(`database:${strandId}`);
+						return {} as Database;
+					},
 				},
 				onInstalled: (id) => installed.push(id),
 			});
@@ -456,5 +472,53 @@ describe('when a loaded extension package may act for the party', () => {
 		await host.stop();
 
 		expect(heard).toEqual([['tablet'], ['tablet']]);
+	});
+});
+
+describe('a package\'s strand access', () => {
+	const sApp = (id: string): SAppConfig => ({ id, version: '1', schemaVersion: 1, schema: 'table Note (Id text primary key);' });
+
+	async function started(node: FakeNode, entry: NodeExtensionEntry): Promise<{ host: NodeExtensionHost; context: NodeExtensionContext }> {
+		let context: NodeExtensionContext | undefined;
+		node.rows.add('tasks');
+		const host = node.host([{ ...entry, exports: { ...entry.exports, start: (given) => { context = given; } } }]);
+		host.arm();
+		await host.runActivationPass('spec');
+		return { host, context: context! };
+	}
+
+	it('is absent unless the operator granted it', async () => {
+		const node = fakeNode();
+		const { host, context } = await started(node, fakeEntry('tasks'));
+		expect(context.strands).toBeUndefined();
+		await host.stop();
+	});
+
+	it('reaches only the strands of the granted apps, and claims only with the strand\'s own app', async () => {
+		const node = fakeNode();
+		node.strands = [{ strandId: 's-ledger', sAppId: 'app.ledger' }, { strandId: 's-chat', sAppId: 'app.chat' }];
+		const { host, context } = await started(node, { ...fakeEntry('tasks'), strandAccess: ['app.ledger'] });
+		const strands = context.strands!;
+
+		expect(strands.list()).toEqual([{ strandId: 's-ledger', sAppId: 'app.ledger' }]);
+		await strands.claim('s-ledger', sApp('app.ledger'));
+		await strands.database('s-ledger');
+		await expect(strands.claim('s-chat', sApp('app.chat'))).rejects.toThrow(/cannot reach strand s-chat/);
+		await expect(strands.database('s-chat')).rejects.toThrow(/cannot reach strand s-chat/);
+		await expect(strands.database('s-unknown')).rejects.toThrow(/cannot reach strand s-unknown/);
+		await expect(strands.claim('s-ledger', sApp('app.chat'))).rejects.toThrow(/the strand is app app\.ledger's/);
+		// Only what passed the grant reached the node.
+		expect(node.strandCalls).toEqual(['claim:s-ledger:app.ledger:tasks', 'database:s-ledger']);
+		await host.stop();
+	});
+
+	it('reaches every app\'s strands under a grant of all, and nothing once the package is stopped', async () => {
+		const node = fakeNode();
+		node.strands = [{ strandId: 's-ledger', sAppId: 'app.ledger' }, { strandId: 's-chat', sAppId: 'app.chat' }];
+		const { host, context } = await started(node, { ...fakeEntry('tasks'), strandAccess: true });
+		expect(context.strands!.list()).toHaveLength(2);
+		await host.stop();
+		await expect(context.strands!.database('s-chat')).rejects.toThrow(/being stopped/);
+		expect(node.strandCalls).toEqual([]);
 	});
 });

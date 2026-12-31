@@ -41,7 +41,7 @@ An index of the documentation by task and by folder. Every reader starts with [C
 - [Several apps in one cadre](cadre/apps.md): an app joining an existing cadre and moving its strands.
 - [The cadre node](cadre/node.md): node classes, strand filter, configuration, keys, storage, the edge node.
 - [A node's storage](cadre/node-storage.md): scope keys, when storage is opened, who closes it, the read cache, each platform's opener, the allotment.
-- [The cadre client](cadre/cadre-client.md): `@serfab/cadre-client`, cadre management for apps, on every platform: cadrons, which cadrons an invitation names, when an invitation is ready to hand out, showing what is still on its way, app links, the background runner.
+- [The cadre client](cadre/cadre-client.md): `@serfab/cadre-client`, cadre management for apps, on every platform: the person's machines, adding cadrons, which cadrons an invitation names, when an invitation is ready to hand out, showing what is still on its way, app links, the background runner.
 
 ### strands/
 
@@ -94,6 +94,9 @@ An index of the documentation by task and by folder. Every reader starts with [C
 
 [`design/`](design/) holds designs that are not built. Each begins with a banner saying so, and nothing in them describes shipped behaviour.
 
+- [cadre-client: cadre formation](design/cadre-client-formation.md): every way a machine joins a cadre, both sides, in `@serfab/cadre-client`.
+- [cadre-client: member backup](design/cadre-client-member-backup.md): a sealed file that brings a lost app back as the same member.
+- [cadre-client: the Sereus folder](design/cadre-client-shared-folder.md): apps sharing one folder for cadres, settings and join grants.
 - [Cadre control consistency model](design/control-consistency.md): committing control changes locally and replicating afterwards.
 - [Cadre tasks: what is not built](design/cadre-task.md): a shorter slot, a claim that prevents duplicates, and running app code a machine's operator did not install.
 - [Sereus push network](design/push-network.md): waking phones without giving each node an app's push credentials.

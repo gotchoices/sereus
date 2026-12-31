@@ -14,6 +14,7 @@ set -euo pipefail
 #   chat/          chat/site/publish.sh         (Sereus Chat)
 #   health/        health/web/publish.sh        (Sereus Health)
 #   taleus/        taleus/web/publish.sh        (Taleus; preview/ inside it too)
+#   score/         score/site/publish.sh        (Sereus Score)
 #   .well-known/   app-link files merged by each app's publish.sh,
 #                  plus .well-known/stroc/ from taleus/contracts/publish.sh
 #   ipfs/          taleus/contracts/publish.sh  (published contract documents)
@@ -58,6 +59,7 @@ PROTECTED=(
   "/taleus/"
   "/bonum/"
   "/erp/"
+  "/score/"
   "/join/"
   "/ipfs/"
   "/.well-known/"

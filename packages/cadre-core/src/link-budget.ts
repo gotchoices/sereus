@@ -40,8 +40,8 @@
  * is committed and opt-in (`RELAY_DIAL_COST=1`). **Its doc comment is the single home of the
  * measurement**; this module holds only what the derivation needs. Re-run it before changing
  * anything here. The commit count ({@link COMMIT_ROUND_TRIPS}) is a whole-operation
- * measurement from `relay-round-trip-measure.integration.ts` instead, and its figures live on
- * the constant.
+ * measurement from `strand-concurrent-writers-measure.integration.ts` instead; the constant's
+ * comment says how it was chosen.
  *
  * ── The unit ──
  *
@@ -73,8 +73,9 @@
  * Every row that opens a relayed connection counts opening the relay connection too
  * ({@link RELAYED_DIAL_ROUND_TRIPS}), because a dialer cannot know beforehand whether it holds
  * one, and a budget that is too short fails as silently as an absent peer. The
- * reservation-request row is {@link RELAY_RESERVE_REQUEST_ROUND_TRIPS}. The commit row is a measurement of a whole write, not a count of exchanges; its doc comment
- * ({@link COMMIT_ROUND_TRIPS}) holds the figures and says when to re-measure it.
+ * reservation-request row is {@link RELAY_RESERVE_REQUEST_ROUND_TRIPS}. The commit row is an
+ * allowance over a measured whole write, not a count of exchanges; its doc comment
+ * ({@link COMMIT_ROUND_TRIPS}) says what it covers and when to re-measure it.
  *
  * **Measured** 2026-09-26, one Windows machine, loopback dedicated relay: a relayed dial over a
  * relay connection the dialer already held took 20-25 ms at no delay, **7 255-7 279 ms at 900 ms
@@ -316,24 +317,43 @@ export const CIRCUIT_REQUEST_ROUND_TRIPS = PROTOCOL_NEGOTIATION_ROUND_TRIPS + 1;
  * the transactor decides, so this is a whole-operation figure and it depends on the Optimystic
  * version.
  *
- * Measured 2026-09-23 at optimystic `9e5c1e85` with
- * `packages/integration-tests/src/scenarios/relay-round-trip-measure.integration.ts`,
- * `delayed` configuration (`RELAY_RRT_MEASURE=1 RELAY_RRT_CONFIG=delayed`: a 150 ms one-way
- * delay on one party's link, so a 300 ms link round trip): one strand insert took 3.8–6.1 s
- * (the founder 4.46, 4.43, 3.84 s; the joiner 5.11, 5.09, 6.09 s), which is up to 20.3 link
- * round trips, including about 0.1–0.2 s of local work (the same inserts on an undelayed
- * loopback took 57–165 ms). A static count of the write path agrees on the order: three repo
- * messages through three consensus rounds each, nine sequential requests of a negotiation plus
- * a request, so 18.
+ * Measured 2026-12-25 on Optimystic 1.36.0, over a 300 ms link round trip, with
+ * `packages/integration-tests/src/scenarios/strand-concurrent-writers-measure.integration.ts`.
+ * **Its header is the home of the figures**, of the machine's load and of how few runs were quiet.
+ * The ones this constant rests on, in link round trips per saved strand insert:
  *
- * Re-measured 2026-09-29 on `@optimystic/*` 1.8.0, same scenario and configuration: the founder
- * 3.26-3.94 s and the joiner 4.45-5.17 s over three inserts each, so at most 17.2 link round
- * trips. The count stands.
+ * | insert | two parties | four parties |
+ * | ------ | ----------- | ------------ |
+ * | uncontended, slowest of the quiet runs | 3.9 | 8.0 |
+ * | refused once and saved at the second try, every run | 8.8-11.4 | 16.8-23.9 |
+ *
+ * **Why 20, when an uncontended insert takes 8.** A default strand's agreement group has four
+ * machines, and the commits budgeted here can meet another machine's write and lose to it once.
+ * 28 four-party inserts were saved at the second try. A budget of 20 contains 20 of them. The
+ * settle grace built on it (`provisionGraceMs` in `strand-formation-deadlines.ts`) is 22, but the
+ * seat read before the write comes out of it: it contains 27 when that read stays on this machine,
+ * and 20 when the read takes its full 2. The grace is the one that matters: if it is too short for
+ * the commit that spends an invitation, the joiner is told that formation timed out over an
+ * invitation that was in fact used. At 12, which is enough for the uncontended insert and for two
+ * parties, neither would contain any of the 28. Raising it to 24 would cover all of them, and make a
+ * joiner whose responder hangs wait 28 s longer at the default declaration.
+ *
+ * Three things are outside the budget:
+ *
+ * - **Heavier contention.** Four parties saving back to back refuse each other repeatedly: the
+ *   slowest saved insert took 136 round trips in the quiet run and 164 in any run, and 1 of 64
+ *   used up its tries and failed.
+ * - **Storage.** The measurement uses memory storage; a commit on a phone also waits for the disk.
+ * - **Groups larger than four.** A control group has up to sixteen machines, and no such commit was
+ *   measured over a real network. Optimystic's own bench (`concurrent-insert-cost.bench.mjs`)
+ *   counts 6 rounds in a group of eight, the same as in a group of four.
  *
  * It measures a strand insert; a control-database insert runs the same network transactor
  * against the responder's own party's machines, which the module doc already says must
  * declare the same link. Re-measure with that scenario, rather than recompute, whenever
- * `@optimystic/*` is bumped.
+ * `@optimystic/*` is bumped. Do not use the `delayed` times of `relay-round-trip-measure` for it:
+ * its round trip is 600 ms, not the stated 300
+ * (`bug-relay-measurement-joiner-crosses-the-delayed-link`).
  */
 export const COMMIT_ROUND_TRIPS = 20;
 

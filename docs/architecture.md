@@ -99,7 +99,7 @@ The Optimystic packages used are `db-core`, `db-p2p` (which builds each libp2p n
 
 ### Schemas
 
-`schemas/control.qsql` declares the control database and `schemas/strand.qsql` the membership tables every strand carries. Their comments own each constraint and its reason. `schemas/chat-simple.qsql` is the app schema the reference apps run, and `schemas/chat.qsql` is a fuller chat schema with signed writes.
+`schemas/control.qsql` declares the control database and `schemas/strand.qsql` the membership tables every strand carries. Their comments own each constraint and its reason. `schemas/chat-simple.qsql` is the app schema the reference apps run, and `schemas/chat.qsql` is a fuller chat schema whose rows carry their signatures.
 
 ## The control network
 

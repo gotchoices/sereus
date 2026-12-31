@@ -1,53 +1,82 @@
--- The fuller of the two chat schemas: invitations, per-participant keys and
--- ed25519 signature verification on every write. Every table is insert-only
--- (Participant additionally allows a signed self-rename and refuses deletes), and
--- every insert after the founding transaction must carry a signature: a
--- participant key signs messages, attachments, responses, additional device keys
--- and new invitations; the invitation's own key signs a participant's admission,
--- the invitation's redemption, and that participant's first device key.
+-- The fuller of the two chat schemas: invitations, per-participant keys, and an
+-- ed25519 signature stored in every row. Every table is insert-only (Participant
+-- additionally allows a signed self-rename and refuses deletes), and no row is
+-- unsigned: a participant key signs messages, attachments, responses, additional
+-- device keys and new invitations; an invitation's own key signs a participant's
+-- admission, the invitation's redemption, and that participant's first device key.
+-- The first invitation signs itself.
+--
+-- A row holds its signature and the public key that made it (SignerKey, Signature),
+-- rather than receiving them as mutation context, because context is gone after the
+-- write. A machine that receives the row later can therefore repeat the check. Each
+-- table separates two questions:
+--
+--   SignatureValid                   is the signature good? Reads this row only, so
+--                                    any reader can repeat it.
+--   InsertValid, UpdateValid,        may this key speak for this participant? Reads
+--   MessageAuthorized,               other rows, and in places the state before the
+--   AttachmentAuthorized,            write. See the MessageProof view for how a
+--   ResponseAuthorized               reader answers it.
+--
+-- SignatureValid runs when the row is written; a constraint with a subquery is
+-- deferred to commit. A badly signed row is therefore refused before any rule that
+-- reads other rows is considered.
+--
+-- Every digest starts with the table and the purpose, so a signature made for one
+-- table cannot be used in another, and covers every column but the signature and its
+-- key. Sign the value the column stores: a datetime column stores the engine's own
+-- form, so sign the result of datetime(?).
+--
+-- NOTE: no digest names the strand, so a signed row can be copied into another strand
+-- that registers the same key. Use a fresh key per strand; if a key must be shared
+-- between strands, add a strand-specific value to every digest.
+--
+-- `insert or replace` over a stored row runs only the insert checks, so a rule on
+-- update or delete does not see it. Participant, Attachment and Response therefore
+-- have a NoReplace constraint. The other tables need none: each has an insert check
+-- that reads its own live table, and the engine refuses `or replace` on such a table.
+--
+-- See docs/schema-guide.md "Audit columns and signature checks".
 
 declare schema Chat {
     table Invitation (
         Key string, --public key of invitation, part of private/public key pair
         OneTime boolean,
         CanInvite boolean,
+        SignerKey string,   -- Public key that made Signature: an inviting participant's, or this invitation's own for the first
+        Signature string,
         primary key (Key),
         constraint InsertOnly check on update, delete (false),
+        constraint SignatureValid check on insert (
+            verify(digest('Chat.Invitation', 'add', new.Key, new.OneTime, new.CanInvite), new.Signature, new.SignerKey, 'ed25519')
+        ),
         constraint InsertValid check on insert (
-            -- Bootstrap: the FOUNDING transaction — the one whose PRE-transaction
-            -- state holds no invitations and no participants — mints the first
-            -- invitation with no signature. A CHECK is evaluated with the new row
-            -- ALREADY present, so `not exists (select 1 from Invitation)` is false even
-            -- for the very first row and would make the schema unstartable. Compare the
+            -- Bootstrap: the first invitation signs itself, because no participant
+            -- exists yet to sign it. A CHECK is evaluated with the new row ALREADY
+            -- present, so `not exists (select 1 from Invitation)` is false even for the
+            -- very first row and would make the schema unstartable. Compare the
             -- committed (pre-image) state against zero and the live (post-image)
             -- state against one instead — the idiom of schemas/strand.qsql's
-            -- Member.Authorized. Both counts are load-bearing: the committed counts
-            -- switch the branch off once anything is committed, and the live `<= 1`
-            -- keeps one founding transaction from minting an unbounded unsigned
-            -- invitation set.
-            ((select count(1) from committed.Invitation) = 0
-                and (select count(1) from Invitation) <= 1
-                and (select count(1) from committed.Participant) = 0
-                and context.ParticipantKey is null and context.ParticipantSignature is null)
-                -- Otherwise an existing participant holding the invite privilege signs
-                -- the NEW invitation's own (Key, OneTime, CanInvite).
+            -- Member.Authorized. Both counts are load-bearing: the committed count
+            -- switches the branch off once an invitation is committed, and the live
+            -- `<= 1` keeps one founding transaction from minting an unbounded set of
+            -- self-signed invitations.
+            (new.SignerKey = new.Key
+                and (select count(1) from committed.Invitation) = 0
+                and (select count(1) from Invitation) <= 1)
+                -- Otherwise an existing participant holding the invite privilege signs.
                 --
-                -- Every reference to the inserted row is `new.`-qualified and every
-                -- mutation-context value `context.`-qualified. That is load-bearing
-                -- here, not cosmetic: this subquery's own `from` clause supplies a
-                -- `Key` column (ParticipantKey K) and a `CanInvite` column
-                -- (Participant M), so bare `Key` / `CanInvite` would bind to the
-                -- INVITING participant's key and privilege instead of the new
-                -- invitation's — and then no correctly produced signature could ever
-                -- match.
+                -- Every reference to the inserted row is `new.`-qualified. That is
+                -- load-bearing here, not cosmetic: this subquery's own `from` clause
+                -- supplies `Key` and `SignerKey` columns (ParticipantKey K), so a bare
+                -- `SignerKey` would bind to the key that vouched for the inviter's key
+                -- instead of the key that signed this invitation.
                 or exists (
                     select 1 from ParticipantKey K join Participant M on K.ParticipantId = M.Id
-                        where K.Key = context.ParticipantKey and M.CanInvite
-                            and verify(digest(new.Key, new.OneTime, new.CanInvite), context.ParticipantSignature, context.ParticipantKey, 'ed25519')
+                        where K.Key = new.SignerKey and M.CanInvite
                 )
         )
-    )
-        with context (ParticipantKey string null, ParticipantSignature string null);
+    );
 
     -- Redeeming an invitation is ONE transaction that inserts both the UsedInvitation
     -- row and the Participant row: UsedInvitation.ParticipantValid requires the
@@ -55,13 +84,25 @@ declare schema Chat {
     -- UsedInvitation row, so neither can be written first on its own. Both
     -- constraints carry a subquery and therefore auto-defer to commit, by which point
     -- both rows are live and each sees the other. Written as two separate auto-commit
-    -- statements, in either order, the first one always fails. (The founding
-    -- participant is the exception — its bootstrap branch needs no invitation at all.)
+    -- statements, in either order, the first one always fails. The founding
+    -- participant redeems the first invitation the same way.
     table UsedInvitation (
         Key string, --The invite key that was used
         ParticipantId string,
-        primary key (Key, ParticipantId),
+        Signature string,   -- Made with the invitation's private key, so Key is its public key
+        -- A participant redeems one invitation, ever. If a second could be redeemed for
+        -- them, its holder could register the first key of a participant who has none yet
+        -- (ParticipantKey.InsertValid), and then write in their name.
+        primary key (ParticipantId),
         constraint InsertOnly check on update, delete (false),
+        -- Redemption needs the invitation holder's consent: the redemption is signed
+        -- with the invitation's PRIVATE key. Without this, anyone could pair an unspent
+        -- one-time invitation with any already-seated participant, spending it so the
+        -- real invitee can never join. The signer is the invitation itself, so whether
+        -- the signature is good and whether the signer may redeem are one question here.
+        constraint SignatureValid check on insert (
+            verify(digest('Chat.UsedInvitation', 'redeem', new.Key, new.ParticipantId), new.Signature, new.Key, 'ed25519')
+        ),
         -- A one-time invitation is redeemable EXACTLY once. The count must be compared
         -- against a limit, not used as a bare boolean: the CHECK sees the in-flight row,
         -- so a bare `(select count(1) ...)` is >= 1 — truthy — on every redemption
@@ -75,77 +116,67 @@ declare schema Chat {
                     or ((select count(1) from committed.UsedInvitation U where U.Key = new.Key) = 0
                         and (select count(1) from UsedInvitation U where U.Key = new.Key) <= 1)))
         ),
-        constraint ParticipantValid check (exists (select 1 from Participant M where M.Id = new.ParticipantId)),
-        -- Redemption needs the invitation holder's consent: the redemption is signed
-        -- with the invitation's PRIVATE key, and the invitation's public key IS
-        -- new.Key, so no extra context variable is needed to name the verifier.
-        -- Without this, anyone could pair an unspent one-time invitation with any
-        -- already-seated participant, spending it so the real invitee can never join.
-        constraint RedemptionAuthorized check on insert (
-            verify(digest(new.Key, new.ParticipantId), context.InvitationSignature, new.Key, 'ed25519')
-        )
-    )
-        with context (InvitationSignature string null);
+        constraint ParticipantValid check (exists (select 1 from Participant M where M.Id = new.ParticipantId))
+    );
 
-    -- See the UsedInvitation comment above: a non-founding participant row and its
-    -- UsedInvitation row must be inserted in a single transaction, because each one's
-    -- constraint requires the other.
+    index UsedInvitationByKey on UsedInvitation (Key);
+
+    -- See the UsedInvitation comment above: a participant row and its UsedInvitation
+    -- row must be inserted in a single transaction, because each one's constraint
+    -- requires the other.
     table Participant (
         Id string,
         Name string check (length(Name) between 1 and 255),
         CanInvite boolean,   -- The user can invite others
+        -- 0 on insert, one more on every rename. A stored signature can be read by every
+        -- member, so without this an old rename could be written again to bring back an
+        -- earlier name.
+        Revision integer,
+        SignerKey string,   -- The invitation's key on insert; one of the participant's own keys after a rename
+        Signature string,
         primary key (Id),
         constraint CantDelete check on delete (false),
-        -- Quereus registers BOTH `X` and `context.X` for every declared mutation-context
-        -- variable, and registers them ahead of column symbols, so the bare spelling
-        -- resolves to the context value and always did. This file qualifies every one of
-        -- them anyway, purely for the reader: `ParticipantKey` is also the name of a table
-        -- in this schema, so the bare form reads as a table reference to a human. Clarity,
-        -- not a behaviour change. (Inside a subquery the qualification IS load-bearing —
-        -- see Invitation.InsertValid.)
-        -- NOTE: the rename digest carries no nonce or version, so a previously
-        -- observed valid rename can be replayed verbatim to revert the name to an
-        -- older value. Worst case is reverting to a name the participant once chose;
-        -- bind a monotonic value into the digest if that ever matters.
+        -- Without this, the stored admission row could be written over a renamed one.
+        constraint NoReplace check on insert (not exists (select 1 from committed.Participant P where P.Id = new.Id)),
+        constraint SignatureValid check (
+            verify(digest('Chat.Participant', 'set', new.Id, new.Name, new.CanInvite, new.Revision), new.Signature, new.SignerKey, 'ed25519')
+        ),
+        -- A rename replaces the invitation's signature on this row with the
+        -- participant's own. The admission stays provable, because UsedInvitation is
+        -- insert-only and keeps its signature. CanInvite on a renamed row is only the
+        -- participant's word, so a reader deciding whether a participant may invite
+        -- should also require CanInvite on the Invitation the participant redeemed.
         constraint UpdateValid check on update (
-            -- Only the name can change
-            new.Id = old.Id and new.CanInvite = old.CanInvite
-                -- Change must be from a valid key held by this participant
-                and exists (select 1 from ParticipantKey M where M.ParticipantId = new.Id and context.ParticipantKey = M.Key)
-                -- Signature must be valid
-                and verify(digest(new.Id, new.Name, new.CanInvite), context.ParticipantSignature, context.ParticipantKey, 'ed25519')),
+            -- Only the name can change, and the revision moves on by one
+            new.Id = old.Id and new.CanInvite = old.CanInvite and new.Revision = old.Revision + 1
+                -- Change must be signed by a key held by this participant
+                and exists (select 1 from ParticipantKey K where K.ParticipantId = new.Id and K.Key = new.SignerKey)
+        ),
+        -- Every participant, the founder included, redeems an invitation whose key
+        -- signed this row. An invitation without CanInvite cannot seat a participant
+        -- who has it.
         constraint InsertValid check on insert (
-            -- Bootstrap: the founding participant needs no invitation. Same
-            -- committed/live pair as Invitation.InsertValid above, and for the same
-            -- reason — the CHECK already sees this row, so a plain
-            -- `not exists (select 1 from Participant)` rejects the very first
-            -- participant and leaves the schema unstartable.
-            ((select count(1) from committed.Participant) = 0 and (select count(1) from Participant) <= 1)
-                -- Subsequent participants must redeem a valid invitation whose holder
-                -- signed this participant's (Id, Name, CanInvite). An invitation
-                -- without CanInvite cannot seat a participant who has it.
-                or exists (
+            new.Revision = 0
+                and exists (
                     select 1 from Invitation I
                         join UsedInvitation U on I.Key = U.Key and U.ParticipantId = new.Id
-                        where I.Key = context.InvitationKey and (I.CanInvite or not new.CanInvite)
-                            and verify(digest(new.Id, new.Name, new.CanInvite), context.InvitationSignature, context.InvitationKey, 'ed25519')
+                        where I.Key = new.SignerKey and (I.CanInvite or not new.CanInvite)
                 )
         )
-    )
-        with context (InvitationKey string null, InvitationSignature string null, ParticipantKey string null, ParticipantSignature string null);
+    );
 
-
-    -- Seating a participant who joined by invitation, in the one transaction both
-    -- constraints require. InvitationSignature is over digest(Id, Name, CanInvite),
-    -- produced with the invitation's PRIVATE key:
+    -- Seating a participant, in the one transaction both constraints require. Insert the
+    -- participant's first ParticipantKey row in it too: until that row is committed,
+    -- anyone else who holds the invitation's private key can register one instead. Both
+    -- signatures are made with the invitation's PRIVATE key, the first over
+    -- digest('Chat.Participant', 'set', 'm2', 'John Doe', false, 0) and the second over
+    -- digest('Chat.UsedInvitation', 'redeem', '<invitation public key>', 'm2'):
     --
     --   begin;
-    --   insert into Participant (Id, Name, CanInvite)
-    --       with context InvitationKey = '<invitation public key>',
-    --           InvitationSignature = '<signature>'
-    --       values ('m2', 'John Doe', false);
-    --   insert into UsedInvitation (Key, ParticipantId)
-    --       values ('<invitation public key>', 'm2');
+    --   insert into Participant (Id, Name, CanInvite, Revision, SignerKey, Signature)
+    --       values ('m2', 'John Doe', false, 0, '<invitation public key>', '<signature>');
+    --   insert into UsedInvitation (Key, ParticipantId, Signature)
+    --       values ('<invitation public key>', 'm2', '<signature>');
     --   commit;
 
     -- NOTE: the key set is append-only and there is no revocation or recovery
@@ -156,28 +187,30 @@ declare schema Chat {
     table ParticipantKey (
         ParticipantId string,
         Key string, --public key of participant, part of private/public key pair
+        SignerKey string,   -- The invitation's key for the first key; an earlier key of this participant for the rest
+        Signature string,
         primary key (ParticipantId, Key),
         constraint InsertOnly check on update, delete (false),
+        constraint SignatureValid check on insert (
+            verify(digest('Chat.ParticipantKey', 'add', new.ParticipantId, new.Key), new.Signature, new.SignerKey, 'ed25519')
+        ),
         constraint InsertValid check on insert (
-            -- First key: authorized by the invitation this participant joined under.
+            -- First key: signed by the invitation this participant joined under.
             -- Same committed/live counting pair as Invitation.InsertValid, and both
             -- counts are load-bearing for the same reason: a CHECK sees the new
             -- row already present, so `committed` = 0 is what restricts this
             -- branch to the participant's FIRST key (a spent invitation secret is
             -- not a permanent credential), and live `<= 1` is what stops one
             -- transaction registering an unbounded set of keys through it.
-            (exists (select 1 from UsedInvitation U where U.ParticipantId = new.ParticipantId and U.Key = context.InvitationKey)
+            (exists (select 1 from UsedInvitation U where U.ParticipantId = new.ParticipantId and U.Key = new.SignerKey)
                 and (select count(1) from committed.ParticipantKey K where K.ParticipantId = new.ParticipantId) = 0
-                and (select count(1) from ParticipantKey K where K.ParticipantId = new.ParticipantId) <= 1
-                and verify(digest(new.ParticipantId, new.Key), context.InvitationSignature, context.InvitationKey, 'ed25519'))
+                and (select count(1) from ParticipantKey K where K.ParticipantId = new.ParticipantId) <= 1)
             -- Additional device: signed by a key the participant ALREADY holds. The
             -- existing key is read from committed. — the live table already holds the
             -- row being judged, so a live read would let the new key vouch for itself.
-            or (exists (select 1 from committed.ParticipantKey K where K.ParticipantId = new.ParticipantId and K.Key = context.ParticipantKey)
-                and verify(digest(new.ParticipantId, new.Key), context.ParticipantSignature, context.ParticipantKey, 'ed25519'))
+            or exists (select 1 from committed.ParticipantKey K where K.ParticipantId = new.ParticipantId and K.Key = new.SignerKey)
         )
-    )
-        with context (InvitationKey string null, InvitationSignature string null, ParticipantKey string null, ParticipantSignature string null);
+    );
 
     index ParticipantKeyByKey on ParticipantKey (Key);
 
@@ -186,14 +219,21 @@ declare schema Chat {
         Timestamp datetime,  -- Timestamp of the message as represented by the inserting participant
         ParticipantId string,  -- ID of the participant who sent the message
         Content string,  -- Content of the message
+        SignerKey string,   -- One of the sender's registered keys
+        Signature string,
         primary key (Id),
         -- A chat message may not be edited or deleted: the simplest rule and the
         -- only one consistent with a signed, gapless-sequence log. If editing is
-        -- ever wanted, MessageAuthorized must be re-scoped to cover updates and
-        -- the digest must bind whatever the edit is allowed to change.
+        -- ever wanted, SignatureValid and MessageAuthorized must be re-scoped to
+        -- cover updates, and the digest must cover a revision, as Participant's does.
         constraint InsertOnly check on update, delete (false),
-        -- User's timestamp is reasonably close to the collective
+        -- User's timestamp is reasonably close to the collective. A reader cannot
+        -- repeat this one: context.now is not stored. The signature covers Timestamp,
+        -- which proves what the sender stated and not when the row was written.
         constraint TimeValid check (new.Timestamp between context.now - timespan('5 min') and context.now + timespan('5 min')),
+        constraint SignatureValid check on insert (
+            verify(digest('Chat.Message', 'add', new.Id, new.Timestamp, new.ParticipantId, new.Content), new.Signature, new.SignerKey, 'ed25519')
+        ),
         -- ID is a gapless sequence starting at 0.
         --
         -- Kept as a demonstration of constraint syntax. Nothing is lost when posters
@@ -207,17 +247,37 @@ declare schema Chat {
         constraint IdValid check (new.Id >= 0 and (new.Id = 0 or exists (select 1 from Message M where M.Id = new.Id - 1))),
         -- Participant authorized: the signing key must be one this participant has
         -- registered.
-        -- NOTE: the digest binds (Id, ParticipantId, Content) but not Timestamp. A
-        -- replayed signature carries the same Id, so it is refused on the primary key —
-        -- concurrently as well as sequentially — and cannot reseat the message under a
-        -- different timestamp. Binding the timestamp would still be the stricter digest
-        -- if this schema ever gains a writer.
         constraint MessageAuthorized check on insert (
-            exists (select 1 from ParticipantKey K where K.Key = context.ParticipantKey and K.ParticipantId = new.ParticipantId)
-                and verify(digest(new.Id, new.ParticipantId, new.Content), context.ParticipantSignature, context.ParticipantKey, 'ed25519')
+            exists (select 1 from ParticipantKey K where K.Key = new.SignerKey and K.ParticipantId = new.ParticipantId)
         )
     )
-        with context (ParticipantKey string, ParticipantSignature string, now datetime);
+        with context (now datetime);
+
+    -- Lets any reader check a stored message again. The two columns are separate
+    -- because they are different findings: a bad signature means that nobody holding
+    -- SignerKey signed this row as it stands, and a good signature by an unregistered
+    -- key means that nothing here connects the signer to the participant. The other
+    -- tables verify the same way, each with the digest in its own SignatureValid
+    -- constraint.
+    --
+    -- KeyRegistered trusts the ParticipantKey rows this machine holds. To check those
+    -- too, follow the signatures back:
+    --   1. The ParticipantKey row is signed by the invitation the participant redeemed
+    --      (UsedInvitation, which is signed by the invitation's key), or by another key
+    --      of the same participant, whose own row is checked the same way. The keys must
+    --      lead to the invitation: two keys that only sign each other prove nothing.
+    --   2. That Invitation row is signed by a key of a participant who may invite, and
+    --      so on back to the first invitation, which signs itself.
+    --   3. Compare the first invitation's key with one learned from outside the
+    --      database, because anyone can write a row that signs itself.
+    --
+    -- NOTE: verifies one signature per row read; if a long history is slow to list,
+    -- filter by Id or keep the result in the app.
+    view MessageProof as
+        select M.Id,
+            verify(digest('Chat.Message', 'add', M.Id, M.Timestamp, M.ParticipantId, M.Content), M.Signature, M.SignerKey, 'ed25519') as SignatureValid,
+            exists (select 1 from ParticipantKey K where K.ParticipantId = M.ParticipantId and K.Key = M.SignerKey) as KeyRegistered
+        from Message M;
 
     table Attachment (
         MessageId integer,  -- ID of the message this attachment belongs to
@@ -226,30 +286,43 @@ declare schema Chat {
         Type string,  -- Type of the attachment (mime type)
         Filename string null,    -- Uploaded filename (with extension)
         Content blob,  -- Content of the attachment
+        SignerKey string,   -- One of the registered keys of the message's sender
+        Signature string,
         primary key (MessageId, Sequence),
         constraint InsertOnly check on update, delete (false),
+        constraint NoReplace check on insert (
+            not exists (select 1 from committed.Attachment A where A.MessageId = new.MessageId and A.Sequence = new.Sequence)
+        ),
+        constraint SignatureValid check on insert (
+            verify(digest('Chat.Attachment', 'add', new.MessageId, new.Sequence, new.Timestamp, new.Type, new.Filename, new.Content), new.Signature, new.SignerKey, 'ed25519')
+        ),
         constraint MessageExists check on insert (exists (select 1 from Message M where M.Id = new.MessageId)),
         -- Same tolerance window as Message.TimeValid
         constraint TimeValid check (new.Timestamp between context.now - timespan('5 min') and context.now + timespan('5 min')),
         -- Only the author of the message may hang an attachment off it. Declared
-        -- LAST on purpose: the engine reports a multiply-violated statement
-        -- against the first declared constraint, so declaring this ahead of
-        -- MessageExists would make a signed insert naming a nonexistent message
-        -- report AttachmentAuthorized instead — and the suite's MessageExists
-        -- negative case would silently start proving something else.
+        -- LAST on purpose: the engine reports the first declared of several violated
+        -- deferred constraints, so declaring this ahead of MessageExists would make
+        -- an insert naming a nonexistent message report AttachmentAuthorized instead —
+        -- and the suite's MessageExists negative case would silently start proving
+        -- something else.
         constraint AttachmentAuthorized check on insert (
             exists (select 1 from Message M join ParticipantKey K on K.ParticipantId = M.ParticipantId
-                where M.Id = new.MessageId and K.Key = context.ParticipantKey)
-                and verify(digest(new.MessageId, new.Sequence, new.Type, new.Filename, new.Content), context.ParticipantSignature, context.ParticipantKey, 'ed25519')
+                where M.Id = new.MessageId and K.Key = new.SignerKey)
         )
     )
-        with context (now datetime, ParticipantKey string null, ParticipantSignature string null);
+        with context (now datetime);
 
     table Response (
         OriginalId integer,   -- ID of the original message
         ResponseId integer,  -- ID of the response
+        SignerKey string,   -- One of the registered keys of the responding message's sender
+        Signature string,
         primary key (ResponseId),
         constraint InsertOnly check on update, delete (false),
+        constraint NoReplace check on insert (not exists (select 1 from committed.Response R where R.ResponseId = new.ResponseId)),
+        constraint SignatureValid check on insert (
+            verify(digest('Chat.Response', 'add', new.OriginalId, new.ResponseId), new.Signature, new.SignerKey, 'ed25519')
+        ),
         constraint OriginalExists check on insert (exists (select 1 from Message M where M.Id = new.OriginalId)),
         constraint ResponseExists check on insert (exists (select 1 from Message M where M.Id = new.ResponseId)),
         -- Only the author of the RESPONDING message may declare it a response.
@@ -258,9 +331,7 @@ declare schema Chat {
         -- statement violates both.
         constraint ResponseAuthorized check on insert (
             exists (select 1 from Message M join ParticipantKey K on K.ParticipantId = M.ParticipantId
-                where M.Id = new.ResponseId and K.Key = context.ParticipantKey)
-                and verify(digest(new.OriginalId, new.ResponseId), context.ParticipantSignature, context.ParticipantKey, 'ed25519')
+                where M.Id = new.ResponseId and K.Key = new.SignerKey)
         )
-    )
-        with context (ParticipantKey string null, ParticipantSignature string null);
+    );
 }

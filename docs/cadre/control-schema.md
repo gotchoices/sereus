@@ -97,6 +97,14 @@ Filing a tombstone is an owner action with its own digest, so the delete's signa
 
 Closed strands apply the same idea to their membership tables, with their own tombstone table: see [single-use approvals in strands](../strands/membership.md#single-use-approvals-stamps-and-tombstones).
 
+### Stored rows are not replaced
+
+In Quereus, `insert or replace` removes every stored row that shares a primary key or a `unique` column with the new row, and runs only the insert checks. The delete and update rules described here would not see that removal: an owner could remove another owner with no tombstone, and a machine without an owner key could take over the usage row another machine's membership rests on.
+
+Each table therefore declares a `NoReplace` insert check that refuses a new row matching a committed row on any of its unique keys. `Revocation` needs none, because the engine refuses `or replace` on it. A new table, or a new `unique` column, needs the rule too.
+
+Tables whose delete files a tombstone allow one case: the stored row's own stamp is retired. The writers that change a row by deleting it and inserting its key again in one transaction depend on this, because the check still sees the deleted row. `CadreInvite` and `OwnerGrant` do not allow it, because their tombstone withdraws a row that stays.
+
 ### How rows leave each table
 
 | Tables | Removal | Reaped | Reason |
@@ -210,6 +218,7 @@ Delete the store on every machine, not only the one that was refused. Collection
 ## Limits and accepted tradeoffs
 
 - **A check sees only the rows its node holds.** A node that has not received a tombstone accepts a replayed add, and the row then exists beside its tombstone after the two merge. Enforcing this at write time would need every node to hold every tombstone first. The read-side filter and reaping contain it.
+- **A machine below version 8 can still replace a stored row.** `NoReplace` came with version 8, and each machine runs the checks of its own catalog, so a machine on an older release accepts `insert or replace` over a stored row until it updates. Whether other machines should check a write again is undecided (ticket `decide-whether-cluster-members-revalidate-writes`). The rule also does not repair a row replaced earlier, because nothing records the replacement.
 - **Partitioned owner removals can empty `OwnerKey`.** `MinOneOwner` counts the rows on the writing node. Connected nodes are covered by the [removal number](owner-keys.md#two-removals-at-once). Two nodes that cannot reach each other can each remove a different owner and merge to no owners, after which no control write is authorized and the store must be recreated.
 - **Use caps can be exceeded by concurrent redemptions.** A cap counts committed usage rows, so redeemers on different machines can each take the last use of a cadre invitation, owner grant or formation invitation, and all their rows stand after merge. Serializing would need cross-machine coordination that the control database does not have, and for formation it would silently drop a join the joiner consented to. Mitigations are single-use defaults, invitations targeted at one machine, a 15-minute default grant expiry, and the owner removing the extra machine or key. Revisit if the control database gains a cross-machine sequencer.
 - **Several tables only grow.** `Revocation`, the three usage tables, `CadreInvite`, `OwnerGrant`, `FormationInvite` and `StrandPeer` are never pruned. The reap sweep and the connection gate's invitation checks scan them in full. This is acceptable while removals and invitations are rare for a party's size. Revisit with a node-local mark of tombstones already reaped, or an expiry-ordered index.

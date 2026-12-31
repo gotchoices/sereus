@@ -122,7 +122,7 @@ extensions:
   - module: "/opt/sereus/my-extension/index.js"
 ```
 
-Each entry names one `module` and may carry `options`, a mapping the package itself owns. To cadre-cli, absent or empty means no packages. cadre-host fills an absent list with a default of its own, the notifier, when it writes a node's configuration ([Extension packages](../hosting/cadre-host.md#extension-packages)). The list is configuration, read fresh on every start: nothing about a package is persisted with it.
+Each entry names one `module` and may carry `options`, a mapping the package itself owns, and `strandAccess`, the strands it may claim ([strand access](#strand-access)). To cadre-cli, absent or empty means no packages. cadre-host fills an absent list with a default of its own, the notifier, when it writes a node's configuration ([Extension packages](../hosting/cadre-host.md#extension-packages)). The list is configuration, read fresh on every start: nothing about a package is persisted with it.
 
 **Where a module is found.** A relative or absolute `module` resolves against the configuration file's own directory, so a path means what the person reading the file thinks it means rather than depending on which directory the node was started in. A package NAME is left to Node, which resolves it from the location of the program doing the loading — so the package has to be installed where that program can see it, which on a server means beside the cadre-cli it runs.
 
@@ -142,7 +142,7 @@ What the host interface bounds is narrower: what a package can do with the **par
 
 - **No owner signature.** The context has no owner signer and no `signOwner`, so a package cannot mint an approval under `Ext.<id>`. Such an approval would be the package acting as the person, and loading a package is not the party's choice to let it sign.
 - **No control tables.** The extension `Database` cannot see them at all, exactly as an app's handle cannot ([what an extension is](#what-an-extension-is)).
-- **No strands and no node.** The context carries neither a strand database nor the `CadreNode`, so a package cannot read a strand it was not given. The arrival signal below reports a strand id, not a way to read that strand.
+- **No node, and no strands the operator did not grant.** The context never carries the `CadreNode`. It carries a way to reach strands only when the operator granted the package the strands of named apps ([strand access](#strand-access)). Without that, the arrival signal below reports a strand id, not a way to read that strand.
 - **No libp2p node.** Serving a protocol is the only network surface, and the node builds the protocol id itself.
 
 A package's `start` may be called more than once in one process — the party withdrawing and re-installing the row stops and starts it, and a node replaced when an unclaimed machine is claimed starts the same module against a fresh context. A module must therefore tolerate start, stop, start, and keep its per-run state on the context rather than in a module-level variable.
@@ -178,6 +178,18 @@ Everything else is as it is for an application's handle: writes are queued on th
 **Calling the same package there.** `call(peerId, name, request)` sends one request to the same extension's protocol on one of those machines and returns its reply. The call goes over the connection the machines already hold and never dials, and it is refused for any peer not in `siblings()`, so a package cannot reach a relay or another peer the node is connected to for its own reasons. It fails when that machine does not run the package or does not answer in time.
 
 **How long a call waits.** Two round trips at the node's declared link round trip by default ([deadlines](../network/deadlines.md)). That leaves the other side's handler no time of its own, so a package whose handler works before answering passes a longer `timeoutMs`.
+
+### Strand access
+
+A package that runs an app's work on the party's data needs that app's strands, which a context does not carry by default. The operator grants it per package: `strandAccess: true` for every app's strands, or a list of app ids (`SAppConfig.id`). A package can then read and write the party's data in those strands, which is why the grant is the operator's, like the load. A package without one has no `strands` on its context.
+
+**A storage replica has no app tables, so a package claims the strand first.** An always-on machine runs a party's strands as storage replicas: their blocks and the `Strand` schema, no `App` tables ([strand filtering](node.md#strand-filtering)). `strands.claim(strandId, sApp)` gives a running strand the app's signed schema in place, as an app's `addStrand` does, and resolves once the strand is writable. `strands.database(strandId)` then returns its `Database`, woken first if it hibernates. The package asks for it at each use, because hibernation and every rebuild replace it.
+
+**Where the schema comes from is the package's.** It must be the strand's own app, signed by that app's author, and it meets the same version check as any member's ([every member on the same schema version](../strands/app-schema.md#every-member-on-the-same-schema-version)). A claim with an older version is refused with `AppSchemaOutdatedError` and leaves the replica as it was.
+
+**A newer schema returns the strand to a storage replica.** When another member records a higher schema version, an app's claim stops the strand until the app is updated ([a running member stops](../strands/app-schema.md#a-running-member-stops)). A package's claim on a machine that hosts storage replicas instead hands the strand back to the strand watcher, which relaunches it as a replica, so the party keeps that machine's copy. The package claims it again with the newer schema when it has one.
+
+A claim lasts as long as the process. After a restart the machine runs the strand as a replica again until the package claims it.
 
 ## Limits and accepted tradeoffs
 

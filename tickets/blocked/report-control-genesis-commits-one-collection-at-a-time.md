@@ -41,6 +41,8 @@ Timing every call into `IRawStorage` on three file runs put 1,754–1,872 ms of 
 
 The 37 pend/commit pairs are the 35 empty collections, the founding `OwnerKey` insert, and one more the measurement did not identify. Their 74 barriers cost 1,435 ms — about two thirds of the whole step. The shortfall ledger's 109 barriers are nearly free, because the commit each one orders was already sealed.
 
+**Founding a strand pays the same way, on a smaller scale.** Counted 2026-12-25 with `message-cost-accounting` (Optimystic `2d75fd2d`): founding a closed strand whose app has two tables makes 10 commits one after another in the strand's database, and 6 of them are empty collections saved one at a time — four membership tables and one for each app table, so the number grows with the app's schema. A batched commit would make those 6 one. The same run counted 37 for a new party's control database, against the 35 above.
+
 ## The ask
 
 Expose the batched commit that `TransactionBridge.commitBatchLegacy` already performs, so a founding step can hand over a set of collections and pay one pend and one commit for all of them. That method builds a `TransactionCoordinator` over exactly the collections of one commit with `pendValidation: 'none'`, pends them all, then commits them all; `legacyBatch` reaches it only from the bridge's dirty-tree set, which an invented-but-unwritten collection never joins. The request is for that path to be callable with a collection set the caller names — the same API strand founding would use, since it runs the identical step for its own schemas.

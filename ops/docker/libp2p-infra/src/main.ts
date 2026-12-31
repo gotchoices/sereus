@@ -17,8 +17,9 @@ import { ping } from '@libp2p/ping'
 import { circuitRelayServer } from '@libp2p/circuit-relay-v2'
 import { generateKeyPair, privateKeyFromProtobuf, privateKeyToProtobuf } from '@libp2p/crypto/keys'
 
-import { isWebSocketAddr, parseBooleanEnv, parseListenAddrs, parsePositiveIntEnv, parseStunPort, resolveAnnounce } from './env.js'
+import { isWebRtcDirectAddr, isWebSocketAddr, parseBooleanEnv, parseListenAddrs, parsePositiveIntEnv, parseStunPort, resolveAnnounce } from './env.js'
 import { startStunServer } from './stun.js'
+import { loadOrCreateCertificate } from './webrtc-direct.js'
 
 // This image runs a libp2p Circuit Relay v2 hop plus a STUN responder (`stun.ts`), so one
 // process both relays traffic and helps peers upgrade to a direct WebRTC connection.
@@ -92,6 +93,20 @@ const RELAY_APPLY_DEFAULT_LIMIT = parseBooleanEnv('RELAY_APPLY_DEFAULT_LIMIT', f
 // through at the same instant.
 const RELAY_MAX_RESERVATIONS = parsePositiveIntEnv('RELAY_MAX_RESERVATIONS', 500)
 
+// libp2p's own limits are sized for one ordinary node, and refuse clients long before the slots
+// above run out (gotchoices/sereus#104). A refused client sees only a closed connection.
+//
+// - MAX_CONNECTIONS (default 300): each reservation holds a connection, so this must exceed the
+//   slots, with room for clients that only dial through.
+// - INBOUND_PER_SECOND (default 5, for each remote address): people on one Wi-Fi share an address,
+//   and so does everyone behind a TLS proxy. The matching limit on connections still being set up
+//   (default 10) is checked just before it, so it has to rise too.
+// - MAX_INBOUND_HOP_STREAMS (default 32, for each connection): one client holds a stream for each
+//   peer it reaches through this relay, so this is the largest group one client can link to.
+const MAX_CONNECTIONS = Math.max(1_000, 2 * RELAY_MAX_RESERVATIONS)
+const INBOUND_PER_SECOND = 500
+const MAX_INBOUND_HOP_STREAMS = 300
+
 const services: Record<string, any> = {
   identify: identify(),
   // The handler that answers OTHER nodes' pings, kept strictly above the monitor deadline below.
@@ -105,11 +120,21 @@ const services: Record<string, any> = {
   // it, so twice the deadline costs nothing.
   ping: ping({ timeout: 60_000 }),
   relay: circuitRelayServer({
+    maxInboundHopStreams: MAX_INBOUND_HOP_STREAMS,
     reservations: {
       applyDefaultLimit: RELAY_APPLY_DEFAULT_LIMIT,
       maxReservations: RELAY_MAX_RESERVATIONS
     }
   })
+}
+
+// Loaded only when a listener asks for it: `@libp2p/webrtc` brings a native addon
+// (`node-datachannel`) that throws on a platform it has no prebuilt binary for, and a relay
+// without this listener must still start there.
+async function webRtcDirectTransports () {
+  if (!listen.some(isWebRtcDirectAddr)) return []
+  const { webRTCDirect } = await import('@libp2p/webrtc')
+  return [webRTCDirect({ certificate: await loadOrCreateCertificate(DATA_DIR) })]
 }
 
 const node = await createLibp2p({
@@ -118,7 +143,7 @@ const node = await createLibp2p({
     listen,
     ...(announce ? { announce } : {})
   },
-  transports: [tcp(), webSockets()],
+  transports: [tcp(), webSockets(), ...await webRtcDirectTransports()],
   connectionEncrypters: [noise()],
   streamMuxers: [yamux()],
   // Tolerate peers whose event loop is saturated, without giving up on dead ones.
@@ -181,7 +206,10 @@ const node = await createLibp2p({
   // slow connection sooner than the client's own node does.
   connectionManager: {
     dialTimeout: 17_500,
-    inboundUpgradeTimeout: 17_500
+    inboundUpgradeTimeout: 17_500,
+    maxConnections: MAX_CONNECTIONS,
+    inboundConnectionThreshold: INBOUND_PER_SECOND,
+    maxIncomingPendingConnections: INBOUND_PER_SECOND
   },
   services
 })
@@ -199,7 +227,7 @@ if (stunPort !== undefined) {
 }
 
 console.log(`relay peerId=${node.peerId.toString()}`)
-console.log(`relay reservations: applyDefaultLimit=${RELAY_APPLY_DEFAULT_LIMIT} maxReservations=${RELAY_MAX_RESERVATIONS}`)
+console.log(`relay reservations: applyDefaultLimit=${RELAY_APPLY_DEFAULT_LIMIT} maxReservations=${RELAY_MAX_RESERVATIONS} maxConnections=${MAX_CONNECTIONS}`)
 console.log(stunPort === undefined ? 'stun: disabled (STUN_ENABLED=false)' : `stun: answering Binding requests on udp ${STUN_BIND_IP}:${stunPort}`)
 console.log(`listening on: ${listen.join(', ')}`)
 console.log(`advertising (from ${announceSource}):`)
@@ -234,5 +262,19 @@ if (wsAddrs.length > 0) {
     'ANNOUNCE_ADDRS replaces the advertised set, so clients without raw TCP (e.g. React',
     'Native) cannot reach this node. Add the address they should dial to ANNOUNCE_ADDRS -',
     'behind a TLS front that is /dns4/<host>/tcp/443/tls/ws.'
+  ].join('\n'))
+}
+
+// Web pages served over https can dial only this one, unless there is a TLS front.
+const webRtcDirectAddrs = addrs.filter(isWebRtcDirectAddr)
+if (webRtcDirectAddrs.length > 0) {
+  console.log('\nWebRTC-Direct addresses (for web pages served over https):')
+  webRtcDirectAddrs.forEach(ma => console.log(`  ${ma}`))
+} else if (listen.some(isWebRtcDirectAddr)) {
+  console.warn([
+    '',
+    'NOTE: listening on WebRTC-Direct but advertising no address for it, so web pages served over',
+    'https cannot find this relay. Its address needs an IP: set PUBLIC_IP, or add',
+    `/ip4/<ip>/udp/<port>/webrtc-direct to ANNOUNCE_ADDRS. The certhash is added for you.`
   ].join('\n'))
 }

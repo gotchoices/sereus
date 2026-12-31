@@ -183,9 +183,17 @@ table things (
   id   text primary key,
   name text,
   constraint id_immutable check on update (new.id = old.id),
-  constraint no_delete    check on delete (false)
+  constraint no_delete    check on delete (false),
+  constraint no_replace   check on insert (not exists (select 1 from committed.things t where t.id = new.id))
 );
 ```
+
+`insert or replace` over a stored row runs only the insert checks, so without `no_replace` it would get past every rule on update or delete. The engine refuses `or replace` on a table with an insert check that reads that table's current rows, so such a table does not need the extra rule. An `on conflict … do update` runs the update checks.
+
+Two things to add when a table is less simple than `things`:
+
+- **Name every `unique` column as well as the primary key.** A new row that shares only a `unique` value with a stored row removes that row too, so the rule becomes `t.id = new.id or t.email = new.email`.
+- **Exempt a row your own transaction deleted.** `committed.` shows the table as it was before the transaction, so the rule also refuses to delete a row and insert its key again in one transaction. If the app does that, exempt a stored row whose delete left a record. `MemberPeer.NoReplace` in [`schemas/strand.qsql`](../schemas/strand.qsql) exempts one whose stamp has a tombstone.
 
 ### Generated columns and column checks
 
@@ -292,6 +300,8 @@ table secured_objects (
 );
 ```
 
+This table does not store the key or the signature, so only the writing machine can check them. To let every reader check a row, store both in it: see [Audit columns and signature checks](#audit-columns-and-signature-checks).
+
 A table must declare every context variable it reads. An undeclared bare name in a `default` fails when the schema is applied. An undeclared `context.<name>` in a `check` applies cleanly and fails only on the first write.
 
 `digest` and `verify` are registered on every strand. Signatures and keys are base64url text, as in `schemas/strand.qsql`.
@@ -340,36 +350,78 @@ table protected_records (
 
 ### Audit columns and signature checks
 
+An audit column records who wrote a row and when. It is only the writer's claim unless the row also carries a signature that covers it. The example stores the signature and the key that made it, and `v_document_proof` lets any reader check a row again:
+
 ```sql schema
--- The application supplies the context variables with each write:
---   insert into documents (...) with context actor_name = ?, actor_key = ?, ... values (...)
+table author_keys (
+  author text,
+  key    text,
+  constraint pk_author_keys primary key (author, key)
+);
 
 table documents (
-  id        text primary key,
-  tenant    text,
-  title     text,
-  content   text,
+  id         text primary key,
+  title      text,
+  content    text,
+  author     text,
+  created_at datetime,
+  signer_key text,   -- the ed25519 public key that made the signature
+  signature  text,   -- over every column above signer_key
 
-  -- Audit defaults derived from context
-  created_by text default actor_name,
-  created_at text,
-  op_sig     text default operation_signature,
-
-  -- Multi-tenant write barrier
-  constraint tenant_isolation check (tenant = context.current_tenant_id),
-
-  -- Signature check with the crypto functions every strand registers (digest, verify);
-  -- signatures and keys are base64url text, the same idiom schemas/strand.qsql uses
+  -- Repeatable by any reader: uses this row only
   constraint signature_valid check (
-    verify(digest(id, title, content, created_by), op_sig, context.actor_key, 'ed25519')
+    verify(digest('documents', 'set', new.id, new.title, new.content, new.author, new.created_at),
+           new.signature, new.signer_key, 'ed25519')
+  ),
+  -- Repeatable by a reader that also has author_keys
+  constraint signer_is_author check (
+    exists (select 1 from author_keys k where k.author = new.author and k.key = new.signer_key)
+  ),
+  -- Not repeatable: context.now is gone after the write
+  constraint time_valid check on insert (
+    new.created_at between context.now - timespan('5 min') and context.now + timespan('5 min')
   )
 ) with context (
-  actor_name          text,
-  actor_key           text,   -- the signer's ed25519 public key
-  operation_signature text,
-  current_tenant_id   text
+  now datetime
 );
+
+view v_document_proof as
+  select d.id,
+         verify(digest('documents', 'set', d.id, d.title, d.content, d.author, d.created_at),
+                d.signature, d.signer_key, 'ed25519') as signature_valid,
+         exists (select 1 from author_keys k where k.author = d.author and k.key = d.signer_key) as key_registered
+    from documents d;
 ```
+
+**A reader can repeat a check only if everything the check uses is in the row, or in other rows the reader has.** Context values are gone after the write, so decide for each one whether to store it. The comments in the example mark the three cases. Two kinds of check cannot be repeated:
+
+- **A check against the current time.** `time_valid` compared the row with the writing machine's clock at that moment. A signed timestamp proves what the writer stated, not when the row was written, unless someone else signs the time.
+- **A check against `committed.` rows, or that a row is absent.** It compared the write with the database as it was before it. A reader sees the database as it is now.
+
+#### What the signature covers
+
+- **Every column that matters.** Anyone who can write the row can change an uncovered column without breaking the signature.
+- **The table and the purpose, first.** A signature made for one table then cannot be used in another.
+- **The value the column stores.** A `datetime` column stores the engine's own form, so sign the result of `datetime(?)`. A signature over `2026-01-01T00:00:00.000Z` is refused. `digest` also distinguishes a boolean from an integer, so sign `true`, not `1`.
+- **A revision, if the row can be updated.** Every member can read a stored signature, so an old version of the row can be written again. `documents` allows this. In `schemas/chat.qsql`, `Participant.Revision` is signed and goes up by one with each update, so the schema refuses the old version, and a reader that has seen a later revision can recognize it. The table also needs a rule against `insert or replace` ([Immutable ids and delete guards](#immutable-ids-and-delete-guards)).
+- **Something specific to the strand, if a key is used in more than one.** A signature is not bound to a strand, and a signed row can be copied into another strand that accepts the same key. A fresh key per strand avoids this.
+
+An ed25519 public key is 43 characters of base64url and a signature is 86, so each row grows by 129 bytes of text plus the overhead of two columns.
+
+#### Whether the key may speak for the author
+
+A good signature shows that the holder of `signer_key` signed the row. It does not show that the key belongs to the author, which is why the view has two columns. `key_registered` trusts the `author_keys` rows this machine holds, and nothing in the example protects those. `schemas/chat.qsql` signs its key rows too, so a reader can follow the signatures back:
+
+1. The key must have a `ParticipantKey` row for that participant.
+2. That row is signed by the invitation the participant redeemed, or by another key of the same participant, whose own row is checked the same way. The keys must lead to the invitation: two keys that only sign each other prove nothing. The redemption is a `UsedInvitation` row signed by the invitation's key.
+3. The invitation is signed by a key of a participant who may invite, and so on back to the first invitation, which signs itself.
+4. The reader must know the first invitation's key from somewhere other than the table, because anyone can write a row that signs itself.
+
+In step 3, require both that `Participant.CanInvite` is true and that the participant redeemed an `Invitation` whose `CanInvite` is true. After a rename the `Participant` row is signed only by the participant.
+
+Two of that schema's rules cannot be repeated from the rows: that a key was the participant's first, and that a one-time invitation was unspent. A reader may find two keys signed by one invitation for one participant, or two redemptions of a one-time invitation. That is a conflict, and the app must settle it.
+
+If a key is withdrawn later, the signatures it made are still good. Whether those rows still count is the app's decision. `schemas/chat.qsql` has no way to withdraw a key.
 
 ## Ordering Events (There Is No Commit-Order Column)
 
@@ -734,7 +786,7 @@ Planning proves that a check or query compiles, not that it succeeds when run.
 ## Limits and accepted tradeoffs
 
 - **Commit order is not readable from SQL.** Optimystic keeps a per-table commit order, and no column or function exposes it, so an app orders rows by a value its writers assert (ticket `expose-commit-order-to-sql-decision`).
-- **Timestamps and other context values are unverified.** A value passed as mutation context is the writer's claim. Only a check the schema itself makes, such as a signature check, constrains it.
+- **Timestamps and other context values are unverified.** A value passed as mutation context is the writer's claim. Only a check the schema itself makes, such as a signature check, constrains it. Any reader can verify a signature stored in the row, but not a context value. Whether other members repeat a row's checks is undecided (ticket `decide-whether-cluster-members-revalidate-writes`).
 - **Strand writes are not protected against a repeated attempt.** The app must hold a stable key across retries, as described under [Client-Generated Keys and Retrying a Write](#client-generated-keys-and-retrying-a-write).
 - **Seed rows are not applied to a strand.** The founding app inserts the rows a strand needs at creation.
 - **A large value still crosses the JavaScript boundary on a phone.** Putting and reading a blob straight from a file, which is several times faster, needs a piece store that can cut and join files in its own code, and only the Node.js store has one — so on React Native, NativeScript and in the browser the bytes pass through JavaScript (ticket `feat-rn-piece-store-puts-and-reads-blobs-by-file-path`). An app branches on `pathAccess()` and keeps the stream path ([Putting and reading by file path](strands/blobs.md#putting-and-reading-by-file-path)).

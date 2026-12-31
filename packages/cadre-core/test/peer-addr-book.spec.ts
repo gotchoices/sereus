@@ -7,21 +7,18 @@ import { MemoryDatastore } from 'datastore-core';
 import { TypedEventEmitter } from 'main-event';
 import { multiaddr } from '@multiformats/multiaddr';
 import type { Libp2pEvents, PeerId, PeerStore } from '@libp2p/interface';
-import { mergePeerAddrs, groupAddrsByPeerId, withoutWebrtcAddrsPerPeer, type MergeAddrsResult, type PeerAddrBookHost } from '../src/peer-addr-book.js';
+import { mergePeerAddrs, groupAddrsByPeerId, withoutWebrtcAddrsPerPeer, type PeerAddrBookHost } from '../src/peer-addr-book.js';
 
 /**
  * The address-book merge helper, exercised against a REAL `@libp2p/peer-store`
  * (over an in-memory datastore) rather than a double, with the clock under test
  * control.
  *
- * The point of testing the real package: the helper exists to work around an
- * upstream bug — `peerStore.merge` cannot refresh an address's `observed`
- * timestamp, so a stored address silently dies at `MAX_ADDRESS_AGE` (1 hour) and
- * re-merging never revives it (`@libp2p/peer-store` 12.0.10, shadowed loop
- * variable in `to-peer-pb.js`). The "plain merge dies / helper survives" pair
- * below pins both halves, so a future libp2p bump that fixes the bug shows up
- * here as a failing test rather than in production as addresses that quietly
- * stop being dialable.
+ * The point of testing the real package: the store hides an address one hour after
+ * it was first observed, and the helper relies on `peerStore.merge` storing an
+ * expired address as new. `@libp2p/peer-store` before 12.0.37 did not, so an address
+ * silently died at the one-hour mark and re-merging never revived it. The cases below
+ * that cross that mark fail if a libp2p change brings that back.
  *
  * NOTE: `@libp2p/peer-store`, `datastore-core`, `@libp2p/logger` and `main-event`
  * are transitive dependencies of `libp2p` (which cadre-core does declare) and
@@ -100,13 +97,12 @@ describe('mergePeerAddrs', () => {
     expect(await storedAddrs(store, peerId)).toEqual(['/ip4/1.2.3.4/tcp/1234']);
   });
 
-  it('reports "merged" (not "restamped") for addresses the store rewrites on the way in', async () => {
+  it('stores direct and relayed addresses without their trailing peer id', async () => {
     // The store strips a trailing `/p2p/<peerId>` from every address it stores
     // whose LAST component is that id (`dedupe-addresses.js` -> `stripPeerId`),
     // so neither shape round-trips as it was handed in: the direct address loses
     // its suffix, and the relayed one loses the suffix after its `p2p-circuit`.
-    // Comparing raw strings would read both as "not visible" and restamp on
-    // every single pass.
+    // `addrKey` and the re-binding in `CadreNode.peerStoreAddrs` depend on this.
     const { host, store, peerId } = await fixture();
     const relay = await freshPeerId();
     const direct = multiaddr(`/ip4/1.2.3.4/tcp/1234/ws/p2p/${peerId}`);
@@ -134,31 +130,24 @@ describe('mergePeerAddrs', () => {
     expect(await store.get(peerId)).toEqual(before);
   });
 
-  it('keeps an address readable across 200 minutes of passes, where a plain merge cannot', async () => {
+  it('keeps an address readable on every pass for 200 minutes, where one that is not re-merged expires', async () => {
     const { host, store, peerId } = await fixture();
-    const plainPeerId = await freshPeerId();
+    const abandonedPeerId = await freshPeerId();
     const addr = multiaddr('/ip4/1.2.3.4/tcp/1234');
-    const results: MergeAddrsResult[] = [];
+    await mergePeerAddrs(host, abandonedPeerId, [addr]);
 
     for (let elapsed = 0; elapsed <= 200 * 60_000; elapsed += TEN_MIN_MS) {
-      // The control: the same address, the same cadence, straight through
-      // peerStore.merge with no workaround.
-      await store.merge(plainPeerId, { multiaddrs: [addr] });
-      results.push(await mergePeerAddrs(host, peerId, [addr]));
+      await expect(mergePeerAddrs(host, peerId, [addr])).resolves.toBe('merged');
       expect(await storedAddrs(store, peerId)).toEqual([addr.toString()]);
+      // The control: written once, so it must be gone at the hour. Without it a
+      // store that never expired anything would pass the assertion above.
+      expect(await storedAddrs(store, abandonedPeerId))
+        .toEqual(elapsed < HOUR_MS ? [addr.toString()] : []);
       advance(TEN_MIN_MS);
     }
-
-    // The workaround did fire — and only after the address actually fell off,
-    // not on every pass.
-    expect(results).toContain('restamped');
-    expect(results.filter((r) => r === 'restamped').length).toBeLessThan(results.length);
-    expect(results.every((r) => r === 'merged' || r === 'restamped')).toBe(true);
-    // The bug the workaround exists for: re-merging never revives the address.
-    expect(await storedAddrs(store, plainPeerId)).toEqual([]);
   });
 
-  it('a restamp carries protocols, metadata, tags and the peer-record envelope forward', async () => {
+  it('reviving an expired address keeps protocols, metadata, tags and the peer-record envelope', async () => {
     const { host, store, peerId } = await fixture();
     const addr = multiaddr('/ip4/1.2.3.4/tcp/1234');
     const envelope = Uint8Array.from([1, 2, 3, 4]);
@@ -170,29 +159,28 @@ describe('mergePeerAddrs', () => {
       peerRecordEnvelope: envelope
     });
 
-    // Past MAX_ADDRESS_AGE, so the merge alone reads back empty and the helper
-    // takes the `save` path — which drops every field it is not handed.
     advance(HOUR_MS + 60_000);
-    await expect(mergePeerAddrs(host, peerId, [addr])).resolves.toBe('restamped');
+    expect(await storedAddrs(store, peerId)).toEqual([]);
+    await expect(mergePeerAddrs(host, peerId, [addr])).resolves.toBe('merged');
 
     const peer = await store.get(peerId);
     expect(peer.addresses.map((a) => a.multiaddr.toString())).toEqual([addr.toString()]);
+    // Optimystic classifies peers by this list, so losing it would break routing.
     expect(peer.protocols).toEqual(['/optimystic/control-p/cluster/1.0.0']);
     expect(peer.metadata.get('agent')).toEqual(Uint8Array.from([9]));
     expect(peer.tags.get('keep-alive')?.value).toBe(42);
     expect(peer.peerRecordEnvelope).toEqual(envelope);
   });
 
-  it('a restamp revives every address it is handed, including one merged after the freeze', async () => {
+  it('revives an expired address and stores a new one in the same merge', async () => {
     const { host, store, peerId } = await fixture();
     const aged = multiaddr('/ip4/1.2.3.4/tcp/1234');
     const added = multiaddr('/ip4/5.6.7.8/tcp/5678');
     await store.merge(peerId, { multiaddrs: [aged] });
 
     advance(HOUR_MS + 60_000);
-    // A brand-new address inherits the frozen timestamp too, so it is invisible
-    // the moment it lands — the helper must revive both.
-    await expect(mergePeerAddrs(host, peerId, [aged, added])).resolves.toBe('restamped');
+    expect(await storedAddrs(store, peerId)).toEqual([]);
+    await expect(mergePeerAddrs(host, peerId, [aged, added])).resolves.toBe('merged');
 
     expect(new Set(await storedAddrs(store, peerId)))
       .toEqual(new Set([aged.toString(), added.toString()]));
@@ -223,20 +211,6 @@ describe('mergePeerAddrs', () => {
   it('folds a failing merge into "failed" rather than throwing', async () => {
     const host = {
       peerStore: { merge: async () => { throw new Error('datastore boom'); } }
-    } as unknown as PeerAddrBookHost;
-
-    await expect(mergePeerAddrs(host, await freshPeerId(), [multiaddr('/ip4/1.2.3.4/tcp/1234')]))
-      .resolves.toBe('failed');
-  });
-
-  it('folds a failing restamp into "failed" rather than throwing', async () => {
-    // A peerStore double that merges but cannot save — also the shape of a
-    // partial test double that never implemented `save` at all.
-    const host = {
-      peerStore: {
-        merge: async () => ({ addresses: [], protocols: [], metadata: new Map(), tags: new Map() }),
-        save: async () => { throw new Error('datastore boom'); }
-      }
     } as unknown as PeerAddrBookHost;
 
     await expect(mergePeerAddrs(host, await freshPeerId(), [multiaddr('/ip4/1.2.3.4/tcp/1234')]))

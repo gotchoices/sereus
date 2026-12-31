@@ -3,7 +3,7 @@
  * as per-peer addresses ready for that node's own address book (`peer-addr-book.ts`).
  *
  * Why a strand node needs this. libp2p's peerStore hides every address one hour after
- * it was first observed (the `NOTE:` on `mergePeerAddrs`), and FRET does not re-apply
+ * it was first observed (see `mergePeerAddrs`), and FRET does not re-apply
  * the records it holds: it hands a record to the peerStore when a neighbour's snapshot
  * delivers it or a saved table is imported, and the peerStore refuses a record whose
  * sequence number it already has. So a strand node that has been up for more than an

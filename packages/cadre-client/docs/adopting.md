@@ -2,7 +2,23 @@
 
 For whoever wires cadre management into a Sereus app (a person or an agent). The model behind it
 is [The cadre client](https://github.com/gotchoices/sereus/blob/master/docs/cadre/cadre-client.md);
-the API summary is the [README](README.md); screens to copy are in [examples/](examples/README.md).
+the API summary is the [README](../README.md); screens to copy are in [examples/](../examples/README.md).
+
+An app builds its Sereus network page from the sections below, taking those its own stories need.
+Each section starts with when an app needs it. An app that uses every section offers everything the
+client has; one that leaves a section out should know what it leaves out.
+
+Sereus apps come from different publishers, and a person moves between them. Using the actions,
+states and wording in these tables, rather than an app's own, lets the person recognise the same
+features in every Sereus app.
+
+| Section | An app needs it when |
+|---|---|
+| [3. The cadre screen](#3-the-cadre-screen) | always: the person's machines, adding and removing cadrons, relays, reachability |
+| [4. Invitations](#4-invitations) | it lets the person invite another party into a strand |
+| [5. Notices](#5-notices) | the person should hear of new data while the app is closed |
+| [6. Other Sereus apps on this phone](#6-other-sereus-apps-on-this-phone) | it can share a cadre with other Sereus apps on the same phone |
+| [7. In the background](#7-in-the-background) | it runs on a phone (React Native) |
 
 ## 1. Install
 
@@ -112,20 +128,35 @@ const host: CadreHost = {
   always-on cadron with a public address.
 - **The owner key kept its own way** (derived from the node's identity, say): give
   `exportOwnerKey: async () => privateKeyOrNull` instead of `ownerKeyStore`.
+- **Notices:** pass `notice` (the app's name, a fixed line with no content, an `https` link that opens
+  the app) and `notifierSAppId` (the app's sApp id) to `createCadreClient`, and `notifierState` (a
+  text slot) in the host: `{ ...edgeNodeHost(edge, opts), notifierState }`, since `edgeNodeHost`
+  does not take it. Without `notifierSAppId` a registration stays on this device and only a test
+  is ever sent ([5. Notices](#5-notices)).
 - Create the client once, for the app's lifetime.
+
+### Binding a store
+
+A store follows the Svelte store contract plus `get()`, and is reference-counted: it reads,
+subscribes and polls only while something is subscribed.
+
+- **Svelte:** `$machines`.
+- **React / React Native:** `useSyncExternalStore(store.subscribe, store.get)`
+  ([`useStore.ts`](../examples/react-native/useStore.ts)).
+- **NativeScript:** copy each value into an `Observable` from `subscribe`.
 
 ## 3. The cadre screen
 
 | Show or do | Call | Store |
 |---|---|---|
-| This device and its cadrons, with a status dot each | `client.cadre.status()` | `cadreStore(client)`; `cadronPresence(machine)` per row |
+| This device and the person's other machines (devices and cadrons), with a status dot each | `client.cadre.status()` | `cadreStore(client)`; `cadronPresence(machine)` per row |
 | Add a cadron from its code (scanned or pasted) | `cadre.inspectNodeCode(text)`, then after the person approves `cadre.claimNode(text)` | `nodeCodeInbox()` holds a code that arrives early |
 | Add a node listening for seeds, by its address | `cadre.connectNode(address)` (returns a seed to hand over when not delivered) | |
 | Whether an added cadron has received the cadre's settings yet | `actionId` from `claimNode` or `connectNode` | `actionProgressStore(client, actionId)`: `reached` is `held` |
 | A seed for a node not created yet | `cadre.createSeed()` (authorizes nothing) | |
-| Remove a cadron | `cadre.planRemoval(peerId)` for the confirmation, then `cadre.removeMachine(peerId)` | `client.changes.removed(peerId => …)` |
+| Remove a machine | `cadre.planRemoval(peerId)` for the confirmation, then `cadre.removeMachine(peerId)` | `client.changes.removed(peerId => …)` |
 | Back up the owner key (behind a confirmed, private reveal) | `cadre.exportOwnerKey()` | |
-| Show one cadron in full (a detail view, loaded when opened) | `cadre.detail(peerId)`: its addresses and their reach, how it came in, live connections, what it announced (software, whether it relays), the strands it serves | re-read on `client.changes.cadre` while open |
+| Show one machine in full (a detail view, loaded when opened) | `cadre.detail(peerId)`: its addresses and their reach, how it came in, live connections, what it announced (software, whether it relays), the strands it serves | re-read on `client.changes.cadre` while open |
 | Relays | `client.relays.get()` / `set(addrs)` | |
 | Whether anybody can reach this device | `client.reachability.get()` | `reachabilityStore(client)` |
 | Whether settings, a new strand, or anything at all has yet to reach another machine | `client.actions.list({ unfinished: true })` | `settingsSavedStore(client, extensionId)`, `actionProgressStore(client, actionId)`, `unfinishedActionsStore(client)`; see [Showing progress](https://github.com/gotchoices/sereus/blob/master/docs/cadre/cadre-client.md#showing-progress) |
@@ -133,24 +164,27 @@ const host: CadreHost = {
 
 Rules for the screen:
 
-- **Say which machine a cadron is.** Title a row with the person's name for it, else its host name
+- **Say which machine is which.** Title a row with the person's name for it, else its host name
   (`suggestedName(machine)`, e.g. `server.example.com`), and under it the host and the short id
   (`shortPeerId`) they can match against the machine's own host. Name a new cadron after its host
-  right after the claim. Mark a cadron whose `trusted` is false as not verified.
+  right after the claim. Mark a machine whose `trusted` is false as not verified.
 - **Never claim on a code alone.** A link or QR code can come from anyone: show what
   `inspectNodeCode` says (the cadron's short id, whether it is reachable from anywhere, and this
   cadre's network id and owner fingerprint, which the node shows once it joins) and claim only
   after the person approves.
 - **An honest removal:** confirm with what `planRemoval` says (the invitations it closes, the
-  closed strands re-keyed). Keep per-cadron state (saved addresses) in step with `changes.removed`.
+  closed strands re-keyed). Keep per-machine state (saved addresses) in step with `changes.removed`.
 - **A store kept subscribed app-wide** (a status badge): `cadreStore(client, { pollMs })` can poll
   less often; [What re-reads a store](https://github.com/gotchoices/sereus/blob/master/docs/cadre/cadre-client.md#what-re-reads-a-store)
   says what the poll is for.
 - **Never log a node code or an invitation link**; they carry secrets. Log peer ids.
-- **The status dot:** connected (green) means this device holds a connection to the cadron now;
+- **The status dot:** connected (green) means this device holds a connection to the machine now;
   recent (amber) that it was seen within the last 15 minutes (label it "Seen recently", not
   "Running": it stays recent for a while after the machine stops). Another phone usually shows
   recent, not connected.
+- **Cadron preferences** (`CadronPreferences`): `preferred` (peer ids, in order), `names`,
+  `maxAddrs` (1–8, default 4), `thisDevice` (`'fallback'` default, `'always'`, `'never'`),
+  `allowPrivate` (default false).
 - **Relays:** `relays.set` returns at once and the node rebuilds behind it; a failure shows as
   `Reachability.relayError`, with a reachability change.
 
@@ -195,7 +229,85 @@ const ready = invitationReadinessStore(client, token);  // bind it beside the QR
   already handed out still works with its old addresses. Keep at least one checked.
 - **The QR code:** let a tap open it full screen, dark on white.
 
-## 5. Errors
+## 5. Notices
+
+**When:** the person should learn that something arrived (a message, a shared record) while the app
+is closed. The person's always-on cadrons send the notice, through a service the person chooses; this
+device registers with it ([Notifiers](https://github.com/gotchoices/sereus/blob/master/docs/cadre/notifier.md)).
+
+| Show or do | Call |
+|---|---|
+| The services to choose from | `client.notifier.providers()` |
+| Settings from what the person entered | `notifier.prepare(provider, input)` |
+| Hand a generated secret to the service's own app | `notifier.handover(settings)`: a subscribe link, or text to copy |
+| Test before saving | `notifier.test(settings)` |
+| Turn notices on, change, turn off | `notifier.save(settings)`, `notifier.clear()` |
+| What is registered, when the last notice went, whether a cadron is awake to send | `notifier.status()`, re-read on `client.changes.notifier` |
+| Offer notices at the right moment, once | `notifier.shouldOffer('machine-added' \| 'messages-waited')`, then `notifier.offered(…)` |
+| The person is looking (no notice now), or left | `notifier.present(true \| false)` on every foreground and background |
+
+Rules:
+
+- **Offer, do not nag.** Offer when a cadron is added or when messages waited unannounced, and only
+  when `shouldOffer` says so.
+- **Show `saving` and `saveFailed`** from the status: until the cadrons hold the change they act on
+  the one before, and a refused change has to be made again.
+- **Say when nobody can send:** `machineAwake` false means no always-on cadron is up; offer to add one.
+- **The settings hold the service's secret.** Never log them.
+
+## 6. Other Sereus apps on this phone
+
+**When:** another Sereus app on the same phone may already hold the person's cadre, or this app may
+hold it for others. Two apps hand a join request and its answer to each other by link, and an owner
+app can recommend another app ([Between apps on one phone](https://github.com/gotchoices/sereus/blob/master/docs/cadre/apps.md#between-apps-on-one-phone)).
+The calls are in `@serfab/cadre-client/app-link`; the URL schemes are registered by the platform (on
+React Native, `@serfab/cadre-rn`'s config plugin, `appLinks`).
+
+| Show or do | Side | Call |
+|---|---|---|
+| Route an incoming link | both | `parseCadreLink(url)`: `join-request`, `join-response`, `recommended-by`, or null for the app's own links |
+| The owner apps to choose from (iOS) | joining | `installedSereusApps([...KNOWN_SEREUS_APPS, ...extras], ownScheme, canOpenURL)` |
+| Ask an owner app | joining | `new LinkRequestStore(edge.linkRequestSlot())`, `begin(ownerAppName)`, then a join request whose `reply` is the nonce and this app's scheme, opened with `joinRequestLink(text, ownerApp)` |
+| Take the answer | joining | `linkRequests.take(responseText)`: the invitation, or a refusal (`denied`, `no-cadre`, `not-owner`, `already-member`) |
+| Answer a request | owner | decode it, confirm with the person, mint, then `joinResponseLink(reply, response)` |
+| Recommend an app | owner | `new AppRecommendationStore(edge.recommendationSlot())`, `approve({ scheme, appName, partyId })`, then `storePageLink(app, platform, ownScheme)` or `recommendedByLink(app, ownScheme)` |
+| Recognise a recommendation | joining | `recommendedBySchemeFromReferrer(referrer)` (Play install referrer) or a `recommended-by` link |
+
+Rules:
+
+- **Save the request before opening the owner app** (`begin` does): the OS may kill this app while the
+  owner app is in front, and the answer must still be taken on a cold start.
+- **Ignore your own request** when the Android chooser hands it back to you: compare its peer id with
+  your own.
+- **Trust a recommendation only from your own list:** name the recommending app from
+  `KNOWN_SEREUS_APPS` and your extras, never from the link.
+- **A response link that is too long** (`CadreLinkTooLongError`): show the invitation for copying.
+- **An unsolicited answer** (`UnsolicitedJoinResponseError`) is refused; say so and do nothing.
+- Joining with the answer is cadre-core's `EdgeNode.joinCadre` today
+  ([Not covered yet](#not-covered-yet)).
+
+## 7. In the background
+
+**When:** the app runs on a phone. The background runner hibernates the node's strands a while after
+the app leaves the foreground and resumes them on return
+([Strand hibernation and wake](https://github.com/gotchoices/sereus/blob/master/docs/strands/hibernation.md)).
+
+```ts
+import { createBackgroundRunner } from '@serfab/cadre-client/lifecycle';
+
+const runner = createBackgroundRunner({ getNode: () => phone.node, appState: AppState, ensureNode });
+runner.start();
+runner.onStateChange(() => render({ resuming: runner.resuming, degraded: runner.degraded }));
+```
+
+- **`resuming`:** reconnecting after a return; show it quietly, not as a blocking spinner.
+- **`degraded`:** the resume settled without reaching the cadre (15 s by default); show an offline
+  hint.
+- **`ensureNode`** starts the node again when a return finds it stopped; `hibernateDelayMs` (30 s by
+  default) keeps short trips away (the camera, a picker) from tearing strands down.
+- **Push wakes** are the app's, not the runner's.
+
+## 8. Errors
 
 Every operation returns `CadreResult<T>`; render `error.kind` (and `reason` where given) through
 the app's own strings, and fall back to `error.message`. `CADRE_ERROR_KINDS` lists every kind for a
@@ -213,7 +325,7 @@ catalog; `retryable` says whether trying again can help.
 | `invalid-address` | `unparsable`, `no-peer-id` |
 | `not-supported`, `unexpected` | |
 
-## 6. Checklist
+## 9. Checklist
 
 - [ ] One `@serfab/cadre-core` in the app (the package is a peer, not a second copy).
 - [ ] The client created once, with `ownerKeyStore` and `preferences`.
@@ -222,10 +334,22 @@ catalog; `retryable` says whether trying again can help.
 - [ ] Invitations minted through `withBootstrap`; readiness shown from the encoded token, with what
       the machines are missing while it is `waiting`.
 - [ ] Error kinds in the app's string catalog.
-- [ ] No node code or invitation link in logs.
+- [ ] Notices, if the app's stories need them: offered once at the right moment, `present` on every
+      foreground and background, `saving` and `saveFailed` shown.
+- [ ] Other apps on the phone, if the app shares a cadre: links routed by `parseCadreLink`, requests
+      saved before opening the owner app, recommendations trusted only from the app's own list.
+- [ ] On a phone: the background runner started, `degraded` shown.
+- [ ] No node code, invitation link, notifier setting or join response in logs.
 
 ## Not covered yet
 
-Joining an existing cadre from a second app (`EdgeNode.joinCadre`, strand move, dissolving the
-former party), cadre invitations and join approvals, and owner keys beyond backup. Each is cadre-core API the package does not wrap yet; see
-[Several apps in one cadre](https://github.com/gotchoices/sereus/blob/master/docs/cadre/apps.md).
+Planned, each with a spec that says what this guide gains when it is built:
+
+- **Joining a cadre and the owner keys:** first launch, joining with any credential, cadre
+  invitations, join requests between devices, owner grants and keys, renting a node, membership
+  states ([cadre-client-formation.md](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-formation.md)). Until then, joining is cadre-core's
+  `EdgeNode.joinCadre` ([Several apps in one cadre](https://github.com/gotchoices/sereus/blob/master/docs/cadre/apps.md)).
+- **Member backup and restore** ([cadre-client-member-backup.md](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-member-backup.md)).
+- **The Sereus folder:** finding other apps, the person's cadre and cadrons, letting other apps
+  join, published settings ([cadre-client-shared-folder.md](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-shared-folder.md)).
+- **Join approvals** (validation keys) and strand formation's redeeming side: no spec yet.

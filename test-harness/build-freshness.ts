@@ -328,8 +328,9 @@ function linkedRemedy(packageName: string, packageRoot: string): string {
  * package is stale forever — `yarn build` succeeds and changes nothing the check
  * can see — which is exactly the unfixable, ignore-me failure the guard's whole
  * value depends on not producing. The newest file under the output root is when
- * the package was last built: some emitted artifact always moves, and for `tsc
- * --incremental` the `.tsbuildinfo` moves on every single run.
+ * the package was last built: `tsc` rewrites the `.js` of every source whose content
+ * changed. A `.tsbuildinfo` does not count, because `tsc --noEmit` writes one too: a
+ * sibling that type-checks without building would otherwise look freshly built.
  *
  * NOTE: an absent or unreadable `src` reports fresh. A package consumed
  * without its sources can't be shown stale, and a hard failure there would
@@ -338,7 +339,7 @@ function linkedRemedy(packageName: string, packageRoot: string): string {
  * NOTE: mtime is not content. A sibling checkout under concurrent automation can
  * have a `src` file's mtime bumped by a git operation with its bytes unchanged;
  * `tsc`'s own change detection is content-based, so an incremental rebuild
- * no-ops, leaves `.tsbuildinfo` where it was, and the guard still reports stale
+ * no-ops, rewrites no output, and the guard still reports stale
  * — a rebuild that appears not to work. Observed twice on `../quereus` during
  * `debt-approval-gated-redemption-e2e-validate`. The escape is a forced rewrite
  * (`yarn workspace <name> clean && yarn workspace <name> build`). If this stops
@@ -352,8 +353,7 @@ function linkedRemedy(packageName: string, packageRoot: string): string {
  * NOTE: this walks every target's whole `src` and output tree on every suite
  * start-up — 6 packages for cadre-core, 11 for integration-tests, unmeasurable
  * against those suites' runtimes today. If it ever shows up in start-up time,
- * compare the newest `src` entry against `.tsbuildinfo` alone (it moves on every
- * `tsc --incremental` run) instead of walking the output tree.
+ * stop each output walk at the first file newer than the newest `src` entry.
  */
 export function checkBuildFreshness(packageRoot: string, distEntry: string): StaleReason | undefined {
 	const entryMtime = mtimeMs(join(packageRoot, distEntry));
@@ -466,8 +466,8 @@ type EntryFilter = (entry: Dirent) => boolean;
 const isBuildInput: EntryFilter = (entry) =>
 	entry.isDirectory() ? !SOURCE_EXCLUDE_DIRS.has(entry.name) : !SOURCE_EXCLUDE.test(entry.name);
 
-/** Everything the compiler writes counts, `.tsbuildinfo` and compiled tests included. */
-const isBuildOutput: EntryFilter = () => true;
+/** Everything the compiler emits counts, compiled tests included; its `.tsbuildinfo` record does not. */
+const isBuildOutput: EntryFilter = (entry) => !entry.name.endsWith('.tsbuildinfo');
 
 /** Newest mtime (ms) under `dir`, recursively, over the entries `accept` keeps. */
 function newestMtime(dir: string, accept: EntryFilter): number | undefined {

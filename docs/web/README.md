@@ -27,6 +27,7 @@ The docroot is shared. Other repositories publish into it, and `publish.sh` excl
 | `/chat/` | `chat/site/publish.sh` (Sereus Chat) |
 | `/health/` | `health/web/publish.sh` (Sereus Health) |
 | `/taleus/` | `taleus/web/publish.sh` (Taleus) |
+| `/score/` | `score/site/publish.sh` (Sereus Score) |
 | `/.well-known/` | each app's `publish.sh` (merged app-link entries), and `taleus/contracts/publish.sh` (`stroc/`) |
 | `/ipfs/` | `taleus/contracts/publish.sh` (published contract documents) |
 | `/join/`, `/bonum/`, `/erp/` | reserved for pages not yet published |

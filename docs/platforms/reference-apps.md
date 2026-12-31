@@ -42,7 +42,7 @@ The host must hold a relay reservation before it makes that invitation, because 
 
 The apps run [`schemas/chat-simple.qsql`](../../schemas/chat-simple.qsql), which is the source of record and carries the reasoning for each column in its comments. It has two tables. `Participant` has a text `Id` (the phone apps use the node's peer id, the browser app the author's name), a `Name` of 1 to 100 characters and a `Role`. `Message` has a text `Id`, a `ParticipantId` with a foreign key to `Participant`, the `Content`, and a `Timestamp` the sender supplies.
 
-The schema has no signature checks and no authorization constraints: any member of the strand can insert, update or delete any row. `schemas/chat.qsql` is a fuller design with per-participant keys and signed writes; no app loads it.
+The schema has no signature checks and no authorization constraints: any member of the strand can insert, update or delete any row. `schemas/chat.qsql` is a fuller design with per-participant keys, in which every row carries its signature; no app loads it.
 
 Each app embeds the schema as `CHAT_SCHEMA` in its `chat-strand.ts`, because a bundler cannot read the file at run time. The copies are hand-kept, and each package's `test/chat-schema-drift.spec.ts` fails when its copy stops matching the file. `composeStrand` in `@serfab/quereus-plugin-sereus` adds the `declare schema App { … }` wrapper, so the file and the constants are bare table lists.
 

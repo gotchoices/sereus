@@ -136,6 +136,15 @@ describe('checkBuildFreshness', () => {
 		expect(checkBuildFreshness(root, DIST_ENTRY)).toBeUndefined();
 	});
 
+	it('reports stale when only a type-check has run since the edit', () => {
+		writeAt('src/index.ts', NEW);
+		buildDist();
+		writeAt('dist/tsconfig.tsbuildinfo', NEW + 1);
+		writeAt('dist/tsconfig.test.tsbuildinfo', NEW + 1);
+
+		expect(checkBuildFreshness(root, DIST_ENTRY)).toBe('stale');
+	});
+
 	it('reports stale when a source postdates every output, not only the entry point', () => {
 		writeAt('src/index.ts', NEW);
 		buildDist();

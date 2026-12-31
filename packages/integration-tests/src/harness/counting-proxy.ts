@@ -21,6 +21,11 @@
  * overlapped in flight — the same `pipelined` model `ws-latency.ts` documents, and
  * one-way per direction, so a round trip costs 2 × `delayMs`. It is not a bandwidth
  * or loss model, and it is not a frame-rate cap.
+ *
+ * A node behind a proxy advertises relayed addresses that name the PROXY's port. Another node that dials
+ * one opens its own connection to the relay through that proxy, so its traffic is counted there and,
+ * with `delayMs`, crosses the delay twice in each direction. Give every other node a
+ * {@link denyDirectPortGate} for the proxy's port, as `strand-concurrent-writers-measure` does.
  */
 
 import net from 'node:net';

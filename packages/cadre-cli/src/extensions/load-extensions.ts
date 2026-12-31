@@ -99,7 +99,8 @@ interface LoadOutcome {
 async function loadEntry(entry: ExtensionConfig, at: string, configFile: string): Promise<LoadOutcome> {
   try {
     const exports = await importExtensionModule(entry.module, at, configFile);
-    return { loaded: { at, entry: { module: entry.module, exports, options: checkedOptions(exports, entry, at, configFile) } } };
+    const options = checkedOptions(exports, entry, at, configFile);
+    return { loaded: { at, entry: { module: entry.module, exports, options, ...(entry.strandAccess !== undefined && { strandAccess: entry.strandAccess }) } } };
   } catch (err) {
     return { problem: describeThrown(err) };
   }

@@ -117,7 +117,7 @@ print_relay_dns() {
     exit 2
   fi
 
-  local host tcp_port ws_port peer
+  local host tcp_port ws_port peer direct
   host="${1:-$(envget PUBLIC_HOST)}"
   if [[ -z "$host" ]]; then
     echo "ERROR: no public hostname given." >&2
@@ -136,6 +136,14 @@ print_relay_dns() {
     exit 1
   fi
 
+  # The relay's own log is the only place that has the certhash.
+  direct="$(dc logs 2>/dev/null | grep -oE '/ip[46]/[^ ]+/webrtc-direct/certhash/[^ ]+/p2p/[A-Za-z0-9]+' | tail -1 || true)"
+  if [[ -n "$direct" ]]; then
+    direct="dnsaddr=$direct"
+  else
+    direct="# (none: set PUBLIC_IP in env.local, run ./svc up, then retry)"
+  fi
+
   cat <<EOF
 Publish these TXT records in your DNS zone:
 
@@ -148,13 +156,16 @@ Publish these TXT records in your DNS zone:
   # WebSockets — React Native phones + browsers on http (they cannot dial raw TCP):
   dnsaddr=/dns4/$host/tcp/$ws_port/ws/p2p/$peer
 
-  # wss — browsers on https / WAN. Add ONLY once a TLS reverse proxy fronts the relay,
+  # WebRTC-Direct — browsers on https, with no certificate authority involved:
+  $direct
+
+  # wss — another way for browsers on https. Add ONLY once a TLS reverse proxy fronts the relay,
   # using the port that front terminates on (need not be 443):
   #dnsaddr=/dns4/$host/tcp/<TLS_PORT>/tls/ws/p2p/$peer
 
 Notes:
   - Ports above are the public ports from env.local ($tcp_port tcp, $ws_port ws) — what is
-    reachable from outside, NOT the container's internal 4001/4002 ('listening on' in logs).
+    reachable from outside, NOT the container's internal 4001-4003 ('listening on' in logs).
   - Make sure your firewall (and any router forward) has those ports open.
   - Verify after DNS propagates:
       node <repo>/ops/test/check-node.mjs --target /dns4/$host/tcp/$ws_port/ws/p2p/$peer --relay

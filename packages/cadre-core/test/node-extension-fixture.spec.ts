@@ -176,6 +176,11 @@ describe('an extension package loaded into a node', () => {
 			subscribeStrandActivity: () => () => undefined,
 			siblings: () => [],
 			callSibling: async () => { throw new Error('a party of one has no other machine to call'); },
+			strands: {
+				list: () => [],
+				claim: async () => { throw new Error('this fixture is granted no strands'); },
+				database: async () => { throw new Error('this fixture is granted no strands'); },
+			},
 			onInstalled: (id) => installed.push(id),
 		});
 		cleanups.push(() => host.stop());
