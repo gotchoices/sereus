@@ -1,7 +1,7 @@
 /**
  * The Sereus folder for one app: its access, the apps, cadres and settings found there, this
  * app's own entries, and the person's answers (docs/design/cadre-client-shared-folder.md → "API").
- * Stack-free: an app with a running client gets `self` from `client.sharedFolder`, and a screen or
+ * Stack-free: an app with a running client gets `self` from `createClientSharedFolder`, and a screen or
  * a test can build one over any `SharedFolderAccess`.
  */
 
@@ -21,7 +21,7 @@ import { appsView, cadresView, settingsView, type FolderApp, type FolderCadre, t
  */
 export type RefreshOutcome = 'written' | 'unchanged' | 'no-self';
 
-/** What this app says about itself; `client.sharedFolder` builds it from the running client. */
+/** What this app says about itself; `createClientSharedFolder` builds it from the running client. */
 export interface SelfFacts {
 	/** This app instance's node identity: the writer of its files. */
 	peerId: string;
@@ -55,8 +55,7 @@ export interface SharedFolderModel {
 	confirmFolder(): Promise<CadreResult<void>>;
 	/** Delete this app's files, release the access, forget the answers. */
 	leave(): Promise<CadreResult<void>>;
-	/** Write this app's facts now; run on start, on return to the foreground, and on a cadre change. */
-	/** Rewrite this app's own entries where they changed, then re-read; says what it wrote. */
+	/** Rewrite this app's own entries where they changed, then re-read; run on start, on return to the foreground, and on a cadre change. */
 	refresh(): Promise<CadreResult<RefreshOutcome>>;
 	readonly apps: Loader<FolderApp[]>;
 	readonly cadres: Loader<FolderCadre[]>;

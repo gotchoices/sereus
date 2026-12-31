@@ -18,7 +18,8 @@ features in every Sereus app.
 | [4. Invitations](#4-invitations) | it lets the person invite another party into a strand |
 | [5. Notices](#5-notices) | the person should hear of new data while the app is closed |
 | [6. Other Sereus apps on this phone](#6-other-sereus-apps-on-this-phone) | it can share a cadre with other Sereus apps on the same phone |
-| [7. In the background](#7-in-the-background) | it runs on a phone (React Native) |
+| [7. The Sereus folder](#7-the-sereus-folder) | it should find the person's other Sereus apps, cadre and settings on this device, or offer its own |
+| [8. In the background](#8-in-the-background) | it runs on a phone (React Native) |
 
 ## 1. Install
 
@@ -286,7 +287,73 @@ Rules:
 - Joining with the answer is cadre-core's `EdgeNode.joinCadre` today
   ([Not covered yet](#not-covered-yet)).
 
-## 7. In the background
+## 7. The Sereus folder
+
+**When:** the app should find the other Sereus apps on this device, the person's cadre and its
+cadrons, and the settings the person published from another app, or offer its own. The folder,
+`org-sereus`, is shared by every Sereus app the person lets in; each app asks once
+([design](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-shared-folder.md)). The calls are in `@serfab/cadre-client/shared-folder`
+and `@serfab/cadre-client/sereus`; the platform half comes from the kit (on React Native,
+`@serfab/cadre-rn/shared-folder`).
+
+```ts
+import { createClientSharedFolder } from '@serfab/cadre-client/sereus';
+import { createNativeFolderAccess } from '@serfab/cadre-rn/shared-folder';
+
+export const sereusFolder = createClientSharedFolder(client, {
+	access: createNativeFolderAccess(),
+	app: { id: 'org.example.health', name: 'Health', scheme: 'health', platform: Platform.OS },
+	choices: { load: () => store.get('sereus-folder-choices'), save: text => store.set('sereus-folder-choices', text) },
+});
+client.changes.cadre(() => { void sereusFolder.refresh(); });
+```
+
+| Show or do | Call |
+|---|---|
+| Which screen to show | `state`: `none` (the guide), `granted` (the folder), `lost` (moved or deleted: the guide, saying so), `reconnect` (web: one button) |
+| The guide, then the picker | `pick()`, from the guide's **Choose the folder** button |
+| What the pick ended in | `ready` or `first`: in; `confirm-name`: ask, then `confirmFolder()`; `parent`: "Choose org-sereus inside it"; `not-empty`: "Choose an empty folder or org-sereus"; `cancelled`: nothing |
+| The other Sereus apps here | `apps` (loader): name, platform, role, cadre |
+| The person's cadres and their cadrons | `cadres` (loader), merged across the apps that describe each |
+| This app's own entries | `refresh()` on start, on return to the foreground and on `client.changes.cadre`; a "write now" button shows its outcome (`written`, `unchanged`, `no-self`) |
+| Publish a setting, stop publishing | `publishSetting(kind, entryId, label, body)`, `unpublishSetting(kind, entryId)` |
+| Settings other apps published | `settings(kind)` (loader); `mine` marks this app's own, from an earlier install |
+| Offer once, remember the answer | `choice(kind, id)` (the answer and `changedSince`), `remember(kind, id, answer)` |
+| Stop using the folder | `leave()`: deletes this app's files, releases the access, forgets the answers |
+
+**The guide screen.** Show it whenever `state` is not `granted`, with the words in
+[Getting access to the Sereus folder](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-folder-access.md), so the person learns the
+steps once for every app:
+
+- **Android:** "Sereus apps share your cadre and settings in Documents › org-sereus. Set it up?",
+  then `pick()`. The app creates the folder; the person taps **Use this folder**, then **Allow**.
+- **iOS:** the numbered steps, **Copy the name org-sereus**, then **Choose the folder**. The picker
+  opens as a part-height sheet; while it is up (from the tap until `pick()` settles), show the
+  three short steps at the top of the screen, scrollable: **Browse › On My iPhone**; **org-sereus**,
+  or "Create a New Folder named org-sereus (⋯ › New Folder)"; **Open**. After creating the folder
+  the person taps it, then **Open**.
+
+Copy the screen from [examples/](../examples/README.md) and change the styles, not the steps.
+
+Rules:
+
+- **Ask once,** on first launch and from the app's settings; never on every start.
+- **Offer, do not act.** A cadre, a cadron or a setting found in the folder is offered to the person
+  ("Use 'My Anthropic key' from Notes?"); an answer is remembered, and the entry offered again only
+  when `changedSince`.
+- **Reload first.** A setting marked `mine` comes from this app's earlier install: offer "Reload the
+  settings this app published before?" before offering other apps' settings.
+- **Publish only on the person's choice:** "Publish to all my Sereus apps" beside each setting the
+  app has. Every app in the folder can read a published setting, an AI key included; say so.
+- **Always offer "Stop using the Sereus folder"** in the app's settings: neither platform has a
+  system screen that revokes the access.
+- **After `leave()`,** show the guide (`state` is `none`); the loaders keep their last values.
+- **The folder is not a backup.** Owner keys and member backups never go there by default.
+
+Not built yet: joining a cadre found in the folder and "Let other apps join" (they need the
+[formation](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-formation.md) work), and the web's access.
+
+## 8. In the background
 
 **When:** the app runs on a phone. The background runner hibernates the node's strands a while after
 the app leaves the foreground and resumes them on return
@@ -307,7 +374,7 @@ runner.onStateChange(() => render({ resuming: runner.resuming, degraded: runner.
   default) keeps short trips away (the camera, a picker) from tearing strands down.
 - **Push wakes** are the app's, not the runner's.
 
-## 8. Errors
+## 9. Errors
 
 Every operation returns `CadreResult<T>`; render `error.kind` (and `reason` where given) through
 the app's own strings, and fall back to `error.message`. `CADRE_ERROR_KINDS` lists every kind for a
@@ -325,7 +392,7 @@ catalog; `retryable` says whether trying again can help.
 | `invalid-address` | `unparsable`, `no-peer-id` |
 | `not-supported`, `unexpected` | |
 
-## 9. Checklist
+## 10. Checklist
 
 - [ ] One `@serfab/cadre-core` in the app (the package is a peer, not a second copy).
 - [ ] The client created once, with `ownerKeyStore` and `preferences`.
@@ -338,6 +405,9 @@ catalog; `retryable` says whether trying again can help.
       foreground and background, `saving` and `saveFailed` shown.
 - [ ] Other apps on the phone, if the app shares a cadre: links routed by `parseCadreLink`, requests
       saved before opening the owner app, recommendations trusted only from the app's own list.
+- [ ] The Sereus folder, if the app shares with other apps: the guide's words and steps, asked
+      once, found entries offered and the answers remembered, settings published only on the
+      person's choice, "Stop using the Sereus folder" in the settings.
 - [ ] On a phone: the background runner started, `degraded` shown.
 - [ ] No node code, invitation link, notifier setting or join response in logs.
 
@@ -350,6 +420,6 @@ Planned, each with a spec that says what this guide gains when it is built:
   states ([cadre-client-formation.md](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-formation.md)). Until then, joining is cadre-core's
   `EdgeNode.joinCadre` ([Several apps in one cadre](https://github.com/gotchoices/sereus/blob/master/docs/cadre/apps.md)).
 - **Member backup and restore** ([cadre-client-member-backup.md](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-member-backup.md)).
-- **The Sereus folder:** finding other apps, the person's cadre and cadrons, letting other apps
-  join, published settings ([cadre-client-shared-folder.md](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-shared-folder.md)).
+- **The Sereus folder, the rest:** joining a cadre found there, letting other apps join, and the
+  web's access ([cadre-client-shared-folder.md](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-shared-folder.md)).
 - **Join approvals** (validation keys) and strand formation's redeeming side: no spec yet.

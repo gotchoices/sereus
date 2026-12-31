@@ -11,6 +11,8 @@ and plain styles an app replaces with its own.
 | Addresses per invitation | ✔ | ✔ | |
 | Renaming, removal (with its plan), adding one by its code (named after its host) | ✔ | | |
 | Beside a minted invitation: ready to hand out, the machines it names (each address a checkbox, the ones it could name unchecked), the QR code full screen | [`InvitationPanel.tsx`](react-native/InvitationPanel.tsx) | [`InvitationPanel.svelte`](svelte/InvitationPanel.svelte) | |
+| The Sereus folder's guide screen: the platform's steps, the steps kept above the iOS picker, what a pick ended in, "Stop using the Sereus folder" | [`SereusFolderGuide.tsx`](react-native/SereusFolderGuide.tsx) | | |
+| Offering settings other apps published (reload this app's own first), remembering the answer | [`SettingOffers.tsx`](react-native/SettingOffers.tsx) | | |
 | Binding a store | [`useStore.ts`](react-native/useStore.ts) (`useSyncExternalStore`) | `$store` (the store contract) | `subscribe` into an `Observable` |
 
 Each takes a `client`, `createCadreClient(...)` from `@serfab/cadre-client/sereus`. Wiring that

@@ -31,13 +31,14 @@ const IOS_WHILE_PICKING: Array<[string, string]> = [
 	['Open', 'at the top right'],
 ];
 
-/** What to tell the person after a pick that did not end in a usable folder. */
+/** What to tell the person after "Write my entries now". */
 const REFRESH_WORDS: Record<RefreshOutcome, string> = {
 	written: "Wrote this app's entries to the folder.",
 	unchanged: "The folder already has this app's current entries.",
 	'no-self': "Nothing to write yet: this app's node has not started.",
 };
 
+/** What to tell the person after a pick that did not end in a usable folder. */
 const PICK_WORDS: Partial<Record<PickOutcome['outcome'], string>> = {
 	'not-empty': 'That folder holds other files. Choose an empty folder or the Sereus folder.',
 	'parent': `You chose the folder that holds ${SEREUS_FOLDER_NAME}. Choose ${SEREUS_FOLDER_NAME} itself.`,
