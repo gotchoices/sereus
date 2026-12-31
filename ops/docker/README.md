@@ -46,7 +46,7 @@ PUBLIC_HOST=relay.example.org
 PUBLIC_IP=203.0.113.10
 ```
 
-`PUBLIC_IP` is the host's public address. Web pages served over https need it; see [WebRTC-Direct](libp2p-infra/README.md#webrtc-direct). Without `PUBLIC_HOST` the relay advertises the addresses it bound inside the container, which no client can dial. If a router in front of the host forwards different external ports, also set `PUBLIC_TCP_PORT`, `PUBLIC_WS_PORT` and `PUBLIC_WEBRTC_DIRECT_PORT` to the ports clients dial.
+`PUBLIC_IP` is the host's public address. Web pages served over https need it; see [WebRTC-Direct](libp2p-infra/README.md#webrtc-direct). Where those pages run on networks that block UDP, and the host has a DNS name, a TLS proxy with a certificate serves them as well ([Serving browsers over https](../docs/dnsaddr.md#serving-browsers-over-https)). Without `PUBLIC_HOST` the relay advertises the addresses it bound inside the container, which no client can dial. If a router in front of the host forwards different external ports, also set `PUBLIC_TCP_PORT`, `PUBLIC_WS_PORT` and `PUBLIC_WEBRTC_DIRECT_PORT` to the ports clients dial.
 
 ### 3. Start the relay
 

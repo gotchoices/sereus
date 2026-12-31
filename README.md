@@ -12,6 +12,15 @@ Sereus is a way for people and organisations to share SQL databases without a se
 
 [Concepts](docs/concepts.md) explains the model and holds the glossary. The [documentation index](docs/README.md) lists every document by task and by subsystem.
 
+## Run a node or a relay
+
+| To | Use | Start at |
+| --- | --- | --- |
+| Run one always-on node on a server, claimed by a phone's cadre | `@serfab/cadre-cli` | [Quick Start](packages/cadre-cli/README.md#quick-start) |
+| Run nodes for your own and others' phones on one machine, with a local web UI and router mapping | `@serfab/cadre-host` | [Install](packages/cadre-host/README.md#install), then [Join your first cadre](packages/cadre-host/README.md#join-your-first-cadre) |
+| Rent nodes out to other people's apps, one Docker container each | `@serfab/cadre-provider` | [First run](packages/cadre-provider/README.md#first-run) |
+| Run a relay, which nodes behind NAT and browser tabs are reached through | `ops/` | [`ops/README.md`](ops/README.md) |
+
 ## A first program
 
 [Getting started](docs/getting-started.md) builds a Node.js program in which two parties share a database. Its central calls, excerpted from that walkthrough:
@@ -81,10 +90,6 @@ yarn test
 [Testing](docs/contributing/testing.md) says what each command needs and which of them a change must pass.
 
 `.yarnrc.yml` is committed and holds no secret. It selects the `node-modules` linker, because Plug'n'Play breaks native modules and the stale-build guard, and it carries peer-dependency patches for React Native. Publishing needs an npm token, which stays out of the repository: set it with `yarn config set npmAuthToken <token> --home`, or export `YARN_NPM_AUTH_TOKEN`.
-
-## Operating a relay
-
-Nodes behind NAT are reached through a libp2p relay. [`ops/README.md`](ops/README.md) is the entry point for running one.
 
 ## Status
 
