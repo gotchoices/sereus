@@ -1,21 +1,32 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { createSandbox, cryptoHostFunctions, memoryKeyStore, type SandboxValue } from '../src/index.js';
+import { createSandbox, cryptoHostFunctions, localKeyStore, memoryKeyStore, type KeyStore, type LocalStore, type SandboxValue } from '../src/index.js';
 
 const sandbox = createSandbox({ workers: 1 });
 afterAll(() => sandbox.close());
 
-const identitySecret = ed25519.utils.randomSecretKey();
-const identity = { publicKey: ed25519.getPublicKey(identitySecret), sign: (message: Uint8Array) => ed25519.sign(message, identitySecret) };
+const otherSecret = ed25519.utils.randomSecretKey();
+const otherPublic = ed25519.getPublicKey(otherSecret);
 
-function run(body: string, input: SandboxValue = null, keys = memoryKeyStore()): Promise<SandboxValue> {
+function run(body: string, input: SandboxValue = null, keys: KeyStore = memoryKeyStore()): Promise<SandboxValue> {
 	return sandbox.call({
 		code: `register({ run: async (input, host) => { ${body} } });`,
 		handler: 'run',
 		input,
-		host: cryptoHostFunctions({ keys, identity }),
+		host: cryptoHostFunctions({ keys }),
 	});
+}
+
+/** A node-local slot in memory, as `NodeExtensionContext.local` gives a package. */
+function memoryLocal(): LocalStore & { readonly held: Map<string, string> } {
+	const held = new Map<string, string>();
+	return {
+		held,
+		get: (key) => Promise.resolve(held.get(key)),
+		set: (key, value) => Promise.resolve(void held.set(key, value)),
+		delete: (key) => Promise.resolve(void held.delete(key)),
+	};
 }
 
 describe('crypto host functions', () => {
@@ -25,7 +36,7 @@ describe('crypto host functions', () => {
 	});
 
 	it('verifies a good signature and refuses a bad or malformed one', async () => {
-		const signature = ed25519.sign(new TextEncoder().encode('chit'), identitySecret);
+		const signature = ed25519.sign(new TextEncoder().encode('chit'), otherSecret);
 		const result = await run(`
 			const { publicKey, signature } = input;
 			const bad = signature.slice(); bad[0] ^= 1;
@@ -34,7 +45,7 @@ describe('crypto host functions', () => {
 				await host.ed25519Verify(publicKey, 'chit', bad),
 				await host.ed25519Verify(new Uint8Array(3), 'chit', signature),
 			];
-		`, { publicKey: identity.publicKey, signature });
+		`, { publicKey: otherPublic, signature });
 		expect(result).toEqual([true, false, false]);
 	});
 
@@ -54,10 +65,42 @@ describe('crypto host functions', () => {
 		expect(result.afterDelete).toMatch(/no key/);
 	});
 
-	it('signs with the machine identity key', async () => {
-		const result = await run(`return { publicKey: await host.identityPublicKey(), signature: await host.identitySign('pledge') };`) as { publicKey: Uint8Array; signature: Uint8Array };
-		expect(result.publicKey).toEqual(identity.publicKey);
-		expect(ed25519.verify(result.signature, new TextEncoder().encode('pledge'), identity.publicKey)).toBe(true);
+	it('offers no signing with the machine\'s own keys', async () => {
+		expect(await run(`return [typeof host.identitySign, typeof host.identityPublicKey];`)).toEqual(['undefined', 'undefined']);
+	});
+
+	it('refuses a handle keyCreate could not have made', async () => {
+		const refused = await run(`
+			const out = [];
+			for (const handle of ['../other', 'AB'.repeat(16), 7]) {
+				try { await host.keySign(handle, 'x'); out.push('signed'); } catch (e) { out.push(e.message); }
+			}
+			return out;
+		`);
+		expect(refused).toEqual(Array(3).fill('keySign: not a key handle'));
+	});
+});
+
+describe('localKeyStore', () => {
+	it('keeps a made key across calls and stores, as a machine restart would', async () => {
+		const local = memoryLocal();
+		const made = await run(`return await host.keyCreate();`, null, localKeyStore(local, 'org.example.app')) as { handle: string; publicKey: Uint8Array };
+		const signature = await run(`return await host.keySign(input, 'later step');`, made.handle, localKeyStore(local, 'org.example.app')) as Uint8Array;
+		expect(ed25519.verify(signature, new TextEncoder().encode('later step'), made.publicKey)).toBe(true);
+		expect([...local.held.keys()]).toEqual([expect.stringMatching(new RegExp(`^made-keys/[0-9a-f]{32}/${made.handle}$`))]);
+	});
+
+	it('keeps one app\'s keys from another app\'s code', async () => {
+		const local = memoryLocal();
+		const made = await run(`return await host.keyCreate();`, null, localKeyStore(local, 'org.example.app')) as { handle: string };
+		const other = await run(`try { await host.keySign(input, 'x'); return 'signed'; } catch (e) { return e.message; }`, made.handle, localKeyStore(local, 'org.example.other'));
+		expect(other).toBe(`keySign: no key ${made.handle}`);
+	});
+
+	it('removes a deleted key from the slot', async () => {
+		const local = memoryLocal();
+		await run(`const { handle } = await host.keyCreate(); await host.keyDelete(handle); return null;`, null, localKeyStore(local, 'org.example.app'));
+		expect(local.held.size).toBe(0);
 	});
 
 	it('rejects an argument of the wrong type', async () => {

@@ -81,19 +81,21 @@ Each statement is prepared, checked, and then run. The check allows:
 ## Hashing and signing
 
 ```ts
-import { cryptoHostFunctions, memoryKeyStore } from '@serfab/cadre-task-sandbox';
+import { cryptoHostFunctions, localKeyStore } from '@serfab/cadre-task-sandbox';
 
-const host = { ...sql, ...cryptoHostFunctions({ keys: memoryKeyStore(), identity: { publicKey, sign } }) };
+// in a node extension package: context.local is its node-local slot
+const host = { ...sql, ...cryptoHostFunctions({ keys: localKeyStore(context.local, appId) }) };
 // in the code:
 //   await host.sha256(bytesOrText)                        → Uint8Array(32)
 //   await host.ed25519Verify(publicKey, message, sig)     → boolean
 //   const { handle, publicKey } = await host.keyCreate()  → a new Ed25519 key, kept by the host
 //   await host.keySign(handle, message)                   → Uint8Array(64)
 //   await host.keyPublicKey(handle), await host.keyDelete(handle)
-//   await host.identityPublicKey(), await host.identitySign(message)
 ```
 
 - **They run on the machine's thread,** at native speed; a private key never enters the sandbox.
 - **A message is bytes or text,** text read as UTF-8. Keys and signatures are `Uint8Array`; a malformed one verifies as `false`.
-- **`keys`** is where made keys are kept by handle (`KeyStore`); on a machine, the app's node-local slot. Without it the `key*` functions are absent.
-- **`identity`** signs with the machine's identity key. The signer given applies any domain separation; without it the `identity*` functions are absent.
+- **A made key signs exactly the bytes passed,** with no prefix, so any Ed25519 implementation can check its signatures. The machine's own keys (its identity key, a strand's membership key) are not offered: they sign for the network and the control database.
+- **`keys`** is where made keys are kept by handle (`KeyStore`). Without it the `key*` functions are absent.
+  - **`localKeyStore(local, appId)`** keeps one app's keys in the node-local slot, so they survive a restart and one app's code cannot use another's. A key is lost with its machine.
+  - **`memoryKeyStore()`** is for tests and for code tried outside a machine.

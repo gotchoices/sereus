@@ -73,18 +73,20 @@ The manifest says what the code may reach, and the host grants nothing else:
 Apps will need keys Sereus cannot list in advance, so the host offers a set of **signers**, and the code asks for one by name. Every signer works the same way:
 
 - **The host signs; a private key never enters the sandbox.** The code passes bytes and gets a signature and the public key back.
-- **Every signature is domain-separated** by the app and the signer, so a signature made for one app cannot be passed off as another app's or as a control-database approval.
 - **The manifest names the signers the code uses,** and the host refuses the others.
 - **The set is cadre-task's, and grows.** A signer is added to cadre-task when an app needs one. A machine whose cadre-task lacks a signer the manifest names advertises none of that code's task types, so it is never ranked for them.
 
 Verifying a signature and hashing need no key, and every manifest gets them.
 
-The signers foreseen:
+The signers:
 
-- **The machine's identity key,** from which the machine's control peer id is derived. Other parties can check it against the machine's peer id. Taleus will use this one first.
-- **Keys the code asks to have made.** The code asks the host for a new key and gets a handle, and later signs with it by that handle. The key is made on this machine and kept in cadre-task's node-local slot, so the code's later step must run here too: a [pinned task](../cadre/tasks.md#pinned-tasks). The code deletes the key when its work is done.
-- **The party's membership key for a strand** ([closed-strand member key handling](../strands/keys.md#closed-strand-member-key-handling)), to sign as the party in that strand. Only for strands of the manifest's app.
-- **An owner's approval,** for a step that only the person may authorize. An owner key never leaves the person's device, so this signer cannot answer at once; it is described [below](#an-owners-approval).
+- **Keys the code asks to have made** (built in the sandbox package). The code asks the host for a new key and gets a handle, and later signs with it by that handle. The key is made on this machine and kept in the app's part of cadre-task's node-local slot, so a later step that signs with it must run here too: a [pinned task](../cadre/tasks.md#pinned-tasks). A key lives until the code deletes it, so it can serve one piece of work or stand as the machine's key for the app; it is lost with the machine.
+
+  A made key signs exactly the bytes the code passes. It belongs to one app and signs nothing else, so there is no other use its signatures could be mistaken for, and other parties check them without knowing Sereus.
+- **The party's membership key for a strand** ([closed-strand member key handling](../strands/keys.md#closed-strand-member-key-handling)), to sign as the party in that strand, only for strands of the manifest's app. Not built. That key also signs the strand's own membership rows, so its signatures would be domain-separated by the app.
+- **An owner's approval,** for a step that only the person may authorize. An owner key never leaves the person's device, so this signer cannot answer at once; it is described [below](#an-owners-approval). Not built.
+
+**The machine's identity key is not offered.** It signs the machine's address record and control-database approvals, and its peer id is the machine's address, so a signature the code could have made over arbitrary bytes would be indistinguishable from the machine's own. An app that needs a key standing for the machine makes one and publishes its public half in its own rows.
 
 #### An owner's approval
 
@@ -95,10 +97,10 @@ The signers foreseen:
 
 ### What cadre-core would provide
 
-The package context withholds two things the cadre-task host needs, on purpose (`node-extension.ts`). Neither is about the sandbox.
+The package context withholds two things the cadre-task host needs, on purpose (`node-extension.ts`). Neither is about the sandbox. The first is needed now; the second only for a later signer.
 
 - **A strand's database, for strands of a named app.** An always-on machine already runs every strand of the party, so nothing has to be opened as an app opens a strand: the package needs the handle an app on that machine would run SQL through, and a way to wake a hibernating strand first. Today a package hears only that a strand had activity. Because the context withholds strands on purpose, the operator turns this on per package in the machine's configuration. Narrowing the database to the manifest's tables is cadre-task's work.
-- **Signing with the node's keys.** The machine's identity key and the strands' membership keys are the node's; a package reaches neither today. Each would be exposed as a signing function, never as key bytes, and turned on per package as strand access is.
+- **Signing with a strand's membership key,** when an app needs to sign as the party in a strand. A package cannot reach that key today; it would be exposed as a signing function, never as key bytes, and turned on per package as strand access is. Not needed by the first app.
 
 ## Open questions for app code
 

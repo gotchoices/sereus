@@ -3,4 +3,4 @@ export { SandboxAbortedError, SandboxCodeError, SandboxCrashedError, SandboxMemo
 export type { SandboxValue } from './protocol.js';
 export { probeWorkLimit, sqlHostFunctions, SQL_DEFAULTS, type SqlHostOptions, type SqlLimits } from './sql.js';
 export { exposureCheck, namedFunctions, SAFE_FUNCTIONS, SqlRefusedError, STATEMENT_KINDS, TABLE_ACTIONS, type ExposureCheck, type SqlExposure, type StatementKind, type TableAction } from './sql-check.js';
-export { cryptoHostFunctions, memoryKeyStore, type CryptoHostOptions, type KeyStore, type Signer } from './crypto.js';
+export { cryptoHostFunctions, localKeyStore, memoryKeyStore, type CryptoHostOptions, type KeyStore, type LocalStore } from './crypto.js';
