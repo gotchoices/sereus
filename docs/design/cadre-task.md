@@ -2,21 +2,14 @@
 
 Design, not built. Nothing here is implemented.
 
-[Cadre tasks](../cadre/tasks.md) describes what is built: which of a party's machines does each task, chosen without messages, and handed on when a machine does not finish. This document holds three extensions that are not built: messages that speed up the hand-off, a claim that prevents duplicates, and running an app's handlers on a machine whose operator did not install them.
+[Cadre tasks](../cadre/tasks.md) describes what is built: which of a party's machines does each task, chosen without messages, and handed on when a machine does not finish. This document holds extensions that are not built: a shorter slot and a message for a machine that leaves, a claim that prevents duplicates, and the parts of [app code on always-on machines](../cadre/app-code.md) not built yet.
 
-## Messages that speed up the hand-off
+## A shorter slot, and machines that leave
 
-Today a machine learns that another has started a task only when that machine's `TaskAttempt` row replicates to it. An extension write is queued and then committed through consensus, which can take longer than a slot, and that delay is the main source of duplicates between machines that are connected.
+[Messages between machines](../cadre/tasks.md#messages-between-machines) are built: a machine announces its attempts and results, and asks the machines above it before acting. Two more uses are not built:
 
-A machine could also tell the party's reachable machines directly, over the extension's own protocol:
-
-- **"I have this task"**, when it writes its attempt, so the others stop waiting for their turn;
-- **"Done"**, when it records the outcome, so the others drop the task;
-- **"Leaving"**, when it stops, so the others stop counting it in the order.
-
-A message arrives in one round trip, so the slot could be shorter, about the time a message takes. The rows stay the record: a machine that missed a message, or was offline, still learns from them, so a lost message makes a duplicate more likely and changes nothing else.
-
-**What it builds on.** The package context lists the party's machines this one can reach, says when that changes, and calls the same package on them ([the party's other machines](../cadre/extensions.md#the-partys-other-machines)). The runner uses none of this yet. Reading the list would also remove the slot a machine that is down costs today.
+- **A shorter slot.** A message arrives in one round trip, so the slot could shrink toward that. It stays 4 s for now, because a machine that cannot be reached still costs a whole slot, and messages do not reach a machine that is down.
+- **"Leaving", when a machine stops,** so the others stop counting it in the order. With the party's reachable machines read as well, a machine that is down would cost no slot. Not done today: a machine that is up but briefly looks unreachable would then act beside the next one ([cadre tasks](../cadre/tasks.md#limits-and-accepted-tradeoffs)).
 
 ## An exclusive policy
 
@@ -24,13 +17,24 @@ A task type that must never be done twice needs a claim that one machine wins an
 
 The smallest change that would provide it uses the consensus the control network already runs: an extension write that commits through the cluster or fails, is refused while the machine is alone, and is not queued. Two machines inserting the same claim key then conflict, and one loses. Because the write is refused while alone, a party of two or three machines split by the network has at most one side able to claim. Whether Optimystic reports the loss as a definite failure, rather than a timeout, has to be tested first.
 
-## App code the operator did not install
+## App code: what is not built
 
-A machine runs an app's handlers today only if its operator installed the app's extension package. That does not scale past a few well-known apps, and a provider-hosted node loads no packages at all. Running an app's handlers on a machine without installing them needs a sandbox:
+[App code on always-on machines](../cadre/app-code.md) is built. These parts are not.
 
-- **Every always-on machine runs Node.js,** so the sandbox needs to run there only. A device runs its own app's handlers without one.
-- **The candidate is QuickJS compiled to WebAssembly.** The interpreter has its own heap, a memory limit and a hook that can stop runaway code, and it reaches the host only through functions passed to it. Hardened JavaScript (SES) in a worker thread is the fallback if QuickJS is too slow. Node's `vm` module is not a security boundary, by Node's own statement.
-- **The code is named by hash.** The owner-signed `Extension` row names the bundle, which is the party's consent; the operator's settings say whether the machine runs app code at all, and within what limits.
-- **Keys stay outside.** Signing is a function the host provides, so a private key never enters the sandbox.
+### Signing as the party in a strand
 
-A handler already reaches only the task and its context ([where a handler runs](../cadre/tasks.md#where-a-handler-runs)), which is the boundary a sandbox would enforce.
+A signer over the party's membership key for a strand ([closed-strand member key handling](../strands/keys.md#closed-strand-member-key-handling)), only for strands of the manifest's app. That key also signs the strand's own membership rows, so its signatures would be domain-separated by the app. A package cannot reach that key today; cadre-core would expose it as a signing function, never as key bytes, turned on per package as strand access is. No app needs it yet.
+
+### An owner's approval
+
+For a step only the person may authorize. An owner key never leaves the person's device, so this signer cannot answer at once:
+
+- **The code asks, and the task ends.** The host writes an approval request into cadre-task's extension: what is to be signed, why, and until when it may be answered. The handler then returns, and nothing waits in memory.
+- **The person's device shows the request.** The app's own code on the device watches that table and asks the person, in the app's own words. On approval the device signs with `signOwner` and writes the answer; on refusal it writes a refusal.
+- **The answer starts the next step.** A trigger derives a task from an answer row, keyed by the request, so whichever machine's turn comes picks up from there with the signature.
+- **The person may not be looking.** A notice can tell them a request is waiting ([notifiers](../cadre/notifier.md)). A request past its time is answered by no one, and the app's protocol treats it as refused.
+
+### Open questions
+
+- **Keys shared among the party's machines.** A made key lives on one machine, so a step that must sign with it waits for that machine. A key every machine of the party can use would need its private part replicated or wrapped for each machine, with revocation. Revisit when an app's step cannot wait for one machine.
+- **Requests from outside the party.** A party's always-on machine could accept a request for an app from someone outside the party, hand it to the app's sandboxed handler, and return its answer or record a task. Decide when an app needs it.

@@ -118,7 +118,8 @@ strand arrivals and applies `planNotices`:
      is connected to, over the notifier's protocol (`/sereus/ext/notifier/notifier/1.0.0`). That
      is one round trip, which fits in the few seconds a phone has after leaving the app; a durable
      write does not (it is queued, and the system suspends the app before it goes out). The
-     cadron holds it in memory.
+     cadron holds it in memory. It carries the device's own time, the one its `Seen` row carries,
+     so a visit heard this way and one read from `Seen` compare by one clock.
    - **The `Seen` row**, written every 2 minutes while in the app and on leaving, which every
      cadron reads, including one the device was not connected to. A `Present` mark counts for 5
      minutes. What is held back by a mark is planned again when it goes stale, so a person whose
@@ -141,13 +142,19 @@ A party may have one cadron or a hundred; the person should get one notice. Each
 [cadre task](tasks.md) that every machine derives with the same key, so one machine sends it and the
 others see that it has:
 
-- **The key** is a hash of the notification address, the app, the latest `Seen` mark among the
-  registrations sharing that address (or when they registered), and a round. Only replicated rows
-  go into it, so every machine computes the same key. A visit changes the key, which is what "once,
-  then not again until it has been back" rests on.
-- **The machine whose turn it is plans again before sending,** since the person may have come back
-  in the meantime, and records a notice no longer needed as done, with the reason. That does not
+- **The key** is a hash of the notification address, the app, and a round: one past the latest
+  notice task to that address that is settled. Only cadrons write the task results that count, and
+  a cadron counts those another cadron told it of before their rows arrive, so cadrons that reach
+  each other compute the same key. The device's visits are not in the key: a cadron's copy of
+  `Seen` can lag another's for as long as the device is away
+  (sereus#95).
+- **Once per visit is decided at the turn.** The machine whose turn it is plans again, since the
+  person may have come back in the meantime, and sends only if the device has visited since the
+  visit the last notice went for. A sent notice records that visit in its row.
+- **A notice no longer needed** by the turn is recorded as done, with the reason. That does not
   count as telling the device: the next arrival starts a new round.
+- **A cadron that sees no visit since the last notice** derives nothing. If another cadron does see
+  one, it derives the notice and sends it, a slot later at most.
 - **A failed notice** is tried by the next machine at once. Once every machine that is up has failed
   it, it is given up, and the next arrival starts a new round with a new key, so it is tried again
   then.
@@ -204,13 +211,21 @@ it declared, because a later version of a schema cannot drop a table
 - **Smaller costs and races** (presence written every 2 minutes, a second install on retry, a slow
   send sent twice from one machine, the model's timers never disposed) are listed in ticket
   `debt-notifier-follow-ups`.
-- **A cadron reads its own view while the device is away.** An extension's database is always in
-  offline mode, and its gate is closed while any party machine is out of reach, so a read then is
-  served from this machine's view without a refresh. A registration the device wrote is seen only
-  once a read has refreshed after it landed: the package reads on every presence message, which
-  arrives only while the device is reachable. A cadron that starts, or restarts, while the device
-  is away, and has not refreshed since the registration, sends nothing until the device is back
-  (sereus#95).
+- **A cadron that reaches no other machine of the party reads its own view.** An extension's
+  database is always in offline mode, and its gate is closed while this machine reaches none of the
+  party's other machines, so a read then is served from this machine's view without a refresh:
+  with the device away, a cadron whose sibling cadrons are down. A registration
+  the device wrote is seen only once a read has refreshed after it landed: the package reads on
+  every presence message, which arrives only while the device is reachable. A cadron that starts,
+  or restarts, in that state, and has not refreshed since the registration, sends nothing until the
+  device is back (sereus#95).
+- **Visits are compared by the device's clock.** A device whose clock is set back gets no notice
+  until its clock passes the visit the last notice went for. Comparing by one clock avoids the skew
+  between devices and cadrons. Revisit if a device counts its visits instead.
+- **A visit no cadron heard of is not a visit.** A cadron learns of one from the device's message,
+  which only cadrons connected to the device receive, or from `Seen`, which may not reach it while
+  the device is away (sereus#95). If neither reached any cadron, the device is taken as not back
+  and is not told again until a cadron learns of a later visit.
 - **No writer identity on an arrival.** Without it, "not your own write" is approximated by
   presence, and an arrival while the person is in the app on another device tells nobody.
 - **No atomic claim.** A notice is a task done at least once, not at most once, so partitioned
@@ -239,7 +254,7 @@ it declared, because a later version of a schema cannot drop a table
 
 ## Open questions
 
-- The grace period and debounce defaults.
+- The slot (4 s) and debounce (2 s) defaults.
 - iOS: the ntfy app on iOS delivers notices from ntfy.sh (which forwards through its own APNs). A
   self-hosted ntfy server must be configured to forward through ntfy.sh for iOS.
 - Whether presence writes from a busy app need batching (they are queued extension writes).

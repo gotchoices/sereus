@@ -13,9 +13,13 @@ declare const console: {
 	error(...args: unknown[]): void;
 };
 
-/** Text to bytes, for hashing an affinity key and a machine id together (`rank.ts`). */
+/** Text to bytes, for hashing an affinity key and a machine id together (`rank.ts`), and for messages (`peers.ts`). */
 declare class TextEncoder {
 	encode(input?: string): Uint8Array;
+}
+/** Bytes to text, for messages from other machines (`peers.ts`). */
+declare class TextDecoder {
+	decode(input?: Uint8Array): string;
 }
 
 /** Random bytes, for a machine id a package mints when its host gives it none (`node/`). */

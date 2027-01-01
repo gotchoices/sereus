@@ -29,7 +29,7 @@ export async function answerThenFinishOnTheSameMachine(): Promise<{ answeredBy: 
 			log.answeredBy = context.machine;
 			// Only this machine holds that key, so the next step is pinned to it.
 			await runners.get(context.machine)!.record({
-				type: 'finish', key: `finish:${task.payload.request}`, payload: task.payload, pinnedTo: context.machine, deadline,
+				type: 'finish', key: `finish:${task.payload.request}`, payload: task.payload, eligible: [context.machine], deadline,
 			});
 			return { outcome: 'done' };
 		},

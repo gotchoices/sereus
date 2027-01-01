@@ -352,7 +352,10 @@ export {
   type NodeExtensionLocalStore,
   type NodeExtensionRequestHandler,
   type NodeExtensionStatus,
-  type NodeExtensionStrandActivity
+  type NodeExtensionStrand,
+  type NodeExtensionStrandActivity,
+  type NodeExtensionStrands,
+  type NodeExtensionExtensions
 } from './node-extension.js';
 // The protocol id an extension's own request/response protocol is served on, and what a name that
 // cannot be part of one is refused with. The id is built by the node, never supplied by a package;

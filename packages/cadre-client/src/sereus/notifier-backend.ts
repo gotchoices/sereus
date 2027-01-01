@@ -139,8 +139,11 @@ export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOpt
 		}));
 	};
 
-	/** The latest presence this device reported, and the cadrons that have heard it. */
-	let presence: { present: boolean; heard: Set<string> } | null = null;
+	/**
+	 * The latest presence this device reported, when by its clock (the time its `Seen` row carries,
+	 * so a cadron compares visits by one clock), and the cadrons that have heard it.
+	 */
+	let presence: { present: boolean; at: number; heard: Set<string> } | null = null;
 	/**
 	 * The one pending retry. Each new telling replaces it (`chain` names the latest), so a burst
 	 * of reconnects or presence changes leaves one schedule of at most `PRESENCE_RETRY_MS` asks,
@@ -157,7 +160,7 @@ export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOpt
 		if (retry !== null) { clearTimeout(retry); retry = null; }
 		const current = presence;
 		if (!current) return;
-		void tellCadrons({ kind: 'presence', sAppId: opts.sAppId, present: current.present }, PRESENCE_CALL_MS, current.heard)
+		void tellCadrons({ kind: 'presence', sAppId: opts.sAppId, present: current.present, at: current.at }, PRESENCE_CALL_MS, current.heard)
 			.then((answers) => {
 				// Nobody connected yet (a device resuming is still reconnecting) counts as missed too.
 				let missed = answers.length === 0;
@@ -204,7 +207,7 @@ export function createExtensionNotifierBackend(opts: ExtensionNotifierBackendOpt
 		}),
 		async seen(at, present) {
 			// The message first: it is what reaches a cadron before a phone is suspended.
-			presence = { present, heard: new Set() };
+			presence = { present, at, heard: new Set() };
 			tellPresence();
 			let h: ExtensionHandle;
 			try {

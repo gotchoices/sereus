@@ -52,9 +52,16 @@ export function wsTransports(): Libp2pTransports {
 /**
  * A properly signed sApp config with a NON-realtime `latencyHint` (`'interactive'`) —
  * realtime strands never hibernate, so any wake/hibernation scenario requires this.
+ *
+ * Each call signs with a new author key, so each config is a different app, unless
+ * `authorPrivateKey` (base64url Ed25519) is passed: two versions of one app share it.
  */
-export function createSignedSAppConfig(schema: string, version: string, schemaVersion = 1): SAppConfig {
-  const authorPrivateKey = generatePrivateKey('ed25519', 'base64url') as string;
+export function createSignedSAppConfig(
+  schema: string,
+  version: string,
+  schemaVersion = 1,
+  authorPrivateKey = generatePrivateKey('ed25519', 'base64url') as string,
+): SAppConfig {
   const authorPublicKey = getPublicKey(authorPrivateKey, 'ed25519', 'base64url', 'base64url') as string;
   const signature = signSchema({ schema, version, schemaVersion }, authorPrivateKey);
   return { id: authorPublicKey, version, schemaVersion, schema, signature, latencyHint: 'interactive' as const };

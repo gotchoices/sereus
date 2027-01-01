@@ -15,6 +15,8 @@ export interface TaskStore {
 	attempts(key: string): Promise<AttemptRow[]>;
 	putAttempt(row: AttemptRow): Promise<void>;
 	results(key: string): Promise<DoneRow[]>;
+	/** The results of every task whose key starts with `keyPrefix`. */
+	resultsUnder(keyPrefix: string): Promise<DoneRow[]>;
 	putResult(row: DoneRow): Promise<void>;
 	/**
 	 * Calls `onChange` when another machine's rows may have arrived. May call it when nothing
@@ -47,12 +49,13 @@ export function createQuereusTaskStore(database: Database, schemaName: string): 
 		)).map(taskRow),
 		putTask: (r) => put(
 			TASK_TABLE.task,
-			['Key', 'Type', 'Affinity', 'Payload', 'NotBefore', 'Deadline', 'PinnedTo', 'RecordedBy', 'At'],
-			[r.Key, r.Type, r.Affinity, r.Payload, r.NotBefore, r.Deadline, r.PinnedTo, r.RecordedBy, r.At],
+			['Key', 'Type', 'Affinity', 'Payload', 'NotBefore', 'Deadline', 'Eligible', 'RecordedBy', 'At'],
+			[r.Key, r.Type, r.Affinity, r.Payload, r.NotBefore, r.Deadline, r.Eligible, r.RecordedBy, r.At],
 		),
 		attempts: async (key) => (await rows(`select * from ${t(TASK_TABLE.attempt)} where Key = ?`, [key])).map(attemptRow),
 		putAttempt: (r) => put(TASK_TABLE.attempt, ['Key', 'Machine', 'At', 'Until'], [r.Key, r.Machine, r.At, r.Until]),
 		results: async (key) => (await rows(`select * from ${t(TASK_TABLE.done)} where Key = ?`, [key])).map(doneRow),
+		resultsUnder: async (prefix) => (await rows(`select * from ${t(TASK_TABLE.done)} where substr(Key, 1, ?) = ?`, [prefix.length, prefix])).map(doneRow),
 		putResult: (r) => put(TASK_TABLE.done, ['Key', 'Machine', 'At', 'Outcome', 'Detail'], [r.Key, r.Machine, r.At, r.Outcome, r.Detail]),
 		watch: (onChange) => {
 			const watches = Object.values(TASK_TABLE).map((table) => ({ table: { schema: schemaName, table }, columns: 'all' as const, scope: { kind: 'full' as const } }));
@@ -74,7 +77,7 @@ function workerRow(r: Record<string, SqlValue>): WorkerRow {
 function taskRow(r: Record<string, SqlValue>): TaskRow {
 	return {
 		Key: str(r.Key), Type: str(r.Type), Affinity: str(r.Affinity), Payload: str(r.Payload),
-		NotBefore: num(r.NotBefore), Deadline: num(r.Deadline), PinnedTo: strOrNull(r.PinnedTo), RecordedBy: str(r.RecordedBy), At: num(r.At),
+		NotBefore: num(r.NotBefore), Deadline: num(r.Deadline), Eligible: strOrNull(r.Eligible), RecordedBy: str(r.RecordedBy), At: num(r.At),
 	};
 }
 function attemptRow(r: Record<string, SqlValue>): AttemptRow {

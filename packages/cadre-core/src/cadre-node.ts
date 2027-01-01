@@ -4,6 +4,7 @@ import type { Connection, IdentifyResult, Libp2p, PeerId, PeerUpdate, PrivateKey
 import { peerIdFromString, peerIdFromPrivateKey } from '@libp2p/peer-id';
 import { generateKeyPair } from '@libp2p/crypto/keys';
 import { createLibp2pNode, type IRawStorage, type NodeStorage, type ReadCacheLease } from '@optimystic/db-p2p';
+import type { Database } from '@quereus/quereus';
 import { appSchemaRefusalOf, type AppSchemaRefusedError } from '@serfab/quereus-plugin-sereus';
 import { cachedNodeStorage, releaseReadCacheLease } from './node-storage-cache.js';
 import { multiaddr } from '@multiformats/multiaddr';
@@ -207,7 +208,7 @@ import {
 } from './extension-manager.js';
 import { NodeExtensionHost } from './node-extension-host.js';
 import { callExtensionProtocol } from './node-extension-protocol.js';
-import type { NodeExtensionStatus, NodeExtensionStrandActivity } from './node-extension.js';
+import type { NodeExtensionStatus, NodeExtensionStrand, NodeExtensionStrandActivity } from './node-extension.js';
 import {
   CadreInviteHandler,
   encodeCadreInvitation,
@@ -961,6 +962,14 @@ export class CadreNode implements SAppIdLookup {
   private replicaSAppIds: Map<string, string> = new Map();
 
   /**
+   * Strands an extension package claimed (`NodeExtensionContext.strands.claim`), by the claiming
+   * package's id. Such a strand goes back to being a storage replica, rather than stopping, when
+   * another member records a higher schema version ({@link releasePackageClaim}). In memory only:
+   * after a restart the node runs the strand as a replica again until the package claims it.
+   */
+  private readonly packageStrandClaims = new Map<string, string>();
+
+  /**
    * Most-recently pushed invite addresses (see {@link setInviteAddresses}).
    * When non-null these take priority over `libp2pNode.getMultiaddrs()` when
    * minting cadre invitations — the host pushes NAT-resolved addresses here so
@@ -1614,6 +1623,11 @@ export class CadreNode implements SAppIdLookup {
         peerId: () => this.controlNode?.peerId.toString(),
         nodeLocalStore: async () => (await this.resolveControlStorage())?.storage.kv,
         subscribeStrandActivity: (listener) => this.subscribeExtensionStrandActivity(listener),
+        strands: {
+          list: () => this.packageStrandList(),
+          claim: (strandId, sApp, extensionId) => this.claimStrandForPackage(strandId, sApp, extensionId),
+          database: (strandId, timeoutMs) => this.packageStrandDatabase(strandId, timeoutMs),
+        },
         siblings: () => this.controlSiblings(),
         callSibling: (peerId, protocolId, request, timeoutMs) => this.callControlSibling(peerId, protocolId, request, timeoutMs),
         onInstalled: (id) => this.emit('extension:installed', { id }),
@@ -6819,7 +6833,7 @@ export class CadreNode implements SAppIdLookup {
     } catch (stopError) {
       log('Strand %s: stopping it after its app schema was refused failed: %o', strandId, stopError);
     }
-    if (!this.suppressIfAppSchemaRefused(strandId, launchedWith, error)) {
+    if (!this.releasePackageClaim(strandId) && !this.suppressIfAppSchemaRefused(strandId, launchedWith, error)) {
       this.strandWatcher?.forgetStrand(strandId);
     }
     this.emit('strand:stopped', { strandId });
@@ -8772,6 +8786,89 @@ export class CadreNode implements SAppIdLookup {
     };
     this.on('strand:activity-detected', relay);
     return () => this.off('strand:activity-detected', relay);
+  }
+
+  /** Every strand this node runs whose app it knows, for a package's strand access (docs/cadre/extensions.md → "Strand access"). */
+  private packageStrandList(): NodeExtensionStrand[] {
+    return [...this.strandManager.getInstances().keys()].flatMap((strandId) => {
+      const sAppId = this.getSAppId(strandId);
+      if (sAppId === undefined) {
+        return [];
+      }
+      const attached = this.sAppConfigs.get(strandId);
+      return [{ strandId, sAppId, ...(attached && { claimed: { version: attached.version, schemaVersion: attached.schemaVersion } }) }];
+    });
+  }
+
+  /**
+   * A package's claim of a strand this node runs: {@link addStrand} with the strand's own row,
+   * recorded in {@link packageStrandClaims}. A claim of the config already attached does nothing;
+   * a strand an app on this machine or another package claimed is refused. A refused claim takes
+   * its config back out, so the strand stays the storage replica it was, and the watcher may
+   * relaunch it as one.
+   */
+  private async claimStrandForPackage(strandId: string, sApp: SAppConfig, extensionId: string): Promise<void> {
+    const strandRow = this.strandWatcher?.getKnownStrands().get(strandId);
+    if (!strandRow || !this.strandManager.getInstance(strandId)) {
+      throw new Error(`Cannot claim strand ${strandId}: this node does not run it`);
+    }
+    const claimedBy = this.packageStrandClaims.get(strandId);
+    const attached = this.sAppConfigs.get(strandId);
+    if (attached && claimedBy !== extensionId) {
+      throw new Error(`Cannot claim strand ${strandId}: ${claimedBy === undefined ? 'an app on this machine' : `extension ${JSON.stringify(claimedBy)}`} claimed it`);
+    }
+    if (attached && sameSApp(attached, sApp) && this.strandManager.getInstance(strandId)?.sAppInfo) {
+      return;
+    }
+    this.packageStrandClaims.set(strandId, extensionId);
+    try {
+      await this.addStrand({ strandRow, sAppConfig: sApp });
+    } catch (error) {
+      if (this.sAppConfigs.get(strandId) === sApp) {
+        this.sAppConfigs.delete(strandId);
+        this.packageStrandClaims.delete(strandId);
+        this.strandWatcher?.unsuppressStrand(strandId);
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * A claimed strand's database for a package: woken first if it hibernates, otherwise its use
+   * counted as activity so it does not hibernate under the package, and returned once writable.
+   */
+  private async packageStrandDatabase(strandId: string, timeoutMs: number | undefined): Promise<Database> {
+    const instance = this.strandManager.getInstance(strandId);
+    if (!instance || !this.sAppConfigs.has(strandId)) {
+      throw new Error(`Strand ${strandId} has no app schema on this machine: claim it first`);
+    }
+    if (instance.status === 'hibernating') {
+      await this.wakeStrand(strandId);
+    } else {
+      this.hibernationManager.recordActivity(instance);
+    }
+    const database = (await this.whenStrandWritable(strandId, { timeoutMs })).database?.getDatabase();
+    if (!database) {
+      throw new Error(`Strand ${strandId} has no database: it stopped while waking`);
+    }
+    return database;
+  }
+
+  /**
+   * A package's claim, given up because the strand moved to a schema version the claim does not
+   * have: on a node that hosts storage replicas the strand is handed back to the watcher with no
+   * app config, which relaunches it as one, so the party keeps this machine's copy. Returns
+   * whether it did; on a node that hosts none the strand stops as an app's would.
+   */
+  private releasePackageClaim(strandId: string): boolean {
+    if (!this.packageStrandClaims.delete(strandId) || !this.hostUnclaimedStrands) {
+      return false;
+    }
+    this.sAppConfigs.delete(strandId);
+    this.strandWatcher?.unsuppressStrand(strandId);
+    this.strandWatcher?.forgetStrand(strandId);
+    log('Strand %s: a package\'s claim no longer applies; relaunching it as a storage replica', strandId);
+    return true;
   }
 
   /**
@@ -14262,3 +14359,8 @@ export class CadreNode implements SAppIdLookup {
   }
 }
 
+/** Whether two app configs are the same signed schema, so a second claim with it changes nothing. */
+function sameSApp(a: SAppConfig, b: SAppConfig): boolean {
+  return a.id === b.id && a.version === b.version && a.schemaVersion === b.schemaVersion
+    && a.schema === b.schema && a.signature === b.signature;
+}

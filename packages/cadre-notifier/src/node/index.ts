@@ -18,11 +18,14 @@
  * 2. Reads the party's registrations and presence marks, and plans (`planNotices`): nobody while
  *    one of the person's devices is in the app, and only devices whose last visit is older than
  *    the arrival.
- * 3. Hands each notice to the party's task runner (`@serfab/cadre-task`) as a task every machine
- *    derives with the same key (`noticeTaskKey`), so one machine sends it. The key changes only
- *    when the device visits again, so a device is told once until it has been back. Two machines
- *    that cannot reach each other can both send; that duplicate is accepted.
- * 4. The machine whose turn it is plans again, sends, and records the outcome in the task's row.
+ * 3. Unless a notice was already sent for the device's last visit, hands it to the party's task
+ *    runner (`@serfab/cadre-task`) as a task every machine derives with the same key
+ *    (`noticeTaskKey`: the address, the app and a round counted from the task rows), so one
+ *    machine sends it. Two machines that cannot reach each other can both send; that duplicate
+ *    is accepted.
+ * 4. The machine whose turn it is plans again, and sends unless the device has not been back since
+ *    the last notice (`noticeSentVisit`), so a device is told once until it has been back. It
+ *    records the outcome, and the visit a sent notice follows, in the task's row.
  * 5. An arrival held back only because a device looked present is planned again once that
  *    presence goes stale, in case the device could not say it left.
  *
@@ -42,26 +45,27 @@ import {
 	type NodeExtensionContext,
 	type NodeExtensionStrandActivity,
 } from '@serfab/cadre-core';
-import type { DoneRow, TaskResult, TaskType } from '@serfab/cadre-task';
+import { nextRound, type DoneRow, type TaskResult, type TaskType } from '@serfab/cadre-task';
 import { startExtensionTaskRunner } from '@serfab/cadre-task/node';
 import {
 	NOTICE_NOT_NEEDED,
 	NOTICE_TASK_TYPE,
 	NOTIFIER_EXTENSION,
-	noticeRound,
+	noticeSentDetail,
+	noticeSentVisit,
 	noticeTaskKey,
 	noticeTaskPrefix,
 	registrationNotice,
 	type RegistrationRow,
 	type SeenRow,
 } from '../extension.js';
-import { NOTIFIER_PRESENT_TTL_MS, noticeVisit, planNotices } from '../plan.js';
+import { NOTIFIER_PRESENT_TTL_MS, noticeVisit, planNotices, type VisitMark } from '../plan.js';
 import { decodeNotifierRequest, encodeNotifierMessage, NOTIFIER_PROTOCOL } from '../protocol.js';
 import { sendNotice, type NotifierSettings, type Notice } from '../service.js';
 import { notifierFail, type NotifierError, type NotifierResult } from '../result.js';
 import { privateResolution } from './resolve.js';
 
-export { planNotices, noticeVisit, NOTIFIER_PRESENT_TTL_MS, NOTIFIER_OWN_WRITE_MS, type NotifierPlan, type NotifierSkip } from '../plan.js';
+export { planNotices, noticeVisit, NOTIFIER_PRESENT_TTL_MS, NOTIFIER_OWN_WRITE_MS, type NotifierPlan, type NotifierSkip, type VisitMark } from '../plan.js';
 
 export const hostApiVersion = NODE_EXTENSION_API_VERSION;
 export const definition: ExtensionDefinition = NOTIFIER_EXTENSION;
@@ -113,34 +117,59 @@ export async function start(ctx: NodeExtensionContext): Promise<void> {
 		for await (const row of db.eval(sql, params as never)) out.push(row as unknown as T);
 		return out;
 	};
-	/** What devices told this machine directly, by device and app; newer than their `Seen` row when so. */
-	const reported = new Map<string, SeenRow>();
+	/**
+	 * What devices told this machine directly, by device and app; newer than their `Seen` row when
+	 * so. `At` is when it arrived here (presence is timed by this machine's clock, as `planNotices`
+	 * takes it); `visit` is when the device says it happened, by its own clock, as visits are.
+	 */
+	const reported = new Map<string, { mark: SeenRow; visit: VisitMark }>();
 	const read = async () => ({
 		registrations: (await rows<RegistrationRow>('select * from notifier.Registration')).map((r) => ({ ...r, At: Number(r.At) })),
 		seen: (await rows<SeenRow>('select * from notifier.Seen')).map((r) => ({ ...r, At: Number(r.At), Present: Number(r.Present) })),
 	});
 	const plan = (state: Awaited<ReturnType<typeof read>>, sAppId: string | undefined, at: number) =>
-		planNotices({ ...state, reported: [...reported.values()], ...(sAppId !== undefined ? { sAppId } : {}), at, now: Date.now(), presentTtlMs: options.presentTtlMs });
-	/** The task rows of every notice to one address for one app. */
-	const noticeResults = async (config: string, sAppId: string): Promise<DoneRow[]> => {
-		const prefix = noticeTaskPrefix(config, sAppId);
-		return rows<DoneRow>('select * from notifier.TaskDone where substr(Key, 1, ?) = ?', [prefix.length, prefix]);
+		planNotices({ ...state, reported: [...reported.values()].map((r) => r.mark), ...(sAppId !== undefined ? { sAppId } : {}), at, now: Date.now(), presentTtlMs: options.presentTtlMs });
+	/**
+	 * The task results of every notice to one address for one app, with those another cadron sent
+	 * by message that this one's rows do not hold yet: that cadron may stop before its rows arrive.
+	 * The runner is started below; this is called only once it has been.
+	 */
+	const noticeResults = (config: string, sAppId: string): Promise<DoneRow[]> => runner.results(noticeTaskPrefix(config, sAppId));
+
+	/** The device's last visit, from its `Seen` rows and what it told this machine. */
+	const visitOf = (reg: RegistrationRow, state: Awaited<ReturnType<typeof read>>): number =>
+		noticeVisit(reg, state.registrations, [...state.seen, ...[...reported.values()].map((r) => r.visit)]);
+	/** Whether a notice already went to this registration's address since the device's last visit. */
+	const toldSinceVisit = (results: readonly DoneRow[], visit: number): boolean => {
+		const sentFor = noticeSentVisit(results);
+		return sentFor !== undefined && visit <= sentFor;
 	};
 
-	/** The machine whose turn it is: plan again, since the person may have come back meanwhile, then send. */
+	/**
+	 * The machine whose turn it is: plan again, since the person may have come back meanwhile, and
+	 * check that no notice went since the device's last visit, by this machine's view of both. Then
+	 * send, recording the visit the notice follows.
+	 */
 	const handleNotice = async (payload: NoticePayload): Promise<TaskResult> => {
 		const state = await read();
 		const now = plan(state, payload.sAppId, payload.at);
 		const reg = now.notify.find((r) => r.Device === payload.device && r.SAppId === payload.sAppId);
-		if (!reg) {
-			const why = now.skipped.find((s) => s.device === payload.device && s.sAppId === payload.sAppId)?.why ?? 'unregistered';
+		const notNeeded = (why: string): TaskResult => {
+			ctx.log('notice skipped for %s (%s) at its turn: %s', payload.device.slice(-8), payload.sAppId, why);
 			return { outcome: 'done', detail: `${NOTICE_NOT_NEEDED}: ${why}` };
+		};
+		if (!reg) {
+			return notNeeded(now.skipped.find((s) => s.device === payload.device && s.sAppId === payload.sAppId)?.why ?? 'unregistered');
+		}
+		const visit = visitOf(reg, state);
+		if (toldSinceVisit(await noticeResults(reg.Config, reg.SAppId), visit)) {
+			return notNeeded('already-notified');
 		}
 		const { settings, notice } = registrationNotice(reg);
 		const result = await send(settings, notice);
 		if (result.ok) {
 			ctx.log('notice sent to %s (%s)', reg.Device.slice(-8), reg.SAppId);
-			return { outcome: 'done' };
+			return { outcome: 'done', detail: noticeSentDetail(visit) };
 		}
 		ctx.warn('notice to %s failed: %s', reg.Device.slice(-8), failureDetail(result.error));
 		return { outcome: 'failed', detail: result.error.message };
@@ -170,10 +199,14 @@ export async function start(ctx: NodeExtensionContext): Promise<void> {
 		rechecks.set(key, timer);
 	};
 
-	/** Plan, and hand each notice due to the runner under the key every machine computes for it. */
+	/**
+	 * Plan, and hand each notice due to the runner under the key every machine computes for it. A
+	 * machine that sees a notice already went since the device's last visit derives nothing; another
+	 * machine that sees a later visit derives it, and its turn comes a slot later at most.
+	 */
 	const evaluate = async (sAppId: string | undefined, at: number): Promise<void> => {
 		const state = await read();
-		// What the decision saw. With the extension's gate closed (a party machine out of reach)
+		// What the decision saw. With the extension's gate closed (no other party machine in reach)
 		// a read is served from this machine's own view without a refresh, and can miss a row the
 		// device wrote: say so, since an empty plan otherwise logs nothing at all (sereus#95).
 		ctx.log('evaluating an arrival: %d registration(s), reads served locally: %s',
@@ -182,13 +215,12 @@ export async function start(ctx: NodeExtensionContext): Promise<void> {
 		for (const s of planned.skipped) ctx.log('notice skipped for %s (%s): %s', s.device.slice(-8), s.sAppId, s.why);
 		if (planned.recheckAt !== undefined) recheck(sAppId, at, planned.recheckAt);
 		for (const reg of planned.notify) {
-			const visit = noticeVisit(reg, state.registrations, state.seen);
-			const round = noticeRound(await noticeResults(reg.Config, reg.SAppId), reg.Config, reg.SAppId, visit);
-			if (round === undefined) {
+			const results = await noticeResults(reg.Config, reg.SAppId);
+			if (toldSinceVisit(results, visitOf(reg, state))) {
 				ctx.log('notice for %s already sent since its last visit', reg.Device.slice(-8));
 				continue;
 			}
-			const key = noticeTaskKey(reg.Config, reg.SAppId, visit, round);
+			const key = noticeTaskKey(reg.Config, reg.SAppId, nextRound(results, noticeTaskPrefix(reg.Config, reg.SAppId)));
 			runner.derive({ type: NOTICE_TASK_TYPE, key, payload: { device: reg.Device, sAppId: reg.SAppId, at }, deadline: at + NOTICE_DEADLINE_MS });
 		}
 	};
@@ -231,7 +263,11 @@ export async function start(ctx: NodeExtensionContext): Promise<void> {
 			return encodeNotifierMessage({ ok: false, error: { kind: 'invalid-notifier', retryable: false, message: 'Not a request this machine knows', reason: 'unknown-request' } });
 		}
 		if (request.kind === 'presence') {
-			reported.set(`${from.peerId}\u0000${request.sAppId}`, { Device: from.peerId, SAppId: request.sAppId, At: Date.now(), Present: request.present ? 1 : 0 });
+			const arrived = Date.now();
+			reported.set(`${from.peerId}\u0000${request.sAppId}`, {
+				mark: { Device: from.peerId, SAppId: request.sAppId, At: arrived, Present: request.present ? 1 : 0 },
+				visit: { Device: from.peerId, SAppId: request.sAppId, At: request.at ?? arrived },
+			});
 			ctx.log('%s %s (%s)', from.peerId.slice(-8), request.present ? 'is in the app' : 'left the app', request.sAppId);
 			// The device is reachable now, so a read refreshes this machine's view of the tables.
 			// Once the device is away the extension's gate closes, and a read is served from that

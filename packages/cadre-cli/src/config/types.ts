@@ -21,6 +21,17 @@ export interface ExtensionConfig {
    * does not gets them through unchecked, which is its author's choice.
    */
   options?: Record<string, unknown>;
+  /**
+   * The strands this package may claim and run SQL on: `true` for every app's, or the app ids
+   * (`SAppConfig.id`) whose strands it may. Absent, it reaches none
+   * (docs/cadre/extensions.md → "Strand access").
+   */
+  strandAccess?: true | string[];
+  /**
+   * The other apps' extensions this package may open, as this machine: `true` for every
+   * extension, or their ids. Absent, it opens none (docs/cadre/extensions.md → "Extension access").
+   */
+  extensionAccess?: true | string[];
 }
 
 /** The forms the `strandFilter` key may take in a config file. */
