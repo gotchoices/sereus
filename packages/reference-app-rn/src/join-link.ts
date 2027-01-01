@@ -22,7 +22,7 @@ import {
 	storePageLink,
 	type JoinRefusal,
 	type SereusApp,
-} from '@serfab/cadre-rn/app-link';
+} from '@serfab/cadre-client/app-link';
 import { extraSereusApps, ownAppName, ownScheme } from './cadre-phone';
 import { joinFailureAlert } from './join-failure';
 import type { JoinResponseOutcome } from './use-link-request';

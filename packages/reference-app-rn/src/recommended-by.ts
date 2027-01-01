@@ -10,7 +10,7 @@
  */
 
 import * as Application from 'expo-application';
-import { recommendedBySchemeFromReferrer, type SereusApp } from '@serfab/cadre-rn/app-link';
+import { recommendedBySchemeFromReferrer, type SereusApp } from '@serfab/cadre-client/app-link';
 import { otherSereusApps } from './join-link';
 
 /** How long the first-launch question waits for the install referrer before it shows its plain form. */

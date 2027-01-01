@@ -9,7 +9,7 @@
  */
 
 import { useCallback, useEffect, useState, type RefObject } from 'react';
-import type { CadreJoinResponse, JoinRefusal, OpenLinkRequest, SereusApp } from '@serfab/cadre-rn/app-link';
+import type { CadreJoinResponse, JoinRefusal, OpenLinkRequest, SereusApp } from '@serfab/cadre-client/app-link';
 import { describeThrown } from '@serfab/cadre-core';
 import { joinRequestText, linkRequests, ownScheme, UnsolicitedJoinResponseError } from './cadre-phone';
 import type { JoinFlow } from './join-flow';

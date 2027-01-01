@@ -9,7 +9,7 @@
 
 import { useEffect, useState } from 'react';
 import { Modal, ScrollView, Text, View } from 'react-native';
-import { RECOMMENDATION_TTL_MS, type AppRecommendation } from '@serfab/cadre-rn/app-link';
+import { RECOMMENDATION_TTL_MS, type AppRecommendation } from '@serfab/cadre-client/app-link';
 import { describeThrown } from '@serfab/cadre-core';
 import { recommendations } from './cadre-phone';
 import { openRecommendedApp, recommendableApps, type RecommendableApp } from './join-link';

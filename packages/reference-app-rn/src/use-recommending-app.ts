@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import type { SereusApp } from '@serfab/cadre-rn/app-link';
+import type { SereusApp } from '@serfab/cadre-client/app-link';
 import { appFromInstallReferrer, recommendingApp } from './recommended-by';
 
 /** The Sereus app that recommended this one, as the Node card and Settings' prompt use it. */

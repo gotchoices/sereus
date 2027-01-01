@@ -30,7 +30,7 @@ import {
 	type CreateCadreInvitationOptions,
 	describeThrown,
 } from '@serfab/cadre-core';
-import type { AppRecommendation, JoinRefusal } from '@serfab/cadre-rn/app-link';
+import type { AppRecommendation, JoinRefusal } from '@serfab/cadre-client/app-link';
 import { useCadre } from './cadre-context';
 import { recommendations } from './cadre-phone';
 import { CodeScanner } from './code-scanner';

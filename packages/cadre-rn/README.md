@@ -23,7 +23,6 @@ React Native links native code only for an app's own direct dependencies, so the
 | `/polyfills/native-crypto`, `/noise-crypto` | `react-native-quick-crypto` (`^1.1.7`), `react-native-nitro-modules` (`>=0.31.2`), `react-native-quick-base64` (`>=3.0.0`) |
 | `/phone-node` | `@serfab/cadre-core`, `@optimystic/rn-leveldb` (`^3.12.0`), and a secure-store module (`expo-secure-store`, or the bare app's own) |
 | `/lifecycle`, `/node-local`, `/key-store` | `@serfab/cadre-core` (and `@serfab/cadre-client` for `/lifecycle`); the secure-store module for the last two |
-| `/app-link` (deprecated: re-exports `@serfab/cadre-client/app-link`) | `@serfab/cadre-client`, and the config plugin's `appLinks` option |
 | `/provider` | `@serfab/cadre-client` |
 | `/shared-folder` | `@serfab/cadre-client`. Its native code is the kit's own, autolinked, so adding the kit needs a native rebuild |
 | `/boot-check` | Nothing beyond `react-native` |
@@ -88,8 +87,7 @@ After a native rebuild, a first launch ends with `phone.status.state` at `runnin
 | Import | What it provides |
 |---|---|
 | `@serfab/cadre-rn/phone-node` | `createPhoneNode(platform)`, `attachStrandWhenWritable`, `retryAfterRestart` |
-| `@serfab/cadre-rn/lifecycle` | `phoneNodeLifecycle(phone)`; `createBackgroundRunner` re-exported from `@serfab/cadre-client/lifecycle` (deprecated here) |
-| `@serfab/cadre-rn/app-link` | Deprecated: re-exports `@serfab/cadre-client/app-link` (link builders and parser, the response codec, `installedSereusApps`, `LinkRequestStore`, `AppRecommendationStore`) |
+| `@serfab/cadre-rn/lifecycle` | `phoneNodeLifecycle(phone)`: the runner's hooks over the phone node (the runner is `@serfab/cadre-client/lifecycle`'s) |
 | `@serfab/cadre-rn/provider` | `providerTokensSlot`, `providerTokensKey` |
 | `@serfab/cadre-rn/shared-folder` | `createNativeFolderAccess()`: the Sereus folder's `SharedFolderAccess` over the kit's native module; `folderAccessOver(native)` for tests |
 | `@serfab/cadre-rn/key-store` | `SecureStoreKeyStore`: cadre-core's `KeyStore` over the platform secure store |
@@ -291,7 +289,7 @@ The runner never imports `react-native`: `AppState` is assignable to its `AppSta
 
 ## App links
 
-`@serfab/cadre-client/app-link` (platform-neutral; this kit registers the URL schemes) lets two Sereus apps on one phone hand a join request and its answer to each other as links, so the user confirms once in the owner app ([Between apps on one phone](https://github.com/gotchoices/sereus/blob/master/docs/cadre/apps.md#between-apps-on-one-phone)). The answer is a machine invitation, which admits the asking app as a machine only. An app with strands of its own to bring joins with an owner grant instead (ticket `decide-app-link-join-carries-ownership`).
+`@serfab/cadre-client/app-link` (platform-neutral; this kit registers the URL schemes) lets two Sereus apps on one phone hand a join request and its answer to each other as links, so the user confirms once in the owner app ([Between apps on one phone](https://github.com/gotchoices/sereus/blob/master/docs/cadre/apps.md#between-apps-on-one-phone)). The answer is an owner grant (`client.joinRequests.answer`), so the asking app joins as an owner and can bring its own strands; cadre-client's [adopter guide](https://github.com/gotchoices/sereus/blob/master/packages/cadre-client/docs/adopting.md) has the screens.
 
 The asking app, which wants to join:
 
@@ -393,7 +391,7 @@ Trust neither hint: anyone can build a Play link with any referrer, and any app 
 
 ### Adding an app to the known list
 
-`KNOWN_SEREUS_APPS` has one entry per published Sereus app: `{ name, scheme }`, plus `androidPackage` and `iosAppStoreId` once it is in a store. A new app is added in `src/app-link/known-apps.ts` and in the copy in `app.plugin.cjs` (the plugin is CommonJS and cannot load the ESM build), and the kit is released. Until then the app passes itself as an extra, in the plugin's `appLinks.extraApps` and in the `apps` argument of `installedSereusApps`.
+`KNOWN_SEREUS_APPS` has one entry per published Sereus app: `{ name, scheme }`, plus `androidPackage` and `iosAppStoreId` once it is in a store. A new app is added in cadre-client's `src/app-link/known-apps.ts` and in the copy in this kit's `app.plugin.cjs` (the plugin is CommonJS and cannot load the ESM build), and the kit is released. Until then the app passes itself as an extra, in the plugin's `appLinks.extraApps` and in the `apps` argument of `installedSereusApps`.
 
 Every Sereus app needs a URL scheme of its own (`expo.scheme`). The answer comes back at it, and on iOS it is undefined which of two apps sharing a scheme opens a link.
 

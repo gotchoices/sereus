@@ -65,7 +65,7 @@ import {
   type SavedStart,
 } from '@serfab/cadre-rn/phone-node';
 import { buildNoiseCrypto, type NoiseCryptoMode } from '@serfab/cadre-rn/noise-crypto';
-import { AppRecommendationStore, LinkRequestStore, type SereusApp } from '@serfab/cadre-rn/app-link';
+import { AppRecommendationStore, LinkRequestStore, type SereusApp } from '@serfab/cadre-client/app-link';
 import { providerTokensSlot } from '@serfab/cadre-rn/provider';
 import { rentalStore, type ProviderTokensSlot } from '@serfab/cadre-client/sereus';
 import { unfinishedActionsStore } from '@serfab/cadre-client';
@@ -83,7 +83,7 @@ export type { JoinCadreResult, JoinCredential, PhoneJoinProgress, PhoneNodeOptio
 // through this module, which its tests mock.
 export { FormerPartyNotEmptyError, StrandMovePendingError } from '@serfab/cadre-rn/phone-node';
 export { StrandMoveNotOwnerError } from '@serfab/cadre-core';
-export { UnsolicitedJoinResponseError } from '@serfab/cadre-rn/app-link';
+export { UnsolicitedJoinResponseError } from '@serfab/cadre-client/app-link';
 /** The saved start, under the name this app's code uses for it. */
 export type SavedStartOptions = SavedStart;
 
@@ -235,7 +235,7 @@ export function extraSereusApps(): SereusApp[] {
 // The forms the kit's config plugin requires of the same fields, so a store link built from them
 // stays on the store's own page.
 // NOTE: copied from `app.plugin.cjs`, and nothing keeps the two equal; if a third copy is needed,
-// export them from `@serfab/cadre-rn/app-link` with a spec pinning the plugin's copy to them.
+// export them from `@serfab/cadre-client/app-link` with a spec pinning the plugin's copy to them.
 const ANDROID_PACKAGE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
 const IOS_APP_STORE_ID = /^[0-9]{1,12}$/;
 

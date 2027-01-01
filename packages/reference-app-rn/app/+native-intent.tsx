@@ -4,7 +4,7 @@
  * - A cadre-host node code (`sereus-join:1.…`) opened from the system camera on Android
  *   (app.json registers the scheme there only) becomes `/settings?nodeCode=…`, where the
  *   add-node section reads it like a pasted code.
- * - A join request another Sereus app opened this one with (`@serfab/cadre-rn/app-link`'s
+ * - A join request another Sereus app opened this one with (`@serfab/cadre-client/app-link`'s
  *   links) becomes `/settings?joinRequest=…`, which Add a device or app answers, and the
  *   answer to this app's own request becomes `/settings?joinResponse=…`.
  * - The link an owner app opens to recommend this one names that app's scheme, and becomes
@@ -17,7 +17,7 @@
  * redirect carries a code: never log the path.
  */
 
-import { parseCadreLink } from '@serfab/cadre-rn/app-link';
+import { parseCadreLink } from '@serfab/cadre-client/app-link';
 import { NODE_CODE_SCHEME } from '../src/node-claim';
 import { isProviderAuthRedirect } from '../src/providers';
 

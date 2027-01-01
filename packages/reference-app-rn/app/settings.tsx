@@ -17,7 +17,7 @@ import {
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { decodeCadreJoinRequest, describeThrown, type CadreJoinRequest, type RelayReservationStatus } from '@serfab/cadre-core';
 import { subjectsOf } from '@serfab/cadre-client';
-import type { SereusApp } from '@serfab/cadre-rn/app-link';
+import type { SereusApp } from '@serfab/cadre-client/app-link';
 import type { NoiseCryptoMode } from '@serfab/cadre-rn/noise-crypto';
 import { AddDeviceSection } from '../src/add-device-section';
 import { AddNodeSection } from '../src/add-node-section';

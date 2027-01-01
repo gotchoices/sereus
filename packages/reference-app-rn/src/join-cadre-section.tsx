@@ -16,7 +16,7 @@
 import { useEffect, useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { CADRE_INVITATION_PREFIX, OWNER_GRANT_PREFIX, describeThrown } from '@serfab/cadre-core';
-import type { SereusApp } from '@serfab/cadre-rn/app-link';
+import type { SereusApp } from '@serfab/cadre-client/app-link';
 import { useCadre } from './cadre-context';
 import { CodeScanner } from './code-scanner';
 import { joinFailureAlert } from './join-failure';

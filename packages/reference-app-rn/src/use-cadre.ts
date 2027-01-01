@@ -89,7 +89,7 @@ import {
   createBackgroundRunner,
   type BackgroundRunner,
   type RunnerState,
-} from '@serfab/cadre-rn/lifecycle';
+} from '@serfab/cadre-client/lifecycle';
 import { pickActiveStrandId } from './strand-selection';
 import { createReactNativeAppState } from './app-state';
 import { acquireAndRegisterDeviceToken, clearDeviceTokenRegistration } from './push-wake-native';
