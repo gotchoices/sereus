@@ -55,6 +55,7 @@ export function edgeNodeHost(edge: EdgeNode, opts: EdgeNodeHostOptions = {}): Ca
 		dissolveFormerParty: dissolveOpts => edge.dissolveFormerParty(dissolveOpts),
 		loadSavedStart: () => edge.loadSavedStart(),
 		owners: edge,
+		nodeLocalRecords: () => edge.nodeLocalRecords(),
 		node: {
 			get node() { return edge.node; },
 			on: (event, handler) => edge.on(event, handler),

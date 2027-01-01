@@ -48,6 +48,7 @@ import { createOwners } from './owners.js';
 import { createJoin } from './join.js';
 import { createCadreInvites, createJoinRequests } from './cadre-invites.js';
 import type { CadreInvitesModel, JoinRequestsModel } from '../cadre-invites.js';
+import { createRentals, type RentalsModel } from './rentals.js';
 import type { JoinModel } from '../join.js';
 import { decodeCredential, previewOf } from './credentials.js';
 
@@ -119,6 +120,8 @@ export interface CadreClient extends CadreView, ReachabilityView, InvitationsVie
 	cadreInvites: CadreInvitesModel;
 	/** A new app's request to join, shown on its device and answered with an owner grant on an owner device. */
 	joinRequests: JoinRequestsModel;
+	/** Renting a node from a hosting provider and joining it to the cadre. */
+	rentals: RentalsModel;
 	/**
 	 * What a pasted or scanned Sereus code is, before anything acts on it: its kind, and for an
 	 * invitation or grant the cadre and machines it names. Works with no node running.
@@ -618,6 +621,7 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 	const join = createJoin({ host, owners, identityPeerId: () => identityPeerId(), names });
 	const machineList = async () => { const s = await cadre.status(); return s.ok ? s.value.machines : []; };
 	const cadreInvites = createCadreInvites({ requireNode, names, machines: machineList });
+	const rentals = createRentals({ requireNode, ...(host.nodeLocalRecords ? { records: () => host.nodeLocalRecords!() } : {}) });
 	const joinRequests = createJoinRequests({ owners, identityPeerId: () => identityPeerId(), machines: () => (host.node.node ? machineList() : Promise.resolve([])) });
 
 	/** This device's identity: the host's, readable with no node, else the running node's. */
@@ -637,6 +641,7 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 		join,
 		cadreInvites,
 		joinRequests,
+		rentals,
 		inspectCredential: text => cadreAttempt(async () => {
 			const decoded = decodeCredential(text);
 			const [identity, nameMap, status] = await Promise.all([

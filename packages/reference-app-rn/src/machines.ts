@@ -5,7 +5,7 @@
  */
 
 import type { CadreInviteStatus, CadreMachine, PendingPartyKeyRotation } from '@serfab/cadre-core';
-import type { Rental } from '@serfab/cadre-rn/provider';
+import type { Rental } from '@serfab/cadre-client';
 import { ownerFingerprint } from './node-claim';
 
 /** The block of waiting key replacements, which the removal prompt also points to by this name. */

@@ -14,15 +14,13 @@ import {
 	RentNodeError,
 	type BillingStatus,
 	type ContainerJoinState,
-	type ProviderClient,
 	type RentedContainer,
 	type RentedContainerStatusReport,
 	type RentNodeErrorCode,
-	type RentNodeJoin,
 	type RentNodeStep,
 	describeThrown,
 } from '@serfab/cadre-core';
-import type { Rental } from '@serfab/cadre-rn/provider';
+import type { Rental } from '@serfab/cadre-client';
 import { shortPeerId } from './machines';
 
 /** What the last poll learned about a rental's container. */
@@ -250,29 +248,4 @@ function signInFailure(error: ProviderAuthError, name: string): string {
 		default:
 			return `Signing in to ${name} failed (${error.code}).`;
 	}
-}
-
-/**
- * `client` with its create recorded: `onCreated` runs with the new container and the join kind
- * before the create returns, so the app's rental record exists before `rentNode` goes on to
- * claim or returns. A record that cannot be written is logged and the create still returns:
- * the container exists, and finishing the join matters more than the app's bookkeeping.
- */
-export function recordingClient(client: ProviderClient, onCreated: (container: RentedContainer, join: RentNodeJoin) => Promise<void>): ProviderClient {
-	return {
-		async createContainer(body) {
-			const container = await client.createContainer(body);
-			try {
-				await onCreated(container, body.join.kind);
-			} catch (err) {
-				console.warn(`[rentals] could not record the rental of container ${container.id}:`, err);
-			}
-			return container;
-		},
-		getContainer: (id) => client.getContainer(id),
-		listContainers: () => client.listContainers(),
-		deleteContainer: (id) => client.deleteContainer(id),
-		getBillingStatus: () => client.getBillingStatus(),
-		getNodeCode: (id) => client.getNodeCode(id),
-	};
 }

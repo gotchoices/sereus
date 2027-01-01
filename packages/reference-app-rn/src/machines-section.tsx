@@ -9,7 +9,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { parseNullableStoredDatetimeMs, type CadreInviteStatus, type CadreMachine, type PendingPartyKeyRotation, describeThrown } from '@serfab/cadre-core';
-import type { Rental } from '@serfab/cadre-rn/provider';
+import type { Rental } from '@serfab/cadre-client';
 import { useCadre } from './cadre-context';
 import { SELF_LINE, useMachineRemoval } from './machine-removal';
 import { lastSeenText, machineCode, machineKind, pendingDeviceInvitations, rentedFromText, WAITING_ROTATIONS_TITLE, waitingRotationLine, waitingRotationOffersKey } from './machines';

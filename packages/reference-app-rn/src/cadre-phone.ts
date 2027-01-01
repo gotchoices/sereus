@@ -66,7 +66,8 @@ import {
 } from '@serfab/cadre-rn/phone-node';
 import { buildNoiseCrypto, type NoiseCryptoMode } from '@serfab/cadre-rn/noise-crypto';
 import { AppRecommendationStore, LinkRequestStore, type SereusApp } from '@serfab/cadre-rn/app-link';
-import { providerTokensSlot, rentalStore, type ProviderTokensSlot } from '@serfab/cadre-rn/provider';
+import { providerTokensSlot } from '@serfab/cadre-rn/provider';
+import { rentalStore, type ProviderTokensSlot } from '@serfab/cadre-client/sereus';
 import { unfinishedActionsStore } from '@serfab/cadre-client';
 import { createCadreClient, createClientSharedFolder, edgeNodeHost } from '@serfab/cadre-client/sereus';
 import { createNativeFolderAccess } from '@serfab/cadre-rn/shared-folder';

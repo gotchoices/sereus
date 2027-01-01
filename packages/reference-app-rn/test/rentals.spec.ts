@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { ProviderApiError, RentNodeError, type BillingStatus, type RentedContainer, type RentedContainerStatusReport } from '@serfab/cadre-core';
-import type { Rental } from '@serfab/cadre-rn/provider';
+import type { Rental } from '@serfab/cadre-client';
 import { parsePlans } from '../src/providers';
 import { billingText, describeRentalFailure, readingFromError, rentalRow, type ContainerReading } from '../src/rentals';
 

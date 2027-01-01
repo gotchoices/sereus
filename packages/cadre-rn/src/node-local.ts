@@ -6,8 +6,7 @@
  * state (`PersistentStrandNetworkStateStore`), the strand listen ports
  * (`PersistentStrandListenPortStore`) and the action progress records
  * (`PersistentActionProgressStore`), all from `@serfab/cadre-core` — and the
- * key each record is filed under, plus the key of the kit's own provider-rental record
- * ({@link rentalsKvKey}). The app chooses the databases and opens the
+ * key each record is filed under. The app chooses the databases and opens the
  * stores; `createPhoneNode` (`./phone-node`) does both for an app that uses it.
  *
  * The record keys and the key-value slot (`kvStoreSlot`) are the edge node's
@@ -102,17 +101,6 @@ const ANCHOR_KEY_PREFIX = 'sereus.anchor.';
  */
 export function anchorSlotKey(partyId: string): string {
 	return ANCHOR_KEY_PREFIX + secureStoreKeySegment(partyId);
-}
-
-/**
- * `LevelDBKVStore` key for a party's provider rentals: the containers an app rented from a
- * hosting provider for that party (`rentalStore` in `@serfab/cadre-rn/provider`). Same
- * database and shape as the edge node's `bootstrapPeersKvKey`, its own key. Not trust-bearing:
- * the record only says which container to ask the provider about, and the provider's answer,
- * not the record, is what the app shows.
- */
-export function rentalsKvKey(partyId: string): string {
-	return `rentals.${partyId}`;
 }
 
 /**

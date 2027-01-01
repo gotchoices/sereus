@@ -1,6 +1,6 @@
 /**
  * `rentalStore`: the app's record of the nodes it rented from hosting providers, by party, in
- * the app-private node-local database (`rentalsKvKey(partyId)` in `/node-local`). cadre-core's
+ * the edge node's app-private node-local database (`rentalsKvKey(partyId)`). cadre-core's
  * `rentNode` persists nothing, so this is what lets an app find a rental it was killed in the
  * middle of on its next launch (`finishRental`), poll the provider for each node's standing,
  * and tell a rented node from any other machine in its device list.
@@ -11,25 +11,16 @@
  * finds them on the provider's own pages.
  */
 import type { DurableSlot } from '@serfab/cadre-core';
-import { kvStoreSlot, rentalsKvKey, type KvStoreApi } from '../node-local.js';
+import { kvStoreSlot, type KvStoreApi } from '@serfab/cadre-core/edge-node';
+import type { Rental } from '../../rentals.js';
 
-/** One container the app rented for a party. */
-export interface Rental {
-	/** The provider descriptor's `id`. */
-	providerId: string;
-	/** The provider's `name` when the rental was made, for the device list's "Rented from" fact. */
-	providerName: string;
-	containerId: string;
-	/** Which path `rentNode` took. */
-	join: 'claim' | 'invitation';
-	/** The node's peer id, once known: at once on the claim path, from a status read on the invitation path. */
-	peerId?: string;
-	createdAt: number;
-	/**
-	 * Whether `rentNode` or `finishRental` returned for this container. False from the create until
-	 * then, so an app killed mid-flow finds the rental and offers to finish it.
-	 */
-	finished: boolean;
+/**
+ * Node-local key for a party's provider rentals. Same database and shape as the edge node's
+ * `bootstrapPeersKvKey`, its own key. Not trust-bearing: the record only says which container to
+ * ask the provider about.
+ */
+export function rentalsKvKey(partyId: string): string {
+	return `rentals.${partyId}`;
 }
 
 export interface RentalStore {
@@ -44,7 +35,7 @@ export interface RentalStore {
 }
 
 /**
- * Create one per app, over `PhoneNode.nodeLocalRecords()`: its calls run one at a time, so a
+ * Create one per app, over `EdgeNode.nodeLocalRecords()`: its calls run one at a time, so a
  * record written while another is being finished is not lost to a read-modify-write race.
  */
 export function rentalStore(kv: KvStoreApi): RentalStore {
@@ -88,12 +79,12 @@ function parseRentals(text: string, partyId: string): Rental[] {
 	try {
 		parsed = JSON.parse(text);
 	} catch (err) {
-		console.warn(`[cadre-rn/provider] the rental record of party ${partyId} is not JSON; reading it as no rentals:`, err);
+		console.warn(`[cadre-client/rentals] the rental record of party ${partyId} is not JSON; reading it as no rentals:`, err);
 		return [];
 	}
 	const rentals = Array.isArray(parsed) ? parsed.map(parseRental) : null;
 	if (!rentals?.every((rental): rental is Rental => rental !== null)) {
-		console.warn(`[cadre-rn/provider] the rental record of party ${partyId} has the wrong shape; reading it as no rentals:`, text);
+		console.warn(`[cadre-client/rentals] the rental record of party ${partyId} has the wrong shape; reading it as no rentals:`, text);
 		return [];
 	}
 	return rentals;

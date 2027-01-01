@@ -10,7 +10,7 @@
 import type { CadreNode, CadreNodeEvents, KeyStore, StrandMoveReport } from '@serfab/cadre-core';
 import type {
 	DissolveFormerPartyOptions, EdgeNode, EdgeNodeStatus, JoinCadreOptions, JoinCadreResult, JoinCredential,
-	PendingStrandMove, SavedStart, UnfinishedRemoval,
+	KvStoreApi, PendingStrandMove, SavedStart, UnfinishedRemoval,
 } from '@serfab/cadre-core/edge-node';
 
 /** The edge node's owner-key and owner-grant calls, taken whole: an app has them all or none. */
@@ -84,4 +84,6 @@ export interface CadreHost {
 	dissolveFormerParty?(opts?: DissolveFormerPartyOptions): Promise<void>;
 	loadSavedStart?(): Promise<SavedStart | undefined>;
 	owners?: CadreHostOwners;
+	/** The edge node's node-local records, where the client keeps this device's rental record. */
+	nodeLocalRecords?(): KvStoreApi;
 }

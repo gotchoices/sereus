@@ -17,7 +17,7 @@ import {
 	type ProviderDescriptor,
 	type ProviderTokens,
 } from '@serfab/cadre-core';
-import { signInWithProvider, type OpenAuthSession, type ProviderTokensSlot } from '@serfab/cadre-rn/provider';
+import { signInWithProvider, type OpenAuthSession, type ProviderTokensSlot } from '@serfab/cadre-client/sereus';
 import type { ConfiguredProvider } from './providers';
 
 export interface ProviderSessionPlatform {

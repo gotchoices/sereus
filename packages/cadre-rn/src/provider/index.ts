@@ -1,19 +1,8 @@
 /**
- * `@serfab/cadre-rn/provider` — what a phone app adds to cadre-core's `provider/` to rent a node
- * from a hosting provider: the sign-in through the system browser, the tokens in the secure
- * store, and the app's record of its rentals. See the kit README's "Provider" section;
- * `reference-app-rn/src/provider-store-section.tsx` is the worked example.
+ * `@serfab/cadre-rn/provider` — a hosting provider's tokens in the phone's secure store. Renting,
+ * the sign-in and the rental record are platform-neutral, in `@serfab/cadre-client/sereus`
+ * (`client.rentals`, `signInWithProvider`); see the kit README's "Provider" section.
  *
- * Imports nothing from React Native or Expo: the app passes the browser and the secure store in,
- * so this runs under a Node test.
+ * Imports nothing from React Native or Expo: the app passes the secure store in.
  */
-export {
-	providerTokensKey,
-	providerTokensSlot,
-	signInWithProvider,
-	type AuthSessionResult,
-	type OpenAuthSession,
-	type ProviderTokensSlot,
-	type SignInWithProviderOptions,
-} from './sign-in.js';
-export { rentalStore, type Rental, type RentalStore } from './rental-store.js';
+export { providerTokensKey, providerTokensSlot } from './sign-in.js';

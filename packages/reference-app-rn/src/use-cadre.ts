@@ -36,8 +36,8 @@ import type {
   RentNodeResult,
   RentNodeStep,
 } from '@serfab/cadre-core';
-import type { Rental } from '@serfab/cadre-rn/provider';
-import { recordingClient } from './rentals';
+import type { Rental } from '@serfab/cadre-client';
+import { recordingClient } from '@serfab/cadre-client/sereus';
 import {
   rentals,
   startPhoneNode,

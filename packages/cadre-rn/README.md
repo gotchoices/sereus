@@ -24,7 +24,7 @@ React Native links native code only for an app's own direct dependencies, so the
 | `/phone-node` | `@serfab/cadre-core`, `@optimystic/rn-leveldb` (`^3.12.0`), and a secure-store module (`expo-secure-store`, or the bare app's own) |
 | `/lifecycle`, `/node-local`, `/key-store` | `@serfab/cadre-core` (and `@serfab/cadre-client` for `/lifecycle`); the secure-store module for the last two |
 | `/app-link` (deprecated: re-exports `@serfab/cadre-client/app-link`) | `@serfab/cadre-client`, and the config plugin's `appLinks` option |
-| `/provider` | `@serfab/cadre-core`, and `expo-web-browser` or the bare app's own in-app browser |
+| `/provider` | `@serfab/cadre-client` |
 | `/shared-folder` | `@serfab/cadre-client`. Its native code is the kit's own, autolinked, so adding the kit needs a native rebuild |
 | `/boot-check` | Nothing beyond `react-native` |
 | `/metro`, the config plugin | Nothing |
@@ -90,7 +90,7 @@ After a native rebuild, a first launch ends with `phone.status.state` at `runnin
 | `@serfab/cadre-rn/phone-node` | `createPhoneNode(platform)`, `attachStrandWhenWritable`, `retryAfterRestart` |
 | `@serfab/cadre-rn/lifecycle` | `phoneNodeLifecycle(phone)`; `createBackgroundRunner` re-exported from `@serfab/cadre-client/lifecycle` (deprecated here) |
 | `@serfab/cadre-rn/app-link` | Deprecated: re-exports `@serfab/cadre-client/app-link` (link builders and parser, the response codec, `installedSereusApps`, `LinkRequestStore`, `AppRecommendationStore`) |
-| `@serfab/cadre-rn/provider` | `signInWithProvider`, `providerTokensSlot`, `rentalStore` |
+| `@serfab/cadre-rn/provider` | `providerTokensSlot`, `providerTokensKey` |
 | `@serfab/cadre-rn/shared-folder` | `createNativeFolderAccess()`: the Sereus folder's `SharedFolderAccess` over the kit's native module; `folderAccessOver(native)` for tests |
 | `@serfab/cadre-rn/key-store` | `SecureStoreKeyStore`: cadre-core's `KeyStore` over the platform secure store |
 | `@serfab/cadre-rn/node-local` | `secureStoreSlot`, `kvStoreSlot` and the record keys, for cadre-core's node-local stores |
@@ -399,17 +399,17 @@ Every Sereus app needs a URL scheme of its own (`expo.scheme`). The answer comes
 
 ## Provider
 
-`@serfab/cadre-rn/provider` is what cadre-core's `provider/` module leaves to the app when it rents a node from a hosting provider: opening the system browser for the sign-in, keeping the tokens, and remembering which containers the app rented ([Renting a node from an app](https://github.com/gotchoices/sereus/blob/master/docs/hosting/provider.md#renting-a-node-from-an-app)).
+Renting a node from a hosting provider is platform-neutral, in cadre-client: `client.rentals` rents, resumes and records rentals, and `signInWithProvider` runs the sign-in through a browser function the app passes in ([the adopter guide](https://github.com/gotchoices/sereus/blob/master/packages/cadre-client/docs/adopting.md), [Renting a node from an app](https://github.com/gotchoices/sereus/blob/master/docs/hosting/provider.md#renting-a-node-from-an-app)). `@serfab/cadre-rn/provider` supplies the phone's part: where the tokens are kept.
 
 ```ts
 import * as SecureStore from 'expo-secure-store';
 import * as WebBrowser from 'expo-web-browser';
-import { createProviderClient, createTokenSource, fetchProviderDescriptor, rentNode } from '@serfab/cadre-core';
-import { providerTokensSlot, rentalStore, signInWithProvider } from '@serfab/cadre-rn/provider';
+import { createProviderClient, createTokenSource, fetchProviderDescriptor } from '@serfab/cadre-core';
+import { signInWithProvider } from '@serfab/cadre-client/sereus';
+import { providerTokensSlot } from '@serfab/cadre-rn/provider';
 
 const descriptor = await fetchProviderDescriptor('https://nodes.acme.example/api/v1/descriptor');
 const slot = providerTokensSlot(SecureStore, descriptor.id);
-const rentals = rentalStore(phone.nodeLocalRecords());   // one per app
 
 let tokens = await slot.load();
 if (!tokens) {
@@ -422,16 +422,12 @@ const client = createProviderClient({
 	apiBaseUrl: descriptor.apiBaseUrl,
 	tokens: createTokenSource({ descriptor, clientId: 'my-app', tokens, persist: (next) => slot.save(next) }),
 });
-const result = await rentNode(phone.node!, client);
+const rented = await cadre.rentals.rent({ client, id: descriptor.id, name: descriptor.name });
 ```
 
-- **`signInWithProvider({ descriptor, clientId, redirectUri, openAuthSession, scopes?, fetch? })`** runs the OAuth 2 with PKCE handshake and returns `ProviderTokens`, or `'cancelled'` when the browser closed without a redirect. It throws cadre-core's `ProviderAuthError` when the provider refuses, the redirect's state is not this sign-in's, or the token exchange fails.
 - **`openAuthSession`** has the signature of `expo-web-browser`'s `openAuthSessionAsync`. A bare app passes an adapter that resolves `{ type: 'success', url }` on the redirect.
 - **`redirectUri`** must be spelled exactly as the app registered it with the provider. With Expo Router, rewrite that path to a plain screen in `+native-intent`, so the single-use code is not kept in navigation state.
 - **`providerTokensSlot(secureStore, providerId, options?)`** keeps one provider's token pair in the secure store, ungated: `load()` (`undefined` when none is stored or the record is unreadable; a denied read throws), `save(tokens)` and `clear()`.
-- **`rentalStore(kv)`** over `phone.nodeLocalRecords()` is the app's record of its rentals by party: `list(partyId)`, `add(partyId, rental)`, `update(partyId, containerId, { peerId?, finished? })` and `remove(partyId, containerId)`.
-
-cadre-core's `rentNode` persists nothing. An app records the container when the provider creates it (`finished: false`), marks it finished when `rentNode` or `finishRental` returns, and on its next launch offers to finish any record still unfinished, as `recordingClient` in `packages/reference-app-rn/src/rentals.ts` does.
 
 ## Sereus folder
 

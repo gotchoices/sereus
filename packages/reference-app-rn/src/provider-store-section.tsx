@@ -15,7 +15,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Image, Linking, Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 import type { BillingStatus, RentalFailed, RentNodeResult, RentNodeStep } from '@serfab/cadre-core';
-import type { Rental } from '@serfab/cadre-rn/provider';
+import type { Rental } from '@serfab/cadre-client';
 import { describeThrown } from '@serfab/cadre-core';
 import { useCadre } from './cadre-context';
 import { ownScheme, providerTokens } from './cadre-phone';

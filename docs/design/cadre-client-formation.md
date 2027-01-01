@@ -475,19 +475,20 @@ host that does is used the same way. New model `client.rentals`, over cadre-core
 
 ```ts
 interface RentalsModel {
-	/** Sign in to a provider; the tokens go to the slot the app's platform supplies. */
-	signIn(provider: ProviderDescriptor, opts: { openAuthSession: OpenAuthSession }): Promise<CadreResult<'signed-in' | 'cancelled'>>;
-	rent(client: ProviderClient, opts?: { signal?: AbortSignal }): Promise<CadreResult<Rental>>;
+	rent(provider: RentalProvider, opts?: { nodeClass?: NodeClass }): Promise<CadreResult<Rental>>;
 	/** Resume a rental the app left unfinished: killed mid-flow, or the node code was late. */
-	finish(client: ProviderClient, containerId: string): Promise<CadreResult<Rental>>;
+	finish(provider: RentalProvider, containerId: string): Promise<CadreResult<Rental>>;
 	list(): Promise<CadreResult<Rental[]>>;
-	readonly progress: RentalProgressView;
+	forget(containerId: string): Promise<CadreResult<void>>;
+	readonly progress: Readable<RentalProgress>;
 }
+type RentalProvider = { client: ProviderClient; id: string; name: string };
 ```
 
 - **Calls:** `rentNode` and `finishRental`, which choose claim or invitation by whether the party has
-  a machine a container could dial ([Provider flow](../hosting/provider.md#provider-flow)); the
-  provider sign-in (`createPkce`, `authorizationUrl`, `exchangeAuthorizationCode`).
+  a machine a container could dial ([Provider flow](../hosting/provider.md#provider-flow)).
+- **Sign-in is a free function,** `signInWithProvider`, over cadre-core's PKCE calls. The app builds
+  the `ProviderClient` with the tokens, so the model knows no provider and keeps no tokens.
 - **Progress** is `RentNodeStep` through the same progress-store contract (`creating`,
   `waiting-for-code`, `claiming`, `inviting`, `done`). The claim path returns `claim.actionId`, so
   `actionProgressStore` follows the new cadron as for `claimNode`.
@@ -691,14 +692,6 @@ join with `client.join.join`.
     - update `docs/cadre/cadre-client.md` and the adopter guide where they name the renamed calls.
   - **The adopter guide:** check its sections against the reference apps' screens, and add examples
     for notices and app links, which have none.
-  - **Renting moves out of cadre-rn** (`src/provider/`), which imports nothing from React Native:
-    - `signInWithProvider` moves to cadre-client, taking `openAuthSession` and a tokens slot;
-      cadre-rn keeps only the secure-store slot (`providerTokensSlot`);
-    - `rentalStore` moves, over a `DurableSlot` per party instead of cadre-rn's key-value store;
-    - the reference app's `recordingClient` and its rental words (`src/rentals.ts`) move to
-      cadre-client and `examples/shared/`;
-    - cadre-rn's `./provider` subpath then exports the slot alone, and the reference app and the
-      web reference app (ticket `feat-reference-app-web-rents-a-provider-node`) use cadre-client's.
 
 - **Baseline:** the calls, codes and host members named here were checked against cadre-core at
   sereus `d6e11a01`.

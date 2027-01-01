@@ -8,3 +8,11 @@ export * from './client.js';
 export * from './edge-host.js';
 export { createExtensionNotifierBackend, type ExtensionNotifierBackend, type ExtensionNotifierBackendOptions } from './notifier-backend.js';
 export { createClientSharedFolder, selfFactsOf, type ClientSharedFolderOptions, type FolderAppIdentity } from './shared-folder.js';
+export { createRentals, type RentalProvider, type RentalsModel, type RentalsDeps } from './rentals.js';
+export { rentalStore, rentalsKvKey, type RentalStore } from './provider/rental-store.js';
+export { recordingClient } from './provider/recording-client.js';
+export {
+	parseProviderTokens, signInWithProvider,
+	type AuthSessionResult, type OpenAuthSession, type ProviderTokensSlot, type SignInWithProviderOptions,
+} from './provider/sign-in.js';
+export { decodeCredential, decodeCredentialOf, type DecodedCredential } from './credentials.js';

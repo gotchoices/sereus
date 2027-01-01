@@ -1,13 +1,13 @@
 /**
- * rental-store.spec.ts — the contract `rentalStore` (`@serfab/cadre-rn/provider`) gives an app over
+ * rental-store.spec.ts — the contract `rentalStore` (`@serfab/cadre-client/sereus`) gives an app over
  * the node-local database, which the React Native app's resume and poll rely on: records are kept
  * per party and updated in place, an update for a container no record names is a no-op, a record
- * that cannot be read reads as no rentals rather than throwing, and a read fault still throws. The
- * slot and the key under it are `node-local.spec.ts`'s.
+ * that cannot be read reads as no rentals rather than throwing, and a read fault still throws.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { rentalStore, type Rental } from '../../src/provider/index.js';
-import { rentalsKvKey, type KvStoreApi } from '../../src/node-local.js';
+import type { KvStoreApi } from '@serfab/cadre-core/edge-node';
+import { rentalStore, rentalsKvKey } from '../../../src/sereus/provider/rental-store.js';
+import type { Rental } from '../../../src/rentals.js';
 
 class FakeKvStore implements KvStoreApi {
 	readonly map = new Map<string, string>();

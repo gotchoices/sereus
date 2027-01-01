@@ -12,7 +12,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import type { BillingStatus, CadreMachine, ProviderClient } from '@serfab/cadre-core';
-import type { Rental } from '@serfab/cadre-rn/provider';
+import type { Rental } from '@serfab/cadre-client';
 import { useCadre } from './cadre-context';
 import type { ProviderSession } from './provider-session';
 import { readingFromError, type ContainerReading } from './rentals';
