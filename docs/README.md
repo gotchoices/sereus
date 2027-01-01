@@ -94,7 +94,7 @@ An index of the documentation by task and by folder. Every reader starts with [C
 
 [`design/`](design/) holds designs that are not built. Each begins with a banner saying so, and nothing in them describes shipped behaviour.
 
-- [cadre-client: cadre formation](design/cadre-client-formation.md): every way a machine joins a cadre, both sides, in `@serfab/cadre-client`.
+- [cadre-client: cadre formation](design/cadre-client-formation.md): the reasoning behind `@serfab/cadre-client`'s joining, owner and renting API (built), and what is left.
 - [cadre-client: member backup](design/cadre-client-member-backup.md): a sealed file that brings a lost app back as the same member.
 - [cadre-client: the Sereus folder](design/cadre-client-shared-folder.md): apps sharing one folder for cadres, settings and join grants.
 - [cadre-client: getting access to the Sereus folder](design/cadre-client-folder-access.md): the folder's name and place, each platform's pick, and the screens that guide it.

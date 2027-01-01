@@ -13,9 +13,12 @@ and plain styles an app replaces with its own.
 | Beside a minted invitation: ready to hand out, the machines it names (each address a checkbox, the ones it could name unchecked), the QR code full screen | [`InvitationPanel.tsx`](react-native/InvitationPanel.tsx) | [`InvitationPanel.svelte`](svelte/InvitationPanel.svelte) | |
 | The Sereus folder's guide screen: the platform's steps, the steps kept above the iOS picker, what a pick ended in, "Stop using the Sereus folder" | [`SereusFolderGuide.tsx`](react-native/SereusFolderGuide.tsx) | planned | planned |
 | Offering settings other apps published (reload this app's own first), remembering the answer | [`SettingOffers.tsx`](react-native/SettingOffers.tsx) | planned | planned |
+| "Join my cadre": the join request to show, one field for any code with what it is, the join's progress with cancel, the steps it leaves | [`JoinScreen.tsx`](react-native/JoinScreen.tsx) | planned | planned |
+| Owner keys with fingerprints, a grant for a second device with its warning and countdown, outstanding grants, removing a key behind its plan | [`OwnerKeys.tsx`](react-native/OwnerKeys.tsx) | planned | planned |
 | Binding a store | [`useStore.ts`](react-native/useStore.ts) (`useSyncExternalStore`) | `$store` (the store contract) | `subscribe` into an `Observable` |
 
-What is the same in every framework is in [`shared/`](shared/): the Sereus folder's words
+What is the same in every framework is in [`shared/`](shared/): the words for joining and owner keys
+([`join-words.ts`](shared/join-words.ts)), and the Sereus folder's words
 ([`sereus-folder-words.ts`](shared/sereus-folder-words.ts)), keyed by operating system rather than
 framework, since a NativeScript app on iOS shows the same picker as a React Native one. A Svelte or
 NativeScript screen for the folder imports them, takes its access from its platform

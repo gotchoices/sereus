@@ -10,6 +10,7 @@
 		"dist",
 		"examples",
 		"docs/adopting.md",
+		"docs/joining-and-owners.md",
 		"!**/*.tsbuildinfo"
 	],
 	"exports": {

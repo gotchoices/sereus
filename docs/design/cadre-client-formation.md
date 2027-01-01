@@ -1,12 +1,13 @@
 # Cadre formation
 
-Design, not built. Nothing here is implemented yet; when a part is built, its description moves to
-the package's documentation and leaves this file.
+Design, built in `@serfab/cadre-client` except what [Implementation notes](#implementation-notes)
+lists. Usage is in the package's [Joining, owners and renting](../../packages/cadre-client/docs/joining-and-owners.md)
+and the model in [The cadre client → Joining a cadre](../cadre/cadre-client.md#joining-a-cadre);
+source comments own the signatures. What stays here is the reasoning behind the API.
 
 An implementation spec for `@serfab/cadre-client`: every way sereus puts a machine into a cadre,
 both the side that adds and the side that joins, in the client's terms. It is written for whoever
-implements it. Each cadre-core call it names is public in `@serfab/cadre-core` as of sereus
-`ae3de952` unless this document says otherwise.
+implements it. Each cadre-core call it names is public in `@serfab/cadre-core`.
 
 The protocols themselves are described in [Adding and removing machines](../cadre/membership.md),
 [Owner keys](../cadre/owner-keys.md) and [Several apps in one cadre](../cadre/apps.md).
@@ -147,14 +148,7 @@ A client method, `client.inspectCredential(text)`, because the preview needs thi
 party and machine names; it works with no node running. The decoders are cadre-core's.
 Returns `CadreResult<CredentialPreview>`:
 
-```ts
-type CredentialPreview =
-	| { kind: 'cadre-invitation'; partyId: string; targeted: string | null; expiresAt: number; members: MachineWords[]; thisDevice: boolean; sameParty: boolean }
-	| { kind: 'owner-grant'; partyId: string; label?: string; expiresAt: number | null; members: MachineWords[]; sameParty: boolean }
-	| { kind: 'join-request'; peerId: string; peerCode: string; appName?: string; hasReply: boolean }
-	| { kind: 'owner-key'; locked: boolean }
-	| { kind: 'node-code' | 'member-backup' | 'join-response' };   // named so a screen can send the person to the right place
-```
+The preview type is `CredentialPreview` (`packages/cadre-client/src/credential-text.ts`).
 
 - `targeted`: the peer id the invitation names, or null for an open one. `thisDevice`: it names this
   device's identity (`EdgeNode.identityPeerId()`), so a screen can refuse an invitation made for
@@ -200,20 +194,7 @@ The issuing side, on an owner device, for adding a machine that is not an app: a
 `cadre-host join --invitation` or `cadre start --invitation`, a provider container, a client node.
 An app joining is offered an [owner grant](#owner-grants) instead. New model `client.cadreInvites`:
 
-```ts
-interface CadreInvitesModel {
-	/** Before minting: where a device could redeem one if this device were gone. */
-	reach(): Promise<CadreResult<InviteReach>>;
-	create(opts?: { peerId?: string; expiresInMs?: number; uses?: number }): Promise<CadreResult<IssuedInvite>>;
-	list(): Promise<CadreResult<IssuedInviteStatus[]>>;
-	withdraw(key: string): Promise<CadreResult<boolean>>;
-	/** The same words `invitations.describe` gives a strand invitation: machines, addresses, expiry, QR size. */
-	describe(text: string): Promise<CadreResult<InvitationText>>;
-}
-type InviteReach = 'anywhere' | 'local-network' | 'issuer-only';
-type IssuedInvite = { text: string; key: string; reach: InviteReach; targeted: string | null; expiresAt: number };
-type IssuedInviteStatus = { key: string; targeted: string | null; expiresAt: number; state: 'live' | 'withdrawn' | 'expired' | 'used'; usesRecorded: number; uses: number };
-```
+The model is `CadreInvitesModel` (`src/cadre-invites.ts`, over `src/sereus/cadre-invites.ts`).
 
 - **Open by default.** `create()` with no `peerId` mints an invitation any machine may redeem:
   one use, cadre-core's 24-hour default (`CADRE_INVITATION_DEFAULT_TTL_MS`). The screen does not ask
@@ -252,10 +233,7 @@ New model `client.joinRequests`.
 
 ### Showing a join request
 
-```ts
-/** On the joining device: the request text and the words to compare. Needs no running node. */
-create(opts: { appName: string }): Promise<CadreResult<{ text: string; peerCode: string }>>;
-```
+`client.joinRequests.create({ appName })` (`src/sereus/cadre-invites.ts`).
 
 `encodeCadreJoinRequest({ v: 1, peerId: await edge.identityPeerId(), appName })`, with no `reply`
 (a reply is only for a request opened as a link, which `LinkRequestStore.begin` adds). `peerCode` is
@@ -264,11 +242,7 @@ device's request.
 
 ### Answering a join request
 
-```ts
-/** On the owner device: read it, then answer with an owner grant. */
-read(text: string): Promise<CadreResult<{ peerId: string; peerCode: string; appName?: string; alreadyMember: boolean }>>;
-answer(text: string): Promise<CadreResult<IssuedGrant>>;
-```
+`client.joinRequests.read(text)` and `answer(text)`.
 
 - `read` decodes with `decodeCadreJoinRequest`, and `alreadyMember` checks the peer id against the
   machine list, so the screen says "already one of your machines" rather than minting.
@@ -301,25 +275,7 @@ id, and the grant appears in `owners.listGrants` as redeemed.
 
 The joining side, for every credential. New model `client.join`:
 
-```ts
-interface JoinModel {
-	/** Join the cadre a credential names: a cadre invitation, an owner grant, or text holding one. */
-	join(credential: string, opts?: { signal?: AbortSignal; relayAddrs?: string[] }): Promise<CadreResult<JoinOutcome>>;
-	/** The running join's progress, for the joining screen. */
-	readonly progress: Readable<JoinProgress>;
-	/** A strand or extension move this device has not finished; null when none. */
-	pendingMove(): Promise<CadreResult<PendingMove | null>>;
-	finishMove(): Promise<CadreResult<MoveOutcome>>;
-	/** Delete the party this app founded and left, once nothing waits in it. */
-	dissolveFormer(opts?: { discard?: readonly string[] }): Promise<CadreResult<void>>;
-}
-type JoinOutcome = {
-	partyId: string; asOwner: boolean; ownerWired: boolean; answeredBy: string;
-	formerPartyId?: string; move?: MoveOutcome;
-	/** What the app does next, in order: finish the move, then dissolve the former party. */
-	next: ('finish-move' | 'dissolve-former' | 'wire-owner-later' | 'needs-ownership')[];
-};
-```
+The model is `JoinModel` (`src/join.ts`, over `src/sereus/join.ts`).
 
 ### Calls
 
@@ -419,12 +375,7 @@ field handles it too.
 
 The issuing side. In `client.owners`:
 
-```ts
-createGrant(opts?: { label?: string; expiresInMs?: number | null; uses?: number; backup?: boolean }): Promise<CadreResult<IssuedGrant>>;
-listGrants(): Promise<CadreResult<IssuedGrantStatus[]>>;
-withdrawGrant(key: string): Promise<CadreResult<boolean>>;
-type IssuedGrant = { text: string; key: string; reach: InviteReach; expiresAt: number | null };
-```
+In `client.owners` (`OwnersModel`, `src/owners.ts`): `createGrant`, `listGrants`, `withdrawGrant`.
 
 - **Calls:** `EdgeNode.createOwnerGrant`, `listOwnerGrants`, `withdrawOwnerGrant`.
 - **Defaults are cadre-core's:** 15 minutes, one use. `expiresInMs: null` (a backup grant) is
@@ -440,15 +391,7 @@ type IssuedGrant = { text: string; key: string; reach: InviteReach; expiresAt: n
 
 `client.owners` also holds the owner-key list, the whole lifecycle in one place:
 
-```ts
-list(): Promise<CadreResult<OwnerKeyRow[]>>;
-add(publicKey: string, opts?: { label?: string }): Promise<CadreResult<boolean>>;
-exportKey(opts?: { label?: string; passphrase?: string }): Promise<CadreResult<string>>;
-importKey(text: string, passphrase?: string): Promise<CadreResult<{ wired: boolean }>>;
-planRemoval(key: string): Promise<CadreResult<OwnerKeyRemovalPlanWords>>;
-remove(key: string, opts?: { revouch?: readonly string[] }): Promise<CadreResult<{ removed: boolean; revouched: number }>>;
-type OwnerKeyRow = { key: string; fingerprint: string; label?: string; heldHere: boolean; trusted: boolean; vouchedBy?: string };
-```
+In `client.owners`: `list`, `add`, `exportKey`, `importKey`, `planRemoval`, `remove`.
 
 - **Calls:** `EdgeNode.listOwnerKeys`, `CadreNode.addOwner`, `EdgeNode.exportOwnerKey`,
   `importOwnerKey`, `planOwnerKeyRemoval`, `removeOwner`.
@@ -473,17 +416,7 @@ The provider is a server that speaks cadre-provider's container API
 ([Provider-hosted nodes](../hosting/provider.md)); cadre-host does not offer that API, and a future
 host that does is used the same way. New model `client.rentals`, over cadre-core's `provider/`.
 
-```ts
-interface RentalsModel {
-	rent(provider: RentalProvider, opts?: { nodeClass?: NodeClass }): Promise<CadreResult<Rental>>;
-	/** Resume a rental the app left unfinished: killed mid-flow, or the node code was late. */
-	finish(provider: RentalProvider, containerId: string): Promise<CadreResult<Rental>>;
-	list(): Promise<CadreResult<Rental[]>>;
-	forget(containerId: string): Promise<CadreResult<void>>;
-	readonly progress: Readable<RentalProgress>;
-}
-type RentalProvider = { client: ProviderClient; id: string; name: string };
-```
+The model is `RentalsModel` (`src/sereus/rentals.ts`).
 
 - **Calls:** `rentNode` and `finishRental`, which choose claim or invitation by whether the party has
   a machine a container could dial ([Provider flow](../hosting/provider.md#provider-flow)).
@@ -513,14 +446,7 @@ type RentalProvider = { client: ProviderClient; id: string; name: string };
 from `cadre.status()`, which the machine list reads often, because it reads the saved start and the
 pending key rotations. `changes.membership` fires on each change of the edge node's status.
 
-```ts
-type Membership =
-	| { state: 'founded' }                       // this app's own cadre
-	| { state: 'joined'; formerPartyId?: string }
-	| { state: 'joining' }
-	| { state: 'removed'; partyId: string; by?: string; formerPartyId?: string }
-	| { state: 'stopped' };
-```
+The states are `Membership` and `MembershipStatus` (`src/join.ts`).
 
 - **From:** `EdgeNodeStatus` and the saved start's `origin`. `removed` comes from the edge node's
   status, which also carries the `CadreRemoval`. The app says so and offers to go back to
@@ -540,28 +466,7 @@ The client reports what cadre-core reports and adds no guess.
 `CadreHost` grows by optional members. `edgeNodeHost` supplies all of them from the `EdgeNode`; an
 app with its own host supplies what it can, and the client answers `not-supported` for the rest.
 
-```ts
-interface CadreHost {
-	// …existing members…
-	/** EdgeNode.identityPeerId: readable before any node starts. */
-	identityPeerId?(): Promise<string>;
-	/** EdgeNode.joinCadre, with a decoded credential. */
-	joinCadre?(credential: JoinCredential, opts: JoinCadreOptions): Promise<JoinCadreResult>;
-	/** Reads EdgeNode.status (a property) and subscribes with onStatus, for the membership state and the join's progress. */
-	status?(): EdgeNodeStatus;
-	onStatus?(listener: (s: EdgeNodeStatus) => void): () => void;
-	/** EdgeNode.unfinishedRemoval, pendingStrandMove, finishStrandMove, dissolveFormerParty, loadSavedStart. */
-	unfinishedRemoval?(): UnfinishedRemoval | null;
-	pendingStrandMove?(): Promise<PendingStrandMove | undefined>;
-	finishStrandMove?(): Promise<StrandMoveReport | undefined>;
-	dissolveFormerParty?(opts?: DissolveFormerPartyOptions): Promise<void>;
-	loadSavedStart?(): Promise<SavedStart | undefined>;
-	/** EdgeNode's owner-key and owner-grant calls. */
-	owners?: Pick<EdgeNode,
-		'listOwnerKeys' | 'exportOwnerKey' | 'importOwnerKey' | 'planOwnerKeyRemoval' | 'removeOwner' |
-		'createOwnerGrant' | 'listOwnerGrants' | 'withdrawOwnerGrant' | 'redeemOwnerGrant'>;
-}
-```
+The members are `CadreHost`'s in `src/sereus/host.ts`; `edgeNodeHost` supplies them all.
 
 - **Cadre invitations, `addOwner`, `invitationReach`, `listPendingPartyKeyRotations`** are
   `CadreNode` methods, reached through `host.node.node` as the client reaches the others; no new
@@ -590,41 +495,11 @@ New `CadreErrorKind` values, each with stable `reason`s for an app's catalog:
 Existing kinds keep their meaning; `not-supported` covers a host without the member a call needs,
 and `not-an-owner` as a reason of `not-supported` covers a device without an enrolled owner key.
 
-## Model summary
-
-| Model | New or existing | Members |
-|---|---|---|
-| `rentals` | new | `signIn`, `rent`, `finish`, `list` |
-| `cadre` | existing | `exportOwnerKey` moves to `owners.exportKey` |
-| `cadreInvites` | new | `reach`, `create`, `list`, `withdraw`, `describe` |
-| `joinRequests` | new | `create`, `read`, `answer` |
-| `join` | new | `join`, `progress`, `pendingMove`, `finishMove`, `dissolveFormer`, `membership`, `firstLaunch` |
-| `owners` | new | key list and lifecycle, grants, `redeemGrant` |
-| client | new | `inspectCredential`, `changes.membership` |
-
-`exportOwnerKey` is removed from `cadre` rather than kept beside `owners.exportKey` (no backwards
-compatibility yet).
-
 ## What the adopter guide gains
 
-When this is built, the [adopter guide](../../packages/cadre-client/docs/adopting.md) gains these sections, in the same form as its
-others (when an app needs it; a show-or-do, call and store table; rules), and its "Not covered yet"
-item goes:
-
-- **First launch and joining** (every app): the first-launch choice; one credential field with
-  `inspectCredential`'s preview; the join screen bound to `join.progress` with cancel; the
-  after-join steps (`next`); the join request to show, with its peer code.
-- **Owners** (an app that lets the person manage the cadre): the owner-key list, export and import,
-  removal behind its plan; grants made, listed and withdrawn; answering a join request.
-- **The cadre screen** gains a row each for cadre invitations (adding a server) and the membership
-  state, with `removed` and an unfinished removal worded.
-- **Renting a node** (an app that offers a provider): sign-in, the rent button bound to the rental
-  progress, unfinished rentals offered on start, each `rent-refused` code worded.
-- **Errors** gains the new kinds and reasons; **the checklist** a line per section.
-- **Examples:** a join screen and an owner-key screen in each framework.
-
-Section 6 of the guide (other apps on this phone) changes to answer with `joinRequests.answer` and
-join with `client.join.join`.
+Built: [Joining, owners and renting](../../packages/cadre-client/docs/joining-and-owners.md), and
+section 6 of the guide answers with `joinRequests.answer` and joins with `client.join.join`. Still
+to add: example screens for joining and owner keys in each framework.
 
 ## Tests
 
@@ -693,18 +568,10 @@ join with `client.join.join`.
   - **The adopter guide:** check its sections against the reference apps' screens, and add examples
     for notices and app links, which have none.
 
-- **Baseline:** the calls, codes and host members named here were checked against cadre-core at
-  sereus `d6e11a01`.
-- **Repository rules:** read `AGENTS.md`. In particular: yarn, tabs, no backwards compatibility,
-  small single-purpose functions, no hand-rolled parsers (the credential finder uses `URL`).
-- **Files likely to change:**
-  - `src/sereus/host.ts`, `src/sereus/edge-host.ts` (host members)
-  - `src/sereus/client.ts` (wiring; `exportOwnerKey` moves)
-  - new `src/sereus/credentials.ts`, `join.ts`, `cadre-invites.ts`, `join-requests.ts`, `owners.ts`
-  - `src/model.ts`, `src/result.ts`
-  - `src/app-link/` (the answer path calls `joinRequests.answer`; `join-response.ts` gains `grant`)
-  - [the adopter guide](../../packages/cadre-client/docs/adopting.md), `README.md`, `examples/` (a join screen per platform)
-  - `docs/cadre/cadre-client.md` (the model: a "Joining a cadre" section, the new limits)
+- **Not built yet:**
+  - example screens for joining and owner keys in each framework;
+  - the integration scenarios under [Tests](#tests) (the unit tests over stand-ins are written);
+  - the person's cadron preferences applied to a cadre invitation's member list.
 - **Adopters:** health (`CadreService.inviteDevice`, `joinCadre`, `membershipWords.ts`,
   `CadreMembership.tsx`, the web's `record.ts` and `JoinScreen.svelte`) and the reference apps'
   join flow (`join-flow.ts`, `web-join.ts`) are the code this replaces; each `WORKAROUND(cadre-client: …)`

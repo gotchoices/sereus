@@ -14,7 +14,12 @@ features in every Sereus app.
 
 | Section | An app needs it when |
 |---|---|
+| [First launch and joining](joining-and-owners.md#first-launch-and-joining) | always: a fresh install asks before it starts, and joins the person's cadre with any code |
 | [3. The cadre screen](#3-the-cadre-screen) | always: the person's machines, adding and removing cadrons, relays, reachability |
+| [Adding a server or a provider node](joining-and-owners.md#adding-a-server-or-a-provider-node) | it lets the person add an always-on machine by invitation |
+| [Answering another app's request](joining-and-owners.md#answering-another-apps-request) | it can hold the person's cadre for other apps |
+| [Owner keys and grants](joining-and-owners.md#owner-keys-and-grants) | it lets the person manage the cadre |
+| [Renting a node](joining-and-owners.md#renting-a-node) | it offers a hosting provider |
 | [4. Invitations](#4-invitations) | it lets the person invite another party into a strand |
 | [5. Notices](#5-notices) | the person should hear of new data while the app is closed |
 | [6. Other Sereus apps on this phone](#6-other-sereus-apps-on-this-phone) | it can share a cadre with other Sereus apps on the same phone |
@@ -269,8 +274,8 @@ React Native, `@serfab/cadre-rn`'s config plugin, `appLinks`).
 | Route an incoming link | both | `parseCadreLink(url)`: `join-request`, `join-response`, `recommended-by`, or null for the app's own links |
 | The owner apps to choose from (iOS) | joining | `installedSereusApps([...KNOWN_SEREUS_APPS, ...extras], ownScheme, canOpenURL)` |
 | Ask an owner app | joining | `new LinkRequestStore(edge.linkRequestSlot())`, `begin(ownerAppName)`, then a join request whose `reply` is the nonce and this app's scheme, opened with `joinRequestLink(text, ownerApp)` |
-| Take the answer | joining | `linkRequests.take(responseText)`: the invitation, or a refusal (`denied`, `no-cadre`, `not-owner`, `already-member`) |
-| Answer a request | owner | decode it, confirm with the person, mint, then `joinResponseLink(reply, response)` |
+| Take the answer | joining | `linkRequests.take(responseText)`: a `grant` (or an older owner app's `invitation`), or a refusal (`denied`, `no-cadre`, `not-owner`, `already-member`); join with `client.join.join(response.grant)` |
+| Answer a request | owner | `client.joinRequests.read(text)`, confirm with the person, `joinRequests.answer(text)`, then `joinResponseLink(reply, { v: 1, nonce, appName, grant })` ([Answering another app's request](joining-and-owners.md#answering-another-apps-request)) |
 | Recommend an app | owner | `new AppRecommendationStore(edge.recommendationSlot())`, `approve({ scheme, appName, partyId })`, then `storePageLink(app, platform, ownScheme)` or `recommendedByLink(app, ownScheme)` |
 | Recognise a recommendation | joining | `recommendedBySchemeFromReferrer(referrer)` (Play install referrer) or a `recommended-by` link |
 
@@ -284,8 +289,6 @@ Rules:
   `KNOWN_SEREUS_APPS` and your extras, never from the link.
 - **A response link that is too long** (`CadreLinkTooLongError`): show the invitation for copying.
 - **An unsolicited answer** (`UnsolicitedJoinResponseError`) is refused; say so and do nothing.
-- Joining with the answer is cadre-core's `EdgeNode.joinCadre` today
-  ([Not covered yet](#not-covered-yet)).
 
 ## 7. The Sereus folder
 
@@ -404,6 +407,8 @@ catalog; `retryable` says whether trying again can help.
 | `invalid-address` | `unparsable`, `no-peer-id` |
 | `not-supported`, `unexpected` | |
 
+Joining, owner keys and renting add their own kinds ([Errors](joining-and-owners.md#errors)).
+
 ## 10. Checklist
 
 - [ ] One `@serfab/cadre-core` in the app (the package is a peer, not a second copy).
@@ -421,16 +426,13 @@ catalog; `retryable` says whether trying again can help.
       once, found entries offered and the answers remembered, settings published only on the
       person's choice, "Stop using the Sereus folder" in the settings.
 - [ ] On a phone: the background runner started, `degraded` shown.
+- [ ] Joining, owners and renting: [their checklist](joining-and-owners.md#checklist).
 - [ ] No node code, invitation link, notifier setting or join response in logs.
 
 ## Not covered yet
 
 Planned, each with a spec that says what this guide gains when it is built:
 
-- **Joining a cadre and the owner keys:** first launch, joining with any credential, cadre
-  invitations, join requests between devices, owner grants and keys, renting a node, membership
-  states ([cadre-client-formation.md](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-formation.md)). Until then, joining is cadre-core's
-  `EdgeNode.joinCadre` ([Several apps in one cadre](https://github.com/gotchoices/sereus/blob/master/docs/cadre/apps.md)).
 - **Member backup and restore** ([cadre-client-member-backup.md](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-member-backup.md)).
 - **The Sereus folder, the rest:** joining a cadre found there, letting other apps join, and the
   NativeScript and web access ([cadre-client-shared-folder.md](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-shared-folder.md)).

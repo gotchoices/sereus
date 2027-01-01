@@ -1,9 +1,10 @@
 # The cadre client
 
 `@serfab/cadre-client` is cadre management for an app, without UI: the machines of the person's
-cadre (their devices and their cadrons, the headless nodes), claiming a cadron by its code, removing one, backing up the owner key,
-relays, whether anybody can reach this device, and which cadrons an invitation names. Usage is in
-the [adopter guide](../../packages/cadre-client/docs/adopting.md); this page is the model behind it.
+cadre (their devices and their cadrons, the headless nodes), claiming a cadron by its code, removing one,
+joining the cadre, owner keys and grants, renting a node, relays, whether anybody can reach this
+device, and which cadrons an invitation names. Usage is in the
+[adopter guide](../../packages/cadre-client/docs/adopting.md); this page is the model behind it.
 
 ## Entry points
 
@@ -62,6 +63,28 @@ which for a node code can be after the call has returned.
 
 A code arriving while the screen is not ready, or while a claim runs, waits in a `nodeCodeInbox`:
 one slot, the latest arrival kept. Listening for the links is the platform's.
+
+## Joining a cadre
+
+cadre-core does the join itself (`EdgeNode.joinCadre`: stop, start in the other party, redeem,
+wire the owner key, move the app's strands, roll back on failure; [An app joins an existing
+cadre](apps.md#an-app-joins-an-existing-cadre)). The client adds what a screen needs around it:
+
+- **Checks before anything stops.** The credential's kind, expiry, and for a targeted invitation
+  the device it names, are checked first, so a wrong code never stops the running node.
+- **One field for every code.** Each Sereus credential starts `sereus-<name>:<version>.`, so the
+  client names any pasted or scanned text before anything acts on it (`inspectCredential`).
+- **Refusals by kind and reason.** cadre-core's errors become stable kinds (`join-refused` with the
+  member's code, `needs-owner-grant`, `former-not-empty`); a retryable refusal keeps the join
+  waiting, and the wait ending at the credential's expiry reads as expired.
+- **An app's join request is answered with an owner grant,** not a machine invitation, because an
+  app's key must be an owner key to record its strands in the cadre
+  ([Owners, managers and hosting](../design/cadre-client-formation.md#owners-managers-and-hosting)).
+  A machine invitation is for servers and provider containers.
+
+Renting a node from a hosting provider goes through the same client (`rentals`): cadre-core's
+`rentNode` chooses claim or invitation, and the client records each container on this device the
+moment the provider creates it, so a rental interrupted by the app being killed is offered again.
 
 ## Removing a machine
 
@@ -214,3 +237,14 @@ with `WORKAROUND(sereus: …)` naming the same feature.
   cap. Revisit when the control schema holds a party-level bootstrap policy.
 - **The list is rewritten after minting.** `createOpenInvitation` takes no list or policy. Revisit
   when it does.
+
+These are accepted for joining and ownership:
+
+- **A join request's answer names no device.** The owner grant that answers it seats whoever
+  redeems it first. Accepted because it is single-use, lasts 15 minutes and is minted only after the
+  person confirms with the requester's peer code in view. Revisit when Sereus apps can use links
+  bound to their signing identity ([Several apps in one cadre](apps.md#limits-and-accepted-tradeoffs)).
+- **Every app's key is a full owner key.** cadre-core has one level of owner. Revisit if it adds a
+  narrower key for an app's own strands (gotchoices/sereus#106).
+- **A cadre invitation names cadre-core's machines, in its order.** The person's cadron preferences
+  are not applied to it, unlike a strand invitation. Revisit when a preferred cadron is left out.

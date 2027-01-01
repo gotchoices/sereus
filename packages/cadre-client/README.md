@@ -1,8 +1,9 @@
 # @serfab/cadre-client
 
 Cadre management for a Sereus app, without UI: the **machines** of the person's cadre (their
-devices and their **cadrons**, the headless nodes), adding and removing them, relays, reachability, which cadrons an invitation names, notices,
-apps on one phone joining one cadre, and the background lifecycle. Every operation returns a result
+devices and their **cadrons**, the headless nodes), adding and removing them, joining the cadre with any
+code, owner keys and grants, renting a node, relays, reachability, which cadrons an invitation names,
+notices, apps on one phone joining one cadre, the Sereus folder, and the background lifecycle. Every operation returns a result
 instead of throwing; each piece of screen state is a store any UI framework binds to.
 
 ## Install
@@ -26,8 +27,8 @@ a sereus clone before a release:
 - **`@serfab/cadre-client/lifecycle`**: `createBackgroundRunner`, hibernating the node in the
   background and resuming it on return.
 - **`@serfab/cadre-client/shared-folder`**: the Sereus folder, where Sereus apps on one device find
-  each other, the person's cadre and published settings. Loads no stack code; platform adapters are
-  not built yet ([design](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-shared-folder.md)).
+  each other, the person's cadre and published settings. Loads no stack code; each platform supplies
+  the folder's access (on React Native, `@serfab/cadre-rn/shared-folder`).
 
 ## Quick start
 
@@ -45,17 +46,17 @@ await client.cadre.claimNode(scanned);
 
 - **[Adopter guide](https://github.com/gotchoices/sereus/blob/master/packages/cadre-client/docs/adopting.md):**
   building an app's Sereus network page, section by section: what to show, which call, which store,
-  the rules, the errors, a checklist.
+  the rules, the errors, a checklist; joining, owner keys and renting in
+  [its second part](https://github.com/gotchoices/sereus/blob/master/packages/cadre-client/docs/joining-and-owners.md).
 - **[Examples](https://github.com/gotchoices/sereus/blob/master/packages/cadre-client/examples/README.md):**
   screens to copy, in React Native, Svelte and NativeScript.
 - **[The cadre client](https://github.com/gotchoices/sereus/blob/master/docs/cadre/cadre-client.md):**
   the model behind it.
-- **Planned, not built:**
-  [cadre formation](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-formation.md)
-  (every way a machine joins a cadre),
+- **Designs:** [cadre formation](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-formation.md)
+  (the reasoning behind joining, owners and renting; built). Planned, not built:
   [member backup](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-member-backup.md),
   [the Sereus folder](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-shared-folder.md)
-  (apps on one device sharing what the person set up once).
+  (the rest: joining a cadre found there, letting other apps join).
 
 ## Rules the package keeps
 
