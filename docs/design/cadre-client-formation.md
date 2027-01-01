@@ -166,14 +166,11 @@ type CredentialPreview =
   `expired`.
 
 **Finding a credential inside a link or a message.** The web app finds a code pasted inside an email
-or a link. The client does this with the platform's `URL` parser and nothing hand-rolled:
-
-- If the text parses as a URL, look in its path segments and query values, each decoded once, for a
-  value that starts with a known prefix.
-- Otherwise split on whitespace and look for a token that starts with one.
-
-The link forms the client itself builds (`app-link`, node-code links) are tried first, through their
-own parsers (`parseCadreLink`, `nodeCodeFromUrl`).
+or a link. Every credential is a `sereus-<name>:<version>.` prefix and a base64url body, so after one
+round of percent-decoding the client takes the prefix and the base64url run after it
+(`findCredential`). That finds one in a link's path or query and in a sentence without parsing the
+URL, which React Native's `URL` does only in part. A node code's body may also hold `.` and `~`, so
+it is found by `nodeCodeFromUrl`, as today.
 
 ## First launch
 

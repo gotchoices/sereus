@@ -20,7 +20,7 @@
  * an outsider may complete the join and still not sync. A machine with a public address
  * and open ports (a server, a rented node) is the case this is for.
  */
-import { actionId, MachineRemovalRefusedError, readOwnerPrivateKey, type CadreNode, type ClaimNodeResult } from '@serfab/cadre-core';
+import { actionId, MachineRemovalRefusedError, type CadreNode, type ClaimNodeResult } from '@serfab/cadre-core';
 import { NOTIFIER_EXTENSION_ID } from '@serfab/cadre-notifier';
 import { toString as uint8ArrayToString } from 'uint8arrays';
 import type {
@@ -42,6 +42,10 @@ import { createNotifierModel } from '../notifier-model.js';
 import { createExtensionNotifierBackend } from './notifier-backend.js';
 import type { Notice, NotifierModel, NotifierView } from '../notifier.js';
 import { actionProgressStore } from '../stores.js';
+import type { CredentialPreview } from '../credential-text.js';
+import type { OwnersModel } from '../owners.js';
+import { createOwners } from './owners.js';
+import { decodeCredential, previewOf } from './credentials.js';
 
 /**
  * Where an address sorts in a detail view: the kinds `ADDRESS_KIND_RANK` orders (reachable from
@@ -103,6 +107,13 @@ export interface CadreClient extends CadreView, ReachabilityView, InvitationsVie
 	notifier: NotifierModel;
 	/** How far what this device was asked to do has got toward the person's other machines. */
 	actions: ActionsModel;
+	/** The cadre's owner keys and the grants that seat new ones. */
+	owners: OwnersModel;
+	/**
+	 * What a pasted or scanned Sereus code is, before anything acts on it: its kind, and for an
+	 * invitation or grant the cadre and machines it names. Works with no node running.
+	 */
+	inspectCredential(text: string): Promise<CadreResult<CredentialPreview>>;
 	changes: {
 		/** This device's notifier registration, how far it has got, a test, or an offer changed. */
 		notifier(onChange: () => void): () => void;
@@ -151,7 +162,7 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 	let claiming = false;
 	let ownMachine: { node: CadreNode; at: number; answers: boolean } | null = null;
 	const { actions, onChange: onActions } = createActions(host.node);
-	const { invitations, onPreferencesChange } = createInvitations({
+	const { invitations, onPreferencesChange, names } = createInvitations({
 		host, actions, controlReadMs, log,
 		machines: async () => { const s = await cadre.status(); return s.ok ? s.value.machines : []; },
 	});
@@ -444,16 +455,6 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 			};
 		}),
 
-		exportOwnerKey: () => cadreAttempt(async () => {
-			// The host's own export (an app keeping the owner key its own way), else the key store's
-			// owner slot (the kits').
-			const key = host.exportOwnerKey
-				? await host.exportOwnerKey()
-				: host.ownerKeyStore ? await readOwnerPrivateKey(host.ownerKeyStore) : undefined;
-			if (!key) throw new CadreFailure('not-supported', 'This device holds no owner key to export.');
-			return key;
-		}),
-
 		detail: peerId => cadreAttempt(async (): Promise<CadronDetail> => {
 			const node = requireNode();
 			// The summary from the same reads the list uses (one of each, falling back to the last
@@ -601,6 +602,14 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 		log,
 	});
 
+	const owners = createOwners({ host, requireNode });
+
+	/** This device's identity: the host's, readable with no node, else the running node's. */
+	async function identityPeerId(): Promise<string | null> {
+		if (host.identityPeerId) return await host.identityPeerId();
+		return host.node.node?.peerId?.toString() ?? null;
+	}
+
 	return {
 		cadre,
 		reachability,
@@ -608,6 +617,17 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 		invitations,
 		notifier,
 		actions,
+		owners,
+		inspectCredential: text => cadreAttempt(async () => {
+			const decoded = decodeCredential(text);
+			const [identity, nameMap, status] = await Promise.all([
+				identityPeerId(), names(), host.node.node ? cadre.status() : Promise.resolve(null),
+			]);
+			return previewOf(decoded, {
+				identityPeerId: identity, partyId: host.node.partyId(), names: nameMap,
+				machines: status?.ok ? status.value.machines : [],
+			});
+		}),
 		changes: {
 			notifier(onChange) {
 				notifierListeners.add(onChange);

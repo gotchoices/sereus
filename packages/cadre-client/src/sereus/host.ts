@@ -7,7 +7,16 @@
  * never constructs one. A host over an edge node is a thin adapter: `node`, `on` and the
  * relay calls map onto it directly.
  */
-import type { CadreNode, CadreNodeEvents, KeyStore } from '@serfab/cadre-core';
+import type { CadreNode, CadreNodeEvents, KeyStore, StrandMoveReport } from '@serfab/cadre-core';
+import type {
+	DissolveFormerPartyOptions, EdgeNode, EdgeNodeStatus, JoinCadreOptions, JoinCadreResult, JoinCredential,
+	PendingStrandMove, SavedStart, UnfinishedRemoval,
+} from '@serfab/cadre-core/edge-node';
+
+/** The edge node's owner-key and owner-grant calls, taken whole: an app has them all or none. */
+export type CadreHostOwners = Pick<EdgeNode,
+	'listOwnerKeys' | 'exportOwnerKey' | 'importOwnerKey' | 'planOwnerKeyRemoval' | 'removeOwner' |
+	'createOwnerGrant' | 'listOwnerGrants' | 'withdrawOwnerGrant' | 'redeemOwnerGrant'>;
 
 export interface CadreNodeHost {
 	/** The running node, or null while stopped or starting. */
@@ -59,4 +68,20 @@ export interface CadreHost {
 	 * `ownerKeyStore`; null when there is none to export. Never log what it returns.
 	 */
 	exportOwnerKey?: () => Promise<string | null>;
+
+	// ── Joining and ownership: optional, each over the EdgeNode call of the same name. `edgeNodeHost`
+	// supplies them all; without one, the client answers `not-supported` for what needs it. ──
+
+	/** This device's identity, readable with no node running. */
+	identityPeerId?(): Promise<string>;
+	joinCadre?(credential: JoinCredential, opts: JoinCadreOptions): Promise<JoinCadreResult>;
+	/** The edge node's status now (`EdgeNode.status`). */
+	status?(): EdgeNodeStatus;
+	onStatus?(listener: (status: EdgeNodeStatus) => void): () => void;
+	unfinishedRemoval?(): UnfinishedRemoval | null;
+	pendingStrandMove?(): Promise<PendingStrandMove | undefined>;
+	finishStrandMove?(): Promise<StrandMoveReport | undefined>;
+	dissolveFormerParty?(opts?: DissolveFormerPartyOptions): Promise<void>;
+	loadSavedStart?(): Promise<SavedStart | undefined>;
+	owners?: CadreHostOwners;
 }

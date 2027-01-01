@@ -39,13 +39,40 @@ export type CadreErrorKind =
 	| 'not-found'
 	/** The Sereus folder cannot be used. `reason`: `no-access` (never picked), `lost`, `reconnect` (the web asks again), `write-failed`. */
 	| 'folder-unavailable'
+	/**
+	 * Text that is not a credential this call takes. `reason`: `not-a-credential`, `wrong-kind` (the
+	 * kind found is in the message), `newer-version`, `damaged`, `expired`, `other-device`,
+	 * `this-device`, `wrong-passphrase`, `passphrase-required`, `cost-too-high`, `other-party`.
+	 */
+	| 'invalid-credential'
+	/** Joining: a machine of the cadre answered and refused. `reason`: its final code, or `reply-invalid`. */
+	| 'join-refused'
+	/** Joining: no machine of the cadre answered. */
+	| 'join-unreachable'
+	/** Joining was cancelled; the app is back in the party it left. */
+	| 'join-cancelled'
+	/** This app's own cadre records strands, and recording them in the other needs an owner grant, not an invitation. */
+	| 'needs-owner-grant'
+	/** The party this app left still has a strand move to finish. */
+	| 'move-pending'
+	/** The party this app left holds what the joined one lacks; `cause` lists it. */
+	| 'former-not-empty'
+	/** An owner-key or owner-grant call was refused. `reason`: `alone`, `not-an-owner`, `unknown`, `last-owner`, `self`, `slot-occupied`. */
+	| 'owner-refused'
+	/** Renting a node: `reason` is `RentNodeError`'s code, or `failed` (the provider's join failed). */
+	| 'rent-refused'
+	/** A hosting provider refused: `reason` is its error code, or `sign-in`. */
+	| 'provider-error'
 	/** Anything else. */
 	| 'unexpected';
 
 const KINDS: Record<CadreErrorKind, true> = {
 	'unreachable': true, 'unavailable': true, 'invalid-node-code': true, 'node-unreachable': true,
 	'claim-refused': true, 'claim-failed': true, 'removal-refused': true, 'invalid-address': true, 'not-supported': true,
-	'invalid-notifier': true, 'notifier-unreachable': true, 'not-found': true, 'folder-unavailable': true, 'unexpected': true,
+	'invalid-notifier': true, 'notifier-unreachable': true, 'not-found': true, 'folder-unavailable': true,
+	'invalid-credential': true, 'join-refused': true, 'join-unreachable': true, 'join-cancelled': true, 'needs-owner-grant': true,
+	'move-pending': true, 'former-not-empty': true, 'owner-refused': true, 'rent-refused': true, 'provider-error': true,
+	'unexpected': true,
 };
 /** Every kind, for catalogs and tools that must cover them all. */
 export const CADRE_ERROR_KINDS = Object.keys(KINDS) as readonly CadreErrorKind[];
@@ -62,7 +89,7 @@ export interface CadreError {
 
 export type CadreResult<T> = { ok: true; value: T } | { ok: false; error: CadreError };
 
-const RETRYABLE: ReadonlySet<CadreErrorKind> = new Set<CadreErrorKind>(['unreachable', 'unavailable', 'node-unreachable', 'claim-failed', 'notifier-unreachable']);
+const RETRYABLE: ReadonlySet<CadreErrorKind> = new Set<CadreErrorKind>(['unreachable', 'unavailable', 'node-unreachable', 'claim-failed', 'notifier-unreachable', 'join-unreachable']);
 
 export function cadreOk<T>(value: T): CadreResult<T>;
 export function cadreOk(): CadreResult<void>;

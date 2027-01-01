@@ -70,6 +70,8 @@ export function createInvitations({ host, machines, actions, controlReadMs, log 
 	invitations: InvitationsModel;
 	/** The person's cadron preferences changed. */
 	onPreferencesChange(listener: () => void): () => void;
+	/** The person's names for their machines, by peer id. */
+	names(): Promise<Record<string, string>>;
 } {
 	const listeners = new Set<() => void>();
 	const changed = () => { for (const l of [...listeners]) l(); };
@@ -209,6 +211,7 @@ export function createInvitations({ host, machines, actions, controlReadMs, log 
 
 	return {
 		invitations,
+		names: async () => (await loadPrefs()).names,
 		onPreferencesChange(listener) {
 			listeners.add(listener);
 			return () => { listeners.delete(listener); };

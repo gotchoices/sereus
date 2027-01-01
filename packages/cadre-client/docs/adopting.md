@@ -156,7 +156,7 @@ subscribes and polls only while something is subscribed.
 | Whether an added cadron has received the cadre's settings yet | `actionId` from `claimNode` or `connectNode` | `actionProgressStore(client, actionId)`: `reached` is `held` |
 | A seed for a node not created yet | `cadre.createSeed()` (authorizes nothing) | |
 | Remove a machine | `cadre.planRemoval(peerId)` for the confirmation, then `cadre.removeMachine(peerId)` | `client.changes.removed(peerId => …)` |
-| Back up the owner key (behind a confirmed, private reveal) | `cadre.exportOwnerKey()` | |
+| Back up the owner key (behind a confirmed, private reveal) | `owners.exportKey({ label?, passphrase? })`: the kit's export text, locked with a passphrase when given | |
 | Show one machine in full (a detail view, loaded when opened) | `cadre.detail(peerId)`: its addresses and their reach, how it came in, live connections, what it announced (software, whether it relays), the strands it serves | re-read on `client.changes.cadre` while open |
 | Relays | `client.relays.get()` / `set(addrs)` | |
 | Whether anybody can reach this device | `client.reachability.get()` | `reachabilityStore(client)` |

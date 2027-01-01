@@ -162,11 +162,6 @@ export interface CadreModel {
 	 */
 	removeMachine(peerId: string): Promise<CadreResult<RemovalOutcome>>;
 	/**
-	 * The owner key's private half, for an offline backup. It is the secret that controls
-	 * the cadre: only behind an explicit, confirmed action, and never logged.
-	 */
-	exportOwnerKey(): Promise<CadreResult<string>>;
-	/**
 	 * Everything this device knows about one cadron, for a detail view opened on demand: more
 	 * reads than `status()` (one per strand of the party), so not for a list. Optional, so an
 	 * implementation without it (a mock, an older client) still satisfies the model; a screen

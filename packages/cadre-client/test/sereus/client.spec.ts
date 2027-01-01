@@ -246,10 +246,6 @@ describe('the claim preview and the owner key', () => {
 		expect(r.ok && { partyId: r.value.partyId, ownerFingerprint: r.value.ownerFingerprint }).toEqual({ partyId: 'party', ownerFingerprint: 'OwnerKey' });
 	});
 
-	it("exports through the host's own hook when it has one", async () => {
-		const client = createCadreClient(fakeHost({ host: { exportOwnerKey: async () => 'private-half' } }));
-		expect(await client.cadre.exportOwnerKey()).toEqual({ ok: true, value: 'private-half' });
-	});
 });
 
 describe('cadron preferences', () => {

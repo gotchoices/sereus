@@ -45,6 +45,16 @@ export function edgeNodeHost(edge: EdgeNode, opts: EdgeNodeHostOptions = {}): Ca
 	return {
 		ownerKeyStore: opts.ownerKeyStore,
 		preferences: opts.preferences,
+		identityPeerId: () => edge.identityPeerId(),
+		joinCadre: (credential, joinOpts) => edge.joinCadre(credential, joinOpts),
+		status: () => edge.status,
+		onStatus: listener => edge.onStatus(listener),
+		unfinishedRemoval: () => edge.unfinishedRemoval,
+		pendingStrandMove: () => edge.pendingStrandMove(),
+		finishStrandMove: () => edge.finishStrandMove(),
+		dissolveFormerParty: dissolveOpts => edge.dissolveFormerParty(dissolveOpts),
+		loadSavedStart: () => edge.loadSavedStart(),
+		owners: edge,
 		node: {
 			get node() { return edge.node; },
 			on: (event, handler) => edge.on(event, handler),
