@@ -127,9 +127,10 @@ export function useLinkRequest(
 			console.info(`[use-link-request] ${response.appName} answered ${response.refused}`);
 			return { kind: 'refused', refusal: response.refused, appName: response.appName };
 		}
-		console.info(`[use-link-request] ${response.appName} answered with an invitation`);
+		const credential = 'grant' in response ? response.grant : response.invitation;
+		console.info(`[use-link-request] ${response.appName} answered with ${'grant' in response ? 'an owner grant' : 'an invitation'}`);
 		try {
-			await joinExistingCadre(response.invitation);
+			await joinExistingCadre(credential);
 			return { kind: 'joined' };
 		} catch (err) {
 			console.warn('[use-link-request] joining with the answer failed:', err);

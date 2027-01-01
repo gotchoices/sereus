@@ -208,7 +208,7 @@ interface CadreInvitesModel {
 	list(): Promise<CadreResult<IssuedInviteStatus[]>>;
 	withdraw(key: string): Promise<CadreResult<boolean>>;
 	/** The same words `invitations.describe` gives a strand invitation: machines, addresses, expiry, QR size. */
-	describe(text: string, link?: string): Promise<CadreResult<InvitationText>>;
+	describe(text: string): Promise<CadreResult<InvitationText>>;
 }
 type InviteReach = 'anywhere' | 'local-network' | 'issuer-only';
 type IssuedInvite = { text: string; key: string; reach: InviteReach; targeted: string | null; expiresAt: number };
@@ -227,11 +227,11 @@ type IssuedInviteStatus = { key: string; targeted: string | null; expiresAt: num
 - **Reach in words.** `issuer-only` is the warning the person needs most: the new device can join
   only while this one is reachable, which for a phone means never once it is closed. The screen
   offers to add a cadron instead, as `readiness` does with `no-cadron` for strand invitations.
-- **The member list is the client's, as for strand invitations.** The bundle's `members` are unsigned
-  dial hints ([The bundle](../cadre/membership.md#the-bundle)), so `create` reorders and
-  trims them with the same planner and the person's cadron preferences (`planBootstrap`), capped at
-  `CADRE_INVITATION_MAX_ADDRS`. Mark the site `WORKAROUND(sereus: cadre invitation bootstrap policy)`;
-  revisit when `createCadreInvitation` takes a list or a policy.
+- **The member list is cadre-core's order for now.** The bundle's `members` are unsigned dial hints
+  ([The bundle](../cadre/membership.md#the-bundle)), so the client could reorder and trim them with
+  the person's cadron preferences (`planBootstrap`), as it does for strand invitations. Not built:
+  cadre-core already puts the most reachable machine first. Revisit when a person's preferred
+  cadron is left out of an invitation, or when `createCadreInvitation` takes a list or a policy.
 - **No progress record.** cadre-core keeps no action for an invitation's redemption on the issuing
   side. The new machine appears in `cadreStore` when its row replicates, so the issuing screen
   watches the machine list for a new peer id (the targeted one when there is one).

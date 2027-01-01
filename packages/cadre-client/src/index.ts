@@ -10,6 +10,7 @@ export * from './node-code-text.js';
 export * from './credential-text.js';
 export * from './owners.js';
 export * from './join.js';
+export * from './cadre-invites.js';
 export * from './inbox.js';
 export * from './address.js';
 export * from './bootstrap.js';

@@ -42,7 +42,7 @@ export type CadreErrorKind =
 	/**
 	 * Text that is not a credential this call takes. `reason`: `not-a-credential`, `wrong-kind` (the
 	 * kind found is in the message), `newer-version`, `damaged`, `expired`, `other-device`,
-	 * `this-device`, `wrong-passphrase`, `passphrase-required`, `cost-too-high`, `other-party`.
+	 * `this-device`, `already-member`, `wrong-passphrase`, `passphrase-required`, `cost-too-high`.
 	 */
 	| 'invalid-credential'
 	/** Joining: a machine of the cadre answered and refused. `reason`: its final code, or `reply-invalid`. */

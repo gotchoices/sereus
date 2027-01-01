@@ -46,6 +46,8 @@ import type { CredentialPreview } from '../credential-text.js';
 import type { OwnersModel } from '../owners.js';
 import { createOwners } from './owners.js';
 import { createJoin } from './join.js';
+import { createCadreInvites, createJoinRequests } from './cadre-invites.js';
+import type { CadreInvitesModel, JoinRequestsModel } from '../cadre-invites.js';
 import type { JoinModel } from '../join.js';
 import { decodeCredential, previewOf } from './credentials.js';
 
@@ -113,6 +115,10 @@ export interface CadreClient extends CadreView, ReachabilityView, InvitationsVie
 	owners: OwnersModel;
 	/** Joining the person's cadre with an invitation or an owner grant, and where this device stands. */
 	join: JoinModel;
+	/** Adding a server or a provider container to the cadre with an invitation. */
+	cadreInvites: CadreInvitesModel;
+	/** A new app's request to join, shown on its device and answered with an owner grant on an owner device. */
+	joinRequests: JoinRequestsModel;
 	/**
 	 * What a pasted or scanned Sereus code is, before anything acts on it: its kind, and for an
 	 * invitation or grant the cadre and machines it names. Works with no node running.
@@ -610,6 +616,9 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 
 	const owners = createOwners({ host, requireNode });
 	const join = createJoin({ host, owners, identityPeerId: () => identityPeerId(), names });
+	const machineList = async () => { const s = await cadre.status(); return s.ok ? s.value.machines : []; };
+	const cadreInvites = createCadreInvites({ requireNode, names, machines: machineList });
+	const joinRequests = createJoinRequests({ owners, identityPeerId: () => identityPeerId(), machines: () => (host.node.node ? machineList() : Promise.resolve([])) });
 
 	/** This device's identity: the host's, readable with no node, else the running node's. */
 	async function identityPeerId(): Promise<string | null> {
@@ -626,6 +635,8 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 		actions,
 		owners,
 		join,
+		cadreInvites,
+		joinRequests,
 		inspectCredential: text => cadreAttempt(async () => {
 			const decoded = decodeCredential(text);
 			const [identity, nameMap, status] = await Promise.all([

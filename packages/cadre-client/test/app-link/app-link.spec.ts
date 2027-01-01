@@ -85,3 +85,13 @@ describe('LinkRequestStore', () => {
 		expect((await store.begin(null)).nonce).not.toBe(open.nonce);
 	});
 });
+
+describe('join response with an owner grant', () => {
+	it('round-trips a grant, and refuses one that is not a grant', async () => {
+		const { decodeCadreJoinResponse } = await import('../../src/app-link/join-response.js');
+		const granted: CadreJoinResponse = { v: 1, nonce: 'n', appName: 'Owner', grant: 'sereus-owner-grant:1.abc' };
+		expect(decodeCadreJoinResponse(encodeCadreJoinResponse(granted))).toEqual(granted);
+		expect(() => encodeCadreJoinResponse({ v: 1, nonce: 'n', appName: 'Owner', grant: 'sereus-invite:1.abc' })).toThrow(/grant must start/);
+		expect(() => encodeCadreJoinResponse({ v: 1, nonce: 'n', appName: 'Owner', grant: 'sereus-owner-grant:1.a', invitation: 'sereus-invite:1.b' } as never)).toThrow(/exactly one/);
+	});
+});
