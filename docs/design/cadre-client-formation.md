@@ -216,6 +216,10 @@ type IssuedInvite = { text: string; key: string; reach: InviteReach; targeted: s
 type IssuedInviteStatus = { key: string; targeted: string | null; expiresAt: number; state: 'live' | 'withdrawn' | 'expired' | 'used'; usesRecorded: number; uses: number };
 ```
 
+- **Open by default.** `create()` with no `peerId` mints an invitation any machine may redeem:
+  one use, cadre-core's 24-hour default (`CADRE_INVITATION_DEFAULT_TTL_MS`). The screen does not ask
+  for a peer id, because a new server or container usually has none to show yet. `peerId` is there
+  for a caller that knows the machine; cadre-core supports it already.
 - **Calls:** `CadreNode.invitationReach`, `createCadreInvitation`, `listCadreInvitations`,
   `withdrawCadreInvitation`. `state` is derived from `CadreInviteStatus` (`live`, `withdrawn`,
   `usesRecorded`) and the row's expiry and use count.
@@ -288,6 +292,11 @@ app and its peer code, which the person compares with what B shows.
 
 The request is not secret and its `appName` is unverified; the screen shows the name as the request
 states it ("calls itself Chat") beside the peer code.
+
+**The join is between machines.** Each app runs its own node, so the requesting app's node is the
+machine that joins. `appName` is only a label that helps the person recognise the request, and the
+client keeps no record of it: the new machine appears in the machine list by its own name and peer
+id, and the grant appears in `owners.listGrants` as redeemed.
 
 ## Joining
 
@@ -363,6 +372,15 @@ left.
 | `StrandsNeedOwnerJoinError` | `needs-owner-grant`: this app's own cadre records strands, and recording them in yours needs an owner key |
 | aborted by `signal` | `join-cancelled` |
 | the start or stop failed | `unavailable` |
+
+**Retryable codes never end the join.** On `issuer-unknown`, `busy`, `conflict`, `internal` and
+`control-data-unreachable` (`OWNER_GRANT_REJECTION_RETRYABLE` and its invitation counterpart),
+cadre-core tries the next machine, then the next pass, and the screen shows `waiting` /
+`member-not-ready` with the code in that machine's outcome. The wait ends only at a final code, at
+cancellation, or at the credential's expiry, which cadre-core reports as `invite-spent` or
+`grant-spent`. The client maps a `*-spent` to `invalid-credential` / `expired` when the
+credential's expiry has passed by this device's clock, the test cadre-core applied, so the screen
+says the same thing as check 4.
 
 **A join by machine invitation succeeds with `asOwner: false`,** and the outcome's `next` then
 includes `needs-ownership`: the app can show and replicate the cadre, and cannot found or join a
@@ -451,17 +469,43 @@ type OwnerKeyRow = { key: string; fingerprint: string; label?: string; heldHere:
 
 ## Renting a node
 
-`client.cadre.rentNode(provider, opts)` over cadre-core's `rentNode`, which chooses claim or
-invitation by whether the party has an always-on member a container could dial
-([Provider flow](../hosting/provider.md#provider-flow)).
+Renting asks a hosting provider to start a container node for the person and joins it to the cadre.
+The provider is a server that speaks cadre-provider's container API
+([Provider-hosted nodes](../hosting/provider.md)); cadre-host does not offer that API, and a future
+host that does is used the same way. New model `client.rentals`, over cadre-core's `provider/`.
 
-- `provider` is the app's `ProviderClient` (cadre-core's provider client, configured by the app with
-  the provider's URL and credentials); the client does not know providers.
-- Progress is `RentNodeStep`, through the same progress store contract (`creating`,
-  `waiting-for-code`, `claiming`, `inviting`, `done`).
-- The claim path returns `claim.actionId`, so `actionProgressStore` follows the new cadron as for
-  `claimNode`.
-- Optional: an app that offers no provider leaves it out, and the host needs nothing new.
+```ts
+interface RentalsModel {
+	/** Sign in to a provider; the tokens go to the slot the app's platform supplies. */
+	signIn(provider: ProviderDescriptor, opts: { openAuthSession: OpenAuthSession }): Promise<CadreResult<'signed-in' | 'cancelled'>>;
+	rent(client: ProviderClient, opts?: { signal?: AbortSignal }): Promise<CadreResult<Rental>>;
+	/** Resume a rental the app left unfinished: killed mid-flow, or the node code was late. */
+	finish(client: ProviderClient, containerId: string): Promise<CadreResult<Rental>>;
+	list(): Promise<CadreResult<Rental[]>>;
+	readonly progress: RentalProgressView;
+}
+```
+
+- **Calls:** `rentNode` and `finishRental`, which choose claim or invitation by whether the party has
+  a machine a container could dial ([Provider flow](../hosting/provider.md#provider-flow)); the
+  provider sign-in (`createPkce`, `authorizationUrl`, `exchangeAuthorizationCode`).
+- **Progress** is `RentNodeStep` through the same progress-store contract (`creating`,
+  `waiting-for-code`, `claiming`, `inviting`, `done`). The claim path returns `claim.actionId`, so
+  `actionProgressStore` follows the new cadron as for `claimNode`.
+- **The rental record.** `rent` wraps the provider client so each container is recorded, per party,
+  the moment the provider creates it, and marked finished when `rentNode` returns. An app killed
+  in between finds the rental in `list()` unfinished and offers `finish`. The record is this device's
+  bookkeeping, not control data.
+- **Errors:** `RentNodeError` maps to `rent-refused` with its code (`not-an-owner`,
+  `node-not-ready`, `container-gone`, `claimed-by-another`, `not-a-rental`); `node-not-ready` is
+  retryable through `finish`. A failed invitation join (`RentalFailed`) carries the provider's
+  error and `retryable`; the screen offers to delete the container and rent again.
+  `ProviderApiError` and `ProviderAuthError` map to `provider-error` with the provider's code.
+- **What the platform supplies:** the browser for sign-in (`openAuthSession`) and a secure slot for
+  the tokens. Everything else is platform-neutral.
+- **Where the account comes from:** the person signs in, or the app imports a `hosting` entry from
+  the Sereus folder ([cadre-client-shared-folder.md](cadre-client-shared-folder.md)).
+- Optional: an app that offers no provider never calls it, and the host needs nothing new.
 
 ## Membership states
 
@@ -502,7 +546,7 @@ interface CadreHost {
 	identityPeerId?(): Promise<string>;
 	/** EdgeNode.joinCadre, with a decoded credential. */
 	joinCadre?(credential: JoinCredential, opts: JoinCadreOptions): Promise<JoinCadreResult>;
-	/** EdgeNode.status and onStatus, for the membership state and the join's progress. */
+	/** Reads EdgeNode.status (a property) and subscribes with onStatus, for the membership state and the join's progress. */
 	status?(): EdgeNodeStatus;
 	onStatus?(listener: (s: EdgeNodeStatus) => void): () => void;
 	/** EdgeNode.unfinishedRemoval, pendingStrandMove, finishStrandMove, dissolveFormerParty, loadSavedStart. */
@@ -539,6 +583,8 @@ New `CadreErrorKind` values, each with stable `reason`s for an app's catalog:
 | `needs-owner-grant` | — | no |
 | `move-pending`, `former-not-empty` | — (the items are in `cause`) | no |
 | `owner-refused` | `alone`, `not-an-owner`, `unknown`, `last-owner`, `self`, `slot-occupied` | `alone` only |
+| `rent-refused` | `RentNodeError`'s code, or `failed` with the provider's error | `node-not-ready`, or as the provider says |
+| `provider-error` | the provider's error code, or `sign-in` | as the provider says |
 
 Existing kinds keep their meaning; `not-supported` covers a host without the member a call needs,
 and `not-an-owner` as a reason of `not-supported` covers a device without an enrolled owner key.
@@ -547,7 +593,8 @@ and `not-an-owner` as a reason of `not-supported` covers a device without an enr
 
 | Model | New or existing | Members |
 |---|---|---|
-| `cadre` | existing | adds `rentNode`; `status` adds `membership`, `unfinishedRemoval`, `pendingKeyRotations`; `exportOwnerKey` moves to `owners.exportKey` |
+| `rentals` | new | `signIn`, `rent`, `finish`, `list` |
+| `cadre` | existing | `status` adds `membership`, `unfinishedRemoval`, `pendingKeyRotations`; `exportOwnerKey` moves to `owners.exportKey` |
 | `cadreInvites` | new | `reach`, `create`, `list`, `withdraw`, `describe` |
 | `joinRequests` | new | `create`, `read`, `answer` |
 | `join` | new | `join`, `progress`, `pendingMove`, `finishMove`, `dissolveFormer` |
@@ -568,8 +615,10 @@ item goes:
   after-join steps (`next`); the join request to show, with its peer code.
 - **Owners** (an app that lets the person manage the cadre): the owner-key list, export and import,
   removal behind its plan; grants made, listed and withdrawn; answering a join request.
-- **The cadre screen** gains a row each for cadre invitations (adding a server), renting a node, and
-  the membership state, with `removed` and an unfinished removal worded.
+- **The cadre screen** gains a row each for cadre invitations (adding a server) and the membership
+  state, with `removed` and an unfinished removal worded.
+- **Renting a node** (an app that offers a provider): sign-in, the rent button bound to the rental
+  progress, unfinished rentals offered on start, each `rent-refused` code worded.
 - **Errors** gains the new kinds and reasons; **the checklist** a line per section.
 - **Examples:** a join screen and an owner-key screen in each framework.
 
@@ -590,6 +639,11 @@ join with `client.join.join`.
   a join response with a `grant` round-trips through `LinkRequestStore.take`.
 - **Owners:** each refusal code; `createGrant` refuses `expiresInMs: null` without `backup`;
   `exportKey` returns the kit's text, plain and locked.
+- **Rentals, fake provider client:** a container recorded at create and marked finished on return;
+  an unfinished one listed after a restart and finished by `finish`; each `RentNodeError` code and a
+  failed invitation join mapped.
+- **Joining, retryable codes:** a retryable refusal shows `waiting` / `member-not-ready` and never ends
+  the join; a `*-spent` after the credential's expiry maps to `expired`.
 - **Integration (`packages/integration-tests`, real nodes):**
   1. Owner phone plus a cadron.
   2. A second phone shows a join request; the owner answers it with a grant; the second phone joins,
@@ -599,6 +653,13 @@ join with `client.join.join`.
      (`needs-owner-grant`), joins with an owner grant, its strand moves, its former party dissolves.
 
 ## Limits and accepted tradeoffs
+
+- **A machine whose control data forked cannot answer joins.** A machine that wrote control data
+  while cut off from the rest of the cadre can hold a different history of a table; after it
+  reconnects its writes fail, and a redemption is a write. Its refusals are retryable, so a join
+  waits for another machine, and with no other machine it waits until the credential expires.
+  Accepted because the fix is fork healing in Optimystic; revisit when cadre-core's ticket
+  `forked-control-collection-sync-livelocks` closes.
 
 - **Every app's key is a full cadre owner key.** cadre-core has one level of owner, so an app that
   only needs to record its own strands can also admit and remove machines, add and remove owner keys
@@ -615,24 +676,6 @@ join with `client.join.join`.
   [Several apps in one cadre](../cadre/apps.md#limits-and-accepted-tradeoffs), when Sereus
   apps can use links bound to their signing identity.
 
-## Open questions
-
-1. Should `cadreInvites.create` default to targeted, with an open invitation a separate, explicit
-   call? The targeted flow is the stack's default, and an open one is a bearer credential for 24
-   hours.
-2. Should the client remember the join requests it answered, so the issuing screen can show "Chat on the
-   tablet joined" by peer id? cadre-core records the usage; the name is only in the request.
-3. Is `rentNode` worth wrapping before an app offers a provider? It costs nothing in the host, so the
-   cost is only the model surface.
-4. **Before implementing, check against current cadre-core:**
-   - the flow table, including what is left out (strand formation, the client-node role, a phone
-     receiving a seed);
-   - the join's checks, progress, errors and `next` steps;
-   - the host shape (one `owners` member, all new members optional);
-   - the error kinds and their reasons;
-   - `firstLaunch`, which the Sereus folder's `cadres` entries now also feed
-     ([cadre-client-shared-folder.md](cadre-client-shared-folder.md)).
-
 ## Implementation notes
 
 - **Also in the first cadre-client release built from these designs:**
@@ -648,9 +691,17 @@ join with `client.join.join`.
     - update `docs/cadre/cadre-client.md` and the adopter guide where they name the renamed calls.
   - **The adopter guide:** check its sections against the reference apps' screens, and add examples
     for notices and app links, which have none.
+  - **Renting moves out of cadre-rn** (`src/provider/`), which imports nothing from React Native:
+    - `signInWithProvider` moves to cadre-client, taking `openAuthSession` and a tokens slot;
+      cadre-rn keeps only the secure-store slot (`providerTokensSlot`);
+    - `rentalStore` moves, over a `DurableSlot` per party instead of cadre-rn's key-value store;
+    - the reference app's `recordingClient` and its rental words (`src/rentals.ts`) move to
+      cadre-client and `examples/shared/`;
+    - cadre-rn's `./provider` subpath then exports the slot alone, and the reference app and the
+      web reference app (ticket `feat-reference-app-web-rents-a-provider-node`) use cadre-client's.
 
-- **Baseline:** the calls named here were checked at sereus `ae3de952`. Confirm against current
-  master before starting.
+- **Baseline:** the calls, codes and host members named here were checked against cadre-core at
+  sereus `d6e11a01`.
 - **Repository rules:** read `AGENTS.md`. In particular: yarn, tabs, no backwards compatibility,
   small single-purpose functions, no hand-rolled parsers (the credential finder uses `URL`).
 - **Files likely to change:**
