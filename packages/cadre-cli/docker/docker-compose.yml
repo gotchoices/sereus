@@ -41,7 +41,7 @@ services:
       - CADRE_ENABLE_RELAY=${CADRE_ENABLE_RELAY:-}
 
       # Hibernation
-      - CADRE_HIBERNATION_ENABLED=${CADRE_HIBERNATION_ENABLED:-true}
+      - CADRE_HIBERNATION_ENABLED=${CADRE_HIBERNATION_ENABLED:-false}
       - CADRE_LATENCY_HINT=${CADRE_LATENCY_HINT:-interactive}
       
       # Strand filtering (optional)
