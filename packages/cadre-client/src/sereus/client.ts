@@ -45,6 +45,8 @@ import { actionProgressStore } from '../stores.js';
 import type { CredentialPreview } from '../credential-text.js';
 import type { OwnersModel } from '../owners.js';
 import { createOwners } from './owners.js';
+import { createJoin } from './join.js';
+import type { JoinModel } from '../join.js';
 import { decodeCredential, previewOf } from './credentials.js';
 
 /**
@@ -109,6 +111,8 @@ export interface CadreClient extends CadreView, ReachabilityView, InvitationsVie
 	actions: ActionsModel;
 	/** The cadre's owner keys and the grants that seat new ones. */
 	owners: OwnersModel;
+	/** Joining the person's cadre with an invitation or an owner grant, and where this device stands. */
+	join: JoinModel;
 	/**
 	 * What a pasted or scanned Sereus code is, before anything acts on it: its kind, and for an
 	 * invitation or grant the cadre and machines it names. Works with no node running.
@@ -127,6 +131,8 @@ export interface CadreClient extends CadreView, ReachabilityView, InvitationsVie
 		 * subscribed `cadreStore`). For per-cadron state an app keeps, such as saved addresses.
 		 */
 		removed(onRemoved: (peerId: string) => void): () => void;
+		/** This device's membership changed: started, joining, joined, removed, stopped. */
+		membership(onChange: () => void): () => void;
 		/** The control network connected or dropped: the machine list may have changed. */
 		cadre(onChange: () => void): () => void;
 		/** This device's addresses changed, its node restarted, or the control network connected or dropped. */
@@ -603,6 +609,7 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 	});
 
 	const owners = createOwners({ host, requireNode });
+	const join = createJoin({ host, owners, identityPeerId: () => identityPeerId(), names });
 
 	/** This device's identity: the host's, readable with no node, else the running node's. */
 	async function identityPeerId(): Promise<string | null> {
@@ -618,6 +625,7 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 		notifier,
 		actions,
 		owners,
+		join,
 		inspectCredential: text => cadreAttempt(async () => {
 			const decoded = decodeCredential(text);
 			const [identity, nameMap, status] = await Promise.all([
@@ -634,6 +642,7 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 				return () => { notifierListeners.delete(onChange); };
 			},
 			actions: onActions,
+			membership: onChange => host.onStatus?.(() => onChange()) ?? (() => {}),
 			cadre: onChange => {
 				const offControl = onControl(onChange);
 				const offPeers = onPeers(onChange); // `connected` in the machine list

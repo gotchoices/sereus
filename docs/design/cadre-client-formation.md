@@ -143,7 +143,8 @@ recognises every Sereus text by its prefix and says what it is before anything a
 
 ### `inspectCredential(text)`
 
-In `@serfab/cadre-client/sereus`, beside `inspectNodeCode`, because the decoders are cadre-core's.
+A client method, `client.inspectCredential(text)`, because the preview needs this device's identity,
+party and machine names; it works with no node running. The decoders are cadre-core's.
 Returns `CadreResult<CredentialPreview>`:
 
 ```ts
@@ -179,9 +180,10 @@ starts a node: a new cadre, or join one the person already has. A node founded f
 out of its party leaves a party to dissolve, which the React Native reference app avoids by asking
 first ([Joining an existing cadre](../platforms/reference-apps.md#joining-an-existing-cadre)).
 
-- **`firstLaunch(edge)`** returns `{ needsChoice: boolean; identityPeerId: string; recommendedBy?: KnownApp }`.
-  `needsChoice` is true when there is no saved start. `recommendedBy` comes from the app-link hints
-  already parsed ([Recommending another app](../cadre/apps.md#recommending-another-app)).
+- **`client.join.firstLaunch()`** returns `{ needsChoice: boolean; identityPeerId: string }`.
+  `needsChoice` is true when there is no saved start. An app that another app recommended reads the
+  hint from app-link's `AppRecommendationStore`, as today
+  ([Recommending another app](../cadre/apps.md#recommending-another-app)).
   The Sereus folder adds the person's cadre, with a hosting invitation when an owner app left
   one ([Joining the person's cadre](cadre-client-shared-folder.md#joining-the-persons-cadre)).
 - **"New"** is the app's own `edge.start` with a new party id; the client does not choose party ids.
@@ -304,7 +306,7 @@ interface JoinModel {
 	/** Join the cadre a credential names: a cadre invitation, an owner grant, or text holding one. */
 	join(credential: string, opts?: { signal?: AbortSignal; relayAddrs?: string[] }): Promise<CadreResult<JoinOutcome>>;
 	/** The running join's progress, for the joining screen. */
-	readonly progress: JoinProgressView;
+	readonly progress: Readable<JoinProgress>;
 	/** A strand or extension move this device has not finished; null when none. */
 	pendingMove(): Promise<CadreResult<PendingMove | null>>;
 	finishMove(): Promise<CadreResult<MoveOutcome>>;
@@ -341,7 +343,7 @@ The client adds only the checks before, the words during, and the mapping after.
 
 ### Progress
 
-`progress` is a store (`joinProgressStore(client)`, the same contract as the others), the edge node's
+`progress` is a store (the same contract as the others), the edge node's
 `EdgeJoinProgress` and status put in the screen's terms:
 
 | State | From | What to tell the person |
@@ -506,7 +508,9 @@ interface RentalsModel {
 
 ## Membership states
 
-What `status()` adds, so a screen can tell the person where this device stands:
+`client.join.membership()`, so a screen can tell the person where this device stands; a separate call
+from `cadre.status()`, which the machine list reads often, because it reads the saved start and the
+pending key rotations. `changes.membership` fires on each change of the edge node's status.
 
 ```ts
 type Membership =
@@ -525,7 +529,6 @@ type Membership =
 - **`pendingKeyRotations`:** after this device removed a machine, `listPendingPartyKeyRotations()`
   says which closed strands still need the party's membership key replaced, and whether any waits on
   the person.
-- **`changes.cadre`** fires on each change of `state`.
 
 A device removed while the app was not running does not learn of it on the next start
 ([The removed machine learns of it](../cadre/removing-machines.md#the-removed-machine-learns-of-it)).
@@ -591,12 +594,12 @@ and `not-an-owner` as a reason of `not-supported` covers a device without an enr
 | Model | New or existing | Members |
 |---|---|---|
 | `rentals` | new | `signIn`, `rent`, `finish`, `list` |
-| `cadre` | existing | `status` adds `membership`, `unfinishedRemoval`, `pendingKeyRotations`; `exportOwnerKey` moves to `owners.exportKey` |
+| `cadre` | existing | `exportOwnerKey` moves to `owners.exportKey` |
 | `cadreInvites` | new | `reach`, `create`, `list`, `withdraw`, `describe` |
 | `joinRequests` | new | `create`, `read`, `answer` |
-| `join` | new | `join`, `progress`, `pendingMove`, `finishMove`, `dissolveFormer` |
+| `join` | new | `join`, `progress`, `pendingMove`, `finishMove`, `dissolveFormer`, `membership`, `firstLaunch` |
 | `owners` | new | key list and lifecycle, grants, `redeemGrant` |
-| free functions | new | `inspectCredential`, `firstLaunch`, `joinProgressStore` |
+| client | new | `inspectCredential`, `changes.membership` |
 
 `exportOwnerKey` is removed from `cadre` rather than kept beside `owners.exportKey` (no backwards
 compatibility yet).
@@ -608,7 +611,7 @@ others (when an app needs it; a show-or-do, call and store table; rules), and it
 item goes:
 
 - **First launch and joining** (every app): the first-launch choice; one credential field with
-  `inspectCredential`'s preview; the join screen bound to `joinProgressStore` with cancel; the
+  `inspectCredential`'s preview; the join screen bound to `join.progress` with cancel; the
   after-join steps (`next`); the join request to show, with its peer code.
 - **Owners** (an app that lets the person manage the cadre): the owner-key list, export and import,
   removal behind its plan; grants made, listed and withdrawn; answering a join request.
@@ -705,7 +708,7 @@ join with `client.join.join`.
   - `src/sereus/host.ts`, `src/sereus/edge-host.ts` (host members)
   - `src/sereus/client.ts` (wiring; `exportOwnerKey` moves)
   - new `src/sereus/credentials.ts`, `join.ts`, `cadre-invites.ts`, `join-requests.ts`, `owners.ts`
-  - `src/model.ts`, `src/result.ts`, `src/stores.ts` (`joinProgressStore`)
+  - `src/model.ts`, `src/result.ts`
   - `src/app-link/` (the answer path calls `joinRequests.answer`; `join-response.ts` gains `grant`)
   - [the adopter guide](../../packages/cadre-client/docs/adopting.md), `README.md`, `examples/` (a join screen per platform)
   - `docs/cadre/cadre-client.md` (the model: a "Joining a cadre" section, the new limits)
