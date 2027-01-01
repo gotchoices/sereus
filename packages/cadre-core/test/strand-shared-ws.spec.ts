@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { createServer } from 'node:net';
+import { request } from 'node:http';
 import { createLibp2p, type Libp2p } from 'libp2p';
 import { webSockets } from '@libp2p/websockets';
 import { noise } from '@chainsafe/libp2p-noise';
@@ -83,9 +84,8 @@ describe('strand nodes published on one shared WebSocket port', () => {
     const dialer = await dialingNode();
     const unserved = peerIdFromPrivateKey(await generateKeyPair('Ed25519')).toString();
 
-    const refusal = await dialRefusal(dialer, sharedAddr(port, unserved));
-
-    expect(refusal).toMatch(/non-101 status code/);
+    expect(await dialRefusal(dialer, sharedAddr(port, unserved))).not.toBeNull();
+    expect(await upgradeStatus(port, unserved)).toBe(404);
   });
 
   /**
@@ -129,7 +129,8 @@ describe('strand nodes published on one shared WebSocket port', () => {
 
     await expect(toStays.newStream(PROBE_PROTOCOL)).resolves.toBeDefined();
     // Its path is gone, and the other node behind the same port is still dialable.
-    expect(await dialRefusal(dialer, sharedAddr(port, goesId))).toMatch(/non-101 status code/);
+    expect(await dialRefusal(dialer, sharedAddr(port, goesId))).not.toBeNull();
+    expect(await upgradeStatus(port, goesId)).toBe(404);
     const reached = await dialer.dial(sharedAddr(port, stays.peerId.toString()));
     expect(reached.remotePeer.toString()).toBe(stays.peerId.toString());
 
@@ -190,20 +191,43 @@ function sharedAddr(port: number, peerId: string): Multiaddr {
 }
 
 /**
- * Why `node` could not dial `addr`, or `''` when it could.
+ * Why `node` could not dial `addr`, or `null` when it could. The reason may be empty: Node's
+ * built-in WebSocket reports a refused upgrade as an `ErrorEvent` with no message, so a refusal at
+ * the upgrade is checked by its status with {@link upgradeStatus}, not by this text.
  *
  * Caught here rather than through `rejects.toThrow`, for two reasons: a refused WebSocket upgrade
  * rejects with an `ErrorEvent` rather than an `Error`, and a dial that unexpectedly SUCCEEDS hands
  * the assertion a libp2p `Connection`, whose `components` proxy crashes the test printer instead of
  * reporting the failure.
  */
-async function dialRefusal(node: Libp2p, addr: Multiaddr): Promise<string> {
+async function dialRefusal(node: Libp2p, addr: Multiaddr): Promise<string | null> {
   try {
     await node.dial(addr);
-    return '';
+    return null;
   } catch (error) {
     return String((error as { message?: unknown }).message ?? error);
   }
+}
+
+/** The HTTP status the shared port answers a WebSocket upgrade at `peerId`'s path with. */
+function upgradeStatus(port: number, peerId: string): Promise<number> {
+  return new Promise<number>((resolve, reject) => {
+    const req = request({
+      host: '127.0.0.1',
+      port,
+      path: `/${peerId}`,
+      headers: {
+        connection: 'Upgrade',
+        upgrade: 'websocket',
+        'sec-websocket-version': '13',
+        'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ=='
+      }
+    });
+    req.on('upgrade', (res, socket) => { socket.destroy(); resolve(res.statusCode ?? 0); });
+    req.on('response', (res) => { res.resume(); resolve(res.statusCode ?? 0); });
+    req.on('error', reject);
+    req.end();
+  });
 }
 
 /**
