@@ -29,6 +29,11 @@ async function markerVersion(folder: SharedFolder, kind: string): Promise<number
 	return text === null ? undefined : parseMarker(text)?.version;
 }
 
+/** Whether the folder carries a marker this version reads: it is the Sereus folder. */
+export async function hasMarker(folder: SharedFolder): Promise<boolean> {
+	return (await markerVersion(folder, '')) === 1;
+}
+
 /** What the picked folder is, and so what the app does with it. */
 export async function checkPick(folder: SharedFolder): Promise<PickCheck> {
 	const version = await markerVersion(folder, '');

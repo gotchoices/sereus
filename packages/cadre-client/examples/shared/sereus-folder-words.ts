@@ -24,10 +24,10 @@ export const RECONNECT = 'Reconnect the Sereus folder';
 /** The guide's numbered steps, before the picker opens. */
 export const GUIDE_STEPS: Record<FolderOs, string[]> = {
 	ios: [
-		'Tap Choose the folder below.',
+		`Tap Copy the name ${NAME} below, then Choose the folder.`,
 		'In the picker, tap Browse at the bottom, then On My iPhone.',
 		`If ${NAME} is there, tap it, then tap Open. You are done.`,
-		`If it is not there (you are the first Sereus app on this phone), create a New Folder named ${NAME}: tap ⋯, then New Folder, paste or type the name, and tap Done.`,
+		`If it is not there (you are the first Sereus app on this phone), create a New Folder named ${NAME}: tap ⋯, then New Folder, paste the name (typed, the keyboard may change it to org-series), and tap Done.`,
 		`Tap the new ${NAME} folder to go into it, then tap Open.`,
 	],
 	android: [
@@ -46,15 +46,15 @@ export const GUIDE_STEPS: Record<FolderOs, string[]> = {
 /** iOS only: the short steps kept at the top of the screen while the part-height picker is up. */
 export const IOS_WHILE_PICKING: Array<[what: string, how: string]> = [
 	['Browse', 'at the bottom, then On My iPhone'],
-	[NAME, `tap it. Not there? Create a New Folder named ${NAME} (⋯ › New Folder)`],
+	[NAME, `tap it. Not there? Create a New Folder (⋯ › New Folder) and paste the name`],
 	['Open', 'at the top right'],
 ];
-export const IOS_MAKING_THE_FOLDER = `In On My iPhone, create a New Folder (⋯ › New Folder) named exactly ${NAME}. Tap the new folder to go into it, then tap Open.`;
+export const IOS_MAKING_THE_FOLDER = `In On My iPhone, create a New Folder (⋯ › New Folder) and paste ${NAME} as its name: typed, the keyboard may change it to org-series. Tap the new folder to go into it, then tap Open.`;
 export const WHY_THIS_FOLDER = 'Every Sereus app on this device uses the same folder, so a cadre or setting you add in one app is offered in the others. It stays on this device.';
 
 export const copyNameLabel = (copied: boolean) => (copied ? `Copied ${NAME}: paste it as the folder name` : `Copy the name ${NAME}`);
 export const confirmNameQuestion = (name: string) =>
-	`“${name}” is not the usual ${NAME} folder. Your other Sereus apps must use this same folder. Use it?`;
+	`“${name}” is not the usual ${NAME} folder. If the keyboard changed the name, rename the folder to ${NAME} and choose it again. Otherwise your other Sereus apps must use this same folder. Use it?`;
 
 /** After a pick that did not end in a usable folder. */
 export const PICK_WORDS: Partial<Record<PickOutcome['outcome'], string>> = {

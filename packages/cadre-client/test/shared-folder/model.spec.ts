@@ -48,6 +48,31 @@ describe('createSharedFolder', () => {
 		expect(folder.files.has('sereus-folder.json')).toBe(true);
 	});
 
+	it('uses a folder of another name only once the person confirms it', async () => {
+		const folder = createMemoryFolder('org-series');
+		const access = createMemoryAccess([folder]);
+		const m = model(facts('w1'), access);
+		await m.pick();
+		const early = await m.refresh();
+		expect(early.ok ? undefined : early.error.kind).toBe('folder-unavailable');
+		expect(folder.files.size).toBe(0);
+		expect((await m.confirmFolder()).ok).toBe(true);
+		expect(m.state.get().access).toBe('granted');
+		expect(folder.files.has('apps/w1.1.json')).toBe(true);
+	});
+
+	it('after a restart, releases access kept to a picked folder that was never confirmed', async () => {
+		const folder = createMemoryFolder('org-series');
+		const access = createMemoryAccess([folder]);
+		await model(facts('w1'), access).pick();
+		const restarted = model(facts('w1'), access);
+		const result = await restarted.refresh();
+		expect(result.ok ? undefined : [result.error.kind, result.error.reason]).toEqual(['folder-unavailable', 'no-access']);
+		expect(restarted.state.get().access).toBe('none');
+		expect(access.granted).toBeNull();
+		expect(folder.files.size).toBe(0);
+	});
+
 	it('refuses a folder holding other files, and releases the access', async () => {
 		const folder = createMemoryFolder();
 		folder.files.set('taxes.pdf', '…');

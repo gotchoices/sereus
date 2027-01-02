@@ -21,7 +21,7 @@ marker ([Checking the pick](#checking-the-pick)), so nothing depends on the name
   `org.sereus` in the Files picker asks "add the extension .sereus?", and after the answer leaves
   the person inside the picker without having chosen anything.
 - **Reverse-DNS in form,** so no other software is likely to use it.
-- **Plain enough to type** in a picker's New Folder box, and the app offers to copy it.
+- **Pasted, not typed.** On an iPhone 11 (iOS 18.6), typing `org-sereus` in the picker's New Folder box was autocorrected to `org-series`. The guide puts the copy button first and says to paste the name. A mistyped name still works out: the pick ends in `confirm-name`, whose question suggests renaming the folder.
 
 | Platform | Default place | Who creates it |
 |---|---|---|
@@ -106,6 +106,11 @@ folder" rather than scanning silently.
 
 The marker holds `{ "format": "sereus-folder", "version": 1, "createdAt": … }`. An app that finds a
 marker of a version it does not know reads nothing and says the folder needs a newer version.
+
+**Only a marked folder is used.** The platform keeps access to whatever the person picked, before the
+app has judged it. So the model uses a folder only once it carries the marker: one awaiting the
+name question is not written to, and after a restart, access kept to an unmarked folder is released
+and the guide shows again.
 
 ## Platform code
 

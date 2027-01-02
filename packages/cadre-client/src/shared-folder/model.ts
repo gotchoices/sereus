@@ -8,7 +8,7 @@
 import { loader, type Loader } from '../loader.js';
 import { CadreFailure, cadreAttempt, cadreFail, type CadreResult } from '../result.js';
 import { writable, type Readable } from '../store.js';
-import { checkPick, writeMarker, type PickCheck } from './check.js';
+import { checkPick, hasMarker, writeMarker, type PickCheck } from './check.js';
 import { createChoices, type ChoicesSlot } from './choices.js';
 import type { AppEntry, CadreEntry, CadronFact, FolderEntry, FolderGrant, SettingEntry } from './entries.js';
 import { readKind, removeEntry, removeWriter, writeEntry, type ReadEntry, type SharedFolder, type SharedFolderAccess } from './folder.js';
@@ -106,17 +106,27 @@ export function createSharedFolder(opts: SharedFolderOptions): SharedFolderModel
 	const changes = (onChange: () => void) => { listeners.add(onChange); return () => listeners.delete(onChange); };
 	const setAccess = (access: FolderAccessState) => { if (state.get().access !== access) state.set({ access }); };
 
-	/** The open folder, or a `folder-unavailable` failure saying why there is none. */
+	const unavailable = (access: Exclude<FolderAccessState, 'granted'>) => {
+		setAccess(access);
+		return new CadreFailure('folder-unavailable', `No Sereus folder: ${access}`, { reason: access === 'none' ? 'no-access' : access });
+	};
+
+	/**
+	 * The open folder, or a `folder-unavailable` failure saying why there is none. The platform keeps
+	 * access to whatever was picked, so a folder is used only once it carries the marker: one picked
+	 * under another name waits for `confirmFolder`, and after a restart its access is released.
+	 */
 	async function openFolder(): Promise<SharedFolder> {
 		if (current) return current;
 		const opened = await opts.access.open();
-		if ('folder' in opened) {
-			current = opened.folder;
-			setAccess('granted');
-			return current;
+		if (!('folder' in opened)) throw unavailable(opened.unavailable);
+		if (!(await hasMarker(opened.folder))) {
+			if (!pending) await opts.access.forget();
+			throw unavailable('none');
 		}
-		setAccess(opened.unavailable);
-		throw new CadreFailure('folder-unavailable', `No Sereus folder: ${opened.unavailable}`, { reason: opened.unavailable === 'none' ? 'no-access' : opened.unavailable });
+		current = opened.folder;
+		setAccess('granted');
+		return current;
 	}
 
 	/** Write through the open folder; a platform failure is `folder-unavailable` / `write-failed`. */
