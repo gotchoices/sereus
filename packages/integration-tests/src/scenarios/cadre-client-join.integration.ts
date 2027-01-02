@@ -8,19 +8,24 @@
  * - **B**, a fresh install that has never started, as on first launch, binding no address.
  *
  * Arms: an owner grant handed over directly; a join request answered with a grant; a grant left
- * in the Sereus folder under a password; a cadre invitation for a server; a join that waits
- * because A is gone, then is cancelled; an expired grant, refused before anything stops.
+ * in the Sereus folder under a password; a cadre invitation for a server; a grant redeemed at that
+ * server (a cadron) while A is closed; an app that founded a cadre with a strand, refused with an
+ * invitation and then brought in with a grant, its strand moved and its old cadre dissolved; a join
+ * that waits because A is gone, then is cancelled; an expired grant, refused before anything stops.
  */
 
 import { afterAll, describe, expect, it } from 'vitest';
 import { createMemoryAccess, createMemoryFolder, type SharedFolder } from '@serfab/cadre-client/shared-folder';
 import { createClientSharedFolder, type CadreClient } from '@serfab/cadre-client/sereus';
-import { createTestEdgeDevice, waitUntil, type TestEdgeDevice } from '../harness/index.js';
+import { randomUUID } from 'node:crypto';
+import { createSignedSAppConfig, createTestEdgeDevice, waitUntil, type TestEdgeDevice } from '../harness/index.js';
 
 /** A founding start, or a join's redemption and first control sync, over loopback. */
 const STARTUP_MS = 60_000;
 /** A row replicating over an open connection. */
 const OP_MS = 30_000;
+/** The one-table app schema the strand arm founds its strand with. */
+const SIMPLE_SCHEMA = 'table Data (Key text primary key, Val text);';
 
 describe('cadre-client joins over a real network', () => {
 	const devices: TestEdgeDevice[] = [];
@@ -99,6 +104,51 @@ describe('cadre-client joins over a real network', () => {
 		const listed = await a.client.cadreInvites.list();
 		expect(listed.ok && listed.value.find(i => i.key === invite.value.key)?.state).toBe('used');
 	}, STARTUP_MS * 3);
+
+	it('joins with a grant at the cadron while the owner device is closed', async () => {
+		const a = device('A');
+		const partyId = await a.found();
+		const invite = await a.client.cadreInvites.create();
+		if (!invite.ok) throw new Error(invite.error.message);
+		const cadron = device('cadron');
+		expect((await cadron.client.join.join(invite.value.text)).ok).toBe(true);
+		await seesMachine(a.client, cadron);
+		const grant = await a.client.owners.createGrant();
+		if (!grant.ok) throw new Error(grant.error.message);
+		await a.stop();
+
+		const b = device('B', { listen: false });
+		const joined = await b.client.join.join(grant.value.text);
+		expect(joined).toMatchObject({ ok: true, value: { partyId, asOwner: true, answeredBy: await cadron.edge.identityPeerId() } });
+		await seesMachine(cadron.client, b);
+	}, STARTUP_MS * 4);
+
+	it('brings the strand of the cadre it founded: an owner grant, then the move and the dissolve', async () => {
+		const a = device('A');
+		const partyId = await a.found();
+		const b = device('B');
+		const formerPartyId = await b.found();
+		const strandId = randomUUID();
+		const founded = await b.edge.node!.foundStrand({ strandId, sAppConfig: createSignedSAppConfig(SIMPLE_SCHEMA, '1.0.0'), type: 'o' });
+		expect(founded.founded).toBe(true);
+
+		const invite = await a.client.cadreInvites.create();
+		if (!invite.ok) throw new Error(invite.error.message);
+		expect(await b.client.join.join(invite.value.text)).toMatchObject({ ok: false, error: { kind: 'needs-owner-grant' } });
+
+		const grant = await a.client.owners.createGrant();
+		if (!grant.ok) throw new Error(grant.error.message);
+		const joined = await b.client.join.join(grant.value.text);
+		expect(joined).toMatchObject({ ok: true, value: { partyId, asOwner: true } });
+		if (!joined.ok) return;
+		if (joined.value.next.includes('finish-move')) expect((await b.client.join.finishMove()).ok).toBe(true);
+		expect(await b.client.join.pendingMove()).toMatchObject({ ok: true, value: null });
+		await waitUntil(() => a.edge.node!.getDiscoveredStrands().has(strandId) || !!a.edge.node!.getStrand(strandId),
+			{ timeoutMs: OP_MS, description: 'A learns the strand B brought' });
+		expect(await b.client.join.dissolveFormer()).toMatchObject({ ok: true });
+		expect(await b.client.join.membership()).toMatchObject({ ok: true, value: { membership: { state: 'joined' } } });
+		expect(formerPartyId).not.toBe(partyId);
+	}, STARTUP_MS * 4);
 
 	it('waits while no machine of the cadre answers, and cancels back to where it was', async () => {
 		const a = device('A');
