@@ -25,6 +25,7 @@ import { assertUppercaseDriveLetter } from '../../../test-harness/working-direct
  */
 export const TARGETS: BuildTarget[] = [
 	{ packageName: '@serfab/cadre-core', distEntry: 'dist/index.js', location: 'workspace' },
+	{ packageName: '@serfab/cadre-client', distEntry: 'dist/index.js', location: 'workspace' },
 	{ packageName: '@serfab/cadre-cli', distEntry: 'dist/bin/cadre.js', location: 'workspace' },
 	{ packageName: '@serfab/cadre-host', distEntry: 'dist/index.js', location: 'workspace' },
 	{ packageName: '@serfab/cadre-task', distEntry: 'dist/index.js', location: 'workspace' },

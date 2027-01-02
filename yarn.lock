@@ -5081,7 +5081,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@serfab/cadre-client@workspace:^, @serfab/cadre-client@workspace:packages/cadre-client":
+"@serfab/cadre-client@workspace:*, @serfab/cadre-client@workspace:^, @serfab/cadre-client@workspace:packages/cadre-client":
   version: 0.0.0-use.local
   resolution: "@serfab/cadre-client@workspace:packages/cadre-client"
   dependencies:
@@ -5342,6 +5342,7 @@ __metadata:
     "@optimystic/quereus-plugin-optimystic": "npm:^1.36.0"
     "@quereus/quereus": "npm:^6.4.0"
     "@serfab/cadre-cli": "workspace:*"
+    "@serfab/cadre-client": "workspace:*"
     "@serfab/cadre-core": "workspace:*"
     "@serfab/cadre-host": "workspace:*"
     "@serfab/cadre-provider": "workspace:*"

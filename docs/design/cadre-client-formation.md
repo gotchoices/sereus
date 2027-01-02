@@ -561,7 +561,9 @@ to add: example screens for joining and owner keys in each framework.
 - **Not built yet:**
   - example screens for joining and owner keys in Svelte and NativeScript, deferred until an app
     on either needs them (the React Native ones are written);
-  - the integration scenarios under [Tests](#tests) (the unit tests over stand-ins are written);
+  - of the integration scenarios under [Tests](#tests), a cadron redeeming while the owner phone is
+    closed, and the third app that brings a strand (the move, the dissolve); the owner-answered
+    joins run over real nodes in `cadre-client-join.integration.ts`;
   - the person's cadron preferences applied to a cadre invitation's member list.
 - **Adopters:** health (`CadreService.inviteDevice`, `joinCadre`, `membershipWords.ts`,
   `CadreMembership.tsx`, the web's `record.ts` and `JoinScreen.svelte`) and the reference apps'
