@@ -7,20 +7,17 @@
  *   `{ key, label?, v: 1 }`, `key` being the 32-byte Ed25519 seed in base64url.
  * - Locked: {@link LOCKED_OWNER_KEY_EXPORT_PREFIX}, then base64url of the canonical JSON
  *   `{ kdf: { N, name: 'scrypt', p, r, salt }, nonce, sealed, v: 1 }`, `sealed` being the plain
- *   JSON under XChaCha20-Poly1305 with the 32-byte key scrypt derives from the passphrase. The
- *   scrypt parameters ride in the text, so a later default still reads an old export.
+ *   JSON sealed under the passphrase (`passphrase-seal.ts`: scrypt, then XChaCha20-Poly1305).
+ *   The scrypt parameters ride in the text, so a later default still reads an old export.
  *
- * No error carries key material. `@noble/hashes` and `@noble/ciphers` are pure JS and random
- * bytes come from `crypto.getRandomValues`, so this loads on React Native and in the browser.
+ * No error carries key material.
  */
-import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
-import { scryptAsync } from '@noble/hashes/scrypt.js';
-import { randomBytes } from '@noble/hashes/utils.js';
 import { fromString as uint8ArrayFromString, toString as uint8ArrayToString } from 'uint8arrays';
 import { canonicalJson } from './canonical-json.js';
 import { CADRE_INVITATION_PREFIX, CADRE_JOIN_REQUEST_PREFIX, OWNER_GRANT_PREFIX, OWNER_KEY_EXPORT_STEM } from './cadre-join-request.js';
 import { NODE_CLAIM_PAYLOAD_PREFIX } from './node-claim-payload.js';
 import { ed25519PublicKeyFromPrivate, requireEd25519PrivateKeyB64 } from './ed25519-key.js';
+import { checkPassphraseSealed, openWithPassphrase, PassphraseSealError, sealWithPassphrase } from './passphrase-seal.js';
 
 /** Version 1 of the plain export. */
 export const OWNER_KEY_EXPORT_PREFIX = `${OWNER_KEY_EXPORT_STEM}:1.`;
@@ -31,45 +28,8 @@ export const LOCKED_OWNER_KEY_EXPORT_PREFIX = `${OWNER_KEY_EXPORT_STEM}-locked:1
 /** Longest label an owner key carries, the user's name for it ("phone", "paper backup"): in an export and on its `OwnerKey` row (the control schema's `LabelLength` check). */
 export const OWNER_KEY_MAX_LABEL = 64;
 
-/**
- * The encoder's scrypt cost: about 140 ms and 64 MiB on Node 24 (x64, measured with
- * `scryptAsync`).
- * NOTE: unmeasured on Hermes; if a device run shows locking or unlocking is slow, lower N for the
- * locked form or move the KDF to native.
- */
-const DEFAULT_SCRYPT_COST: ScryptCost = { N: 2 ** 16, r: 8, p: 1 };
-
-/**
- * The most scrypt work the decoder runs, checked before deriving so a hostile file cannot keep a
- * device busy for minutes: N at most 2^20 and r·p at most 8, sixteen times the default's work.
- * At the cap scrypt takes about 2.5 s and 1 GiB on Node 24.
- * NOTE: unmeasured on Hermes; if a device run shows the cap runs for minutes or exhausts memory,
- * lower these two.
- */
-const MAX_SCRYPT_N = 2 ** 20;
-const MAX_SCRYPT_R_TIMES_P = 8;
-
-/** noble's `maxmem` for {@link MAX_SCRYPT_N}: its default (1 GiB + 1 KiB) is below what the cap itself needs, `128·r·(N + p + 1)` bytes. */
-const SCRYPT_MAXMEM = 128 * MAX_SCRYPT_R_TIMES_P * (MAX_SCRYPT_N + MAX_SCRYPT_R_TIMES_P + 1);
-
-const SCRYPT_SALT_BYTES = 16;
-const MAX_SCRYPT_SALT_BYTES = 64;
-const XCHACHA_NONCE_BYTES = 24;
-const POLY1305_TAG_BYTES = 16;
 /** A sealed plain export is under 200 bytes; this bounds what a hostile file makes the decoder decrypt. */
 const MAX_SEALED_BYTES = 1024;
-
-interface ScryptCost {
-	N: number;
-	r: number;
-	p: number;
-}
-
-interface LockedEnvelope extends ScryptCost {
-	salt: Uint8Array;
-	nonce: Uint8Array;
-	sealed: Uint8Array;
-}
 
 export type OwnerKeyExportErrorCode =
 	/** Owner-key text whose body does not decode, or a version this build does not read. */
@@ -80,7 +40,7 @@ export type OwnerKeyExportErrorCode =
 	| 'passphrase-required'
 	/** Not owner-key text; the message names an invitation, an owner grant, a join request or a join code. */
 	| 'not-an-owner-key'
-	/** A locked export asks for more scrypt work than {@link MAX_SCRYPT_N} and {@link MAX_SCRYPT_R_TIMES_P} allow. */
+	/** A locked export asks for more scrypt work than `passphrase-seal.ts` allows. */
 	| 'cost-too-high';
 
 /** Every refusal from this module. The message is for the user and never includes key material. */
@@ -140,7 +100,12 @@ export async function encodeOwnerKeyExport(input: OwnerKeyExportInput): Promise<
 export function decodeOwnerKeyExport(text: string): DecodedOwnerKeyExport {
 	const trimmed = text.trim();
 	if (exportPrefix(trimmed) === LOCKED_OWNER_KEY_EXPORT_PREFIX) {
-		lockedEnvelope(decodeBody(trimmed, LOCKED_OWNER_KEY_EXPORT_PREFIX));
+		const body = decodeBody(trimmed, LOCKED_OWNER_KEY_EXPORT_PREFIX);
+		try {
+			checkPassphraseSealed(body, { maxSealedBytes: MAX_SEALED_BYTES });
+		} catch (error) {
+			ownerKeyRefusal(error);
+		}
 		return { locked: true };
 	}
 	return { locked: false, ...exportContents(decodeBody(trimmed, OWNER_KEY_EXPORT_PREFIX)) };
@@ -159,14 +124,8 @@ export async function unlockOwnerKeyExport(text: string, passphrase: string): Pr
 	if (prefix === OWNER_KEY_EXPORT_PREFIX) {
 		return exportContents(decodeBody(trimmed, prefix));
 	}
-	const envelope = lockedEnvelope(decodeBody(trimmed, prefix));
-	const key = await deriveKey(passphrase, envelope, envelope.salt);
-	let plain: Uint8Array;
-	try {
-		plain = xchacha20poly1305(key, envelope.nonce).decrypt(envelope.sealed);
-	} catch (error) {
-		throw new OwnerKeyExportError('wrong-passphrase', 'The passphrase does not unlock this owner key, or the text was altered', { cause: error });
-	}
+	const body = decodeBody(trimmed, prefix);
+	const plain = await openWithPassphrase(body, passphrase, { maxSealedBytes: MAX_SEALED_BYTES }).catch(ownerKeyRefusal);
 	return exportContents(parseJsonObject(new TextDecoder().decode(plain)));
 }
 
@@ -182,27 +141,12 @@ async function lockedExportJson(plainJson: string, passphrase: string): Promise<
 	if (passphrase.length === 0) {
 		throw new OwnerKeyExportError('malformed', 'A passphrase must not be empty; leave it out for an unlocked export');
 	}
-	const salt = randomBytes(SCRYPT_SALT_BYTES);
-	const nonce = randomBytes(XCHACHA_NONCE_BYTES);
-	const key = await deriveKey(passphrase, DEFAULT_SCRYPT_COST, salt);
-	const sealed = xchacha20poly1305(key, nonce).encrypt(new TextEncoder().encode(plainJson));
-	return canonicalJson({
-		kdf: { ...DEFAULT_SCRYPT_COST, name: 'scrypt', salt: toBase64url(salt) },
-		nonce: toBase64url(nonce),
-		sealed: toBase64url(sealed),
-		v: 1,
-	});
+	const sealed = await sealWithPassphrase(new TextEncoder().encode(plainJson), passphrase).catch(ownerKeyRefusal);
+	return canonicalJson({ ...sealed, v: 1 });
 }
 
 function withPrefix(prefix: string, json: string): string {
 	return `${prefix}${toBase64url(new TextEncoder().encode(json))}`;
-}
-
-/** scrypt's async form yields to the event loop every few milliseconds, so a phone's UI keeps drawing while it runs. */
-function deriveKey(passphrase: string, cost: ScryptCost, salt: Uint8Array): Promise<Uint8Array> {
-	// NFKC, so one passphrase typed on keyboards that compose its characters differently derives one key.
-	const password = new TextEncoder().encode(passphrase.normalize('NFKC'));
-	return scryptAsync(password, salt, { N: cost.N, r: cost.r, p: cost.p, dkLen: 32, maxmem: SCRYPT_MAXMEM });
 }
 
 // ── Decoding ─────────────────────────────────────────────────────────────────
@@ -279,51 +223,13 @@ function exportContents(record: Record<string, unknown>): OwnerKeyExportContents
 	};
 }
 
-function lockedEnvelope(record: Record<string, unknown>): LockedEnvelope {
-	const { kdf, nonce, sealed } = record;
-	if (typeof kdf !== 'object' || kdf === null || Array.isArray(kdf)) {
-		throw new OwnerKeyExportError('malformed', 'A locked owner key must name its key derivation');
-	}
-	const { name, N, r, p, salt } = kdf as Record<string, unknown>;
-	if (name !== 'scrypt') {
-		throw new OwnerKeyExportError('malformed', `A locked owner key must use scrypt (this one names ${JSON.stringify(name)})`);
-	}
-	const cost = requireScryptCost(N, r, p);
-	return {
-		...cost,
-		salt: requireBytes(salt, 'salt', 1, MAX_SCRYPT_SALT_BYTES),
-		nonce: requireBytes(nonce, 'nonce', XCHACHA_NONCE_BYTES, XCHACHA_NONCE_BYTES),
-		sealed: requireBytes(sealed, 'sealed key', POLY1305_TAG_BYTES, MAX_SEALED_BYTES),
-	};
-}
-
-function requireScryptCost(N: unknown, r: unknown, p: unknown): ScryptCost {
-	if (!isPositiveInteger(N) || N < 2 || (N & (N - 1)) !== 0 || !isPositiveInteger(r) || !isPositiveInteger(p)) {
-		throw new OwnerKeyExportError('malformed', 'A locked owner key\'s scrypt parameters must be positive integers, N a power of two');
-	}
-	if (N > MAX_SCRYPT_N || r * p > MAX_SCRYPT_R_TIMES_P) {
-		throw new OwnerKeyExportError('cost-too-high', `This locked owner key asks for more work to unlock than this app allows (scrypt N ${N}, r ${r}, p ${p})`);
-	}
-	return { N, r, p };
-}
-
-function isPositiveInteger(value: unknown): value is number {
-	return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
-}
-
-function requireBytes(value: unknown, field: string, minBytes: number, maxBytes: number): Uint8Array {
-	let bytes: Uint8Array | undefined;
-	if (typeof value === 'string') {
-		try {
-			bytes = uint8ArrayFromString(value, 'base64url');
-		} catch (error) {
-			throw new OwnerKeyExportError('malformed', `A locked owner key's ${field} must be base64url`, { cause: error });
-		}
-	}
-	if (bytes === undefined || bytes.length < minBytes || bytes.length > maxBytes) {
-		throw new OwnerKeyExportError('malformed', `A locked owner key's ${field} must be ${minBytes === maxBytes ? minBytes : `${minBytes} to ${maxBytes}`} bytes of base64url`);
-	}
-	return bytes;
+/** A passphrase-seal refusal as this module's, in the words of an owner key; anything else rethrown. */
+function ownerKeyRefusal(error: unknown): never {
+	if (!(error instanceof PassphraseSealError)) throw error;
+	const message = error.code === 'wrong-passphrase'
+		? 'The passphrase does not unlock this owner key, or the text was altered'
+		: `A locked owner key: ${error.message}`;
+	throw new OwnerKeyExportError(error.code, message, { cause: error });
 }
 
 // ── Shared field rules ───────────────────────────────────────────────────────
