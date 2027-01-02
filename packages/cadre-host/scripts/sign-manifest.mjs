@@ -7,8 +7,8 @@
  * so manifest construction + field validation + the sign/self-verify round-trip
  * all share the exact rules `verifyManifest` enforces at runtime. See `--help`.
  *
- * Emits the `{ manifest, sig }` envelope ready to publish as
- *   https://releases.serfab.io/cadre-host/latest.json
+ * Emits the `{ manifest, sig }` envelope ready to publish at the manifest URL
+ * installs are configured with (`updates.manifestUrl`); without one they ask npm.
  */
 
 import { createPrivateKey } from 'node:crypto';

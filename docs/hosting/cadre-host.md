@@ -221,17 +221,31 @@ Making the nodes it runs reachable from outside the home network is cadre-host's
 
 ## Updates
 
-cadre-host fetches a signed manifest, an envelope `{ manifest, sig }`, from `https://releases.serfab.io/cadre-host/latest.json` at start and every 24 hours. The inner object is `UpdateManifest` in `src/update/types.ts`; an install older than its optional `minPreviousVersion` must first update to an intermediate release.
+cadre-host looks up the latest release at start and every 24 hours. The source is npm: `npm view @serfab/cadre-host@latest version cadreHost --json`, run with the npm beside the running Node, so the machine's own registry, proxy and credentials apply. When a manifest URL is set (`updates.manifestUrl`, or `CADRE_HOST_UPDATE_MANIFEST_URL`), the source is instead a signed manifest, an envelope `{ manifest, sig }` whose inner object is `UpdateManifest` in `src/update/types.ts` ([Release signing](#release-signing)).
 
-- **Notify by default.** A verified manifest with a newer version is recorded in `<dataDir>/update-state.json` and shown in the UI with an apply action. Automatic apply is opt-in (`updates.autoApply`).
-- **Failures.** A signature failure is recorded as `lastError` so the UI can warn. A network failure is not recorded.
-- **Apply.** The service fetches and verifies the manifest again, runs `npm install -g <package>@<version>` with a 5-minute timeout, and asks the platform's service manager to restart the service. If the install fails it reinstalls the previous version and reports the error, and the running process continues to serve. A failed restart is not an error, because the new version is already installed. Apply updates only a global npm install; the README says how to update an install kept in a folder.
+- **Manual by default.** A newer release is recorded in `<dataDir>/update-state.json` and shown in the UI; the operator applies it there or with `cadre-host update`. Automatic apply is opt-in (`updates.autoApply`), chosen at install or later, because an unattended install takes whatever is published.
+- **Stepping stones.** A release whose `package.json` carries `cadreHost.minPreviousVersion` (or whose manifest carries `minPreviousVersion`) is refused to older installs, which must update to an intermediate release first.
+- **Failures.** A manifest signature failure is recorded as `lastError` so the UI can warn. An unreachable registry or manifest host is not recorded; `cadre-host update` reports it.
+
+### How an update installs
+
+The running package's own location decides how it is installed (`src/update/install-location.ts`). The installer points the service at that package, so the location is always current; a record written at install time would go stale when someone reinstalls globally, moves the folder or switches Node versions.
+
+| The package sits in | Installed with |
+| --- | --- |
+| npm's global `node_modules` (`npm root -g`) | `npm install -g @serfab/cadre-host@<version>` |
+| `<folder>/node_modules/@serfab/cadre-host` | `npm install --prefix <folder> @serfab/cadre-host@<version>` |
+| anywhere else, such as a linked source checkout | nothing: refused as `unsupported_install`, naming the path |
+
+- **Writable first.** The target is checked before the install starts, so an unwritable global folder is refused as `not_writable` rather than failing mid-install and then failing the rollback the same way.
+- **This Node's npm.** npm runs from the running Node's directory with that directory first on its `PATH`, so an nvm install, or a service manager whose `PATH` lacks Node, updates with the npm that belongs to it.
+- **Apply.** The service looks up the latest release again, installs it with a 5-minute timeout, and asks the platform's service manager to restart the service. If the install fails it reinstalls the previous version the same way and reports the error, and the running process continues to serve. A failed restart is not an error, because the new version is already installed.
 
 ### Release signing
 
 The release-signing key is an Ed25519 key made once, offline, by the release operator. Its public half is `PROD_KEY_BASE64` in `src/update/release-key.ts`, compiled into every build. It is unrelated to the node identity keys, which are made per node and never leave the machine.
 
-**Why sign when updates come from npm.** npm guarantees the bytes of a named package and version; the manifest decides which package and version an install moves to. Without a signature, anyone who controls the static release host could direct auto-applying installs to a different package or to an old vulnerable version. The key is compiled in because the running build is the one thing an install already trusts.
+**What a signed manifest adds.** npm guarantees the bytes of a named package and version; a manifest decides which package and version an install moves to. With npm as the source, whoever can publish the package decides that instead. A signed manifest moves the decision to the holder of the offline release key, which matters most for installs that apply updates automatically. It is optional: it works only while someone signs and publishes a manifest for every release. The key is compiled in because the running build is the one thing an install already trusts.
 
 The private half is kept offline and is never committed; `.gitignore` excludes `*.key`. The procedure:
 
@@ -245,7 +259,7 @@ The private half is kept offline and is never committed; `.gitignore` excludes `
      --published-at <ISO timestamp> \
      --out latest.json
    ```
-3. **Publish `latest.json`** to the static host at the manifest URL.
+3. **Publish `latest.json`** at the manifest URL the installs are configured with.
 4. **Publish the package.** `scripts/publish-package.mjs cadre-host` reads `PROD_KEY_BASE64` from source and aborts if it is the all-zeros placeholder. `CADRE_HOST_ALLOW_PLACEHOLDER_KEY=1` bypasses the check for internal test publishes.
 
 **Rotation** repeats the procedure. Installs that trust the old key reject manifests signed with the new one, so ship the new public key in a release before signing manifests with the new private key.

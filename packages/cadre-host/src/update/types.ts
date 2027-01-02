@@ -3,10 +3,12 @@
  *
  * The update flow is split across:
  *
- *   - manifest.ts — fetch + verify the signed `latest.json` envelope.
- *   - store.ts    — persist the user-facing `UpdateState` to `<dataDir>/update-state.json`.
- *   - apply.ts    — invoke `npm install -g` + rollback on failure.
- *   - index.ts    — composes the above (UpdateService).
+ *   - npm-latest.ts       — ask npm for the latest release (the default source).
+ *   - manifest.ts         — fetch + verify a signed `latest.json` envelope, when a manifest URL is set.
+ *   - install-location.ts — how the running package was installed (global or folder).
+ *   - store.ts            — persist the user-facing `UpdateState` to `<dataDir>/update-state.json`.
+ *   - apply.ts            — install the release that way, roll back on failure.
+ *   - index.ts            — composes the above (UpdateService).
  *
  * Mirrors the typed-handler pattern used by NAT (handlers
  * throw `UpdateError` whose `.code` the local-UI maps to HTTP status).
@@ -45,12 +47,13 @@ export interface SignedManifest {
 export interface UpdateState {
   /** Schema version of this file. */
   version: 1;
-  /** ISO timestamp of the most recent successful manifest fetch. */
+  /** ISO timestamp of the most recent successful check. */
   lastChecked?: string;
-  /** Set when the manifest advertises a version newer than `currentVersion`. */
+  /** Set when the latest release is newer than `currentVersion`. */
   available?: {
     version: string;
-    publishedAt: string;
+    /** Present when the release came from a signed manifest; npm's answer carries none. */
+    publishedAt?: string;
     releaseNotesUrl?: string;
   };
   /** Records the version before an apply, so a rollback can target it. */
@@ -79,6 +82,9 @@ export type UpdateErrorCode =
   | 'rollback_failed'
   | 'min_previous_version'
   | 'no_update_available'
+  | 'check_failed'
+  | 'unsupported_install'
+  | 'not_writable'
   | 'storage_error';
 
 /** Thrown by UpdateService.apply() and related entry points. */
@@ -106,4 +112,20 @@ export interface UpdateSettings {
   autoApply: boolean;
   /** Optional override for the manifest URL. */
   manifestUrl?: string;
+}
+
+/** How the running cadre-host is installed, as `GET /update` reports it. */
+export interface UpdateInstallInfo {
+  kind: 'global' | 'folder' | 'unsupported';
+  /** The package root; for a folder install, the folder npm installs into is `prefix`. */
+  path: string;
+  prefix?: string;
+  /** Why an `unsupported` install cannot update itself. */
+  reason?: string;
+}
+
+/** `GET /update` and `POST /update/check`: the persisted state plus what is running now. */
+export interface UpdateStatus extends UpdateState {
+  currentVersion: string;
+  install: UpdateInstallInfo;
 }

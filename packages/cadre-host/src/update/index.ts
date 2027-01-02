@@ -1,14 +1,21 @@
 /**
  * UpdateService — the composition root for the cadre-host update flow.
  *
- * Background check cadence: once at construction time (`check()` called
- * explicitly by `cadre-host start` after the management API binds) and a
- * 24-hour interval timer thereafter. Failures are silent — UI consumers see
- * `lastChecked` only when a fetch succeeds.
+ * Where the latest release comes from: npm (`npm-latest.ts`) by default, or a
+ * signed manifest when a manifest URL is configured (settings or
+ * `CADRE_HOST_UPDATE_MANIFEST_URL`).
  *
- * Apply flow: re-fetch + re-verify the manifest (never trust the cached
- * `available`), record `applyInProgress`, run `npm install -g`, restart the
- * service via the optional `ServiceRestarter`, and roll back on failure.
+ * Background check cadence: once at start (`check()` called explicitly by
+ * `cadre-host start` after the management API binds) and a 24-hour interval
+ * timer thereafter. Background failures are silent — UI consumers see
+ * `lastChecked` only when a check succeeds. `checkNow()` (the `update` command,
+ * `POST /update/check`) throws instead.
+ *
+ * Apply flow: look up the latest release again (never trust the cached
+ * `available`), refuse an install it cannot update (`install-location.ts`),
+ * record `applyInProgress`, install the release the way the package was
+ * installed, restart the service via the optional `ServiceRestarter`, and roll
+ * back on failure. Applying is manual unless `autoApply` is on.
  */
 
 import debug from 'debug';
@@ -20,17 +27,22 @@ import {
   type ServiceRestarter,
 } from './apply.js';
 import {
-  DEFAULT_MANIFEST_URL,
-  fetchManifest,
-} from './manifest.js';
+  classifyInstall,
+  npmBesideNode,
+  packageRootOf,
+  unwritableReason,
+  type InstallLocation,
+} from './install-location.js';
+import { fetchManifest } from './manifest.js';
+import { latestFromNpm } from './npm-latest.js';
 import { isPlaceholderReleaseKey } from './release-key.js';
 import { UpdateStateStore } from './store.js';
 import {
   UpdateErrorException,
   type UpdateApplyResult,
-  type UpdateManifest,
+  type UpdateInstallInfo,
   type UpdateSettings,
-  type UpdateState,
+  type UpdateStatus,
 } from './types.js';
 import { compareVersions } from './version.js';
 
@@ -38,14 +50,33 @@ const log = debug('cadre:host:update-service');
 
 const DEFAULT_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_NPM_TIMEOUT_MS = 5 * 60 * 1000;
+const DEFAULT_NPM_PACKAGE = '@serfab/cadre-host';
+
+/** The latest release, from whichever source is configured. */
+interface LatestRelease {
+  version: string;
+  npmPackage: string;
+  minPreviousVersion?: string;
+  publishedAt?: string;
+  releaseNotesUrl?: string;
+}
 
 export interface UpdateServiceOptions {
   /** cadre-host data directory; UpdateState file lives here. */
   dataDir: string;
   /** Currently-running package version (from package.json). */
   currentVersion: string;
-  /** Manifest URL. Defaults: env CADRE_HOST_UPDATE_MANIFEST_URL → DEFAULT_MANIFEST_URL. */
+  /**
+   * Signed-manifest URL. Env CADRE_HOST_UPDATE_MANIFEST_URL wins, then this, then
+   * the persisted setting; with none, the latest release comes from npm.
+   */
   manifestUrl?: string;
+  /** The npm package to update (default `@serfab/cadre-host`). */
+  npmPackage?: string;
+  /** The running `dist/bin/host.js`; locates the install. Required to apply unless `location` is given. */
+  hostJs?: string;
+  /** How the running package was installed (test injection); otherwise worked out from `hostJs`. */
+  location?: () => Promise<InstallLocation>;
   /** Fetcher (test injection). */
   fetcher?: typeof fetch;
   /** npm runner (test injection). */
@@ -62,7 +93,8 @@ export interface UpdateServiceOptions {
 
 /** Handlers for the management-API listener. */
 export interface UpdateHandlers {
-  getState(): Promise<UpdateState>;
+  getState(): Promise<UpdateStatus>;
+  postCheck(): Promise<UpdateStatus>;
   postApply(): Promise<UpdateApplyResult>;
   getSettings(): Promise<UpdateSettings>;
   putSettings(body: { autoApply?: boolean; manifestUrl?: string }): Promise<UpdateSettings>;
@@ -76,8 +108,11 @@ export class UpdateService {
   private readonly restart: ServiceRestarter | undefined;
   private readonly checkIntervalMs: number;
   private readonly npmTimeoutMs: number;
+  private readonly npmPackage: string;
+  private readonly resolveLocation: () => Promise<InstallLocation>;
+  private location: Promise<InstallLocation> | undefined;
 
-  private manifestUrl: string;
+  private manifestUrl: string | undefined;
   private settings: UpdateSettings;
   private timer: ReturnType<typeof setInterval> | null = null;
   private applying = false;
@@ -90,7 +125,9 @@ export class UpdateService {
     this.currentVersion = opts.currentVersion;
     this.fetcher = opts.fetcher ?? fetch;
     this.npmTimeoutMs = opts.npmTimeoutMs ?? DEFAULT_NPM_TIMEOUT_MS;
-    this.npmExecutor = opts.npmExecutor ?? defaultNpmExecutor(this.npmTimeoutMs);
+    this.npmExecutor = opts.npmExecutor ?? defaultNpmExecutor(this.npmTimeoutMs, npmBesideNode(process.execPath));
+    this.npmPackage = opts.npmPackage ?? DEFAULT_NPM_PACKAGE;
+    this.resolveLocation = opts.location ?? (() => this.locateFrom(opts.hostJs));
     this.restart = opts.restart;
     this.checkIntervalMs = opts.checkIntervalMs ?? DEFAULT_CHECK_INTERVAL_MS;
     this.settings = opts.settings ?? { autoApply: false };
@@ -116,15 +153,61 @@ export class UpdateService {
       applyInProgress: undefined,
       lastError: {
         code: 'apply_failed',
-        message: `previous apply (${fromVersion} → ${toVersion}) was interrupted (cadre-host restarted before it completed); the install may or may not have succeeded — verify with 'npm ls -g'`,
+        message: `previous apply (${fromVersion} → ${toVersion}) was interrupted (cadre-host restarted before it completed); the install may or may not have succeeded — check the version cadre-host reports`,
         at: new Date().toISOString(),
       },
     });
   }
 
-  /** Read the persisted state for UI consumption. */
-  async getState(): Promise<UpdateState> {
-    return this.store.load();
+  /** The persisted state plus the running version and install, for the UI and the CLI. */
+  async getState(): Promise<UpdateStatus> {
+    return { ...this.store.load(), currentVersion: this.currentVersion, install: await this.installInfo() };
+  }
+
+  /** How the running package is installed; worked out once, on first use. */
+  async getLocation(): Promise<InstallLocation> {
+    this.location ??= this.resolveLocation();
+    return this.location;
+  }
+
+  private async installInfo(): Promise<UpdateInstallInfo> {
+    const loc = await this.getLocation();
+    return loc.kind === 'folder'
+      ? { kind: loc.kind, path: loc.packageRoot, prefix: loc.prefix }
+      : loc.kind === 'unsupported'
+        ? { kind: loc.kind, path: loc.packageRoot, reason: loc.reason }
+        : { kind: loc.kind, path: loc.packageRoot };
+  }
+
+  private async locateFrom(hostJs: string | undefined): Promise<InstallLocation> {
+    if (!hostJs) {
+      return { kind: 'unsupported', packageRoot: '', reason: 'this cadre-host process was started without its own path, so it cannot tell how it was installed' };
+    }
+    const packageRoot = packageRootOf(hostJs);
+    let globalRoot: string | undefined;
+    try {
+      const res = await this.npmExecutor(['root', '-g']);
+      if (res.exitCode === 0) globalRoot = res.stdout.trim() || undefined;
+    } catch (err) {
+      log('npm root -g failed: %s', (err as Error).message);
+    }
+    return classifyInstall(packageRoot, globalRoot, this.npmPackage);
+  }
+
+  /** The latest release from the configured source. Throws on any failure. */
+  private async latest(): Promise<LatestRelease> {
+    if (this.manifestUrl) {
+      const manifest = await fetchManifest({ url: this.manifestUrl, fetcher: this.fetcher });
+      return {
+        version: manifest.version,
+        npmPackage: manifest.channels.npm.package,
+        publishedAt: manifest.publishedAt,
+        ...(manifest.minPreviousVersion ? { minPreviousVersion: manifest.minPreviousVersion } : {}),
+        ...(manifest.releaseNotesUrl ? { releaseNotesUrl: manifest.releaseNotesUrl } : {}),
+      };
+    }
+    const release = await latestFromNpm(this.npmExecutor, this.npmPackage);
+    return { ...release, npmPackage: this.npmPackage };
   }
 
   /** Current settings (in-memory). */
@@ -154,60 +237,62 @@ export class UpdateService {
   }
 
   /**
-   * Background manifest check. Never throws — fetch/parse failures log at
-   * debug; signature failures are recorded as `lastError` so the UI can warn.
+   * Look up the latest release now and record the result. Throws
+   * `UpdateErrorException` when the source cannot be read (`check_failed`) or a
+   * manifest does not verify (`signature_invalid`, also recorded). Never applies.
    */
-  async check(): Promise<void> {
-    if (isPlaceholderReleaseKey()) {
+  async checkNow(): Promise<UpdateStatus> {
+    if (this.manifestUrl && isPlaceholderReleaseKey()) {
       // A build that shipped the all-zeros placeholder rejects every authentic
       // manifest as signature_invalid; surface that here so it's diagnosable
       // from logs rather than only as an opaque verification failure.
       log('release verification key is the all-zeros placeholder; production manifests will fail signature_invalid (set CADRE_HOST_UPDATE_DEV_KEY for dev/CI only)');
     }
-    let manifest: UpdateManifest;
+    let release: LatestRelease;
     try {
-      manifest = await fetchManifest({
-        url: this.manifestUrl,
-        fetcher: this.fetcher,
-      });
+      release = await this.latest();
     } catch (err) {
+      // A bad signature is recorded for the UI to warn about; an unreachable
+      // registry or manifest host is transient, so it is only reported to the caller.
       if (err instanceof UpdateErrorException && err.code === 'signature_invalid') {
-        log('manifest signature invalid: %s', err.message);
-        this.store.update({
-          lastError: { code: err.code, message: err.message, at: new Date().toISOString() },
-        });
-        return;
+        this.store.update({ lastError: { code: err.code, message: err.message, at: new Date().toISOString() } });
       }
-      // Network / parse / endpoint-down: silent.
-      log('manifest fetch failed: %s', (err as Error).message);
-      return;
+      throw err instanceof UpdateErrorException ? err : new UpdateErrorException('check_failed', (err as Error).message);
     }
 
     const now = new Date().toISOString();
-    const compared = compareVersions(this.currentVersion, manifest.version);
-    if (compared >= 0) {
-      // Already up-to-date — clear any stale `available` record.
+    if (compareVersions(this.currentVersion, release.version) >= 0) {
+      this.store.update({ lastChecked: now, available: undefined, lastError: undefined });
+      log('check ok: current %s ≥ %s', this.currentVersion, release.version);
+    } else {
       this.store.update({
         lastChecked: now,
-        available: undefined,
+        available: {
+          version: release.version,
+          ...(release.publishedAt ? { publishedAt: release.publishedAt } : {}),
+          ...(release.releaseNotesUrl ? { releaseNotesUrl: release.releaseNotesUrl } : {}),
+        },
         lastError: undefined,
       });
-      log('check ok: current %s ≥ %s', this.currentVersion, manifest.version);
+      log('update available: %s → %s', this.currentVersion, release.version);
+    }
+    return this.getState();
+  }
+
+  /**
+   * Background check, at start and on the daily timer. Never throws. Applies
+   * only when the operator turned `autoApply` on.
+   */
+  async check(): Promise<void> {
+    let status: UpdateStatus;
+    try {
+      status = await this.checkNow();
+    } catch (err) {
+      // Recorded by checkNow for the UI; a background check stays quiet.
+      log('check failed: %s', (err as Error).message);
       return;
     }
-
-    this.store.update({
-      lastChecked: now,
-      available: {
-        version: manifest.version,
-        publishedAt: manifest.publishedAt,
-        ...(manifest.releaseNotesUrl ? { releaseNotesUrl: manifest.releaseNotesUrl } : {}),
-      },
-      lastError: undefined,
-    });
-    log('update available: %s → %s', this.currentVersion, manifest.version);
-
-    if (this.settings.autoApply) {
+    if (status.available && this.settings.autoApply) {
       try {
         await this.apply();
       } catch (err) {
@@ -218,9 +303,9 @@ export class UpdateService {
   }
 
   /**
-   * Trigger an apply. Re-verifies the manifest, runs npm install -g, attempts
-   * a service restart, and rolls back on failure. Throws UpdateErrorException
-   * on any hard failure; success returns the new state.
+   * Trigger an apply. Looks up the latest release again, installs it the way
+   * the package was installed, attempts a service restart, and rolls back on
+   * failure. Throws UpdateErrorException on any hard failure.
    */
   async apply(): Promise<UpdateApplyResult> {
     if (this.applying) {
@@ -232,37 +317,43 @@ export class UpdateService {
     }
     this.applying = true;
     try {
-      const manifest = await fetchManifest({
-        url: this.manifestUrl,
-        fetcher: this.fetcher,
-      });
-      if (compareVersions(this.currentVersion, manifest.version) >= 0) {
+      const release = await this.latest();
+      if (compareVersions(this.currentVersion, release.version) >= 0) {
         throw new UpdateErrorException(
           'no_update_available',
-          `current ${this.currentVersion} is already ≥ latest ${manifest.version}`,
+          `current ${this.currentVersion} is already ≥ latest ${release.version}`,
         );
       }
-      if (manifest.minPreviousVersion && compareVersions(this.currentVersion, manifest.minPreviousVersion) < 0) {
+      if (release.minPreviousVersion && compareVersions(this.currentVersion, release.minPreviousVersion) < 0) {
         throw new UpdateErrorException(
           'min_previous_version',
-          `current ${this.currentVersion} is below minPreviousVersion ${manifest.minPreviousVersion}; install an intermediate release first`,
+          `current ${this.currentVersion} is below minPreviousVersion ${release.minPreviousVersion}; install an intermediate release first`,
         );
+      }
+      const location = await this.getLocation();
+      if (location.kind === 'unsupported') {
+        throw new UpdateErrorException('unsupported_install', location.reason);
+      }
+      const unwritable = unwritableReason(location);
+      if (unwritable) {
+        throw new UpdateErrorException('not_writable', unwritable);
       }
 
       const startedAt = new Date().toISOString();
       this.store.update({
         applyInProgress: {
           fromVersion: this.currentVersion,
-          toVersion: manifest.version,
+          toVersion: release.version,
           startedAt,
         },
       });
 
       try {
         const result = await applyUpdate({
-          npmPackage: manifest.channels.npm.package,
+          npmPackage: release.npmPackage,
+          location,
           fromVersion: this.currentVersion,
-          toVersion: manifest.version,
+          toVersion: release.version,
           npmExecutor: this.npmExecutor,
           ...(this.restart ? { restart: this.restart } : {}),
           timeoutMs: this.npmTimeoutMs,
@@ -315,22 +406,23 @@ export class UpdateService {
 export function createUpdateHandlers(service: UpdateService): UpdateHandlers {
   return {
     async getState() { return service.getState(); },
+    async postCheck() { return await service.checkNow(); },
     async postApply() { return await service.apply(); },
     async getSettings() { return service.getSettings(); },
     async putSettings(body) { return await service.putSettings(body); },
   };
 }
 
-function resolveManifestUrl(explicit: string | undefined, fromSettings: string | undefined): string {
+function resolveManifestUrl(explicit: string | undefined, fromSettings: string | undefined): string | undefined {
   // Env var wins — operators routinely point this at staging endpoints, and
   // both the README and host.ts documentation promise that behavior.
-  // Then explicit constructor arg → persisted settings → compiled default.
+  // Then explicit constructor arg → persisted settings. None: npm is the source.
   const envUrl = process.env.CADRE_HOST_UPDATE_MANIFEST_URL?.trim();
   if (envUrl) return envUrl;
-  return explicit ?? fromSettings ?? DEFAULT_MANIFEST_URL;
+  return explicit ?? fromSettings;
 }
 
-export type { UpdateState, UpdateApplyResult, UpdateSettings, UpdateManifest, SignedManifest } from './types.js';
+export type { UpdateState, UpdateStatus, UpdateInstallInfo, UpdateApplyResult, UpdateSettings, UpdateManifest, SignedManifest } from './types.js';
 export { UpdateErrorException, type UpdateErrorCode } from './types.js';
 export { compareVersions, parseVersion } from './version.js';
 export { fetchManifest, verifyManifest, canonicalJson, signManifest, validateManifestFields } from './manifest.js';

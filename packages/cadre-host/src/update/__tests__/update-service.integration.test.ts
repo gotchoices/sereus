@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generateKeyPairSync, type KeyObject } from 'node:crypto';
@@ -7,7 +7,16 @@ import { generateKeyPairSync, type KeyObject } from 'node:crypto';
 import { signManifest } from '../manifest.js';
 import { UpdateService } from '../index.js';
 import { UpdateStateStore } from '../store.js';
+import type { InstallLocation } from '../install-location.js';
 import type { UpdateManifest } from '../types.js';
+
+/** A writable stand-in for npm's global folder holding this package. */
+function globalInstall(root: string): () => Promise<InstallLocation> {
+  const globalRoot = join(root, 'global', 'node_modules');
+  const packageRoot = join(globalRoot, '@serfab', 'cadre-host');
+  mkdirSync(packageRoot, { recursive: true });
+  return async () => ({ kind: 'global', packageRoot, globalRoot });
+}
 
 function freshKeypair(): { privateKey: KeyObject; publicRawB64: string } {
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
@@ -121,6 +130,7 @@ describe('UpdateService', () => {
       currentVersion: '0.6.0',
       fetcher: fakeFetch(envelope),
       manifestUrl: 'https://example.com/m',
+      location: globalInstall(tmp),
       npmExecutor: async (args) => { calls.push(args); return { exitCode: 0, stdout: '', stderr: '' }; },
       restart: async () => undefined,
     });
@@ -162,6 +172,7 @@ describe('UpdateService', () => {
       currentVersion: '0.6.0',
       fetcher: fakeFetch(envelope),
       manifestUrl: 'https://example.com/m',
+      location: globalInstall(tmp),
       npmExecutor: async () => {
         installCount++;
         return { exitCode: installCount === 1 ? 1 : 0, stdout: '', stderr: installCount === 1 ? 'EACCES' : '' };
@@ -196,6 +207,7 @@ describe('UpdateService', () => {
       currentVersion: '0.6.0',
       fetcher: fakeFetch(envelope),
       manifestUrl: 'https://example.com/m',
+      location: globalInstall(tmp),
       settings: { autoApply: true },
       npmExecutor: async (args) => { calls.push(args); return { exitCode: 0, stdout: '', stderr: '' }; },
       restart: async () => undefined,
@@ -252,5 +264,85 @@ describe('UpdateService', () => {
     svc.stop();
     // Calling stop without an active timer is safe.
     svc.stop();
+  });
+});
+
+describe('UpdateService with npm as the source', () => {
+  let tmp: string;
+  beforeEach(() => { tmp = mkdtempSync(join(tmpdir(), 'cadre-update-npm-')); });
+  afterEach(() => { rmSync(tmp, { recursive: true, force: true }); });
+
+  it('checkNow(): asks npm and records the newer release', async () => {
+    const calls: string[][] = [];
+    const svc = new UpdateService({
+      dataDir: tmp,
+      currentVersion: '3.0.2',
+      npmExecutor: async (args) => { calls.push(args); return { exitCode: 0, stdout: '"3.1.0"\n', stderr: '' }; },
+      location: globalInstall(tmp),
+    });
+    const status = await svc.checkNow();
+    expect(calls[0]).toEqual(['view', '@serfab/cadre-host@latest', 'version', 'cadreHost', '--json']);
+    expect(status.available).toEqual({ version: '3.1.0' });
+    expect(status.currentVersion).toBe('3.0.2');
+    expect(status.install.kind).toBe('global');
+  });
+
+  it('checkNow(): throws check_failed when npm fails, records nothing', async () => {
+    const svc = new UpdateService({
+      dataDir: tmp,
+      currentVersion: '3.0.2',
+      npmExecutor: async () => ({ exitCode: 1, stdout: '', stderr: 'npm error code E404' }),
+      location: globalInstall(tmp),
+    });
+    await expect(svc.checkNow()).rejects.toMatchObject({ code: 'check_failed' });
+    expect((await svc.getState()).lastError).toBeUndefined();
+  });
+
+  it('check(): does not apply unless autoApply is on', async () => {
+    const calls: string[][] = [];
+    const svc = new UpdateService({
+      dataDir: tmp,
+      currentVersion: '3.0.2',
+      npmExecutor: async (args) => { calls.push(args); return { exitCode: 0, stdout: '"3.1.0"', stderr: '' }; },
+      location: globalInstall(tmp),
+    });
+    await svc.check();
+    expect(calls.map((c) => c[0])).toEqual(['view']);
+  });
+
+  it('apply(): a folder install updates that folder with --prefix', async () => {
+    const prefix = join(tmp, 'cadre');
+    const packageRoot = join(prefix, 'node_modules', '@serfab', 'cadre-host');
+    mkdirSync(packageRoot, { recursive: true });
+    const calls: string[][] = [];
+    const svc = new UpdateService({
+      dataDir: tmp,
+      currentVersion: '3.0.2',
+      npmExecutor: async (args) => { calls.push(args); return { exitCode: 0, stdout: args[0] === 'view' ? '"3.1.0"' : '', stderr: '' }; },
+      location: async () => ({ kind: 'folder', packageRoot, prefix }),
+      restart: async () => undefined,
+    });
+    await svc.apply();
+    expect(calls.at(-1)).toEqual(['install', '--prefix', prefix, '@serfab/cadre-host@3.1.0']);
+  });
+
+  it('apply(): refuses an install it cannot update, naming where it runs from', async () => {
+    const svc = new UpdateService({
+      dataDir: tmp,
+      currentVersion: '3.0.2',
+      npmExecutor: async () => ({ exitCode: 0, stdout: '"3.1.0"', stderr: '' }),
+      location: async () => ({ kind: 'unsupported', packageRoot: '/src/sereus/packages/cadre-host', reason: 'running from /src/sereus/packages/cadre-host' }),
+    });
+    await expect(svc.apply()).rejects.toMatchObject({ code: 'unsupported_install' });
+  });
+
+  it('apply(): honours cadreHost.minPreviousVersion from npm', async () => {
+    const svc = new UpdateService({
+      dataDir: tmp,
+      currentVersion: '3.0.2',
+      npmExecutor: async () => ({ exitCode: 0, stdout: JSON.stringify({ version: '4.0.0', cadreHost: { minPreviousVersion: '3.5.0' } }), stderr: '' }),
+      location: globalInstall(tmp),
+    });
+    await expect(svc.apply()).rejects.toMatchObject({ code: 'min_previous_version' });
   });
 });

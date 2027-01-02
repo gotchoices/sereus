@@ -173,7 +173,7 @@ export interface UpdateState {
 	lastChecked?: string;
 	available?: {
 		version: string;
-		publishedAt: string;
+		publishedAt?: string;
 		releaseNotesUrl?: string;
 	};
 	applyInProgress?: {

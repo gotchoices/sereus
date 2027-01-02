@@ -155,6 +155,7 @@ describe('Installer smoke', () => {
           dataDir: defaults.dataDir,
           uiPort: defaults.uiPort,
           upnpEnabled: defaults.upnpEnabled,
+          autoUpdate: defaults.autoUpdate,
         };
       },
     });
@@ -164,7 +165,8 @@ describe('Installer smoke', () => {
       dataDir: tmp,
       uiPort: 19997,
       upnpEnabled: false,
-      given: { dataDir: true, uiPort: true, upnpEnabled: true },
+      autoUpdate: false,
+      given: { dataDir: true, uiPort: true, upnpEnabled: true, autoUpdate: false },
       publicInterfaceIp: null,
     });
     expect(fake.installCalls).toHaveLength(1);
@@ -184,9 +186,16 @@ describe('Installer smoke', () => {
         dataDir: tmp,
         uiPort: 19996,
         upnpEnabled: true,
+        autoUpdate: false,
       }),
     });
     expect(fake.installCalls).toHaveLength(1);
     expect(fake.installCalls[0]!.dataDir).toBe(tmp);
+  });
+
+  it('leaves automatic updates off unless --auto-update asks for them', () => {
+    const installer = new Installer({ platform: 'linux' });
+    expect(installer.resolveAnswersFromOptions({ nonInteractive: true }).autoUpdate).toBe(false);
+    expect(installer.resolveAnswersFromOptions({ nonInteractive: true, autoUpdate: true }).autoUpdate).toBe(true);
   });
 });

@@ -6,6 +6,7 @@ const defaults: WizardDefaults = {
   dataDir: '/data/cadre-host',
   uiPort: 8765,
   upnpEnabled: true,
+  autoUpdate: false,
 };
 
 function scripted(answers: ReadonlyArray<string>): (label: string, fallback: string) => Promise<string> {
@@ -23,6 +24,7 @@ describe('runWizardWith', () => {
       dataDir: '/data/cadre-host',
       uiPort: 8765,
       upnpEnabled: true,
+      autoUpdate: false,
     });
   });
 
@@ -37,6 +39,7 @@ describe('runWizardWith', () => {
       dataDir: '/srv/host',
       uiPort: 9000,
       upnpEnabled: false,
+      autoUpdate: true,
     });
   });
 
@@ -49,11 +52,11 @@ describe('runWizardWith', () => {
   it('asks nothing a flag already answered', async () => {
     const asked: string[] = [];
     const out = await runWizardWith(
-      { ...defaults, dataDir: '/srv/host', uiPort: 9000, upnpEnabled: false, given: { dataDir: true, uiPort: true, upnpEnabled: true } },
+      { ...defaults, dataDir: '/srv/host', uiPort: 9000, upnpEnabled: false, given: { dataDir: true, uiPort: true, upnpEnabled: true, autoUpdate: true } },
       async (label) => { asked.push(label); return ''; },
     );
     expect(asked).toEqual([]);
-    expect(out).toEqual({ dataDir: '/srv/host', uiPort: 9000, upnpEnabled: false });
+    expect(out).toEqual({ dataDir: '/srv/host', uiPort: 9000, upnpEnabled: false, autoUpdate: false });
   });
 
   it('does not ask about UPnP on a machine with a public IP, and says why', async () => {
@@ -64,7 +67,8 @@ describe('runWizardWith', () => {
       async (label) => { asked.push(label); return ''; },
       (line) => said.push(line),
     );
-    expect(asked).toEqual(['UI port (localhost only)']);
+    expect(asked[0]).toBe('UI port (localhost only)');
+    expect(asked.slice(1)).toEqual([expect.stringMatching(/releases automatically/)]);
     expect(said.join(' ')).toMatch(/public IP address \(203\.0\.113\.7\).*no UPnP/);
   });
 

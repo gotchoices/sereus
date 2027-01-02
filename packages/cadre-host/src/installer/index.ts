@@ -55,6 +55,8 @@ export interface InstallOptions {
   uiPort?: number;
   /** Disable UPnP probing on first run. */
   noUpnp?: boolean;
+  /** Turn automatic updates on (`updates.autoApply`); unset asks, or stays off when non-interactive. */
+  autoUpdate?: boolean;
   /** Open browser at end (default true; suppressed by --no-browser or non-TTY). */
   openBrowser?: boolean;
   /** System-wide install — v1 emits a not-yet-supported error. */
@@ -134,7 +136,7 @@ export class Installer {
       upnpEnabled: answers.upnpEnabled,
       installedAt: new Date().toISOString(),
       installerVersion: this.installerVersion,
-      updates: { autoApply: false },
+      updates: { autoApply: answers.autoUpdate },
     };
     const cfgPath = configPath(answers.dataDir);
     writeHostConfig(cfgPath, cfg);
@@ -211,6 +213,7 @@ export class Installer {
       dataDir: opts.dataDir ?? defaults.dataDir,
       uiPort: opts.uiPort ?? defaults.uiPort,
       upnpEnabled: opts.noUpnp ? false : defaults.upnpEnabled,
+      autoUpdate: opts.autoUpdate ?? defaults.autoUpdate,
     };
   }
 
@@ -228,8 +231,9 @@ export class Installer {
       dataDir: opts.dataDir ?? platformDefaults.dataDir,
       uiPort: opts.uiPort ?? platformDefaults.uiPort,
       upnpEnabled: opts.noUpnp ? false : platformDefaults.upnpEnabled,
+      autoUpdate: opts.autoUpdate ?? platformDefaults.autoUpdate,
       // A flag answers its question: the wizard asks only for what the command line left open.
-      given: { dataDir: opts.dataDir !== undefined, uiPort: opts.uiPort !== undefined, upnpEnabled: opts.noUpnp === true },
+      given: { dataDir: opts.dataDir !== undefined, uiPort: opts.uiPort !== undefined, upnpEnabled: opts.noUpnp === true, autoUpdate: opts.autoUpdate !== undefined },
       publicInterfaceIp: (opts.publicInterfaceAddress ?? publicInterfaceAddress)(),
     };
     const wizard = opts.wizard ?? runWizard;

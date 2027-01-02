@@ -34,11 +34,11 @@ With a folder install, run commands as `npx cadre-host <command>` from inside `~
 ln -s ~/cadre/node_modules/.bin/cadre-host ~/.local/bin/cadre-host
 ```
 
-A folder install also uses a data directory that is not the default, so every command needs `--data-dir ~/cadre/data` — the ones that read its files (`start`, `push`, `uninstall`) and the ones that look there for the running host (`join`, `node`, `nat`, `status`, `ui`). All but `uninstall` also accept `CADRE_HOST_DATA_DIR`.
+A folder install also uses a data directory that is not the default, so every command needs `--data-dir ~/cadre/data` — the ones that read its files (`start`, `push`, `uninstall`) and the ones that look there for the running host (`join`, `node`, `nat`, `status`, `ui`, `update`). All but `uninstall` also accept `CADRE_HOST_DATA_DIR`.
 
 `cadre-host install` does the following:
 
-1. Asks for the data directory and the UI port, skipping any you gave as a flag. On a machine behind a router it asks whether to use UPnP. On a machine that holds a public IP address it says the nodes are reached directly and does not ask.
+1. Asks for the data directory and the UI port, skipping any you gave as a flag. On a machine behind a router it asks whether to use UPnP. On a machine that holds a public IP address it says the nodes are reached directly and does not ask. Last it asks whether to install new releases automatically; the answer defaults to no ([Updates](#updates)).
 2. Creates the data directory, private to your account, and writes `host.config.json` and `nat.json` into it.
 3. Registers and starts a per-user service: a `systemctl --user` unit on Linux, a LaunchAgent on macOS, the NSSM service `CadreHost` on Windows.
 4. Prints how to open the UI. On a desktop it also opens the browser. Over SSH or on a machine with no display it prints the `ssh -L` command to run from your own computer.
@@ -272,7 +272,7 @@ Storing the credentials is all that is needed. A node given them sends a wake by
 
 ## CLI reference
 
-`install`, `uninstall`, `start` and the `push` group work on files and the OS service directly. The `join`, `node`, `nat`, `status` and `ui` commands find the running host's management API, and accept three more options:
+`install`, `uninstall`, `start` and the `push` group work on files and the OS service directly. The `join`, `node`, `nat`, `status`, `ui` and `update` commands find the running host's management API, and accept three more options:
 
 - `--port <port>`: the management API port.
 - `--host <host>`: the management API host, default `127.0.0.1`. The API accepts only loopback names.
@@ -282,9 +282,9 @@ Without `--port` they use the port the running host recorded when it bound, whic
 
 Every cadre-host response carries an `x-cadre-host` header, and these commands check for it before reading a reply. A reply without it means another program holds that port: they say so, say where cadre-host is listening instead, and exit 2. They also exit 2 when nothing answers at all, and 1 when cadre-host itself refuses the request.
 
-### `cadre-host install [--non-interactive] [--data-dir <path>] [--ui-port <port>] [--no-upnp] [--no-browser] [--no-service] [--node-path <path>]`
+### `cadre-host install [--non-interactive] [--data-dir <path>] [--ui-port <port>] [--no-upnp] [--auto-update] [--no-browser] [--no-service] [--node-path <path>]`
 
-Set up the data directory and register the service ([Install](#install)). `--no-upnp` turns UPnP off from the start. `--no-browser` skips opening the UI. `--node-path` sets the Node.js binary the service runs; the default is the one running the installer. `--system` is accepted and fails: only per-user installs are supported.
+Set up the data directory and register the service ([Install](#install)). `--no-upnp` turns UPnP off from the start. `--auto-update` turns on [automatic updates](#updates); without it the installer asks, and a `--non-interactive` install leaves them off. `--no-browser` skips opening the UI. `--node-path` sets the Node.js binary the service runs; the default is the one running the installer. `--system` is accepted and fails: only per-user installs are supported.
 
 ### `cadre-host uninstall [--remove-data] [--yes] [--data-dir <path>]`
 
@@ -366,6 +366,10 @@ Remove stored push credentials. `<target>` is `fcm`, `apns` or `all`.
 
 Print which push platforms are configured, the APNs bundle id and host, and the timing options. It prints no key material.
 
+### `cadre-host update [--check] [--auto <on|off>] [--data-dir <path>]`
+
+Look up the latest release on npm and, when it is newer, install it the way this cadre-host was installed and wait until the restarted host reports it ([Updates](#updates)). `--check` only says whether a newer release exists. `--auto on` or `--auto off` turns automatic updates on or off and exits. It exits 1 when the install cannot update itself, and says why.
+
 ## Configuration
 
 | Environment variable | Read by | Meaning |
@@ -429,9 +433,15 @@ A package only does something for a cadre once an owner installs that extension 
 
 ## Updates
 
-cadre-host checks for a new release when it starts and every 24 hours. It only notifies by default: the UI shows a banner, and **Apply** installs the release with `npm install -g` and restarts the service. If the install fails, the previous version is reinstalled and the error is shown. Turn on automatic updates on the Settings page.
+cadre-host asks npm for the latest release when it starts and every 24 hours, through the machine's own npm configuration. By default it only tells you: the UI shows a banner, and you update with **Apply** there or with `cadre-host update`. To take each release as it comes out, turn on automatic updates: at install (`--auto-update`, or the installer's question), on the Settings page, or with `cadre-host update --auto on`.
 
-Each release is announced by a manifest signed with a key built into cadre-host, and a manifest whose signature does not verify is never applied ([Updates](https://github.com/gotchoices/sereus/blob/master/docs/hosting/cadre-host.md#updates)).
+An update installs the release the way this cadre-host was installed, then restarts the service:
+
+- **A global install** (`npm install -g`) is updated with `npm install -g`. npm's global folder must be writable by the account the service runs as; when it is not, the update is refused before anything is installed.
+- **A folder install** (`npm install` in a folder, as under [Install](#install)) is updated in that folder.
+- **Anything else**, such as a linked source checkout, is not updated; `cadre-host update` says where it is running from.
+
+If the install fails, the previous version is reinstalled and the error is shown. [Updates](https://github.com/gotchoices/sereus/blob/master/docs/hosting/cadre-host.md#updates) has the details, including the optional signed manifest. Scripts for updating several machines over SSH, and for opening a remote UI, are in [`contrib/`](https://github.com/gotchoices/sereus/blob/master/packages/cadre-host/contrib/README.md).
 
 ## Local UI
 

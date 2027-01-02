@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import { applyUpdate, buildNpmSpawnSpec, quoteWindowsArg, type NpmExecutor, type NpmResult } from '../apply.js';
+import type { InstallLocation } from '../install-location.js';
 import { UpdateErrorException } from '../types.js';
+
+const GLOBAL: Exclude<InstallLocation, { kind: 'unsupported' }> = { kind: 'global', packageRoot: '/usr/lib/node_modules/@serfab/cadre-host', globalRoot: '/usr/lib/node_modules' };
+const FOLDER: Exclude<InstallLocation, { kind: 'unsupported' }> = { kind: 'folder', packageRoot: '/home/u/cadre/node_modules/@serfab/cadre-host', prefix: '/home/u/cadre' };
 
 function recordingExecutor(responses: NpmResult[]): { exec: NpmExecutor; calls: string[][] } {
   const calls: string[][] = [];
@@ -22,6 +26,7 @@ describe('applyUpdate', () => {
     let restartCount = 0;
     const result = await applyUpdate({
       npmPackage: '@serfab/cadre-host',
+      location: GLOBAL,
       fromVersion: '0.6.0',
       toVersion: '0.7.0',
       npmExecutor: exec,
@@ -36,6 +41,7 @@ describe('applyUpdate', () => {
     const { exec } = recordingExecutor([{ exitCode: 0, stdout: 'ok', stderr: '' }]);
     const result = await applyUpdate({
       npmPackage: '@serfab/cadre-host',
+      location: GLOBAL,
       fromVersion: '0.6.0',
       toVersion: '0.7.0',
       npmExecutor: exec,
@@ -53,6 +59,7 @@ describe('applyUpdate', () => {
     let restartCount = 0;
     await expect(applyUpdate({
       npmPackage: '@serfab/cadre-host',
+      location: GLOBAL,
       fromVersion: '0.6.0',
       toVersion: '0.7.0',
       npmExecutor: exec,
@@ -72,6 +79,7 @@ describe('applyUpdate', () => {
     ]);
     await expect(applyUpdate({
       npmPackage: '@serfab/cadre-host',
+      location: GLOBAL,
       fromVersion: '0.6.0',
       toVersion: '0.7.0',
       npmExecutor: exec,
@@ -89,6 +97,7 @@ describe('applyUpdate', () => {
     };
     await expect(applyUpdate({
       npmPackage: '@serfab/cadre-host',
+      location: GLOBAL,
       fromVersion: '0.6.0',
       toVersion: '0.7.0',
       npmExecutor: exec,
@@ -96,6 +105,24 @@ describe('applyUpdate', () => {
     expect(calls).toEqual([
       ['install', '-g', '@serfab/cadre-host@0.7.0'],
       ['install', '-g', '@serfab/cadre-host@0.6.0'],
+    ]);
+  });
+
+  it('folder install: installs and rolls back with --prefix into that folder', async () => {
+    const { exec, calls } = recordingExecutor([
+      { exitCode: 1, stdout: '', stderr: 'ETARGET' },
+      { exitCode: 0, stdout: 'rolled back', stderr: '' },
+    ]);
+    await expect(applyUpdate({
+      npmPackage: '@serfab/cadre-host',
+      location: FOLDER,
+      fromVersion: '0.6.0',
+      toVersion: '0.7.0',
+      npmExecutor: exec,
+    })).rejects.toMatchObject({ code: 'apply_failed' });
+    expect(calls).toEqual([
+      ['install', '--prefix', '/home/u/cadre', '@serfab/cadre-host@0.7.0'],
+      ['install', '--prefix', '/home/u/cadre', '@serfab/cadre-host@0.6.0'],
     ]);
   });
 });
@@ -136,6 +163,16 @@ describe('buildNpmSpawnSpec', () => {
         args: [],
         shell: true,
       });
+    } finally {
+      Object.defineProperty(process, 'platform', { value: original, configurable: true });
+    }
+  });
+
+  it('runs the given npm path', () => {
+    const original = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'linux', configurable: true });
+    try {
+      expect(buildNpmSpawnSpec(['root', '-g'], '/opt/node/bin/npm').command).toBe('/opt/node/bin/npm');
     } finally {
       Object.defineProperty(process, 'platform', { value: original, configurable: true });
     }
