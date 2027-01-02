@@ -106,7 +106,7 @@ party. A relay is then not needed to invite anybody.
 
 ## Whether a machine is alive
 
-Each machine in the status carries `connected` and `lastSeenAt`, and `cadronPresence` reads them
+Each machine in the status carries `connected` and `lastSeenAt`, and `machinePresence` reads them
 as one state for a status dot:
 
 - **Connected:** this device holds a control-network connection to the machine now. Every machine

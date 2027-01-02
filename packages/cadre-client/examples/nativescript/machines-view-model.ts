@@ -1,15 +1,15 @@
 /**
- * Example (NativeScript): a person's cadrons as a view model for `cadrons-page.xml`. Copy and
+ * Example (NativeScript): the person's machines as a view model for `machines-page.xml`. Copy and
  * adapt; it is not built or published. A cadre-client store is copied into an `Observable` from
  * `subscribe`; unsubscribe when the page goes (`navigatedFrom`), so the store stops reading.
  * `client` is `createCadreClient(...)` from `@serfab/cadre-client/sereus`.
  */
 import { Observable } from '@nativescript/core';
-import { cadreStore, cadronPresence, shortPeerId, suggestedName, type CadreMachine, type CadronPresence } from '@serfab/cadre-client';
+import { cadreStore, machinePresence, shortPeerId, suggestedName, type CadreMachine, type MachinePresence } from '@serfab/cadre-client';
 import type { CadreClient } from '@serfab/cadre-client/sereus';
 
-const DOT: Record<CadronPresence, string> = { connected: '#2c8a3f', recent: '#c98a00', quiet: '#888888', unknown: '#dddddd' };
-const PRESENCE: Record<CadronPresence, string> = {
+const DOT: Record<MachinePresence, string> = { connected: '#2c8a3f', recent: '#c98a00', quiet: '#888888', unknown: '#dddddd' };
+const PRESENCE: Record<MachinePresence, string> = {
 	connected: 'Connected', recent: 'Seen recently', quiet: 'Not seen lately', unknown: 'Not seen yet',
 };
 
@@ -23,7 +23,7 @@ interface CadronRow {
 }
 
 function row(m: CadreMachine): CadronRow {
-	const presence = cadronPresence(m);
+	const presence = machinePresence(m);
 	return {
 		peerId: m.peerId,
 		title: m.thisDevice ? 'This device' : m.name || suggestedName(m) || `Machine ${shortPeerId(m.peerId)}`,

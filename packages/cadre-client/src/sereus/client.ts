@@ -24,7 +24,7 @@ import { actionId, MachineRemovalRefusedError, type CadreNode, type ClaimNodeRes
 import { NOTIFIER_EXTENSION_ID } from '@serfab/cadre-notifier';
 import { toString as uint8ArrayToString } from 'uint8arrays';
 import type {
-	CadreMachine, CadreModel, CadreStatus, CadreView, CadronAdmission, CadronDetail, CadronIdentity, InvitationsModel, InvitationsView,
+	CadreMachine, CadreModel, CadreStatus, CadreView, MachineAdmission, MachineDetail, MachineIdentity, InvitationsModel, InvitationsView,
 	Reachability, ReachabilityModel, ReachabilityView, ReachedVia, RelaysModel,
 } from '../model.js';
 import { ownerFingerprint } from '../model.js';
@@ -83,7 +83,7 @@ export interface CadreClientOptions {
 	controlOpMs?: number;
 	/** How long a reading of the party's own machines' reach is reused. Default 15 s. */
 	ownMachineTtlMs?: number;
-	/** A burst of cadrons connecting or dropping is reported once, this long after the last. Default 750 ms. */
+	/** A burst of machines connecting or dropping is reported once, this long after the last. Default 750 ms. */
 	peerChangeMs?: number;
 	/** Bound on a removal, which also replaces the party's key in each closed strand. Default 60 s. */
 	removeTimeoutMs?: number;
@@ -135,9 +135,9 @@ export interface CadreClient extends CadreView, ReachabilityView, InvitationsVie
 		/** Cadron preferences changed, or an invitation's readiness may have. */
 		invitations(onChange: () => void): () => void;
 		/**
-		 * A cadron left the cadre: removed through this client, or found gone when the machine list is
+		 * A machine left the cadre: removed through this client, or found gone when the machine list is
 		 * read again (a removal on another device; seen only while something reads the list, such as a
-		 * subscribed `cadreStore`). For per-cadron state an app keeps, such as saved addresses.
+		 * subscribed `cadreStore`). For per-machine state an app keeps, such as saved addresses.
 		 */
 		removed(onRemoved: (peerId: string) => void): () => void;
 		/** This device's membership changed: started, joining, joined, removed, stopped. */
@@ -164,7 +164,7 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 	// Cadrons removed: by this client, or seen gone between two complete reads of the list.
 	const removedListeners = new Set<(peerId: string) => void>();
 	const announceRemoved = (peerId: string) => { for (const l of [...removedListeners]) l(peerId); };
-	let knownCadrons: Set<string> | null = null;
+	let knownMachines: Set<string> | null = null;
 	// Changes this client makes itself: a claim, a relay change applied or failed.
 	const cadreListeners = new Set<() => void>();
 	const announceCadre = () => { for (const l of [...cadreListeners]) l(); };
@@ -191,9 +191,9 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 	type MemberRow = Awaited<ReturnType<CadreNode['listMembers']>>[number];
 	type MachineRecord = Awaited<ReturnType<CadreNode['listMachines']>>[number];
 	/**
-	 * The last answer to each of the two reads behind the cadron list, for the node that gave it.
+	 * The last answer to each of the two reads behind the machine list, for the node that gave it.
 	 * A read that times out (a cold control database, or one busy with other reads) falls back to
-	 * it, so a slow read never looks like "no cadrons": the list keeps what it last knew.
+	 * it, so a slow read never looks like "no machines": the list keeps what it last knew.
 	 */
 	let lastRead: { node: CadreNode; members: MemberRow[] | null; records: MachineRecord[] | null } | null = null;
 	let fellBack = false;
@@ -212,16 +212,16 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 			withTimeout(node.listMachines(), controlReadMs, 'listMachines')
 				.then(v => { last.records = v; return v; }, () => { complete = false; return last.records ?? []; }),
 		]);
-		if (!complete && !fellBack) log.warn('[cadre-client] a read of the cadron list timed out; showing what it last read');
+		if (!complete && !fellBack) log.warn('[cadre-client] a read of the machine list timed out; showing what it last read');
 		fellBack = !complete;
 		return { members, records, complete };
 	}
 
-	/** One cadron's summary from the two reads; `addresses` from its member row, else its signed record. */
+	/** One machine's summary from the two reads; `addresses` from its member row, else its signed record. */
 	async function machineOf(node: CadreNode, id: string, members: MemberRow[], records: MachineRecord[], connected: ReadonlySet<string>): Promise<CadreMachine> {
 		const row = members.find(m => m.peerId === id);
 		const r = records.find(m => m.peerId === id);
-		// Stored comma-joined. The machine list is the authority on who is a cadron (`trusted`).
+		// Stored comma-joined. The machine list is the authority on which machines are trusted (`trusted`).
 		let addresses = row?.multiaddr ? row.multiaddr.split(',').map(a => a.trim()).filter(Boolean) : [];
 		// No row addresses: its signed record's, so an app can show which machine it is.
 		if (addresses.length === 0) {
@@ -310,19 +310,19 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 					.filter(id => id !== peerId);
 				machines.push(...await Promise.all(ids.map(id => machineOf(node, id, read.members, read.records, connected))));
 			}
-			// A cadron gone from two complete reads in a row was removed (here or on another device).
+			// A machine gone from two complete reads in a row was removed (here or on another device).
 			// One short read (the control database still replicating after a restart) reports nothing;
 			// a read that timed out is incomplete and compares nothing.
 			if (node && complete) {
 				const now = new Set(machines.filter(m => !m.thisDevice).map(m => m.peerId));
 				for (const id of [...missingOnce]) if (now.has(id)) missingOnce.delete(id);
-				if (knownCadrons) {
-					for (const gone of knownCadrons) {
+				if (knownMachines) {
+					for (const gone of knownMachines) {
 						if (now.has(gone)) continue;
 						if (missingOnce.has(gone)) { missingOnce.delete(gone); announceRemoved(gone); } else { missingOnce.add(gone); now.add(gone); }
 					}
 				}
-				knownCadrons = now;
+				knownMachines = now;
 			}
 			await withPreferences(machines);
 			return {
@@ -461,7 +461,7 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 				throw err;
 			}
 			ownMachine = null;
-			knownCadrons?.delete(peerId);
+			knownMachines?.delete(peerId);
 			missingOnce.delete(peerId);
 			announceRemoved(peerId);
 			return {
@@ -470,14 +470,14 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 			};
 		}),
 
-		detail: peerId => cadreAttempt(async (): Promise<CadronDetail> => {
+		detail: peerId => cadreAttempt(async (): Promise<MachineDetail> => {
 			const node = requireNode();
 			// The summary from the same reads the list uses (one of each, falling back to the last
 			// answer), not a second `status()`: a detail view must not crowd out the list's refresh.
 			const self = peerId === node.peerId?.toString();
 			const { members, records } = await readCadre(node);
 			const known = self || members.some(m => m.peerId === peerId) || records.some(r => r.peerId === peerId && !r.isSelf);
-			if (!known) throw new CadreFailure('not-found', 'No cadron of this cadre has that id.');
+			if (!known) throw new CadreFailure('not-found', 'No machine of this cadre has that id.');
 			const machine: CadreMachine = self
 				? { peerId, thisDevice: true, addresses: [], alwaysOn: null, lastSeenAt: null, connected: node.running === true }
 				: await machineOf(node, peerId, members, records, connectedPeers(node));
@@ -490,7 +490,7 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 				.sort((a, b) => addressRank(a.address) - addressRank(b.address));
 
 			// How it came in: the owner key that vouched it, or the invitation it redeemed.
-			let admission: CadronAdmission | null = null;
+			let admission: MachineAdmission | null = null;
 			if (!self) {
 				const row = members.find(m => m.peerId === peerId);
 				const voucher = records.find(r => r.peerId === peerId)?.vouchedBy ?? row?.vouchOwner ?? null;
@@ -505,7 +505,7 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 				.map(p => ({ address: p.remoteAddr, path: p.kind, transport: p.transport, direction: p.direction, since: p.openedAtMs }));
 
 			// What it said about itself, from libp2p identify over a live control connection.
-			let identity: CadronIdentity | null = null;
+			let identity: MachineIdentity | null = null;
 			const control = node.getControlNode();
 			const connection = self ? undefined : control?.getConnections().find(c => c.remotePeer.toString() === peerId);
 			if (control && connection) {
@@ -519,7 +519,7 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 
 			// The party's strands it takes part in: one read per strand, so only here, on demand, and
 			// one at a time within an overall bound, so they never hold the control database long.
-			let strands: CadronDetail['strands'] = null;
+			let strands: MachineDetail['strands'] = null;
 			const db = node.getControlDatabase();
 			if (db) {
 				try {
@@ -564,7 +564,7 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 	};
 
 	/**
-	 * A cadron connecting or dropping. cadre-core emits no per-peer event, so this listens to the
+	 * A machine connecting or dropping. cadre-core emits no per-peer event, so this listens to the
 	 * control node's libp2p `peer:connect` / `peer:disconnect`, collapsing a burst into one call
 	 * `peerChangeMs` after the last, and re-attaches when the node restarts (`control:connected`).
 	 */

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { addressKind, suggestedName } from '../src/address.js';
 import { DEFAULT_CADRON_PREFERENCES, normalizePreferences, planBootstrap, type CadronCandidate } from '../src/bootstrap.js';
 import { describeInvitation, qrVersionFor } from '../src/invitation-text.js';
-import { cadronPresence, RECENT_RECORD_MS } from '../src/model.js';
+import { machinePresence, RECENT_RECORD_MS } from '../src/model.js';
 
 const SERVER = '12D3KooWHA9QDCHrzvezCn4oHuqUfDgdwwQaRdn7bMAyenKmofdM';
 const HOME = '12D3KooWQnnujQQD9S1CcXtvWc1jB5h6xGZtaz9zSfgswcXDY7eN';
@@ -160,13 +160,13 @@ describe('describeInvitation, grouped by machine', () => {
 	});
 });
 
-describe('cadronPresence', () => {
+describe('machinePresence', () => {
 	it('is connected, recent, quiet or unknown', () => {
 		const now = 1_000_000_000;
-		expect(cadronPresence({ connected: true, lastSeenAt: null }, now)).toBe('connected');
-		expect(cadronPresence({ connected: false, lastSeenAt: now - 60_000 }, now)).toBe('recent');
-		expect(cadronPresence({ connected: false, lastSeenAt: now - RECENT_RECORD_MS }, now)).toBe('quiet');
-		expect(cadronPresence({ connected: false, lastSeenAt: null }, now)).toBe('unknown');
+		expect(machinePresence({ connected: true, lastSeenAt: null }, now)).toBe('connected');
+		expect(machinePresence({ connected: false, lastSeenAt: now - 60_000 }, now)).toBe('recent');
+		expect(machinePresence({ connected: false, lastSeenAt: now - RECENT_RECORD_MS }, now)).toBe('quiet');
+		expect(machinePresence({ connected: false, lastSeenAt: null }, now)).toBe('unknown');
 	});
 });
 

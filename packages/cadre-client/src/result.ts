@@ -25,7 +25,7 @@ export type CadreErrorKind =
 	| 'claim-refused'
 	/** Claiming a node: reached, then the exchange or a local step failed. Safe to repeat. `reason` `busy`: a claim is already running. */
 	| 'claim-failed'
-	/** Removing a cadron was refused. `reason`: `not-an-owner` (this device holds no owner key) or `self` (it is this device). */
+	/** Removing a machine was refused. `reason`: `not-an-owner` (this device holds no owner key) or `self` (it is this device). */
 	| 'removal-refused'
 	/** An address that cannot be used: unparsable, or not ending in `/p2p/<peerId>`. */
 	| 'invalid-address'
@@ -35,7 +35,7 @@ export type CadreErrorKind =
 	| 'invalid-notifier'
 	/** A notice could not be delivered to the notification service. `reason`: its HTTP status, or `network`. */
 	| 'notifier-unreachable'
-	/** What was asked for is not there (a cadron no record names). */
+	/** What was asked for is not there (a machine no record names). */
 	| 'not-found'
 	/** The Sereus folder cannot be used. `reason`: `no-access` (never picked), `lost`, `reconnect` (the web asks again), `write-failed`. */
 	| 'folder-unavailable'

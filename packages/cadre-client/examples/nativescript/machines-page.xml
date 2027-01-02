@@ -1,5 +1,5 @@
 <!--
-	Example (NativeScript): the page for cadrons-view-model.ts. In its code-behind:
+	Example (NativeScript): the page for machines-view-model.ts. In its code-behind:
 	  navigatingTo:  page.bindingContext = new CadronsViewModel(client)
 	  navigatedFrom: (page.bindingContext as CadronsViewModel).dispose()
 	  onStar:        (page.bindingContext as CadronsViewModel).toggleStar(args.object.bindingContext.peerId)

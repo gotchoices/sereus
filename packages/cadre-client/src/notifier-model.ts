@@ -9,7 +9,7 @@
  */
 import { writesHeld, type ActionProgress } from './actions.js';
 import type { CadreMachine } from './model.js';
-import { cadronPresence } from './model.js';
+import { machinePresence } from './model.js';
 import type { Readable } from './store.js';
 import {
 	describeNotifier, notifierHandover, notifierSettings, NOTIFIER_PROVIDERS, sendNotice,
@@ -182,7 +182,7 @@ export function createNotifierModel(opts: NotifierModelOptions): NotifierModel {
 				const machines = await opts.machines?.();
 				if (machines) {
 					machineAwake = machines.some((m) => !m.thisDevice && m.alwaysOn !== false
-						&& ['connected', 'recent'].includes(cadronPresence(m)));
+						&& ['connected', 'recent'].includes(machinePresence(m)));
 				}
 			} catch (err) {
 				log.warn('[notifier] machine list not read:', err);

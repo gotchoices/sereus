@@ -155,7 +155,7 @@ subscribes and polls only while something is subscribed.
 
 | Show or do | Call | Store |
 |---|---|---|
-| This device and the person's other machines (devices and cadrons), with a status dot each | `client.cadre.status()` | `cadreStore(client)`; `cadronPresence(machine)` per row |
+| This device and the person's other machines (devices and cadrons), with a status dot each | `client.cadre.status()` | `cadreStore(client)`; `machinePresence(machine)` per row |
 | Add a cadron from its code (scanned or pasted) | `cadre.inspectNodeCode(text)`, then after the person approves `cadre.claimNode(text)` | `nodeCodeInbox()` holds a code that arrives early |
 | Add a node listening for seeds, by its address | `cadre.connectNode(address)` (returns a seed to hand over when not delivered) | |
 | Whether an added cadron has received the cadre's settings yet | `actionId` from `claimNode` or `connectNode` | `actionProgressStore(client, actionId)`: `reached` is `held` |

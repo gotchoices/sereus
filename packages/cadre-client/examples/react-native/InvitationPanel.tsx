@@ -18,7 +18,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
-import { invitationReadinessStore, type CadronPresence, type FormationReadinessGap, type InvitationReadiness, type InvitationText } from '@serfab/cadre-client';
+import { invitationReadinessStore, type MachinePresence, type FormationReadinessGap, type InvitationReadiness, type InvitationText } from '@serfab/cadre-client';
 import type { CadreClient } from '@serfab/cadre-client/sereus';
 import { useStore } from './useStore';
 
@@ -55,8 +55,8 @@ const KIND = {
 	private: 'home network only', loopback: 'this machine only',
 } as const;
 // As the cadre screen shows each cadron.
-const DOT: Record<CadronPresence, string> = { connected: '#2c8a3f', recent: '#c98a00', quiet: '#888888', unknown: '#dddddd' };
-const PRESENCE: Record<CadronPresence, string> = {
+const DOT: Record<MachinePresence, string> = { connected: '#2c8a3f', recent: '#c98a00', quiet: '#888888', unknown: '#dddddd' };
+const PRESENCE: Record<MachinePresence, string> = {
 	connected: 'connected now', recent: 'seen recently', quiet: 'not seen lately', unknown: 'not seen yet',
 };
 

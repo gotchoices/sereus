@@ -16,10 +16,10 @@ export interface StoreOptions {
 }
 
 /**
- * The cadre: this device, its cadrons, and whether it is an enrolled owner. Re-read on every
- * change that has an event: this node starting or stopping, a cadron connecting or dropping, the
- * cadron preferences. The poll catches what has none: a cadron added or removed on another
- * device (it arrives by control replication), and a cadron's `lastSeenAt` ageing, so its
+ * The cadre: this device, the person's other machines, and whether it is an enrolled owner. Re-read on every
+ * change that has an event: this node starting or stopping, a machine connecting or dropping, the
+ * cadron preferences. The poll catches what has none: a machine added or removed on another
+ * device (it arrives by control replication), and a machine's `lastSeenAt` ageing, so its
  * presence turns from recent to quiet. A store kept subscribed app-wide (a status badge) can poll
  * less often, or not at all if those can wait for the next screen.
  */

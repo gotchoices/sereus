@@ -555,21 +555,12 @@ to add: example screens for joining and owner keys in each framework.
 ## Implementation notes
 
 - **Also in the first cadre-client release built from these designs:**
-  - **Renames for "cadron",** which the glossary now keeps for headless machines
-    ([Glossary](../concepts.md#glossary)):
-    - drop the `Cadron` alias of `CadreMachine`;
-    - `CadronDetail`, `CadronAddress`, `CadronConnection`, `CadronIdentity` and `CadronAdmission`
-      become `Machine…`, and `cadronPresence` becomes `machinePresence`;
-    - the examples' `CadronList` and `cadrons-*` files become `MachineList` and `machines-*`;
-    - names about headless machines or the machines an invitation names stay
-      (`CadronPreferences`, `no-cadron`, `already-a-cadron`); check every other `cadron`
-      identifier by the same rule;
-    - update `docs/cadre/cadre-client.md` and the adopter guide where they name the renamed calls.
   - **The adopter guide:** check its sections against the reference apps' screens, and add examples
     for notices and app links, which have none.
 
 - **Not built yet:**
-  - example screens for joining and owner keys in each framework;
+  - example screens for joining and owner keys in Svelte and NativeScript, deferred until an app
+    on either needs them (the React Native ones are written);
   - the integration scenarios under [Tests](#tests) (the unit tests over stand-ins are written);
   - the person's cadron preferences applied to a cadre invitation's member list.
 - **Adopters:** health (`CadreService.inviteDevice`, `joinCadre`, `membershipWords.ts`,

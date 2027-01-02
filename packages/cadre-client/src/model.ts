@@ -28,7 +28,7 @@ export type CadreMachine = {
 	/**
 	 * This device holds a control-network connection to it right now (any kind, relayed included).
 	 * Reliable for an always-on cadron, which every machine dials; two phones are rarely connected
-	 * to each other even while both run, so for a phone read `lastSeenAt` too (`cadronPresence`).
+	 * to each other even while both run, so for a phone read `lastSeenAt` too (`machinePresence`).
 	 * For this device: its own node is running.
 	 */
 	connected: boolean;
@@ -37,7 +37,7 @@ export type CadreMachine = {
 	/**
 	 * It passes this device's membership check (an owner vouched for it, or it redeemed a valid
 	 * invitation); false for a row that does not, null before its record has reached this device.
-	 * Show an untrusted cadron as such, not like the others.
+	 * Show an untrusted machine as such, not like the others.
 	 */
 	trusted?: boolean | null;
 	/** Its identity key (base64url), or null when not known. */
@@ -45,12 +45,6 @@ export type CadreMachine = {
 	/** Named first in invitations (`CadronPreferences.preferred`). */
 	preferred?: boolean;
 };
-
-/**
- * A cadron: one machine of a person's cadre (a phone, a home server, a rented node). The term
- * this package introduces; sereus's own APIs say machine, node or peer.
- */
-export type Cadron = CadreMachine;
 
 export type CadreStatus = {
 	running: boolean;
@@ -78,7 +72,7 @@ export type NodeCodePreview = {
 	ownerFingerprint: string | null;
 };
 
-/** What removing a cadron would do, for the confirmation (`CadreModel.planRemoval`). */
+/** What removing a machine would do, for the confirmation (`CadreModel.planRemoval`). */
 export type RemovalPlan = {
 	/** Why it would be refused, or null: `not-an-owner` (no owner key here), `self` (this device). */
 	refusal: 'not-an-owner' | 'self' | null;
@@ -87,7 +81,7 @@ export type RemovalPlan = {
 	/** Invitations it could come back through, which the removal withdraws. */
 	invitations: number;
 	/**
-	 * Each closed strand the party holds a key for, where that key is replaced so the removed cadron
+	 * Each closed strand the party holds a key for, where that key is replaced so the removed machine
 	 * reads nothing new there: `here` (by this removal), `later` (by a machine that runs the strand),
 	 * `another-party` (the strand's host must re-invite the party).
 	 */
@@ -96,7 +90,7 @@ export type RemovalPlan = {
 
 /** What a removal did (`CadreModel.removeMachine`). */
 export type RemovalOutcome = {
-	/** Invitations withdrawn, which the removed cadron could have come back through. */
+	/** Invitations withdrawn, which the removed machine could have come back through. */
 	withdrawnInvitations: number;
 	/** Per closed strand: `rotated` (done), `pending` (finishes on a machine that runs it), `needs-another-party`. */
 	closedStrands: Array<{ strandId: string; outcome: 'rotated' | 'pending' | 'needs-another-party' }>;
@@ -153,25 +147,25 @@ export interface CadreModel {
 	 * `connectNode` or a claim, or its traffic is refused.
 	 */
 	createSeed(): Promise<CadreResult<string>>;
-	/** What removing a cadron would do: for the confirmation ("this also closes 2 invitations"). */
+	/** What removing a machine would do: for the confirmation ("this also closes 2 invitations"). */
 	planRemoval(peerId: string): Promise<CadreResult<RemovalPlan>>;
 	/**
-	 * Take a cadron out of the cadre completely: its record, the invitations it could come back
+	 * Take a machine out of the cadre completely: its record, the invitations it could come back
 	 * through, and the party's key in each closed strand (so it reads nothing new there). Fails
 	 * `removal-refused` with `reason` `not-an-owner` or `self`.
 	 */
 	removeMachine(peerId: string): Promise<CadreResult<RemovalOutcome>>;
 	/**
-	 * Everything this device knows about one cadron, for a detail view opened on demand: more
+	 * Everything this device knows about one machine, for a detail view opened on demand: more
 	 * reads than `status()` (one per strand of the party), so not for a list. Optional, so an
 	 * implementation without it (a mock, an older client) still satisfies the model; a screen
-	 * falls back to the summary. Fails `not-found` when no cadron has that peer id.
+	 * falls back to the summary. Fails `not-found` when no machine has that peer id.
 	 */
-	detail?(peerId: string): Promise<CadreResult<CadronDetail>>;
+	detail?(peerId: string): Promise<CadreResult<MachineDetail>>;
 }
 
-/** One address a cadron published, judged for where it can be reached from. */
-export type CadronAddress = {
+/** One address a machine published, judged for where it can be reached from. */
+export type MachineAddress = {
 	address: string;
 	/** `anywhere`: a public IP or a DNS name (a relayed address is judged by its relay); `home-network` otherwise. */
 	reach: NodeReach;
@@ -179,8 +173,8 @@ export type CadronAddress = {
 	relayed: boolean;
 };
 
-/** One open connection from this device to the cadron. */
-export type CadronConnection = {
+/** One open connection from this device to the machine. */
+export type MachineConnection = {
 	/** The address the connection uses. */
 	address: string;
 	/** `direct`, or `relayed` through a circuit relay. */
@@ -193,8 +187,8 @@ export type CadronConnection = {
 	since: number | null;
 };
 
-/** What a cadron said about itself when this device identified it (libp2p identify). */
-export type CadronIdentity = {
+/** What a machine said about itself when this device identified it (libp2p identify). */
+export type MachineIdentity = {
 	/** Its software, as it reports it: free text, not a version to compare. */
 	agent: string | null;
 	/** It offers a circuit relay, so other machines can reach the party through it. */
@@ -203,25 +197,25 @@ export type CadronIdentity = {
 	protocols: string[];
 };
 
-/** How a cadron came into the cadre. */
-export type CadronAdmission =
+/** How a machine came into the cadre. */
+export type MachineAdmission =
 	/** An owner key vouched for it (a claim, or an owner adding it by address). */
 	| { kind: 'owner'; ownerFingerprint: string; /** It is the owner key this device signs with. */ byThisDevice: boolean }
 	/** It redeemed a cadre invitation; `issuerFingerprint` is the owner key that issued it. */
 	| { kind: 'invitation'; issuerFingerprint: string | null };
 
-/** Everything this device knows about one cadron (`CadreModel.detail`). */
-export type CadronDetail = {
+/** Everything this device knows about one machine (`CadreModel.detail`). */
+export type MachineDetail = {
 	/** The summary `status()` gives: name, presence, trust, preference. */
 	machine: CadreMachine;
 	/** Its published addresses, judged; empty when this device has seen none. */
-	addresses: CadronAddress[];
+	addresses: MachineAddress[];
 	/** How it came into the cadre; null when its record does not say, and for this device. */
-	admission: CadronAdmission | null;
+	admission: MachineAdmission | null;
 	/** Open connections from this device to it now; empty when not connected. */
-	connections: CadronConnection[];
+	connections: MachineConnection[];
 	/** What it said about itself when identified; null when this device holds no connection to ask over. */
-	identity: CadronIdentity | null;
+	identity: MachineIdentity | null;
 	/**
 	 * The party's strands it takes part in: `serves` (it stores the strand's data) and `reads` (it
 	 * takes part without storing any), out of `total` strands the party holds. Null when the reads
@@ -368,14 +362,14 @@ export interface ReachabilityView {
 }
 
 /**
- * How recently a cadron was alive, for a status dot:
+ * How recently a machine was alive, for a status dot:
  * - `connected`: this device holds a connection to it now (`CadreMachine.connected`);
  * - `recent`: not connected, but it published its record within `RECENT_RECORD_MS`, so it is
  *   running somewhere (a phone usually reads this way);
  * - `quiet`: heard from, longer ago;
  * - `unknown`: never heard from (its record has not reached this device).
  */
-export type CadronPresence = 'connected' | 'recent' | 'quiet' | 'unknown';
+export type MachinePresence = 'connected' | 'recent' | 'quiet' | 'unknown';
 
 /**
  * A running machine re-publishes its record every 7.5 minutes, and a record older than 15 is
@@ -384,7 +378,7 @@ export type CadronPresence = 'connected' | 'recent' | 'quiet' | 'unknown';
  */
 export const RECENT_RECORD_MS = 15 * 60 * 1000;
 
-export function cadronPresence(machine: Pick<CadreMachine, 'connected' | 'lastSeenAt'>, now: number = Date.now()): CadronPresence {
+export function machinePresence(machine: Pick<CadreMachine, 'connected' | 'lastSeenAt'>, now: number = Date.now()): MachinePresence {
 	if (machine.connected) return 'connected';
 	if (machine.lastSeenAt === null) return 'unknown';
 	return now - machine.lastSeenAt < RECENT_RECORD_MS ? 'recent' : 'quiet';

@@ -1,5 +1,5 @@
 <!--
-	Example (Svelte 5): a person's cadrons, with a status dot each, a star to name it first in
+	Example (Svelte 5): the person's machines, with a status dot each, a star to name it first in
 	invitations, and how many addresses an invitation names. Copy and adapt; it is not built or
 	published. A cadre-client store follows the Svelte store contract, so `$store` reads it.
 	`client` is `createCadreClient(...)` from `@serfab/cadre-client/sereus`.
@@ -7,12 +7,12 @@
 <script lang="ts">
 	import {
 		cadreStore,
-		cadronPresence,
+		machinePresence,
 		MAX_BOOTSTRAP_ADDRS,
 		shortPeerId,
 		suggestedName,
 		type CadreMachine,
-		type CadronPresence,
+		type MachinePresence,
 		type CadronPreferences,
 	} from '@serfab/cadre-client';
 	import type { CadreClient } from '@serfab/cadre-client/sereus';
@@ -28,8 +28,8 @@
 		return client.changes.invitations(read);
 	});
 
-	const DOT: Record<CadronPresence, string> = { connected: '#2c8a3f', recent: '#c98a00', quiet: '#888888', unknown: '#dddddd' };
-	const PRESENCE: Record<CadronPresence, string> = {
+	const DOT: Record<MachinePresence, string> = { connected: '#2c8a3f', recent: '#c98a00', quiet: '#888888', unknown: '#dddddd' };
+	const PRESENCE: Record<MachinePresence, string> = {
 		connected: 'Connected', recent: 'Seen recently', quiet: 'Not seen lately', unknown: 'Not seen yet',
 	};
 
@@ -53,7 +53,7 @@
 {:else}
 	<ul>
 		{#each $machines.value.machines as m (m.peerId)}
-			{@const presence = cadronPresence(m)}
+			{@const presence = machinePresence(m)}
 			<li>
 				<span class="dot" style:background={DOT[presence]}></span>
 				<span class="grow">

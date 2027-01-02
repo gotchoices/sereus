@@ -21,7 +21,7 @@ import type { NodeReach } from './model.js';
  * relay reached over plain TCP, the unspecified address, or anything unparsable. The relay hop is
  * the difference: `classifyDialAddress` calls any relayed address `relay`.
  */
-export type CadronAddressKind = 'relay' | 'webrtc' | 'name' | 'public' | 'private' | 'loopback';
+export type AddressKind = 'relay' | 'webrtc' | 'name' | 'public' | 'private' | 'loopback';
 
 interface Component { name: string; value?: string }
 
@@ -37,7 +37,7 @@ export function addressComponents(addr: string): Component[] | null {
 const DNS = new Set(['dns', 'dns4', 'dns6', 'dnsaddr']);
 const hasWebSocket = (components: Component[]) => components.some(c => c.name === 'ws' || c.name === 'wss');
 
-export function addressKind(addr: string): CadronAddressKind | null {
+export function addressKind(addr: string): AddressKind | null {
 	const components = addressComponents(addr);
 	if (!components) return null;
 	const circuit = components.findIndex(c => c.name === 'p2p-circuit');
@@ -51,7 +51,7 @@ export function addressKind(addr: string): CadronAddressKind | null {
 	return hostKind(components[0]);
 }
 
-function hostKind(host: Component | undefined): CadronAddressKind | null {
+function hostKind(host: Component | undefined): AddressKind | null {
 	if (!host?.value) return null;
 	if (DNS.has(host.name)) return host.value === 'localhost' ? 'loopback' : 'name';
 	if (host.name === 'ip4') {
@@ -69,12 +69,12 @@ function hostKind(host: Component | undefined): CadronAddressKind | null {
 }
 
 /** Reaches from anywhere: what an invitation should name. */
-export function reachesAnywhere(kind: CadronAddressKind | null): boolean {
+export function reachesAnywhere(kind: AddressKind | null): boolean {
 	return kind === 'name' || kind === 'public' || kind === 'relay' || kind === 'webrtc';
 }
 
 /** Best first for an invitation: a direct name or public address, then a relay, then WebRTC, then private. */
-export const ADDRESS_KIND_RANK: Record<CadronAddressKind, number> = { name: 0, public: 0, relay: 1, webrtc: 2, private: 3, loopback: 4 };
+export const ADDRESS_KIND_RANK: Record<AddressKind, number> = { name: 0, public: 0, relay: 1, webrtc: 2, private: 3, loopback: 4 };
 
 /**
  * Whether dialing `addr` opens a TLS WebSocket (`/tls/ws` or `/wss`), the only kind a page served

@@ -7,8 +7,8 @@
  * of theirs it could name instead, for a screen that lets the person change one invitation's list
  * (`InvitationsModel.rebootstrap`).
  */
-import { addressComponents, addressKind, reachesAnywhere, suggestedName, type CadronAddressKind } from './address.js';
-import { cadronPresence, shortPeerId, type CadreMachine, type CadronPresence } from './model.js';
+import { addressComponents, addressKind, reachesAnywhere, suggestedName, type AddressKind } from './address.js';
+import { machinePresence, shortPeerId, type CadreMachine, type MachinePresence } from './model.js';
 
 export interface InvitationAddressText {
 	/** The cadron's name the person gave it, else its host name, else its short peer id. */
@@ -17,7 +17,7 @@ export interface InvitationAddressText {
 	/** This device's own address rather than one of its cadrons'. */
 	thisDevice: boolean;
 	/** Null for an address no phone can dial (plain TCP, unparsable). */
-	kind: CadronAddressKind | null;
+	kind: AddressKind | null;
 	reachesAnywhere: boolean;
 	/** The host a joiner dials: the cadron's own, or for a relayed address the relay's. */
 	host: string;
@@ -40,8 +40,8 @@ export interface InvitationCadronText {
 	 * False: a machine that is not theirs, or one since removed. Null when the list was not given.
 	 */
 	yours: boolean | null;
-	/** As on the cadre screen (`cadronPresence`); null when the machine is not on the list. */
-	presence: CadronPresence | null;
+	/** As on the cadre screen (`machinePresence`); null when the machine is not on the list. */
+	presence: MachinePresence | null;
 	alwaysOn: boolean | null;
 	/** The ones the invitation names first, in its order, then the ones it could. */
 	addresses: InvitationAddressText[];
@@ -136,7 +136,7 @@ export function describeInvitation(
 			c = {
 				peerId: a.peerId, label: a.label, thisDevice: a.thisDevice,
 				yours: a.thisDevice ? true : opts.machines ? !!m && m.trusted !== false : null,
-				presence: m ? cadronPresence(m, opts.now) : null,
+				presence: m ? machinePresence(m, opts.now) : null,
 				alwaysOn: m?.alwaysOn ?? null,
 				addresses: [],
 			};

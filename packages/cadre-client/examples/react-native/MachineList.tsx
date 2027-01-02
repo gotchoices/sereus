@@ -1,7 +1,7 @@
 /**
- * Example (React Native): a person's cadrons. Copy and adapt; it is not built or published.
+ * Example (React Native): the person's machines: this device, their other devices and their cadrons. Copy and adapt; it is not built or published.
  *
- * - Each cadron with a status dot (`cadronPresence`), the person's name for it (else its host name,
+ * - Each machine with a status dot (`machinePresence`), the person's name for it (else its host name,
  *   `suggestedName`), the host and short id it can be matched by, a star to name it first in
  *   invitations, renaming, and removal.
  * - Adding a cadron by its node code: read it, show which machine it is and which cadre it joins,
@@ -16,27 +16,27 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
 	cadreStore,
-	cadronPresence,
+	machinePresence,
 	MAX_BOOTSTRAP_ADDRS,
 	shortPeerId,
 	suggestedName,
 	type CadreMachine,
-	type CadronPresence,
+	type MachinePresence,
 	type CadronPreferences,
 } from '@serfab/cadre-client';
 import type { CadreClient } from '@serfab/cadre-client/sereus';
 import { useStore } from './useStore';
 
-const DOT: Record<CadronPresence, string> = { connected: '#2c8a3f', recent: '#c98a00', quiet: '#888888', unknown: '#dddddd' };
+const DOT: Record<MachinePresence, string> = { connected: '#2c8a3f', recent: '#c98a00', quiet: '#888888', unknown: '#dddddd' };
 // "Seen recently", not "running": a cadron's record stays recent for up to 15 minutes after it stops.
-const PRESENCE: Record<CadronPresence, string> = {
+const PRESENCE: Record<MachinePresence, string> = {
 	connected: 'Connected',
 	recent: 'Seen recently',
 	quiet: 'Not seen lately',
 	unknown: 'Not seen yet',
 };
 
-export function CadronList({ client }: { client: CadreClient }) {
+export function MachineList({ client }: { client: CadreClient }) {
 	// One store per client: create it once, not on every render.
 	const store = useMemo(() => cadreStore(client), [client]);
 	const load = useStore(store);
@@ -79,7 +79,7 @@ export function CadronList({ client }: { client: CadreClient }) {
 		<View style={styles.list}>
 			<Text style={styles.header}>{status.running ? 'Running' : 'Not running'} · {status.machines.length} machine(s)</Text>
 			{status.machines.map(m => {
-				const presence = cadronPresence(m);
+				const presence = machinePresence(m);
 				const host = suggestedName(m);
 				return (
 					<View key={m.peerId} style={styles.row}>
@@ -164,7 +164,7 @@ function AddCadron({ client, disabled }: { client: CadreClient; disabled: boolea
 	);
 }
 
-/** Rename a cadron in place; an empty name clears it. Names are kept on this device. */
+/** Rename a machine in place; an empty name clears it. Names are kept on this device. */
 function Rename({ client, machine, prefs }: { client: CadreClient; machine: CadreMachine; prefs: CadronPreferences | null }) {
 	const [editing, setEditing] = useState(false);
 	const [text, setText] = useState('');

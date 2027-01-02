@@ -10,7 +10,7 @@
  *
  * Pure: the evidence comes in (`BootstrapInput`), the plan goes out. `/sereus` gathers it.
  */
-import { addressKind, ADDRESS_KIND_RANK, dialsOverTls, reachesAnywhere, type CadronAddressKind } from './address.js';
+import { addressKind, ADDRESS_KIND_RANK, dialsOverTls, reachesAnywhere, type AddressKind } from './address.js';
 
 /** Where an address of a cadron came from, best evidence first. */
 export type AddressSource =
@@ -86,7 +86,7 @@ export interface BootstrapEntry {
 	peerId: string;
 	/** This device rather than one of its cadrons. */
 	thisDevice: boolean;
-	kind: CadronAddressKind;
+	kind: AddressKind;
 	source: AddressSource | 'this-device';
 	preferred: boolean;
 	alwaysOn: boolean;
@@ -113,7 +113,7 @@ export interface BootstrapPlan {
 const SOURCE_RANK: Record<AddressSource, number> = { connection: 0, record: 1, claim: 2 };
 
 /** Best first: reach, then dialed over TLS, which any app can dial and an HTTPS page must. */
-function byReachThenTls(a: { addr: string; kind: CadronAddressKind }, b: { addr: string; kind: CadronAddressKind }): number {
+function byReachThenTls(a: { addr: string; kind: AddressKind }, b: { addr: string; kind: AddressKind }): number {
 	return ADDRESS_KIND_RANK[a.kind] - ADDRESS_KIND_RANK[b.kind] || Number(dialsOverTls(b.addr)) - Number(dialsOverTls(a.addr));
 }
 
@@ -126,7 +126,7 @@ function byReachThenTls(a: { addr: string; kind: CadronAddressKind }, b: { addr:
  */
 export function planBootstrap(input: BootstrapInput): BootstrapPlan {
 	const { prefs } = input;
-	const usable = (kind: CadronAddressKind | null): kind is CadronAddressKind =>
+	const usable = (kind: AddressKind | null): kind is AddressKind =>
 		kind !== null && kind !== 'loopback' && (reachesAnywhere(kind) || (prefs.allowPrivate && kind === 'private'));
 
 	const preferredAt = (peerId: string) => {
@@ -144,7 +144,7 @@ export function planBootstrap(input: BootstrapInput): BootstrapPlan {
 			}
 			const addrs = [...best]
 				.map(([addr, source]) => ({ addr, source, kind: addressKind(addr) }))
-				.filter((a): a is { addr: string; source: AddressSource; kind: CadronAddressKind } => usable(a.kind))
+				.filter((a): a is { addr: string; source: AddressSource; kind: AddressKind } => usable(a.kind))
 				.sort((a, b) => byReachThenTls(a, b) || SOURCE_RANK[a.source] - SOURCE_RANK[b.source]);
 			return { ...c, addrs, preferred: preferredAt(c.peerId) !== Infinity };
 		})
@@ -155,9 +155,9 @@ export function planBootstrap(input: BootstrapInput): BootstrapPlan {
 
 	const own = input.thisDevice.addrs
 		.map(addr => ({ addr, kind: addressKind(addr) }))
-		.filter((a): a is { addr: string; kind: CadronAddressKind } => usable(a.kind))
+		.filter((a): a is { addr: string; kind: AddressKind } => usable(a.kind))
 		.sort(byReachThenTls);
-	const ownEntry = (a: { addr: string; kind: CadronAddressKind }): BootstrapEntry => ({
+	const ownEntry = (a: { addr: string; kind: AddressKind }): BootstrapEntry => ({
 		addr: a.addr, peerId: input.thisDevice.peerId, thisDevice: true, kind: a.kind, source: 'this-device', preferred: false, alwaysOn: false,
 	});
 

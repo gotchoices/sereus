@@ -6,7 +6,7 @@ and plain styles an app replaces with its own.
 
 | | React Native | Svelte 5 | NativeScript |
 |---|---|---|---|
-| The person's machines with a status dot, a name (else the host name) and what to match them by (host, short id) | [`CadronList.tsx`](react-native/CadronList.tsx) | [`CadronList.svelte`](svelte/CadronList.svelte) | [`cadrons-view-model.ts`](nativescript/cadrons-view-model.ts) + [`cadrons-page.xml`](nativescript/cadrons-page.xml) |
+| The person's machines with a status dot, a name (else the host name) and what to match them by (host, short id) | [`MachineList.tsx`](react-native/MachineList.tsx) | [`MachineList.svelte`](svelte/MachineList.svelte) | [`machines-view-model.ts`](nativescript/machines-view-model.ts) + [`machines-page.xml`](nativescript/machines-page.xml) |
 | Starring a machine (preferred in invitations) | ✔ | ✔ | ✔ |
 | Addresses per invitation | ✔ | ✔ | |
 | Renaming, removal (with its plan), adding one by its code (named after its host) | ✔ | | |
