@@ -1,7 +1,10 @@
 # Member backup
 
-Design, not built. Nothing here is implemented yet; when a part is built, its description moves to
-the package's documentation and leaves this file.
+Design, partly built. `client.backup` makes a backup (`create`), reads one (`inspect`) and says how
+up to date this device's is (`status`), in `packages/cadre-client/src/sereus/member-backup/`; source
+comments own the signatures. Not built: restoring, and the adopter guide's section, which comes
+with it. When a part is built, its description moves to the package's documentation and leaves
+this file.
 
 An implementation spec for `@serfab/cadre-client`: one sealed file a person keeps off the device,
 from which an app whose data was lost gets back into its cadre and its strands as the **same

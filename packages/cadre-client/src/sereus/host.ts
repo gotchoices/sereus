@@ -86,4 +86,9 @@ export interface CadreHost {
 	owners?: CadreHostOwners;
 	/** The edge node's node-local records, where the client keeps this device's rental record. */
 	nodeLocalRecords?(): KvStoreApi;
+	/**
+	 * Optional: this machine's identity key (libp2p protobuf, base64), for a member backup's
+	 * device-identity mode; null when there is none. Never log what it returns.
+	 */
+	exportIdentityKey?(): Promise<string | null>;
 }

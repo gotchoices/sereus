@@ -63,6 +63,13 @@ export type CadreErrorKind =
 	| 'rent-refused'
 	/** A hosting provider refused: `reason` is its error code, or `sign-in`. */
 	| 'provider-error'
+	/**
+	 * A member backup that cannot be used. `reason`: `not-a-backup`, `wrong-passphrase`,
+	 * `cost-too-high`, `version-unsupported`, `damaged`, `no-way-in` (neither a key nor a grant).
+	 */
+	| 'backup-invalid'
+	/** Restoring: this device already holds a cadre with strands of its own. */
+	| 'restore-not-empty'
 	/** Anything else. */
 	| 'unexpected';
 
@@ -71,7 +78,7 @@ const KINDS: Record<CadreErrorKind, true> = {
 	'claim-refused': true, 'claim-failed': true, 'removal-refused': true, 'invalid-address': true, 'not-supported': true,
 	'invalid-notifier': true, 'notifier-unreachable': true, 'not-found': true, 'folder-unavailable': true,
 	'invalid-credential': true, 'join-refused': true, 'join-unreachable': true, 'join-cancelled': true, 'needs-owner-grant': true,
-	'move-pending': true, 'former-not-empty': true, 'owner-refused': true, 'rent-refused': true, 'provider-error': true,
+	'move-pending': true, 'former-not-empty': true, 'owner-refused': true, 'rent-refused': true, 'provider-error': true, 'backup-invalid': true, 'restore-not-empty': true,
 	'unexpected': true,
 };
 /** Every kind, for catalogs and tools that must cover them all. */

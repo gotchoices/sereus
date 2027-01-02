@@ -47,6 +47,8 @@ import type { OwnersModel } from '../owners.js';
 import { createOwners } from './owners.js';
 import { createJoin } from './join.js';
 import { createCadreInvites, createJoinRequests } from './cadre-invites.js';
+import { createMemberBackup } from './member-backup/index.js';
+import type { MemberBackupModel } from '../member-backup.js';
 import type { CadreInvitesModel, JoinRequestsModel } from '../cadre-invites.js';
 import { createRentals, type RentalsModel } from './rentals.js';
 import type { JoinModel } from '../join.js';
@@ -122,6 +124,8 @@ export interface CadreClient extends CadreView, ReachabilityView, InvitationsVie
 	joinRequests: JoinRequestsModel;
 	/** Renting a node from a hosting provider and joining it to the cadre. */
 	rentals: RentalsModel;
+	/** Member backups: make one, open one, how up to date this device's is. */
+	backup: MemberBackupModel;
 	/**
 	 * What a pasted or scanned Sereus code is, before anything acts on it: its kind, and for an
 	 * invitation or grant the cadre and machines it names. Works with no node running.
@@ -626,6 +630,7 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 	const join = createJoin({ host, owners, identityPeerId: () => identityPeerId(), names });
 	const machineList = async () => { const s = await cadre.status(); return s.ok ? s.value.machines : []; };
 	const cadreInvites = createCadreInvites({ requireNode, names, machines: machineList, members: plannedMembers });
+	const backup = createMemberBackup({ host, requireNode, owners, machines: machineList, preferences: () => invitations.preferences() });
 	const rentals = createRentals({ requireNode, ...(host.nodeLocalRecords ? { records: () => host.nodeLocalRecords!() } : {}) });
 	const joinRequests = createJoinRequests({ owners, identityPeerId: () => identityPeerId(), machines: () => (host.node.node ? machineList() : Promise.resolve([])) });
 
@@ -647,6 +652,7 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 		cadreInvites,
 		joinRequests,
 		rentals,
+		backup,
 		inspectCredential: text => cadreAttempt(async () => {
 			const decoded = decodeCredential(text);
 			const [identity, nameMap, status] = await Promise.all([
