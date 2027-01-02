@@ -16,10 +16,12 @@ and plain styles an app replaces with its own.
 | "Join my cadre": the join request to show, one field for any code with what it is, the join's progress with cancel, the steps it leaves | [`JoinScreen.tsx`](react-native/JoinScreen.tsx) | planned | planned |
 | Owner keys with fingerprints, a grant for a second device with its warning and countdown, outstanding grants, removing a key behind its plan | [`OwnerKeys.tsx`](react-native/OwnerKeys.tsx) | planned | planned |
 | The Sereus folder: "Let other apps join" (for how long, a password, Stop) and "Join this cadre" on first launch, asking for the password when sealed | [`FolderJoin.tsx`](react-native/FolderJoin.tsx) | planned | planned |
+| Notices: pick a service, fill in what it asks, hand its secret to the service's app, test, save, what is registered | [`NoticeSettings.tsx`](react-native/NoticeSettings.tsx) | planned | planned |
+| Two apps on one phone: ask the app that holds the cadre (with its answer taken on a cold start), and answer a request with the person's confirmation | [`AppLinks.tsx`](react-native/AppLinks.tsx) | — (no app links on the web) | planned |
 | Binding a store | [`useStore.ts`](react-native/useStore.ts) (`useSyncExternalStore`) | `$store` (the store contract) | `subscribe` into an `Observable` |
 
 What is the same in every framework is in [`shared/`](shared/): the words for joining, owner keys and joining through the folder
-([`join-words.ts`](shared/join-words.ts)), and the Sereus folder's words
+([`join-words.ts`](shared/join-words.ts)), for notices ([`notice-words.ts`](shared/notice-words.ts)), and the Sereus folder's words
 ([`sereus-folder-words.ts`](shared/sereus-folder-words.ts)), keyed by operating system rather than
 framework, since a NativeScript app on iOS shows the same picker as a React Native one. A Svelte or
 NativeScript screen for the folder imports them, takes its access from its platform

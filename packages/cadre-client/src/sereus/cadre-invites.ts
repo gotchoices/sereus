@@ -76,14 +76,15 @@ export function createJoinRequests({ owners, identityPeerId, machines }: JoinReq
 			peerId: request.peerId, peerCode: shortPeerId(request.peerId), appName: request.appName,
 			alreadyMember: list.some(m => m.peerId === request.peerId && !m.thisDevice),
 			thisDevice: request.peerId === identity,
+			reply: request.reply ?? null,
 		};
 	}
 
 	return {
-		create: ({ appName }) => cadreAttempt(async () => {
+		create: ({ appName, reply }) => cadreAttempt(async () => {
 			const peerId = await identityPeerId();
 			if (!peerId) throw new CadreFailure('not-supported', 'This app does not give the client its identity.');
-			return { text: encodeCadreJoinRequest({ v: 1, peerId, appName }), peerCode: shortPeerId(peerId) };
+			return { text: encodeCadreJoinRequest({ v: 1, peerId, appName, ...(reply ? { reply } : {}) }), peerCode: shortPeerId(peerId) };
 		}),
 
 		read: text => cadreAttempt(() => read(text)),

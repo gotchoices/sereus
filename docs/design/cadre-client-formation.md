@@ -554,9 +554,9 @@ to add: example screens for joining and owner keys in each framework.
 
 ## Implementation notes
 
-- **Also in the first cadre-client release built from these designs:**
-  - **The adopter guide:** check its sections against the reference apps' screens, and add examples
-    for notices and app links, which have none.
+- **The adopter guide against real screens:** its sections are checked against the local apps'
+  screens in the planned review of every app that uses cadre-client, which takes the best of each
+  into the guide and `examples/`.
 
 - **Not built yet:**
   - example screens for joining and owner keys in Svelte and NativeScript, deferred until an app

@@ -5,6 +5,7 @@
  *
  * docs/design/cadre-client-formation.md → "Cadre invitations" and "Join requests" has the rules.
  */
+import type { CadreJoinReply } from '@serfab/cadre-core';
 import type { InvitationText } from './invitation-text.js';
 import type { InviteReach, IssuedGrant } from './owners.js';
 import type { CadreResult } from './result.js';
@@ -41,10 +42,14 @@ export interface CadreInvitesModel {
 }
 
 export interface JoinRequestsModel {
-	/** On the joining device: the request to show or send, and the peer code both screens show. Needs no running node. */
-	create(opts: { appName: string }): Promise<CadreResult<{ text: string; peerCode: string }>>;
-	/** On the owner device: what a request says, before the person confirms. */
-	read(text: string): Promise<CadreResult<{ peerId: string; peerCode: string; appName: string; alreadyMember: boolean; thisDevice: boolean }>>;
+	/**
+	 * On the joining device: the request to show or send, and the peer code both screens show. Needs
+	 * no running node. `reply` when it is opened as a link to an app on this phone: this app's scheme
+	 * and the nonce of its open request (`LinkRequestStore.begin`), where the answer comes back.
+	 */
+	create(opts: { appName: string; reply?: CadreJoinReply }): Promise<CadreResult<{ text: string; peerCode: string }>>;
+	/** On the owner device: what a request says, before the person confirms; `reply` where to open the answer (`joinResponseLink`). */
+	read(text: string): Promise<CadreResult<{ peerId: string; peerCode: string; appName: string; alreadyMember: boolean; thisDevice: boolean; reply: CadreJoinReply | null }>>;
 	/** On the owner device, after the person confirms: a single-use, 15-minute owner grant for it. */
 	answer(text: string): Promise<CadreResult<IssuedGrant>>;
 }

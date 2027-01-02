@@ -261,6 +261,9 @@ Rules:
 - **Say when nobody can send:** `machineAwake` false means no always-on cadron is up; offer to add one.
 - **The settings hold the service's secret.** Never log them.
 
+Copy the screen from [`NoticeSettings.tsx`](../examples/react-native/NoticeSettings.tsx); its words,
+including the two offers, are in `examples/shared/notice-words.ts`.
+
 ## 6. Other Sereus apps on this phone
 
 **When:** another Sereus app on the same phone may already hold the person's cadre, or this app may
@@ -273,9 +276,9 @@ React Native, `@serfab/cadre-rn`'s config plugin, `appLinks`).
 |---|---|---|
 | Route an incoming link | both | `parseCadreLink(url)`: `join-request`, `join-response`, `recommended-by`, or null for the app's own links |
 | The owner apps to choose from (iOS) | joining | `installedSereusApps([...KNOWN_SEREUS_APPS, ...extras], ownScheme, canOpenURL)` |
-| Ask an owner app | joining | `new LinkRequestStore(edge.linkRequestSlot())`, `begin(ownerAppName)`, then a join request whose `reply` is the nonce and this app's scheme, opened with `joinRequestLink(text, ownerApp)` |
+| Ask an owner app | joining | `new LinkRequestStore(edge.linkRequestSlot())`, `begin(ownerAppName)`, then `client.joinRequests.create({ appName, reply: { scheme: ownScheme, nonce } })`, opened with `joinRequestLink(text, ownerApp)` |
 | Take the answer | joining | `linkRequests.take(responseText)`: a `grant` (or an older owner app's `invitation`), or a refusal (`denied`, `no-cadre`, `not-owner`, `already-member`); join with `client.join.join(response.grant)` |
-| Answer a request | owner | `client.joinRequests.read(text)`, confirm with the person, `joinRequests.answer(text)`, then `joinResponseLink(reply, { v: 1, nonce, appName, grant })` ([Answering another app's request](joining-and-owners.md#answering-another-apps-request)) |
+| Answer a request | owner | `client.joinRequests.read(text)` (its `reply` says where to answer), confirm with the person, `joinRequests.answer(text)`, then `joinResponseLink(reply, { v: 1, nonce: reply.nonce, appName, grant })` ([Answering another app's request](joining-and-owners.md#answering-another-apps-request)) |
 | Recommend an app | owner | `new AppRecommendationStore(edge.recommendationSlot())`, `approve({ scheme, appName, partyId })`, then `storePageLink(app, platform, ownScheme)` or `recommendedByLink(app, ownScheme)` |
 | Recognise a recommendation | joining | `recommendedBySchemeFromReferrer(referrer)` (Play install referrer) or a `recommended-by` link |
 
@@ -289,6 +292,8 @@ Rules:
   `KNOWN_SEREUS_APPS` and your extras, never from the link.
 - **A response link that is too long** (`CadreLinkTooLongError`): show the invitation for copying.
 - **An unsolicited answer** (`UnsolicitedJoinResponseError`) is refused; say so and do nothing.
+
+Copy both sides from [`AppLinks.tsx`](../examples/react-native/AppLinks.tsx).
 
 ## 7. The Sereus folder
 

@@ -50,6 +50,15 @@ describe('join requests', () => {
 		expect(r.ok && r.value.peerCode).toBe(`…${REQUESTER.slice(-8)}`);
 	});
 
+	it('carries the reply of a request opened as a link, and reads it back', async () => {
+		const requests = createJoinRequests({ owners: owners([]), identityPeerId: async () => REQUESTER, machines: async () => [] });
+		const reply = { scheme: 'notes', nonce: 'AAAAAAAAAAAAAAAAAAAAAA' };
+		const made = await requests.create({ appName: 'Notes', reply });
+		if (!made.ok) throw new Error(made.error.message);
+		expect(await requests.read(made.value.text)).toMatchObject({ ok: true, value: { appName: 'Notes', reply } });
+		expect(await requests.read(joinRequestText('Chat'))).toMatchObject({ ok: true, value: { reply: null } });
+	});
+
 	it('answers with a single-use grant labelled with the app name', async () => {
 		const grants: unknown[] = [];
 		const requests = createJoinRequests({ owners: owners(grants), identityPeerId: async () => 'me', machines: async () => [] });
