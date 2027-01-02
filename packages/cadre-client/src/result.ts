@@ -154,6 +154,12 @@ export async function cadreAttempt<T>(operation: () => Promise<T>): Promise<Cadr
 	}
 }
 
+/** A result's value, or its failure thrown again, inside a `cadreAttempt`. */
+export function cadreValue<T>(result: CadreResult<T>): T {
+	if (result.ok) return result.value;
+	throw new CadreFailure(result.error.kind, result.error.message, result.error);
+}
+
 /** Reject with a clear error if `p` has not settled within `ms`. `p` is left to settle. */
 export function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
 	return new Promise<T>((resolve, reject) => {

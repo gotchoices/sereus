@@ -10,7 +10,7 @@ import type { CadreInvitesModel, IssuedInviteStatus, JoinRequestsModel } from '.
 import { describeInvitation } from '../invitation-text.js';
 import { shortPeerId, type CadreMachine } from '../model.js';
 import type { OwnersModel } from '../owners.js';
-import { cadreAttempt, CadreFailure } from '../result.js';
+import { cadreAttempt, CadreFailure, cadreValue } from '../result.js';
 import { decodeCredentialOf } from './credentials.js';
 
 export interface CadreInvitesDeps {
@@ -93,9 +93,7 @@ export function createJoinRequests({ owners, identityPeerId, machines }: JoinReq
 			if (request.alreadyMember) {
 				throw new CadreFailure('invalid-credential', 'That device is already one of your machines.', { reason: 'already-member' });
 			}
-			const grant = await owners.createGrant({ uses: 1, label: request.appName });
-			if (!grant.ok) throw new CadreFailure(grant.error.kind, grant.error.message, grant.error);
-			return grant.value;
+			return cadreValue(await owners.createGrant({ uses: 1, label: request.appName }));
 		}),
 	};
 }

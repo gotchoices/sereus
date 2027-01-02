@@ -60,3 +60,24 @@ export function expiresIn(expiresAt: number | null, now = Date.now()): string {
 	const s = Math.max(0, Math.round((expiresAt - now) / 1000));
 	return `Expires in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
+
+/** "Let other apps join": the choices of how long, in the order to show them; one hour is the default. */
+export const JOIN_OFFER_CHOICES = [
+	{ key: 'quarterHour', label: '15 minutes' },
+	{ key: 'hour', label: '1 hour' },
+	{ key: 'day', label: '1 day' },
+] as const;
+
+export const JOIN_OFFER_OPEN_WARNING = 'Without a password, any app you let into the Sereus folder can join your cadre while this is on.';
+export const JOIN_OFFER_PASSWORD_HINT = 'With a password, you type it in each app you set up. Nothing stores it.';
+
+/** The line while "Let other apps join" is on. */
+export function joinOfferWords(offer: { expiresAt: number; locked: boolean; usesRecorded: number }, now = Date.now()): string {
+	const joined = offer.usesRecorded === 1 ? '1 app has joined' : `${offer.usesRecorded} apps have joined`;
+	return `Other apps can join${offer.locked ? ' with your password' : ''}. ${expiresIn(offer.expiresAt, now)}. ${joined}.`;
+}
+
+/** What an app being set up says when the folder names a cadre but no app is letting others join. */
+export function noGrantWords(ownerAppName: string | undefined): string {
+	return `Open ${ownerAppName ?? 'an app that manages your cadre'} and choose Let other apps join, then come back.`;
+}

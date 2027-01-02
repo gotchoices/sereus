@@ -15,6 +15,7 @@ out ([2. Create the client](adopting.md#2-create-the-client)).
 | [First launch and joining](#first-launch-and-joining) | always |
 | [Adding a server or a provider node](#adding-a-server-or-a-provider-node) | it lets the person add an always-on machine |
 | [Answering another app's request](#answering-another-apps-request) | it can hold the person's cadre for other apps |
+| [Joining through the Sereus folder](#joining-through-the-sereus-folder) | it uses the [Sereus folder](adopting.md#7-the-sereus-folder) |
 | [Owner keys and grants](#owner-keys-and-grants) | it lets the person manage the cadre |
 | [Renting a node](#renting-a-node) | it offers a hosting provider |
 
@@ -111,6 +112,43 @@ Rules:
   person confirms, and show its countdown.
 - `already-member` and `this-device` refuse with nothing minted; say which.
 
+## Joining through the Sereus folder
+
+**When:** the app uses the [Sereus folder](adopting.md#7-the-sereus-folder). An owner app lets the
+person's other apps join for a while; an app launched in that time finds the grant in the folder and
+joins with one tap. The calls are on the folder from `createClientSharedFolder`.
+
+**In an owner app, "Let other apps join":**
+
+| Show or do | Call |
+|---|---|
+| The action, on the cadre screen | `folder.offerJoin({ forMs, password? })`; `forMs` one of `JOIN_OFFER_TIMES_MS` (`quarterHour`, `hour` the default, `day`) |
+| While it is on: the time left, sealed or open, how many apps joined | `folder.joinOffer` (store): `expiresAt`, `locked`, `usesRecorded`; null when off |
+| **Stop** | `folder.cancelJoin()` |
+| Who joined | the machine list and `client.owners.list()`; the grant is `joinOffer.key` in `owners.listGrants()` |
+
+**In the app being set up, on first launch or from "Join my cadre":**
+
+| Show or do | Call |
+|---|---|
+| The cadres found: name, fingerprint, cadrons, the apps in each | `folder.cadres` (loader): `FolderCadre` |
+| **Join this cadre**, beside "Start a new cadre" and "Join another way" | when the cadre has a `grant`: `folder.joinGrant(partyId, password?)`, then `client.join.join(text)` |
+| The password, when the grant is sealed | `grant.locked` is set; `joinGrant` answers `passphrase-required` without one |
+| No grant | "Open *Health* and choose **Let other apps join**, then come back", naming an app from `describedBy`; or, where that app `answers` `join-request-link`, one button that asks it ([Answering another app's request](#answering-another-apps-request)) |
+
+Rules:
+
+- **Ask for how long, and offer a password.** One hour is the default; a password makes the person
+  confirm in each app, and without one any app in the folder may join while it lasts. Say so.
+- **Nothing renews it.** When it expires or twenty apps have joined, the grant leaves the folder on
+  the next `refresh()`; apps launched later get a new one the same way.
+- **Stop is always shown** while it is on, and an app found in the machine list that the person does
+  not recognise is removed like any machine and owner key.
+- **Rescan on return to the foreground,** so an app left waiting on "come back" finds the grant
+  without a restart.
+- **Only an owner app offers it:** `offerJoin` refuses with `not-supported` / `not-an-owner`.
+- **Never log the grant or the password.**
+
 ## Owner keys and grants
 
 **When:** the app lets the person manage the cadre. An owner key is the person's authority over it;
@@ -175,6 +213,7 @@ rest):
 | `owner-refused` | `alone`, `not-an-owner`, `unknown`, `last-owner`, `self`, `slot-occupied` |
 | `rent-refused` | `not-an-owner`, `node-not-ready`, `container-gone`, `claimed-by-another`, `not-a-rental`, `failed` |
 | `provider-error` | `sign-in`, or the provider's code |
+| `not-found` | from `joinGrant`: no app is letting other apps join that cadre now |
 
 ## Checklist
 
@@ -183,5 +222,7 @@ rest):
 - [ ] The join screen bound to `join.progress`, with cancel and each `next` step offered.
 - [ ] `removed` membership said, with the way back.
 - [ ] Join requests answered only after the person compares the peer code.
+- [ ] With the Sereus folder: "Let other apps join" with a time, a password and Stop; "Join this
+      cadre" on first launch, asking for the password when the grant is sealed.
 - [ ] Owner keys listed with fingerprints; grants shown with what they grant and a countdown.
 - [ ] Renting, if offered: unfinished rentals offered on each start.

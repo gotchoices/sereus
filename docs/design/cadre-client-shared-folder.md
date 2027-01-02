@@ -2,9 +2,10 @@
 
 Design, partly built. The folder core is in `@serfab/cadre-client/shared-folder`
 (`packages/cadre-client/src/shared-folder/`) and its wiring to a running client in
-`src/sereus/shared-folder.ts`; their source comments own the signatures. Not built: the platform
-adapters in `@serfab/cadre-rn`, letting other apps join, and the example screens. Once an app can use
-the folder, each built part's description moves to the package's documentation and leaves this file.
+`src/sereus/shared-folder.ts`, the React Native access in `@serfab/cadre-rn/shared-folder`; their
+source comments own the signatures, and the adopter guide its use. Not built: the NativeScript and
+web access adapters. Once an app has used the folder, each built part's description moves to the
+package's documentation and leaves this file.
 
 An implementation spec for `@serfab/cadre-client` and the platform kits: one folder on the device,
 the **Sereus folder**, that any Sereus app may use once the person lets it in. Apps keep entries
@@ -452,11 +453,12 @@ In `@serfab/cadre-client/shared-folder`, which loads no stack code; signatures i
   resume) and on `client.changes.cadre`; never in the background.
 - **Errors:** `folder-unavailable`, reasons `no-access`, `lost`, `reconnect`, `write-failed`.
 
-**Not built: letting other apps join.** `offerJoin({ forMs, password? })` mints an owner grant and
-writes it into the cadre's entry, `cancelJoin()` withdraws it, and `joinGrant(partyId, password?)`
-returns the grant from an entry, unsealed when locked, for `client.join`. They need the owner-grant
-calls of [cadre-client-formation.md](cadre-client-formation.md), and are built with them. A wrong
-password is `invalid-credential` / `wrong-passphrase`, as for a locked owner key.
+- **Letting other apps join** (on the client's folder): `offerJoin({ forMs, password? })` mints an
+  owner grant and writes it into the cadre's entry, `joinOffer` says whether it is on,
+  `cancelJoin()` withdraws it, and `joinGrant(partyId, password?)` returns a live grant from an
+  entry, opened when sealed, for `client.join`. After a restart the owner app takes its offer back
+  from the entry it wrote. A wrong password is `invalid-credential` / `wrong-passphrase`, as for a
+  locked owner key.
 
 ## Limits and accepted tradeoffs
 
@@ -542,22 +544,20 @@ Section 2 (creating the client) gains `sharedFolder(access, choices)`, and the c
 
 ## Implementation notes
 
-- **Start from the probe.** A throwaway Expo app, kept outside the repository, proved the pick on
-  both platforms ([What has been checked](cadre-client-folder-access.md#what-has-been-checked)). Its
-  native module (Kotlin and Swift) is the starting point for the kit's, and its guide screen for
-  the examples. Then check the remaining items on real phones.
+- **Not built yet:**
+  - the NativeScript and web access adapters, in `cadre-ns` and `cadre-web` kits
+    ([Platform code](cadre-client-folder-access.md#platform-code));
+  - the device checks still open ([What has been checked](cadre-client-folder-access.md#what-has-been-checked)),
+    the real iPhone first;
+  - moving each built part's description into `docs/cadre/apps.md` and the platform docs once an app
+    has used the folder.
+- **The password seal is a copy.** `src/sereus/grant-seal.ts` repeats the scheme and limits that
+  cadre-core keeps private to `owner-key-export.ts`, which is why cadre-client depends on the
+  `@noble` ciphers and hashes. If cadre-core exports a generic passphrase seal, the module becomes a
+  call to it (a candidate pull request).
+- **The probe** at `~/share/devel/ser/folder-probe` and the bare test app `folder-test-rn`, both
+  outside the repository, can be deleted once the device checks are done.
 - **Building with Xcode 16.4:** Expo SDK 55 and later need a newer Xcode (Swift 6.2). A shell
   profile that changes directory breaks Expo's `[Expo] Configure project` build phase, which runs
   in a login shell. Keep `xcodebuild`'s derived data outside `ios/`, where `pod install` would
   otherwise read the built `Info.plist` files and fail.
-- **Repository rules:** read `AGENTS.md`. In particular: think cross-platform; no hand-rolled
-  parsers (JSON only, and the platform's `URL`); small single-purpose functions.
-- **Files likely to change:**
-  - new `src/shared-folder/` (format, scan, merge, choices, model, stores) and its entry in
-    `package.json` `exports`
-  - `src/sereus/client.ts` (supplying `self`; minting, sealing and clearing the join grant)
-  - `packages/cadre-rn` (the Android adapter over `expo-file-system`, the iOS native module, the
-    config plugin's `<queries>` entries)
-  - `docs/cadre/apps.md` (a section on the folder, once built), `docs/platforms/react-native.md`,
-    `docs/platforms/browser.md`
-  - `README.md`, [the adopter guide](../../packages/cadre-client/docs/adopting.md), `examples/`

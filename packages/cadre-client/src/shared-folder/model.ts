@@ -59,6 +59,10 @@ export interface SharedFolderModel {
 	refresh(): Promise<CadreResult<RefreshOutcome>>;
 	readonly apps: Loader<FolderApp[]>;
 	readonly cadres: Loader<FolderCadre[]>;
+	/** Read the cadres now, outside a screen's subscription: for a step that acts on what the folder holds. */
+	readCadres(): Promise<CadreResult<FolderCadre[]>>;
+	/** This app's own newest entry of one id, or null: what it wrote before it last stopped. */
+	readOwn(kind: string, id: string): Promise<CadreResult<FolderEntry | null>>;
 	settings(kind: string): Loader<FolderSetting[]>;
 	publishSetting(kind: string, entryId: string, label: string, body: Record<string, unknown>): Promise<CadreResult<void>>;
 	unpublishSetting(kind: string, entryId: string): Promise<CadreResult<void>>;
@@ -150,6 +154,8 @@ export function createSharedFolder(opts: SharedFolderOptions): SharedFolderModel
 	const settingsLoaders = new Map<string, Loader<FolderSetting[]>>();
 	const ownAppId = () => opts.self()?.app.id ?? '';
 
+	const readCadres = () => cadreAttempt(async () => cadresView(await read('cadres'), now()));
+
 	async function adopt(folder: SharedFolder): Promise<void> {
 		current = folder;
 		pending = undefined;
@@ -204,7 +210,13 @@ export function createSharedFolder(opts: SharedFolderOptions): SharedFolderModel
 		}),
 		refresh: () => cadreAttempt(refreshFacts),
 		apps: loader({ load: () => cadreAttempt(async () => appsView(await read('apps'), now())), changes }),
-		cadres: loader({ load: () => cadreAttempt(async () => cadresView(await read('cadres'), now())), changes }),
+		cadres: loader({ load: readCadres, changes }),
+		readCadres,
+		readOwn: (kind, id) => cadreAttempt(async () => {
+			const facts = opts.self();
+			if (!facts) return null;
+			return (await read(kind)).find(r => r.name.id === id && r.entry.writer.peerId === facts.peerId)?.entry ?? null;
+		}),
 		settings(kind) {
 			let l = settingsLoaders.get(kind);
 			if (!l) {

@@ -286,7 +286,7 @@ export const rentals = rentalStore(phone.nodeLocalRecords());
 export const queuedMessages = new QueuedMessageRecord(phone.nodeLocalRecords());
 
 /** The cadre client over this phone's node, for the stores and the Sereus folder below. */
-const cadreClient = createCadreClient(edgeNodeHost(phone));
+export const cadreClient = createCadreClient(edgeNodeHost(phone));
 
 /** Everything this phone was asked to do that the cadre's other machines do not hold yet, from which the strand list marks a new strand. */
 export const unfinishedActions = unfinishedActionsStore(cadreClient);
@@ -302,10 +302,13 @@ function appScheme(): string | undefined {
  * (docs/design/cadre-client-shared-folder.md). The person's answers to what it offers are kept in the
  * secure store under one key: small, and nothing secret.
  */
+/** This app's id in the Sereus folder: its application id. */
+export const sereusFolderAppId = Application.applicationId ?? 'org.gotchoices.sereus.chat';
+
 export const sereusFolder = createClientSharedFolder(cadreClient, {
   access: createNativeFolderAccess(),
   app: {
-    id: Application.applicationId ?? 'org.gotchoices.sereus.chat',
+    id: sereusFolderAppId,
     name: Constants.expoConfig?.name ?? 'Sereus P2P Chat',
     platform: Platform.OS,
     ...(appScheme() ? { scheme: appScheme() } : {}),

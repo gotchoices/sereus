@@ -1,7 +1,8 @@
 /**
  * The package stays self-contained: its sources import cadre-core, cadre-notifier's shared entry
- * point (itself stack-free; never its cadron side), the multiaddr parser, `uint8arrays` and their
- * own files, nothing else (no UI framework, no platform module, no app).
+ * point (itself stack-free; never its cadron side), the multiaddr parser, `uint8arrays`, the pure-JS
+ * `@noble` ciphers and hashes (for the folder's password-sealed join grant, as cadre-core uses them)
+ * and their own files, nothing else (no UI framework, no platform module, no app).
  * The stack-free entry point (the files directly in `src/`; the subpaths `sereus/`, `app-link/` and
  * `lifecycle/` use cadre-core) loads no cadre-core, so a screen or a mock can load it without the
  * stack. A type-only import is erased when the package is built and so loads nothing: the entry
@@ -13,7 +14,7 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SRC = fileURLToPath(new URL('../src', import.meta.url));
-const ALLOWED = [/^\.\.?\//, /^@serfab\/cadre-core(\/edge-node)?$/, /^@serfab\/cadre-notifier$/, /^@multiformats\/multiaddr$/, /^uint8arrays(\/[a-z-]+)?$/];
+const ALLOWED = [/^\.\.?\//, /^@serfab\/cadre-core(\/edge-node)?$/, /^@serfab\/cadre-notifier$/, /^@multiformats\/multiaddr$/, /^uint8arrays(\/[a-z-]+)?$/, /^@noble\/(ciphers|hashes)\/[a-z0-9]+\.js$/];
 
 function files(dir: string): string[] {
 	return readdirSync(dir).flatMap(name => {
@@ -27,7 +28,7 @@ function imports(file: string): string[] {
 }
 
 describe('standalone', () => {
-	it('imports nothing but cadre-core, cadre-notifier\'s shared entry, the multiaddr parser, uint8arrays and its own files', () => {
+	it('imports nothing but cadre-core, cadre-notifier\'s shared entry, the multiaddr parser, uint8arrays, @noble and its own files', () => {
 		const offenders = files(SRC).flatMap(file =>
 			imports(file).filter(spec => !ALLOWED.some(rule => rule.test(spec))).map(spec => `${relative(SRC, file)}: ${spec}`));
 		expect(offenders).toEqual([]);

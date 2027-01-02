@@ -15,9 +15,10 @@ and plain styles an app replaces with its own.
 | Offering settings other apps published (reload this app's own first), remembering the answer | [`SettingOffers.tsx`](react-native/SettingOffers.tsx) | planned | planned |
 | "Join my cadre": the join request to show, one field for any code with what it is, the join's progress with cancel, the steps it leaves | [`JoinScreen.tsx`](react-native/JoinScreen.tsx) | planned | planned |
 | Owner keys with fingerprints, a grant for a second device with its warning and countdown, outstanding grants, removing a key behind its plan | [`OwnerKeys.tsx`](react-native/OwnerKeys.tsx) | planned | planned |
+| The Sereus folder: "Let other apps join" (for how long, a password, Stop) and "Join this cadre" on first launch, asking for the password when sealed | [`FolderJoin.tsx`](react-native/FolderJoin.tsx) | planned | planned |
 | Binding a store | [`useStore.ts`](react-native/useStore.ts) (`useSyncExternalStore`) | `$store` (the store contract) | `subscribe` into an `Observable` |
 
-What is the same in every framework is in [`shared/`](shared/): the words for joining and owner keys
+What is the same in every framework is in [`shared/`](shared/): the words for joining, owner keys and joining through the folder
 ([`join-words.ts`](shared/join-words.ts)), and the Sereus folder's words
 ([`sereus-folder-words.ts`](shared/sereus-folder-words.ts)), keyed by operating system rather than
 framework, since a NativeScript app on iOS shows the same picker as a React Native one. A Svelte or

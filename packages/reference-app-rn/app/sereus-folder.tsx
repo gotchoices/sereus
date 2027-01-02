@@ -9,7 +9,8 @@ import { AppState, Platform, ScrollView, StyleSheet, Text, View } from 'react-na
 import * as Clipboard from 'expo-clipboard';
 import { SEREUS_FOLDER_NAME, type PickOutcome, type RefreshOutcome } from '@serfab/cadre-client/shared-folder';
 import type { CadreResult } from '@serfab/cadre-client';
-import { sereusFolder } from '../src/cadre-phone';
+import { sereusFolder, sereusFolderAppId } from '../src/cadre-phone';
+import { JoinThisCadre, LetAppsJoin } from '../src/folder-join';
 import { Btn, Section } from '../src/settings-controls';
 
 const IOS_STEPS = [
@@ -54,6 +55,9 @@ export default function SereusFolderScreen() {
 	const access = useStore(sereusFolder.state).access;
 	const apps = useStore(sereusFolder.apps);
 	const cadres = useStore(sereusFolder.cadres);
+	const self = apps.value?.find(a => a.id === sereusFolderAppId);
+	const ownPartyId = self?.partyId;
+	const ownRole = self?.role;
 	const [picking, setPicking] = useState(false);
 	const [copied, setCopied] = useState(false);
 	const [notice, setNotice] = useState<string | null>(null);
@@ -137,9 +141,11 @@ export default function SereusFolderScreen() {
 					<View key={c.partyId}>
 						<Text style={styles.body}>{c.name ?? c.partyId.slice(0, 8)}: {c.cadrons.length} cadron(s), described by {c.describedBy.length} app(s){c.grant ? ', open to other apps' : ''}</Text>
 						{c.cadrons.map(n => <Text key={n.peerId} style={styles.detail}>• {n.name ?? n.peerId.slice(-8)}</Text>)}
+						{c.grant && c.partyId !== ownPartyId && <JoinThisCadre cadre={c} />}
 					</View>
 				))}
 			</Section>
+			{ownRole === 'owner' && <LetAppsJoin />}
 			<Btn label="Write my entries now" onPress={writeNow} />
 			<Btn label="Stop using the Sereus folder" onPress={() => void sereusFolder.leave().then(show)} color="#8b3a3a" />
 			{notice && <Text style={styles.warning}>{notice}</Text>}

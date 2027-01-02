@@ -10,7 +10,7 @@ import type { EdgeJoinProgress, EdgeNodeStatus, JoinCadreResult, StrandMoveOutco
 import { describeInvitation, destinationPeerId } from '../invitation-text.js';
 import type { JoinMachineOutcome, JoinModel, JoinNextStep, JoinOutcome, JoinProgress, Membership, MoveOutcome } from '../join.js';
 import type { OwnersModel } from '../owners.js';
-import { cadreAttempt, CadreFailure, describeThrown } from '../result.js';
+import { cadreAttempt, CadreFailure, cadreValue, describeThrown } from '../result.js';
 import { writable } from '../store.js';
 import { decodeCredentialOf, type DecodedCredential } from './credentials.js';
 import type { CadreHost } from './host.js';
@@ -101,9 +101,7 @@ export function createJoin({ host, owners, identityPeerId, names, now = Date.now
 	async function joinedAlready(decoded: JoinCredentialText): Promise<JoinOutcome> {
 		const partyId = host.node.partyId()!;
 		if (decoded.kind === 'owner-grant') {
-			const redeemed = await owners.redeemGrant(decoded.text);
-			if (!redeemed.ok) throw new CadreFailure(redeemed.error.kind, redeemed.error.message, redeemed.error);
-			const { wired } = redeemed.value;
+			const { wired } = cadreValue(await owners.redeemGrant(decoded.text));
 			return { partyId, asOwner: true, ownerWired: wired, answeredBy: null, next: wired ? [] : ['wire-owner-later'] };
 		}
 		const asOwner = host.node.ownerEnrolled();

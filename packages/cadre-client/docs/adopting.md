@@ -365,8 +365,10 @@ Rules:
 - **After `leave()`,** show the guide (`state` is `none`); the loaders keep their last values.
 - **The folder is not a backup.** Owner keys and member backups never go there by default.
 
-Not built yet: joining a cadre found in the folder and "Let other apps join" (they need the
-[formation](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-formation.md) work), and the NativeScript and web access adapters.
+**Joining through the folder,** "Join this cadre" and "Let other apps join", is in
+[Joining through the Sereus folder](joining-and-owners.md#joining-through-the-sereus-folder).
+
+Not built yet: the NativeScript and web access adapters.
 
 ## 8. In the background
 
@@ -434,6 +436,6 @@ Joining, owner keys and renting add their own kinds ([Errors](joining-and-owners
 Planned, each with a spec that says what this guide gains when it is built:
 
 - **Member backup and restore** ([cadre-client-member-backup.md](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-member-backup.md)).
-- **The Sereus folder, the rest:** joining a cadre found there, letting other apps join, and the
-  NativeScript and web access ([cadre-client-shared-folder.md](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-shared-folder.md)).
+- **The Sereus folder, the rest:** the NativeScript and web access
+  ([cadre-client-shared-folder.md](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-shared-folder.md)).
 - **Join approvals** (validation keys) and strand formation's redeeming side: no spec yet.
