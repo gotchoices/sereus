@@ -48,9 +48,9 @@ interface ScryptCost {
 
 /**
  * The sealer's scrypt cost: about 140 ms and 64 MiB on Node 24 (x64, measured with
- * `scryptAsync`).
- * NOTE: unmeasured on Hermes; if a device run shows sealing or opening is slow, lower N or move the
- * KDF to native.
+ * `scryptAsync`). In pure JavaScript under Hermes one derivation took about 34 s on a Galaxy S20, and
+ * about 140 ms through react-native-quick-crypto's native scrypt, so a phone installs a native one
+ * ({@link setPassphraseScrypt}).
  */
 const DEFAULT_SCRYPT_COST: ScryptCost = { N: 2 ** 16, r: 8, p: 1 };
 
@@ -124,11 +124,24 @@ export async function openWithPassphrase(value: unknown, passphrase: string, opt
 	}
 }
 
+/** A scrypt a platform supplies: the same inputs and output as `@noble/hashes`' `scryptAsync`. */
+export type PassphraseScrypt = (password: Uint8Array, salt: Uint8Array, opts: ScryptCost & { dkLen: number; maxmem: number }) => Promise<Uint8Array>;
+
+let scrypt: PassphraseScrypt = scryptAsync;
+
+/**
+ * Replace the pure-JavaScript scrypt with the platform's native one, for every seal and open after
+ * this call (the locked owner-key export included). A phone calls it once at start.
+ */
+export function setPassphraseScrypt(impl: PassphraseScrypt): void {
+	scrypt = impl;
+}
+
 /** scrypt's async form yields to the event loop every few milliseconds, so a phone's UI keeps drawing while it runs. */
 function deriveKey(passphrase: string, cost: ScryptCost, salt: Uint8Array): Promise<Uint8Array> {
 	// NFKC, so one passphrase typed on keyboards that compose its characters differently derives one key.
 	const password = new TextEncoder().encode(passphrase.normalize('NFKC'));
-	return scryptAsync(password, salt, { N: cost.N, r: cost.r, p: cost.p, dkLen: 32, maxmem: SCRYPT_MAXMEM });
+	return scrypt(password, salt, { N: cost.N, r: cost.r, p: cost.p, dkLen: 32, maxmem: SCRYPT_MAXMEM });
 }
 
 function readEnvelope(value: unknown, maxSealedBytes: number): OpenableEnvelope {

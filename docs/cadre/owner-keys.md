@@ -94,6 +94,8 @@ The decoders refuse with `OwnerKeyExportError`, whose `code` an app can switch o
 
 The seal under the locked form is exported on its own (`sealWithPassphrase`, `openWithPassphrase` and `checkPassphraseSealed` in [`passphrase-seal.ts`](../../packages/cadre-core/src/passphrase-seal.ts)), so an app that seals a secret of its own under a password uses the same scheme and the same cost cap; cadre-client seals the join grant it leaves in the Sereus folder with it.
 
+scrypt in pure JavaScript is slow on a phone (about half a minute a derivation under Hermes), so a phone app installs a native one with `setPassphraseScrypt` at start; on React Native, react-native-quick-crypto's.
+
 The kinds of text a user pastes refuse each other by name: the owner-key decoder refuses an invitation, a grant, a join request and a node's claim code, and each of those decoders refuses an owner key. A private key pasted into the wrong field is therefore refused locally and never sent to a member.
 
 An export is a copy of the device's own key and needs no network to use. A [backup grant](#backup-grants) is different: it holds no owner key, and whoever redeems it becomes an owner with a key of their own, through a machine of the cadre.

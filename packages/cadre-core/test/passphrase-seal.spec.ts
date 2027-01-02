@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { checkPassphraseSealed, openWithPassphrase, PassphraseSealError, sealWithPassphrase } from '../src/passphrase-seal.js';
+import { scryptAsync } from '@noble/hashes/scrypt.js';
+import { checkPassphraseSealed, openWithPassphrase, PassphraseSealError, sealWithPassphrase, setPassphraseScrypt } from '../src/passphrase-seal.js';
 
 const PLAIN = new TextEncoder().encode('sereus-owner-grant:1.secret');
 const LIMIT = { maxSealedBytes: 1024 };
@@ -39,5 +40,19 @@ describe('passphrase seal', () => {
 
 	it('refuses an empty passphrase when sealing', async () => {
 		expect(await refusalCode(() => sealWithPassphrase(PLAIN, ''))).toBe('malformed');
+	});
+});
+
+describe('a platform scrypt', () => {
+	it('derives every key after it is set, and opens what the default sealed', async () => {
+		const sealed = await sealWithPassphrase(PLAIN, 'plum tree');
+		let calls = 0;
+		setPassphraseScrypt((password, salt, opts) => { calls++; return scryptAsync(password, salt, opts); });
+		try {
+			expect(await openWithPassphrase(sealed, 'plum tree', LIMIT)).toEqual(PLAIN);
+			expect(calls).toBe(1);
+		} finally {
+			setPassphraseScrypt(scryptAsync);
+		}
 	});
 });
