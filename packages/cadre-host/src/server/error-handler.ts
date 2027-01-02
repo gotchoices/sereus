@@ -13,7 +13,9 @@
  *       ip_detection_failed, ddns_update_failed  → 500
  *   - UpdateErrorException
  *       manifest_invalid, no_update_available,
- *       min_previous_version                     → 400
+ *       min_previous_version, unsupported_install,
+ *       not_writable                             → 400
+ *       check_failed                             → 502
  *       apply_in_progress                        → 409
  *       signature_invalid, unsupported_state_version,
  *       apply_failed, rollback_failed, storage_error → 500
@@ -61,7 +63,10 @@ const UPDATE_STATUS: Record<UpdateErrorCode, number> = {
   manifest_invalid: 400,
   no_update_available: 400,
   min_previous_version: 400,
+  unsupported_install: 400,
+  not_writable: 400,
   apply_in_progress: 409,
+  check_failed: 502,
   signature_invalid: 500,
   unsupported_state_version: 500,
   apply_failed: 500,

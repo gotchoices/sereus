@@ -52,8 +52,9 @@ const updateService = new UpdateService({
   currentVersion: '0.6.0-smoke',
   settings: cfg.updates,
   restart: async () => undefined,
-  // Block the network call: smoke must not hit releases.serfab.io.
+  // Block the network: smoke must not reach npm or a manifest host.
   fetcher: async () => new Response('not found', { status: 404 }),
+  npmExecutor: async () => ({ exitCode: 1, stdout: '', stderr: 'blocked in smoke' }),
   checkIntervalMs: 24 * 60 * 60 * 1000,
 });
 // Intentionally do not call updateService.check() — smoke avoids network.

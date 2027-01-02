@@ -23,7 +23,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 
-import { Command } from 'commander';
+import { Command, InvalidArgumentError } from 'commander';
 
 import { Installer } from '../installer/index.js';
 import { packageVersion } from '../package-version.js';
@@ -37,7 +37,7 @@ import {
 } from '../installer/paths.js';
 import { detectPlatform } from '../installer/platform.js';
 import { createServiceHost } from '../installer/service-host/index.js';
-import { UpdateService } from '../update/index.js';
+import { UpdateService, type UpdateInstallInfo, type UpdateStatus } from '../update/index.js';
 import { HostProcessOrchestrator } from '../orchestrator/index.js';
 import {
   HostedNodeService,
@@ -100,6 +100,7 @@ program
   .option('--data-dir <path>', 'Override the data directory')
   .option('--ui-port <port>', 'Override the management UI port', parseIntArg)
   .option('--no-upnp', 'Disable UPnP/NAT-PMP probing on first run')
+  .option('--auto-update', 'Install new cadre-host releases automatically as they come out (default off: update with `cadre-host update` or the UI)')
   .option('--no-browser', 'Do not open a browser after install')
   .option('--system', 'System-wide install (not yet supported in v1)')
   .option('--node-path <path>', 'Override the node binary embedded in the service unit')
@@ -109,6 +110,7 @@ program
     dataDir?: string;
     uiPort?: number;
     upnp?: boolean;
+    autoUpdate?: boolean;
     browser?: boolean;
     system?: boolean;
     nodePath?: string;
@@ -121,6 +123,7 @@ program
         ...(opts.dataDir ? { dataDir: opts.dataDir } : {}),
         ...(typeof opts.uiPort === 'number' ? { uiPort: opts.uiPort } : {}),
         noUpnp: opts.upnp === false,
+        ...(opts.autoUpdate ? { autoUpdate: true } : {}),
         // Headless, a browser would open nowhere the admin can see; the `ssh -L` lines below say how instead.
         openBrowser: opts.browser !== false && !isHeadless(),
         system: Boolean(opts.system),
@@ -272,6 +275,7 @@ program
       const updateService = new UpdateService({
         dataDir: cfg.dataDir,
         currentVersion: packageVersion,
+        hostJs: defaultHostJs(),
         settings: cfg.updates,
         ...(cfg.updates.manifestUrl ? { manifestUrl: cfg.updates.manifestUrl } : {}),
         restart: async () => {
@@ -720,6 +724,103 @@ withApiTargetOptions(
 function sleep(ms: number): Promise<void> {
   return new Promise((res) => setTimeout(res, ms));
 }
+
+// ============================================================================
+// update — look for a newer cadre-host on npm and install it
+// ============================================================================
+
+/** How long `update` waits for the restarted host to report the new version. */
+const UPDATE_RESTART_WAIT_MS = 10 * 60 * 1000;
+const UPDATE_POLL_MS = 2000;
+
+function describeInstall(install: UpdateInstallInfo): string {
+  switch (install.kind) {
+    case 'global': return `installed globally (${install.path})`;
+    case 'folder': return `installed in the folder ${install.prefix ?? install.path}`;
+    default: return `not updatable by itself: ${install.reason ?? install.path}`;
+  }
+}
+
+function parseOnOff(value: string): boolean {
+  const v = value.trim().toLowerCase();
+  if (['on', 'true', 'yes', '1'].includes(v)) return true;
+  if (['off', 'false', 'no', '0'].includes(v)) return false;
+  throw new InvalidArgumentError('expected on or off');
+}
+
+/** The running host's version, or undefined while it is down or restarting. */
+async function runningVersion(opts: ApiTargetOptions): Promise<string | undefined> {
+  try {
+    const target = resolveApiTarget(opts);
+    const res = await fetch(`${target.base}/api/status`);
+    if (!res.ok) return undefined;
+    const body = await res.json() as { service?: { version?: string } };
+    return body.service?.version;
+  } catch {
+    return undefined;
+  }
+}
+
+withApiTargetOptions(
+  program
+    .command('update')
+    .description('Look for a newer cadre-host on npm, install it the way this one was installed, and restart')
+    .option('--check', 'Only say whether a newer release exists')
+    .option('--auto <on|off>', 'Turn automatic updates on or off, and exit (off by default: updates wait for this command or the UI)', parseOnOff),
+)
+  .action(async (opts: ApiTargetOptions & { check?: boolean; auto?: boolean }) => {
+    const target = resolveApiTarget(opts);
+    if (opts.auto !== undefined) {
+      await callJson(target, '/update/settings', 'PUT', { autoApply: opts.auto });
+      console.log(`Automatic updates are ${opts.auto ? 'on: each new release is installed when the daily check sees it' : 'off: run `cadre-host update` or use the UI to update'}.`);
+      process.exit(0);
+    }
+    const status = await callJson<UpdateStatus>(target, '/update/check', 'POST', {},
+      (error) => `Could not look up the latest release: ${error.message} (${error.code})`);
+    console.log(`cadre-host ${status.currentVersion}, ${describeInstall(status.install)}.`);
+    const next = status.available?.version;
+    if (!next) {
+      console.log('Up to date.');
+      process.exit(0);
+    }
+    console.log(`Release ${next} is available.`);
+    if (opts.check) process.exit(0);
+    if (status.install.kind === 'unsupported') process.exit(1);
+
+    console.log(`Installing ${next}; cadre-host restarts when it is done…`);
+    // The host restarts itself once npm finishes, which can drop this request's
+    // connection before the answer arrives; the version it reports afterwards decides.
+    try {
+      const res = await fetch(`${target.base}/update/apply`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+      const text = await res.text().catch(() => '');
+      if (!res.ok) {
+        const error = apiErrorOf(res, text);
+        console.error(`cadre-host refused the update: ${error ? `${error.message} (${error.code})` : text || res.statusText}`);
+        process.exit(1);
+      }
+      const result = JSON.parse(text) as { restarted?: boolean; restartError?: string };
+      if (result.restartError) {
+        console.error(`${next} is installed, but the restart failed: ${result.restartError}. Restart the cadre-host service by hand.`);
+        process.exit(1);
+      }
+    } catch {
+      // Connection closed by the restart; fall through to waiting for it.
+    }
+    const deadline = Date.now() + UPDATE_RESTART_WAIT_MS;
+    let seen: string | undefined;
+    while (Date.now() < deadline) {
+      seen = await runningVersion(opts);
+      if (seen === next) {
+        console.log(`cadre-host ${next} is running.`);
+        process.exit(0);
+      }
+      await sleep(UPDATE_POLL_MS);
+    }
+    console.error(seen
+      ? `cadre-host still reports ${seen}. Run \`cadre-host update --check\`, and look at the service log.`
+      : 'cadre-host did not come back. Look at the service log.');
+    process.exit(1);
+  });
 
 // ============================================================================
 // nat subcommands

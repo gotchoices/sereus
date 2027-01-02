@@ -117,10 +117,10 @@
 		<h3>Updates</h3>
 		<label class="row inline">
 			<input type="checkbox" bind:checked={autoApply} />
-			<span>Apply updates automatically when available</span>
+			<span>Install new releases automatically as they come out (off: update here or with <code>cadre-host update</code>)</span>
 		</label>
 		<div>
-			<label for="manifest-url">Manifest URL (optional override)</label>
+			<label for="manifest-url">Signed manifest URL (optional; new releases are looked up on npm without one)</label>
 			<input
 				id="manifest-url"
 				type="url"

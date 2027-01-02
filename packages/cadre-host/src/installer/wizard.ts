@@ -15,8 +15,10 @@ export interface WizardDefaults {
   dataDir: string;
   uiPort: number;
   upnpEnabled: boolean;
+  /** Install each new release when the daily check sees it (`updates.autoApply`). Default off. */
+  autoUpdate: boolean;
   /** Values a command-line flag already supplied: the wizard does not ask for them again. */
-  given?: { dataDir?: boolean; uiPort?: boolean; upnpEnabled?: boolean };
+  given?: { dataDir?: boolean; uiPort?: boolean; upnpEnabled?: boolean; autoUpdate?: boolean };
   /**
    * The public IPv4 an interface holds (`publicInterfaceAddress`), when one does: the machine is
    * reached directly (a VPS), so there is no router to ask about UPnP.
@@ -28,6 +30,7 @@ export interface WizardAnswers {
   dataDir: string;
   uiPort: number;
   upnpEnabled: boolean;
+  autoUpdate: boolean;
 }
 
 export const DEFAULT_UI_PORT = 8765;
@@ -37,6 +40,7 @@ export function defaultsForPlatform(platform: SupportedPlatform): WizardDefaults
     dataDir: defaultDataDir(platform),
     uiPort: DEFAULT_UI_PORT,
     upnpEnabled: true,
+    autoUpdate: false,
   };
 }
 
@@ -63,7 +67,13 @@ export async function runWizardWith(
       defaults.upnpEnabled,
     );
   }
-  return { dataDir, uiPort, upnpEnabled };
+  const autoUpdate = given.autoUpdate
+    ? defaults.autoUpdate
+    : parseBool(
+      await ask('Install new cadre-host releases automatically as they come out? (Otherwise you update with `cadre-host update` or the UI.) [y/N]', defaults.autoUpdate ? 'Y' : 'n'),
+      defaults.autoUpdate,
+    );
+  return { dataDir, uiPort, upnpEnabled, autoUpdate };
 }
 
 /** Production entrypoint — drives the wizard over stdin/stdout. */

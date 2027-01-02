@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Run cadre-host's own updater on one or more machines over SSH. Run it on your own computer.
+#
+#   update-over-ssh [--check] host [host ...]
+#
+# On each host it finds cadre-host (from the systemd user unit the installer wrote, else `cadre-host` on
+# the remote PATH) and runs `cadre-host update`, which installs the latest release the way that host was
+# installed and waits for the restarted service. --check only reports whether a newer release exists.
+set -euo pipefail
+
+check=
+hosts=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --check) check=--check; shift ;;
+    -h|--help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) echo "unknown option: $1" >&2; exit 2 ;;
+    *) hosts+=("$1"); shift ;;
+  esac
+done
+[[ ${#hosts[@]} -gt 0 ]] || { echo "usage: $0 [--check] host [host ...]" >&2; exit 2; }
+
+failed=()
+for host in "${hosts[@]}"; do
+  echo "== $host"
+  if ! ssh -o BatchMode=yes "$host" bash -s -- "$check" <<'REMOTE'
+set -euo pipefail
+check="${1:-}"
+unit="$HOME/.config/systemd/user/cadre-host.service"
+if [[ -f "$unit" ]]; then
+  # ExecStart=<node> <.../dist/bin/host.js> start ... --data-dir <dir>
+  read -r -a cmd <<<"$(grep -m1 '^ExecStart=' "$unit" | tr -d '\r' | sed 's/^ExecStart=//')"
+  node_bin="${cmd[0]}" host_js="${cmd[1]}" data_dir=
+  for ((i = 2; i < ${#cmd[@]} - 1; i++)); do
+    [[ "${cmd[$i]}" == --data-dir ]] && data_dir="${cmd[$((i + 1))]}"
+  done
+  run=("$node_bin" "$host_js" update)
+  [[ -n "$data_dir" ]] && run+=(--data-dir "$data_dir")
+elif command -v cadre-host >/dev/null 2>&1; then
+  run=(cadre-host update)
+else
+  echo "  no cadre-host user service and no cadre-host on PATH"
+  exit 1
+fi
+[[ -n "$check" ]] && run+=("$check")
+"${run[@]}" 2>&1 | sed 's/^/  /'
+exit "${PIPESTATUS[0]}"
+REMOTE
+  then failed+=("$host"); fi
+done
+
+echo
+if [[ ${#failed[@]} -gt 0 ]]; then echo "failed: ${failed[*]}"; exit 1; fi
+echo "done: ${hosts[*]}"

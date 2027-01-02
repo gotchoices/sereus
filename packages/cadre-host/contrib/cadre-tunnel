@@ -1,0 +1,37 @@
+#!/bin/sh
+# Open a remote cadre-host's UI in the browser through an SSH tunnel. Run it on your own computer.
+#
+#   cadre-tunnel <ssh-host> [remote-port]     e.g. cadre-tunnel kyle@my-host
+#
+# The UI listens on the host's loopback (port 8765 unless the host chose another) and has no login.
+# The local port is the first free one from 8765 up, so several hosts can be open at once.
+# Runs in the foreground: Ctrl-C closes the tunnel.
+host=${1:?usage: cadre-tunnel <ssh-host> [remote-port]}
+remote_port=${2:-8765}
+
+port=8765
+while lsof -nP -iTCP:$port -sTCP:LISTEN -t >/dev/null 2>&1; do
+  port=$((port + 1))
+  [ $port -gt 8784 ] && { echo "no free local port in 8765-8784"; exit 1; }
+done
+url="http://127.0.0.1:$port"
+
+ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L "$port:127.0.0.1:$remote_port" "$host" &
+pid=$!
+trap 'kill $pid 2>/dev/null' EXIT INT TERM
+
+i=0
+until headers=$(curl -s -o /dev/null -D - "$url"); do
+  kill -0 $pid 2>/dev/null || { echo "tunnel failed: ssh refused, or local port $port was taken meanwhile"; exit 1; }
+  i=$((i + 1)); [ $i -ge 40 ] && { echo "nothing answers on $host port $remote_port"; exit 1; }
+  sleep 0.25
+done
+# Every cadre-host reply carries this header; without it another program holds the port.
+printf '%s' "$headers" | grep -qi '^x-cadre-host' || {
+  echo "something other than cadre-host answers on $host port $remote_port (cadre-host status on the host prints its port)"
+  exit 1
+}
+
+open "$url" 2>/dev/null || xdg-open "$url" 2>/dev/null
+echo "cadre-host UI for $host at $url — Ctrl-C to close"
+wait $pid

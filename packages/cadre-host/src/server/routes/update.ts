@@ -22,6 +22,9 @@ export function registerUpdateRoutes(app: FastifyInstance, opts: UpdateRoutesOpt
 
   app.get('/update', async () => handlers.getState());
 
+  // Look up the latest release now (the daily check runs on its own); never applies.
+  app.post('/update/check', async () => handlers.postCheck());
+
   app.post('/update/apply', async () => {
     const result = await handlers.postApply();
     // Apply succeeded — the still-running binary is the *old* one; the new

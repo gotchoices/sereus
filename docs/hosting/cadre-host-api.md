@@ -34,7 +34,9 @@ Every response carries `x-cadre-host: <version>`, including errors, the static m
 | `PUT /nat/ddns` | Set a provider: `{ providerId, hostname, config }` | 400 `invalid_config`, `ddns_provider_unknown`, `ddns_credentials_missing` |
 | `PUT /nat/settings` | Change `network`, `upnpEnabled`, `strandRangeForwarded` or `ddns` | 400 `invalid_config` |
 | `PUT /nat/nodes/:nodeId/forward` | Record forwards and [TLS fronts](cadre-host-nat.md#ports-reached-through-a-tls-front): `{ tcp?, ws?, wsTls?, strandTls? }` | 404 `unknown_node`; 400 `invalid_config` |
-| `GET /update`, `POST /update/apply` | The update state; apply the update | 400 `no_update_available`, `min_previous_version`; 409 `apply_in_progress`; 500 `apply_failed`, `rollback_failed` |
+| `GET /update` | The update state, the running version and how it is installed (`install.kind`: `global`, `folder` or `unsupported`) | |
+| `POST /update/check` | Look up the latest release now and return the same as `GET /update`; never applies | 502 `check_failed`; 500 `signature_invalid` |
+| `POST /update/apply` | Install the latest release the way this host was installed, then restart | 400 `no_update_available`, `min_previous_version`, `unsupported_install`, `not_writable`; 409 `apply_in_progress`; 500 `apply_failed`, `rollback_failed` |
 | `GET`, `PUT /update/settings` | Read or change `autoApply` and `manifestUrl` | |
 
 `/api/nodes` is read-only because the supervisor would undo a stop issued outside `/api/hosted-nodes`. A handle's `partyId` stays at the placeholder `unclaimed` until the node's first respawn after its claim; the hosted-node record carries the real party. The claim route answers 503 until the child reports an address.

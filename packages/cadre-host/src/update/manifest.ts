@@ -25,9 +25,6 @@ import { parseVersion } from './version.js';
 /** npm package naming rule — slightly looser than the official one (we don't enforce length here other than the 214-char total). */
 const NPM_PACKAGE_NAME_RE = /^(?:@[a-z0-9-_.]+\/)?[a-z0-9-_.]+$/;
 
-/** Default release-manifest URL. Overridable via env var on the caller. */
-export const DEFAULT_MANIFEST_URL = 'https://releases.serfab.io/cadre-host/latest.json';
-
 export interface FetchManifestOptions {
   url: string;
   fetcher?: typeof fetch;
