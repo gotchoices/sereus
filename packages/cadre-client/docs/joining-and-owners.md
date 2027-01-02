@@ -18,6 +18,7 @@ out ([2. Create the client](adopting.md#2-create-the-client)).
 | [Joining through the Sereus folder](#joining-through-the-sereus-folder) | it uses the [Sereus folder](adopting.md#7-the-sereus-folder) |
 | [Owner keys and grants](#owner-keys-and-grants) | it lets the person manage the cadre |
 | [Renting a node](#renting-a-node) | it offers a hosting provider |
+| [Backup and restore](#backup-and-restore) | it lets the person get back in after losing the device |
 
 ## First launch and joining
 
@@ -38,7 +39,7 @@ moved into the person's cadre afterwards leaves an empty cadre behind to delete.
 **Routing the one field by `preview.kind`:** `cadre-invitation` and `owner-grant` go to `join`;
 `node-code` to the cadre screen's claim; `owner-key` to the owner-key import; `join-request` to
 [Answering another app's request](#answering-another-apps-request); `join-response` to app-link's
-`LinkRequestStore.take`; `member-backup` is not built yet. Say what the code is ("an owner grant for
+`LinkRequestStore.take`; `member-backup` to [Backup and restore](#backup-and-restore). Say what the code is ("an owner grant for
 your cadre, from home-server") before the person taps Join.
 
 **Progress in words:**
@@ -202,6 +203,42 @@ Rules:
 - `provider-error` / `sign-in`: sign in again. Other reasons are the provider's codes.
 - **Never log tokens or the invitation a rental makes.**
 
+## Backup and restore
+
+**When:** the person should be able to get this app back into their cadre, as the same member, after
+losing the device or the app's data. A backup is one file sealed under a passphrase, kept where the
+person chooses ([design](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-member-backup.md)).
+
+| Show or do | Call |
+|---|---|
+| "Back up my membership", on an owner device | `client.backup.create({ passphrase })`: `text` to save, `summary`, `fitsQr`, `warnings` |
+| What is included (the modes as advanced options) | `modes`: `backup-owner-key`, `strand-layer`, `preferences` by default; `owner-grant`, `device-identity` |
+| Whether the backup is up to date | `client.backup.status()`: `upToDate`, and `reasons` to word |
+| "Restore from a backup", on first launch beside "Start a new cadre" and "Join my cadre" | `client.backup.inspect(text, passphrase)` for the summary, then `client.backup.restore(text, passphrase, { signal })`; progress is `client.join.progress` |
+| After a restore | `outcome.strands` (`present`, `missing`), then offer each of `outcome.next` |
+
+**Reasons in words:** `none`: "You have no backup yet." `strand-added`: "You started a conversation
+since your last backup." `key-replaced`: "A conversation's keys changed since your last backup."
+`backup-key-removed`, `grant-spent`: "Your backup no longer works." `machines-changed`: "None of the
+machines your backup names is still in your cadre." `party-changed`: "This app is in another cadre
+now." Offer a new backup for every urgent one; `strand-removed` needs nothing.
+
+**After a restore,** offer `retire-lost-machine` (remove `outcome.lostMachine` from the machine list,
+unless the old device is still in use) and `new-backup` (the backup still works, but the person may
+want one that names this device).
+
+Rules:
+
+- **Ask for the passphrase twice** when making one, and say that nothing can open the file without it.
+- **Save the file where the person picks** (the share sheet, a download, a folder), not in the Sereus
+  folder unless they choose it: the file holds keys to the whole cadre.
+- **Warn on `no-way-back`:** no machine that stays on and no strand layer, so nothing could restore
+  it. Offer to add a cadron.
+- **Restoring needs a machine of the cadre that answers.** Restoring into a new cadre, when none
+  survives, is not built; `restore` with `path: 'new-cadre'` answers `not-supported`.
+- **Native scrypt on a phone,** as for a sealed folder grant, or opening a backup takes half a minute.
+- **Never log the file or the passphrase.**
+
 ## Errors
 
 The kinds these calls add, for the app's string catalog ([9. Errors](adopting.md#9-errors) has the
@@ -216,6 +253,8 @@ rest):
 | `rent-refused` | `not-an-owner`, `node-not-ready`, `container-gone`, `claimed-by-another`, `not-a-rental`, `failed` |
 | `provider-error` | `sign-in`, or the provider's code |
 | `not-found` | from `joinGrant`: no app is letting other apps join that cadre now |
+| `backup-invalid` | `not-a-backup`, `wrong-passphrase`, `cost-too-high`, `version-unsupported`, `damaged`, `no-way-in` |
+| `restore-not-empty` | this device holds strands of a cadre of its own |
 
 ## Checklist
 
@@ -228,3 +267,4 @@ rest):
       cadre" on first launch, asking for the password when the grant is sealed.
 - [ ] Owner keys listed with fingerprints; grants shown with what they grant and a countdown.
 - [ ] Renting, if offered: unfinished rentals offered on each start.
+- [ ] Backups: made with a passphrase asked twice, saved where the person picks, status worded; "Restore from a backup" on first launch, with the outcome's next steps.

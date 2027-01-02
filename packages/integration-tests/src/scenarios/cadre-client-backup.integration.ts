@@ -59,4 +59,52 @@ describe('cadre-client member backup over a real network', () => {
 		expect(ownersNow.ok && ownersNow.value.length).toBe(ownersBefore.value.length + 1);
 		expect(await a.client.backup.status()).toMatchObject({ ok: true, value: { upToDate: true } });
 	}, STARTUP_MS * 3);
+
+	it('restores on a fresh device through the server after the owner device is lost', async () => {
+		const a = device('A');
+		const partyId = await a.found();
+		const server = await joinServer(a, device('S'));
+		const strandId = randomUUID();
+		await a.edge.node!.foundStrand({ strandId, sAppConfig: createSignedSAppConfig(SIMPLE_SCHEMA, '1.0.0'), type: 'o' });
+		await waitUntil(async () => (await server.edge.node!.getControlDatabase()!.queryStrands()).some(s => s.Id === strandId),
+			{ timeoutMs: OP_MS, description: 'the server holds the strand row' });
+		const made = await a.client.backup.create({ passphrase: 'plum tree' });
+		if (!made.ok) throw new Error(made.error.message);
+		await a.stop();
+
+		const b = device('B', { listen: false });
+		const restored = await b.client.backup.restore(made.value.text, 'plum tree', { strandWaitMs: OP_MS });
+		expect(restored).toMatchObject({
+			ok: true,
+			value: { path: 'surviving-machine', partyId, asOwner: true, answeredBy: await server.edge.identityPeerId(), strands: [{ strandId, state: 'present' }], lostMachine: await a.edge.identityPeerId() },
+		});
+		expect(await b.client.join.membership()).toMatchObject({ ok: true, value: { membership: { state: 'joined' } } });
+	}, STARTUP_MS * 4);
+
+	it('restores with a grant-only backup', async () => {
+		const a = device('A');
+		const partyId = await a.found();
+		const server = await joinServer(a, device('S'));
+		const made = await a.client.backup.create({ passphrase: 'plum tree', modes: ['owner-grant'] });
+		expect(made).toMatchObject({ ok: true, value: { warnings: ['no-way-back', 'grant-only'] } });
+		if (!made.ok) return;
+		await a.stop();
+		const b = device('B', { listen: false });
+		expect(await b.client.backup.restore(made.value.text, 'plum tree', { strandWaitMs: 1000 }))
+			.toMatchObject({ ok: true, value: { partyId, asOwner: true, answeredBy: await server.edge.identityPeerId() } });
+	}, STARTUP_MS * 4);
 });
+
+/** `server` joins `owner`'s cadre with a cadre invitation; resolves once the owner lists it. */
+async function joinServer(owner: TestEdgeDevice, server: TestEdgeDevice): Promise<TestEdgeDevice> {
+	const invite = await owner.client.cadreInvites.create();
+	if (!invite.ok) throw new Error(invite.error.message);
+	const joined = await server.client.join.join(invite.value.text);
+	if (!joined.ok) throw new Error(joined.error.message);
+	const peerId = await server.edge.identityPeerId();
+	await waitUntil(async () => {
+		const s = await owner.client.cadre.status();
+		return s.ok && s.value.machines.some(m => m.peerId === peerId);
+	}, { timeoutMs: OP_MS, description: 'the owner lists the server' });
+	return server;
+}

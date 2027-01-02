@@ -20,6 +20,7 @@ features in every Sereus app.
 | [Answering another app's request](joining-and-owners.md#answering-another-apps-request) | it can hold the person's cadre for other apps |
 | [Owner keys and grants](joining-and-owners.md#owner-keys-and-grants) | it lets the person manage the cadre |
 | [Renting a node](joining-and-owners.md#renting-a-node) | it offers a hosting provider |
+| [Backup and restore](joining-and-owners.md#backup-and-restore) | it lets the person get back in after losing the device |
 | [4. Invitations](#4-invitations) | it lets the person invite another party into a strand |
 | [5. Notices](#5-notices) | the person should hear of new data while the app is closed |
 | [6. Other Sereus apps on this phone](#6-other-sereus-apps-on-this-phone) | it can share a cadre with other Sereus apps on the same phone |
@@ -440,7 +441,7 @@ Joining, owner keys and renting add their own kinds ([Errors](joining-and-owners
 
 Planned, each with a spec that says what this guide gains when it is built:
 
-- **Member backup and restore** ([cadre-client-member-backup.md](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-member-backup.md)).
+- **Restoring into a new cadre** when no machine of the old one survives ([cadre-client-member-backup.md](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-member-backup.md)); backup and restore through a surviving machine are in [Backup and restore](joining-and-owners.md#backup-and-restore).
 - **The Sereus folder, the rest:** the NativeScript and web access
   ([cadre-client-shared-folder.md](https://github.com/gotchoices/sereus/blob/master/docs/design/cadre-client-shared-folder.md)).
 - **Join approvals** (validation keys) and strand formation's redeeming side: no spec yet.

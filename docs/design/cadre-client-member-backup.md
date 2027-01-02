@@ -1,10 +1,10 @@
 # Member backup
 
-Design, partly built. `client.backup` makes a backup (`create`), reads one (`inspect`) and says how
-up to date this device's is (`status`), in `packages/cadre-client/src/sereus/member-backup/`; source
-comments own the signatures. Not built: restoring, and the adopter guide's section, which comes
-with it. When a part is built, its description moves to the package's documentation and leaves
-this file.
+Design, partly built. `client.backup` makes a backup (`create`), reads one (`inspect`), says how up
+to date this device's is (`status`) and restores through a surviving machine (`restore`), in
+`packages/cadre-client/src/sereus/member-backup/`; source comments own the signatures and the
+package's [Backup and restore](../../packages/cadre-client/docs/joining-and-owners.md#backup-and-restore)
+their use. Not built: restoring into a new cadre, and the device-identity restore.
 
 An implementation spec for `@serfab/cadre-client`: one sealed file a person keeps off the device,
 from which an app whose data was lost gets back into its cadre and its strands as the **same
@@ -122,7 +122,7 @@ would be lost or stolen with the phone, and removing it would end both at once.
 | Strand layer | `exportStrandBundle`, `exportExtensionBundle` on the running node | Public. |
 | Backup grant | `createOwnerGrant({ expiresInMs: null })`, `withdrawOwnerGrant`, `listOwnerGrants` | Public. |
 | Device identity | Read the key store's identity slot | Needs a host member (`exportIdentityKey`). |
-| Rejoin with a backup key | `importOwnerKey`; start in the party with `origin: 'joined'`; `ControlDatabase.signCadreInvite`; `EdgeNode.joinCadre(invitation)` | Composed from public calls (verify V1); a PR replaces the composition (P1). |
+| Rejoin with a backup key | A one-use owner grant the device mints offline, signed by the backup key over `ownerGrantAddMessage`; `EdgeNode.joinCadre(grant)` | Public; built. |
 | Rejoin with a grant | `EdgeNode.joinCadre(grant)` | Public. |
 | New cadre in the old one's place | `importOwnerKey` before the first start; start with `origin: 'founded'`; `adoptStrandBundle`, `adoptExtensionBundle` | Public; verify V2 and V3. |
 | Retire the lost machine | `removeMachine` (with a surviving machine) | Public. With none, a PR adds the call (P2). |
@@ -387,15 +387,13 @@ On a fresh install before the app starts its own cadre, or from a recovery scree
    either joins that cadre to the old one later ([cadre-client-formation.md → Joining](cadre-client-formation.md#joining))
    or starts over on a clean install.
 4. **Join**, using the file's backup owner key, or its grant when there is no key:
-   - **Backup owner key:**
-     1. Import the key into the empty owner slot (`owners.importKey`).
-     2. Start the node in `party.partyId` with `origin: 'joined'` (`host.startIn`).
-     3. Sign a self-invitation with the imported key: `signCadreInvite` targeted at this node's peer
-        id, one use, 15 minutes.
-     4. Build its `CadreInvitation` with `party.ownerKeys` and `party.machines`, always-on first.
-     5. Call `host.joinCadre(invitation, { relayAddrs: party.relays, signal, onProgress })`. The
-        node is already in the party, so the edge node redeems on it, and once admitted it wires
-        the slot's key, because the party lists it.
+   - **Backup owner key:** mint, offline, a one-use owner grant with no expiry, signed by the backup
+     key over cadre-core's `ownerGrantAddMessage`, naming the file's owner keys and machines
+     (always-on first), and join with it. A machine of the cadre seats the grant's row from the
+     bundle under the backup key's signature, which it checks against the owner keys it holds, then
+     seats this device's own slot key as an owner. The backup key never enters the device and stays
+     the person's backup. The grant lives only in memory, so one the join does not redeem is seated
+     nowhere.
    - **Grant:** `host.joinCadre(decodeOwnerGrant(text), …)`, as
      [cadre-client-formation.md → Joining](cadre-client-formation.md#joining) does. The slot key, made when the
      slot is empty, becomes the owner.
@@ -406,8 +404,8 @@ On a fresh install before the app starts its own cadre, or from a recovery scree
    - **Retire the lost machine** (`removeMachine(outcome.lostMachine)`), unless the device identity
      was restored. Removing it replaces the party's membership keys, so the lost device can no
      longer act for the party in any strand.
-   - **Make a new backup.** The backup key used is now this device's daily key, so the next backup
-     adds a fresh backup key. A grant used is spent.
+   - **Make a new backup.** The backup key still works; a new backup names this device's machines.
+     A grant used is spent.
 
 **Device identity.** With `useDeviceIdentity`, the host writes the identity key into the empty
 identity slot (`importIdentityKey`) before the first start. The device comes back with the lost
@@ -455,9 +453,6 @@ or propose as a feature-request issue on `gotchoices/sereus` when it is not.
 
 ### Verified by us
 
-- **V1. `signCadreInvite` before the first sync.** The composed rejoin signs its self-invitation on
-  a node started in the party with an empty store. It assumes the signature needs only the party
-  id, which `joinWithOwnerGrant` suggests, since it signs before redeeming.
 - **V2. A founded strand adopted on an empty store.** `adoptStrandBundle` publishes a strand the old
   party founded with this device as `FounderPeerId`, so the founder launch runs. It must find the
   strand's rows through the other members and write no founding rows. A move between two cadres
@@ -469,11 +464,10 @@ A failed check becomes a bug report on `gotchoices/sereus`, with the integration
 
 ### Additions to cadre-core
 
-- **P1. `joinCadre` with an owner key (pull request).** `JoinCredential` gains a third member,
-  `{ partyId, ownerKeys, members }`, joined with the owner slot's key. Inside, a
-  `CadreNode.joinWithOwnerKey` does steps 2–4 of `joinWithOwnerGrant`: sign a self-invitation,
-  redeem it, wire the key once its row syncs. It reuses that code and needs no schema change.
-  Until it lands, the client composes the same steps (V1).
+- **An owner grant signed offline (candidate pull request).** The rejoin signs a one-use grant
+  locally with the backup key; cadre-client makes the Ed25519 signature and the stamp itself over
+  cadre-core's exported `ownerGrantAddMessage`. One cadre-core call that mints such a bundle from a
+  private key would replace those few lines, as the passphrase seal was (gotchoices/sereus#115).
 - **P2. Replace the party's membership keys on demand (pull request).** A `CadreNode` call that
   writes a `PendingStrandPartyKey` row for each closed strand, sealed to every current machine,
   under one owner approval. The existing driver then finishes each replacement, as it does after
@@ -591,24 +585,13 @@ The checklist gains its line.
 
 ## Implementation notes
 
-- **Baseline:** the cadre-core calls named here were checked at sereus `ae3de952`. Confirm them
-  against current master before starting, and whether P1 or P2 has landed.
-- **Repository rules:** read the repository's `AGENTS.md` first. Among them:
-  - yarn;
-  - tabs;
-  - lowercase SQL keywords (as in `select sAppId from Strand.Header`);
-  - no backwards compatibility yet;
-  - small single-purpose functions;
-  - no hand-rolled parsers;
-  - update existing docs rather than adding summaries.
-- **Files likely to change:**
-  - `src/sereus/host.ts` (host members) and `src/sereus/edge-host.ts` (supplying them);
-  - `src/sereus/client.ts` (wiring);
-  - a new `src/sereus/member-backup.ts` (codec, create, restore, status), split by step;
-  - `src/model.ts`, `src/result.ts`, `src/index.ts`;
-  - [the adopter guide](../../packages/cadre-client/docs/adopting.md), `README.md`, `docs/cadre/cadre-client.md`.
-- **Dependencies:** add `@noble/ciphers` and `@noble/hashes` to cadre-client at the ranges
-  cadre-core uses. Generate the backup seed with whatever cadre-core uses for owner keys.
+- **Not built yet:**
+  - restoring into a new cadre: the integration test that V2 and V3 hold comes first, then the path
+    behind its warning, and P2 for the stolen-device gap;
+  - the device-identity restore (`importIdentityKey`, and `exportIdentityKey` in `edgeNodeHost`);
+  - the `backupStatus` store on the client and example screens for backup and restore.
+- **The phone needs native scrypt** for the seal (`@serfab/cadre-rn/polyfills/native-crypto`), or
+  making and opening a backup each take about half a minute.
 - **Sibling repositories** (`../optimystic`, `../quereus`) are linked through the root
   `resolutions`. They are read-only: never build or install into them.
 

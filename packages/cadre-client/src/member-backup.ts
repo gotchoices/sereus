@@ -55,6 +55,28 @@ export interface CreatedBackup {
 	warnings: ('no-way-back' | 'grant-only')[];
 }
 
+/** What a restore did. */
+export interface RestoreOutcome {
+	path: 'surviving-machine' | 'new-cadre';
+	partyId: string;
+	asOwner: boolean;
+	/** The machine that admitted this device, when known. */
+	answeredBy: string | null;
+	/** Each strand the backup names: in the cadre now, or not (yet). */
+	strands: { strandId: string; sAppId?: string; state: 'present' | 'missing' }[];
+	/** The machine that made the backup: retire it unless it is still in use. */
+	lostMachine: string;
+	next: ('retire-lost-machine' | 'new-backup')[];
+}
+
+export interface RestoreOptions {
+	/** `surviving-machine` (the default): rejoin through a machine of the cadre. `new-cadre` is not built. */
+	path?: 'surviving-machine' | 'new-cadre';
+	signal?: AbortSignal;
+	/** How long to wait for the backup's strands to show in the cadre. Default two minutes. */
+	strandWaitMs?: number;
+}
+
 export interface MemberBackupModel {
 	/** Make a backup of the chosen modes (default {@link DEFAULT_BACKUP_MODES}). Only an owner device can. */
 	create(opts: {
@@ -69,4 +91,11 @@ export interface MemberBackupModel {
 	inspect(text: string, passphrase: string): Promise<CadreResult<MemberBackupSummary>>;
 	/** How up to date this device's last backup is. */
 	status(): Promise<CadreResult<MemberBackupStatus>>;
+	/**
+	 * Get back in with a backup: through a surviving machine, with the backup owner key (a one-use
+	 * grant it signs for this device) or the backup grant. Progress is `client.join.progress`. Fails
+	 * `join-unreachable` when no machine answers, and `restore-not-empty` on a device that holds
+	 * strands of a cadre of its own.
+	 */
+	restore(text: string, passphrase: string, opts?: RestoreOptions): Promise<CadreResult<RestoreOutcome>>;
 }

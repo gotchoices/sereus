@@ -629,8 +629,11 @@ export function createCadreClient(host: CadreHost, opts: CadreClientOptions = {}
 	const owners = createOwners({ host, requireNode, members: plannedMembers });
 	const join = createJoin({ host, owners, identityPeerId: () => identityPeerId(), names });
 	const machineList = async () => { const s = await cadre.status(); return s.ok ? s.value.machines : []; };
+	const backup = createMemberBackup({
+		host, requireNode, owners, join, invitations, machines: machineList,
+		preferences: () => invitations.preferences(), identityPeerId: () => identityPeerId(),
+	});
 	const cadreInvites = createCadreInvites({ requireNode, names, machines: machineList, members: plannedMembers });
-	const backup = createMemberBackup({ host, requireNode, owners, machines: machineList, preferences: () => invitations.preferences() });
 	const rentals = createRentals({ requireNode, ...(host.nodeLocalRecords ? { records: () => host.nodeLocalRecords!() } : {}) });
 	const joinRequests = createJoinRequests({ owners, identityPeerId: () => identityPeerId(), machines: () => (host.node.node ? machineList() : Promise.resolve([])) });
 
