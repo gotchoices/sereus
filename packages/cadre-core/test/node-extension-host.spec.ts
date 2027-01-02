@@ -9,8 +9,10 @@ import {
 	type NodeExtensionContext,
 	type NodeExtensionEntry,
 	type NodeExtensionModule,
+	type NodeExtensionStrand,
 	type NodeExtensionStrandActivity,
 } from '../src/node-extension.js';
+import type { SAppConfig } from '../src/types.js';
 
 /**
  * **What this protects: when a package an operator loaded is allowed to act for the party, and
@@ -83,6 +85,10 @@ interface FakeNode {
 	siblings: string[];
 	/** Every call a package made to another machine, as the node was asked to send it. */
 	readonly calls: Array<{ readonly peerId: string; readonly protocolId: string; readonly timeoutMs: number | undefined }>;
+	/** The strands the node runs, of every app; a case sets it. */
+	strands: NodeExtensionStrand[];
+	/** Every claim and database request that reached the node, past the host's grant check. */
+	readonly strandCalls: string[];
 	host(entries: readonly NodeExtensionEntry[]): NodeExtensionHost;
 }
 
@@ -113,7 +119,14 @@ function fakeNode(): FakeNode {
 			order.push(`open:${def.id}`);
 			// The handle is a pass-through: the host hands `database` and `offline` to the package
 			// and reads neither.
-			return { id: def.id, schemaVersion: def.schemaVersion, database: {} as Database } as ExtensionHandle;
+			return { id: def.id, schemaVersion: def.schemaVersion, database: {} as Database, ownerKeys: async () => new Set(['owner-key-a']) } as unknown as ExtensionHandle;
+		},
+		openAtLeast: async (def) => {
+			if (!rows.has(def.id)) {
+				throw new ExtensionNotInstalledError(def.id);
+			}
+			order.push(`openAtLeast:${def.id}@${def.schemaVersion}`);
+			return { id: def.id, schemaVersion: def.schemaVersion, database: {} as Database } as unknown as ExtensionHandle;
 		},
 		registerRelease: (id, release) => {
 			releases.set(id, release);
@@ -122,9 +135,11 @@ function fakeNode(): FakeNode {
 	};
 
 	const calls: FakeNode['calls'] = [];
+	const strandCalls: string[] = [];
 	const fake: FakeNode = {
-		rows, manager, order, installed, keys, calls,
+		rows, manager, order, installed, keys, calls, strandCalls,
 		siblings: [],
+		strands: [],
 		holdHandle(next) { hold = next; },
 		arrive(activity) { for (const listener of [...arrivals]) listener(activity); },
 		async tombstone(id) {
@@ -153,6 +168,14 @@ function fakeNode(): FakeNode {
 				callSibling: async (peerId, protocolId, request, timeoutMs) => {
 					calls.push({ peerId, protocolId, timeoutMs });
 					return new Uint8Array([...request].reverse());
+				},
+				strands: {
+					list: () => fake.strands,
+					claim: async (strandId, sApp, extensionId) => { strandCalls.push(`claim:${strandId}:${sApp.id}:${extensionId}`); },
+					database: async (strandId) => {
+						strandCalls.push(`database:${strandId}`);
+						return {} as Database;
+					},
 				},
 				onInstalled: (id) => installed.push(id),
 			});
@@ -456,5 +479,76 @@ describe('when a loaded extension package may act for the party', () => {
 		await host.stop();
 
 		expect(heard).toEqual([['tablet'], ['tablet']]);
+	});
+});
+
+describe('the party\'s data a package context reaches beyond its own tables', () => {
+	const sApp = (id: string): SAppConfig => ({ id, version: '1', schemaVersion: 1, schema: 'table Note (Id text primary key);' });
+
+	async function started(node: FakeNode, entry: NodeExtensionEntry): Promise<{ host: NodeExtensionHost; context: NodeExtensionContext }> {
+		let context: NodeExtensionContext | undefined;
+		node.rows.add('tasks');
+		const host = node.host([{ ...entry, exports: { ...entry.exports, start: (given) => { context = given; } } }]);
+		host.arm();
+		await host.runActivationPass('spec');
+		return { host, context: context! };
+	}
+
+	it('lets any package read the owner keys, to check an approval stored on a row', async () => {
+		const node = fakeNode();
+		const { host, context } = await started(node, fakeEntry('tasks'));
+		expect(await context.ownerKeys()).toEqual(new Set(['owner-key-a']));
+		expect(context).not.toHaveProperty('signOwner');
+		await host.stop();
+	});
+
+	it('is absent unless the operator granted it', async () => {
+		const node = fakeNode();
+		const { host, context } = await started(node, fakeEntry('tasks'));
+		expect(context.strands).toBeUndefined();
+		expect(context.extensions).toBeUndefined();
+		await host.stop();
+	});
+
+	it('opens only the granted extensions, at the definition the package brings', async () => {
+		const node = fakeNode();
+		node.rows.add('ledger');
+		node.rows.add('chat');
+		const { host, context } = await started(node, { ...fakeEntry('tasks'), extensionAccess: ['ledger'] });
+		const definition = (id: string) => ({ id, schemaVersion: 2, schema: `declare schema ${id} { table Note (Id text primary key) with tags ("sereus.extensionSchemaVersion" = 2); }` });
+
+		await context.extensions!.open(definition('ledger'));
+		await expect(context.extensions!.open(definition('chat'))).rejects.toThrow(/not granted that extension/);
+		expect(node.order.filter((step) => step.startsWith('openAtLeast'))).toEqual(['openAtLeast:ledger@2']);
+		await host.stop();
+		await expect(context.extensions!.open(definition('ledger'))).rejects.toThrow(/being stopped/);
+	});
+
+	it('reaches only the strands of the granted apps, and claims only with the strand\'s own app', async () => {
+		const node = fakeNode();
+		node.strands = [{ strandId: 's-ledger', sAppId: 'app.ledger' }, { strandId: 's-chat', sAppId: 'app.chat' }];
+		const { host, context } = await started(node, { ...fakeEntry('tasks'), strandAccess: ['app.ledger'] });
+		const strands = context.strands!;
+
+		expect(strands.list()).toEqual([{ strandId: 's-ledger', sAppId: 'app.ledger' }]);
+		await strands.claim('s-ledger', sApp('app.ledger'));
+		await strands.database('s-ledger');
+		await expect(strands.claim('s-chat', sApp('app.chat'))).rejects.toThrow(/cannot reach strand s-chat/);
+		await expect(strands.database('s-chat')).rejects.toThrow(/cannot reach strand s-chat/);
+		await expect(strands.database('s-unknown')).rejects.toThrow(/cannot reach strand s-unknown/);
+		await expect(strands.claim('s-ledger', sApp('app.chat'))).rejects.toThrow(/the strand is app app\.ledger's/);
+		// Only what passed the grant reached the node.
+		expect(node.strandCalls).toEqual(['claim:s-ledger:app.ledger:tasks', 'database:s-ledger']);
+		await host.stop();
+	});
+
+	it('reaches every app\'s strands under a grant of all, and nothing once the package is stopped', async () => {
+		const node = fakeNode();
+		node.strands = [{ strandId: 's-ledger', sAppId: 'app.ledger' }, { strandId: 's-chat', sAppId: 'app.chat' }];
+		const { host, context } = await started(node, { ...fakeEntry('tasks'), strandAccess: true });
+		expect(context.strands!.list()).toHaveLength(2);
+		await host.stop();
+		await expect(context.strands!.database('s-chat')).rejects.toThrow(/being stopped/);
+		expect(node.strandCalls).toEqual([]);
 	});
 });

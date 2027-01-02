@@ -441,6 +441,42 @@ export class ExtensionManager {
   }
 
   /**
+   * {@link open} for a package an operator granted another app's extension
+   * (`NodeExtensionEntry.extensionAccess`): the handle at `def`'s version, or at a newer one already
+   * open here, since a machine holding a newer version's catalog refuses to open an older one.
+   *
+   * An older version open here is closed and opened again at `def`'s, which ends the `Database`
+   * every holder on this node has for it. Refused instead, leaving the older handle open, when a
+   * loaded package runs as that extension (the handle is that package's, opened at the version it
+   * was built for), or while this machine holds queued writes to the extension, whose rows a
+   * schema change cannot be applied under until they reach the party.
+   */
+  async openAtLeast(def: ExtensionDefinition): Promise<ExtensionHandle> {
+    assertExtensionId(def.id);
+    const opened = await this.openedOrNothing(def.id);
+    if (opened && opened.handle.schemaVersion >= def.schemaVersion) {
+      return opened.handle;
+    }
+    if (opened) {
+      if (this.releases.has(def.id)) {
+        throw new Error(
+          `Extension ${JSON.stringify(def.id)} is open on this node at schema version ${opened.handle.schemaVersion} for the `
+          + `package that runs as it, and is not opened again at ${def.schemaVersion} under that package`
+        );
+      }
+      const queued = opened.connection.offline.entries().length;
+      if (queued > 0) {
+        throw new Error(
+          `Extension ${JSON.stringify(def.id)} is not opened at schema version ${def.schemaVersion} yet: this machine holds `
+          + `${queued} queued write(s) to it at version ${opened.handle.schemaVersion}, which have to reach the party first`
+        );
+      }
+      await this.closeHandle(def.id, `opened again at schema version ${def.schemaVersion}`);
+    }
+    return await this.open(def);
+  }
+
+  /**
    * {@link open} for an id the party's consent has already been confirmed for — the step
    * {@link install} shares when it finds a live row. The handle this node already has, if any, so
    * that is the only answer for an open id; otherwise one composition, cold-apply refusal and all.

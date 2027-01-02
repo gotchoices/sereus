@@ -27,13 +27,19 @@
  *
  *  - **No owner signer and no `signOwner`.** A package that could mint an owner approval under
  *    `Ext.<id>` would be acting as the person. An operator's choice to install a package is not
- *    the party's choice to let it sign for them.
+ *    the party's choice to let it sign for them. It can read the owner keys, to check an approval
+ *    an owner's device stored on a row.
+ *  - **No other extension unless the operator grants one.** An operator may grant a package other
+ *    apps' extensions by id ({@link NodeExtensionEntry.extensionAccess}), and only then does the
+ *    context carry {@link NodeExtensionContext.extensions}.
  *  - **No `CadreControl` handle.** The extension `Database` cannot see the control tables at all —
  *    the composition drops them from its catalog (docs/cadre/extensions.md → "What an extension
  *    is").
- *  - **No strand database and no `CadreNode`.** The context carries neither, so a package cannot
- *    reach a strand it was not given: {@link NodeExtensionContext.onStrandActivity} reports a
- *    strand id, not a way to read that strand.
+ *  - **No `CadreNode`, and no strand database unless the operator grants one.** By default a
+ *    package cannot reach a strand: {@link NodeExtensionContext.onStrandActivity} reports a strand
+ *    id, not a way to read that strand. An operator may grant a package the strands of named apps
+ *    ({@link NodeExtensionEntry.strandAccess}), and only then does the context carry
+ *    {@link NodeExtensionContext.strands}.
  *  - **No libp2p node.** {@link NodeExtensionContext.registerProtocol} is the only network
  *    surface, and the node builds the protocol id itself (`node-extension-protocol.ts`).
  *
@@ -50,6 +56,7 @@
 import type { Database } from '@quereus/quereus';
 import type { Checker } from '@serfab/config-check';
 import type { ExtensionDefinition, ExtensionHandle } from './extension-manager.js';
+import type { SAppConfig } from './types.js';
 
 /**
  * The host interface version this release serves. A module declares exactly this number as its
@@ -108,6 +115,12 @@ export interface NodeExtensionContext {
 	readonly database: Database;
 	/** The extension handle's write queue, so a package can report what is still waiting. */
 	readonly offline: ExtensionHandle['offline'];
+	/**
+	 * The party's live owner keys, as `ExtensionHandle.ownerKeys`: what a package checks an owner
+	 * approval stored on one of its rows against (`buildExtensionApprovalMessage` gives the signed
+	 * bytes; docs/cadre/extensions.md → "The trust boundary").
+	 */
+	ownerKeys(): Promise<ReadonlySet<string>>;
 	/** This package's own slice of the node's local key-value store: node-local, never replicated. */
 	readonly local: NodeExtensionLocalStore;
 	/**
@@ -118,6 +131,16 @@ export interface NodeExtensionContext {
 	 * a throw there is a bug in the package rather than something a peer did.
 	 */
 	onStrandActivity(listener: (activity: NodeExtensionStrandActivity) => void): () => void;
+	/**
+	 * The strands of the apps the operator granted this package ({@link NodeExtensionEntry.strandAccess}),
+	 * to claim and run SQL on (docs/cadre/extensions.md → "Strand access"). Absent without a grant.
+	 */
+	readonly strands?: NodeExtensionStrands;
+	/**
+	 * Other apps' extensions the operator granted this package ({@link NodeExtensionEntry.extensionAccess}),
+	 * to read and write as this machine (docs/cadre/extensions.md → "Extension access"). Absent without a grant.
+	 */
+	readonly extensions?: NodeExtensionExtensions;
 	/**
 	 * Serve one request/response protocol under this extension's own id prefix: the node registers
 	 * `/sereus/ext/<extensionId>/<name>` on the party's control network, where only authorized
@@ -166,6 +189,46 @@ export interface NodeExtensionStrandActivity {
 	/** The app the strand belongs to, when this node knows it. */
 	readonly sAppId?: string;
 	readonly at: Date;
+}
+
+/**
+ * A package's reach into the strands of the apps its grant names. A strand of any other app is
+ * refused by every method, as if this machine did not run it.
+ */
+export interface NodeExtensionStrands {
+	/** The granted apps' strands this machine runs, claimed or as storage replicas. */
+	list(): readonly NodeExtensionStrand[];
+	/**
+	 * Give a strand this machine runs the app's schema, as an app's claim does, so its `App`
+	 * tables can be read and written here. Resolves once the strand is writable; a claim of the
+	 * schema already attached does nothing.
+	 *
+	 * Throws when the strand is not of a granted app, `sApp.id` is not the strand's app, another
+	 * claim on this machine holds the strand, or the strand refuses the schema
+	 * (`AppSchemaRefusedError`, or `AppSchemaOutdatedError` when the strand already records a
+	 * higher schema version). A refused claim leaves a storage replica as it was.
+	 *
+	 * A strand this package claimed goes back to being a storage replica when another member
+	 * records a higher schema version, on a machine that hosts storage replicas; claim it again
+	 * with the newer schema.
+	 */
+	claim(strandId: string, sApp: SAppConfig): Promise<void>;
+	/**
+	 * The strand's `Database`, its `App` tables included, woken first if it hibernates and once it
+	 * is writable. Throws for a strand no claim on this machine gave its app's schema.
+	 *
+	 * Ask for it each time it is used: hibernation and every rebuild close the database and
+	 * build a new one, and a statement on the old one fails.
+	 */
+	database(strandId: string, options?: { readonly timeoutMs?: number }): Promise<Database>;
+}
+
+/** One strand {@link NodeExtensionStrands.list} reports. */
+export interface NodeExtensionStrand {
+	readonly strandId: string;
+	readonly sAppId: string;
+	/** The schema attached here: from a claim on this machine, by this package or an app. Absent on a storage replica. */
+	readonly claimed?: { readonly version: string; readonly schemaVersion: number };
 }
 
 /**
@@ -226,4 +289,36 @@ export interface NodeExtensionEntry {
 	 * {@link NodeExtensionContext.options} and never read here.
 	 */
 	readonly options?: unknown;
+	/**
+	 * The strands this package may reach ({@link NodeExtensionContext.strands}): `true` for every
+	 * app's, or the app ids (`SAppConfig.id`) whose strands it may. Absent, the package reaches no
+	 * strand. The operator's choice, because a package that can claim a strand can read and write
+	 * the party's data in it.
+	 */
+	readonly strandAccess?: true | readonly string[];
+	/**
+	 * The other extensions this package may open ({@link NodeExtensionContext.extensions}): `true`
+	 * for every extension, or their ids. Absent, it opens none. The operator's choice, for the
+	 * reason {@link strandAccess} is.
+	 */
+	readonly extensionAccess?: true | readonly string[];
+}
+
+/**
+ * A package's reach into the extensions its grant names. The package brings the definition: an
+ * extension's schema text is the app's, recorded nowhere the party replicates.
+ */
+export interface NodeExtensionExtensions {
+	/**
+	 * The extension's tables, as `<id>.<Table>`, opened at `definition`'s version or at a newer one
+	 * already open on this machine. Writes are queued as any extension's are. An older version open
+	 * here is closed and opened again at this one, which ends the `Database` any other holder on
+	 * this machine has for it.
+	 *
+	 * Throws when the id was not granted, the party has not installed the extension
+	 * (`ExtensionNotInstalledError`), a loaded package runs as it at an older version, this machine
+	 * still holds queued writes to the older version (try again once they reach the party), or the
+	 * package is being stopped.
+	 */
+	open(definition: ExtensionDefinition): Promise<Database>;
 }
