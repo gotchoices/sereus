@@ -11,10 +11,13 @@ import { describeInvitation } from '../invitation-text.js';
 import { shortPeerId, type CadreMachine } from '../model.js';
 import type { OwnersModel } from '../owners.js';
 import { cadreAttempt, CadreFailure, cadreValue } from '../result.js';
+import { invitationWithMembers } from './credential-members.js';
 import { decodeCredentialOf } from './credentials.js';
 
 export interface CadreInvitesDeps {
 	requireNode(): CadreNode;
+	/** The addresses an invitation names, in the person's order (`planBootstrap`); empty keeps cadre-core's. */
+	members?: () => Promise<string[]>;
 	names(): Promise<Record<string, string>>;
 	machines(): Promise<CadreMachine[]>;
 	now?: () => number;
@@ -31,14 +34,14 @@ export function inviteStatusOf(status: CadreInviteStatus, nowMs: number): Issued
 	return { key: invite.key, targeted: invite.peerId, expiresAt, state, usesRecorded: status.usesRecorded, uses: invite.totalUses };
 }
 
-export function createCadreInvites({ requireNode, names, machines, now = Date.now }: CadreInvitesDeps): CadreInvitesModel {
+export function createCadreInvites({ requireNode, names, machines, members = async () => [], now = Date.now }: CadreInvitesDeps): CadreInvitesModel {
 	return {
 		reach: () => cadreAttempt(() => requireNode().invitationReach()),
 
 		create: (opts = {}) => cadreAttempt(async () => {
 			const { invitation, encoded, reach } = await requireNode().createCadreInvitation(opts);
 			return {
-				text: encoded, key: invitation.invite.key, reach, targeted: invitation.invite.peerId,
+				text: invitationWithMembers(encoded, await members()), key: invitation.invite.key, reach, targeted: invitation.invite.peerId,
 				expiresAt: parseNullableStoredDatetimeMs(invitation.invite.expiresAt),
 			};
 		}),

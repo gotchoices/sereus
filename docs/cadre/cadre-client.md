@@ -174,6 +174,10 @@ device and private addresses are kept on the device, in the host's `preferences`
 keeps the text opaque: it carries its own format version, and a later format is migrated inside
 the package.
 
+They order and cap the machines every credential the client mints names: strand invitations,
+cadre invitations and owner grants. A credential's machine list is an unsigned dial hint, so
+replacing it changes nothing a member checks.
+
 ### The readable invitation
 
 `describe` turns an encoded invitation into words: each address with its cadron's name (the
@@ -246,5 +250,3 @@ These are accepted for joining and ownership:
   bound to their signing identity ([Several apps in one cadre](apps.md#limits-and-accepted-tradeoffs)).
 - **Every app's key is a full owner key.** cadre-core has one level of owner. Revisit if it adds a
   narrower key for an app's own strands (gotchoices/sereus#106).
-- **A cadre invitation names cadre-core's machines, in its order.** The person's cadron preferences
-  are not applied to it, unlike a strand invitation. Revisit when a preferred cadron is left out.

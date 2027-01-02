@@ -208,11 +208,11 @@ The model is `CadreInvitesModel` (`src/cadre-invites.ts`, over `src/sereus/cadre
 - **Reach in words.** `issuer-only` is the warning the person needs most: the new device can join
   only while this one is reachable, which for a phone means never once it is closed. The screen
   offers to add a cadron instead, as `readiness` does with `no-cadron` for strand invitations.
-- **The member list is cadre-core's order for now.** The bundle's `members` are unsigned dial hints
-  ([The bundle](../cadre/membership.md#the-bundle)), so the client could reorder and trim them with
-  the person's cadron preferences (`planBootstrap`), as it does for strand invitations. Not built:
-  cadre-core already puts the most reachable machine first. Revisit when a person's preferred
-  cadron is left out of an invitation, or when `createCadreInvitation` takes a list or a policy.
+- **The member list follows the person's cadron preferences.** The bundle's `members` are unsigned
+  dial hints ([The bundle](../cadre/membership.md#the-bundle)), so the client replaces cadre-core's
+  list with the plan a strand invitation uses (`planBootstrap`: preferred cadrons first, the cap,
+  this device and private addresses as the person chose), for cadre invitations and owner grants
+  alike. An empty plan keeps cadre-core's list.
 - **No progress record.** cadre-core keeps no action for an invitation's redemption on the issuing
   side. The new machine appears in `cadreStore` when its row replicates, so the issuing screen
   watches the machine list for a new peer id (the targeted one when there is one).
@@ -563,8 +563,7 @@ to add: example screens for joining and owner keys in each framework.
     on either needs them (the React Native ones are written);
   - of the integration scenarios under [Tests](#tests), a cadron redeeming while the owner phone is
     closed, and the third app that brings a strand (the move, the dissolve); the owner-answered
-    joins run over real nodes in `cadre-client-join.integration.ts`;
-  - the person's cadron preferences applied to a cadre invitation's member list.
+    joins run over real nodes in `cadre-client-join.integration.ts`.
 - **Adopters:** health (`CadreService.inviteDevice`, `joinCadre`, `membershipWords.ts`,
   `CadreMembership.tsx`, the web's `record.ts` and `JoinScreen.svelte`) and the reference apps'
   join flow (`join-flow.ts`, `web-join.ts`) are the code this replaces; each `WORKAROUND(cadre-client: …)`

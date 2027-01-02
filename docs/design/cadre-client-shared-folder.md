@@ -554,7 +554,7 @@ Section 2 (creating the client) gains `sharedFolder(access, choices)`, and the c
 - **The password seal is a copy.** `src/sereus/grant-seal.ts` repeats the scheme and limits that
   cadre-core keeps private to `owner-key-export.ts`, which is why cadre-client depends on the
   `@noble` ciphers and hashes. If cadre-core exports a generic passphrase seal, the module becomes a
-  call to it (a candidate pull request).
+  call to it: gotchoices/sereus#115 exports it, and once merged the module is replaced by those calls and the `@noble` dependency dropped.
 - **The probe** at `~/share/devel/ser/folder-probe` and the bare test app `folder-test-rn`, both
   outside the repository, can be deleted once the device checks are done.
 - **Building with Xcode 16.4:** Expo SDK 55 and later need a newer Xcode (Swift 6.2). A shell

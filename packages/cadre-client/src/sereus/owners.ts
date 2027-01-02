@@ -12,11 +12,14 @@ import { ownerFingerprint } from '../model.js';
 import type { IssuedGrantStatus, OwnersModel } from '../owners.js';
 import { cadreAttempt, CadreFailure } from '../result.js';
 import type { CadreHost, CadreHostOwners } from './host.js';
+import { grantWithMembers } from './credential-members.js';
 import { withRedemptionFailures } from './redemption-errors.js';
 
 export interface OwnersDeps {
 	host: CadreHost;
 	requireNode(): CadreNode;
+	/** The addresses a grant names, in the person's order (`planBootstrap`); empty keeps cadre-core's. */
+	members?: () => Promise<string[]>;
 	now?: () => number;
 }
 
@@ -31,7 +34,7 @@ export function grantStatusOf(status: OwnerGrantStatus, nowMs: number): IssuedGr
 	return { key: grant.key, label: grant.label, expiresAt, state, usesRecorded: status.usesRecorded, uses: grant.totalUses };
 }
 
-export function createOwners({ host, requireNode, now = Date.now }: OwnersDeps): OwnersModel {
+export function createOwners({ host, requireNode, members = async () => [], now = Date.now }: OwnersDeps): OwnersModel {
 	const owners = (): CadreHostOwners => {
 		if (!host.owners) throw new CadreFailure('not-supported', 'This app does not give the client its owner-key calls.');
 		return host.owners;
@@ -98,7 +101,7 @@ export function createOwners({ host, requireNode, now = Date.now }: OwnersDeps):
 				...(opts.expiresInMs !== undefined ? { expiresInMs: opts.expiresInMs } : {}),
 				...(opts.uses !== undefined ? { uses: opts.uses } : {}),
 			});
-			return { text: encoded, key: grant.grant.key, reach, expiresAt: parseNullableStoredDatetimeMs(grant.grant.expiresAt), uses: grant.grant.totalUses };
+			return { text: grantWithMembers(encoded, await members()), key: grant.grant.key, reach, expiresAt: parseNullableStoredDatetimeMs(grant.grant.expiresAt), uses: grant.grant.totalUses };
 		}),
 
 		listGrants: () => attempt(async () => (await owners().listOwnerGrants()).map(s => grantStatusOf(s, now()))),
