@@ -147,6 +147,8 @@ Rules:
 - **Rescan on return to the foreground,** so an app left waiting on "come back" finds the grant
   without a restart.
 - **Only an owner app offers it:** `offerJoin` refuses with `not-supported` / `not-an-owner`.
+- **Native scrypt on a phone.** Sealing and opening with a password runs scrypt; on React Native
+  load `@serfab/cadre-rn/polyfills/native-crypto` at boot, or each takes about half a minute.
 - **Never log the grant or the password.**
 
 ## Owner keys and grants

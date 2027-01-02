@@ -95,8 +95,9 @@ After a native rebuild, a first launch ends with `phone.status.state` at `runnin
 | `@serfab/cadre-rn/noise-crypto` | `buildNoiseCrypto(mode)`, `NoiseCryptoMode`, `DEFAULT_NOISE_CRYPTO_MODE` |
 | `@serfab/cadre-rn/native-digest` | `installNativeDigest(createHash)`, `nativeDigestActive()` |
 | `@serfab/cadre-rn/native-ed25519` | `installNativeEd25519(nativeSubtle)`, `nativeEd25519Active()` |
+| `@serfab/cadre-rn/native-scrypt` | `installNativeScrypt(scrypt)`, `passphraseScryptOf(scrypt)` |
 | `@serfab/cadre-rn/polyfills` | Side effects only: the web APIs Hermes and React Native lack |
-| `@serfab/cadre-rn/polyfills/native-crypto` | Side effects only: native Ed25519 and SHA-256/512 |
+| `@serfab/cadre-rn/polyfills/native-crypto` | Side effects only: native Ed25519, SHA-256/512 and the password seal's scrypt |
 | `@serfab/cadre-rn/polyfills/webrtc` | Side effects only: `react-native-webrtc`'s `registerGlobals()` |
 | `@serfab/cadre-rn/boot-check` | Side effects only, development builds only: the polyfill audit and the reload log |
 | `@serfab/cadre-rn/metro` | CommonJS: `withCadreMetro(config, options)` |
@@ -574,10 +575,11 @@ A bare React Native app adds the intent filter and the `<queries>` entries to `A
 
 ## Native digest and Ed25519
 
-`@serfab/cadre-rn/polyfills/native-crypto` is the import most apps use: it installs both `installNativeDigest` and `installNativeEd25519` from `react-native-quick-crypto` at boot, before anything imports libp2p. The two functions are also exported separately; neither imports a native module.
+`@serfab/cadre-rn/polyfills/native-crypto` is the import most apps use: it installs `installNativeDigest`, `installNativeEd25519` and `installNativeScrypt` from `react-native-quick-crypto` at boot, before anything imports libp2p. Without the native scrypt, sealing or opening a member backup or a password-sealed folder grant runs scrypt in JavaScript, which took about half a minute on a Galaxy S20. The three functions are also exported separately; none imports a native module.
 
 - **`installNativeDigest(createHash, subtle?)`** (`/native-digest`) replaces the `crypto.subtle.digest` that `/polyfills` installed with one over a Node-style `createHash`, for SHA-256 and SHA-512, and leaves any other digest alone. It checks the hash against a known SHA-256 vector first and keeps the JavaScript digest, with a warning, if the check fails. It returns `'installed'`, `'already'`, `'not-polyfilled'` or `'check-failed'`.
 - **`installNativeEd25519(nativeSubtle, subtle?)`** (`/native-ed25519`) installs `generateKey`, `importKey`, `exportKey`, `sign` and `verify` from a native WebCrypto when the global `crypto.subtle` lacks any of them. It installs the five as a set, because a `CryptoKey` from one implementation is unusable by another's `sign`. It returns `'installed'`, `'already'`, `'not-needed'` or `'unavailable'`.
+- **`installNativeScrypt(scrypt)`** (`/native-scrypt`) gives cadre-client's password seal (`@serfab/cadre-client/passphrase-seal`) a Node-style `scrypt`, such as quick-crypto's, for every seal and open after the call.
 - **`nativeDigestActive()`** and **`nativeEd25519Active()`** report whether each is in place.
 
 ## What it stores on the device

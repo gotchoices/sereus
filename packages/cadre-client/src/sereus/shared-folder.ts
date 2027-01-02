@@ -15,7 +15,7 @@ import type { AppEntry, CadreEntry, CadronFact, FolderGrant } from '../shared-fo
 import type { SharedFolderAccess } from '../shared-folder/folder.js';
 import { createSharedFolder, type SelfFacts, type SharedFolderModel } from '../shared-folder/model.js';
 import type { CadreClient } from './client.js';
-import { openGrant, sealGrant } from './grant-seal.js';
+import { openWithPassphrase, PassphraseSealError, sealWithPassphrase, type PassphraseSealed } from '../passphrase-seal.js';
 
 /** The times the person chooses between for "Let other apps join"; one hour is the default. */
 export const JOIN_OFFER_TIMES_MS = { quarterHour: 15 * 60_000, hour: 60 * 60_000, day: 24 * 60 * 60_000 } as const;
@@ -95,6 +95,27 @@ export interface ClientSharedFolderModel extends SharedFolderModel {
 	 * `passphrase-required` or `wrong-passphrase` for a sealed one.
 	 */
 	joinGrant(partyId: string, password?: string): Promise<CadreResult<string>>;
+}
+
+/** The most a sealed grant may be: grant text is a few kilobytes. */
+const MAX_SEALED_GRANT_BYTES = 16 * 1024;
+
+/** A refusal from the seal, in the words of a join grant. */
+function grantRefusal(err: unknown): never {
+	if (!(err instanceof PassphraseSealError)) throw err;
+	if (err.code === 'wrong-passphrase') throw new CadreFailure('invalid-credential', 'The password does not open this join grant', { reason: 'wrong-passphrase' });
+	if (err.code === 'cost-too-high') throw new CadreFailure('invalid-credential', 'The sealed join grant asks for more work to open than this app allows', { reason: 'cost-too-high' });
+	throw new CadreFailure('invalid-credential', 'The sealed join grant in the Sereus folder is damaged', { reason: 'damaged' });
+}
+
+async function sealGrantText(text: string, password: string): Promise<PassphraseSealed> {
+	if (password.length === 0) throw new CadreFailure('not-supported', 'A password must not be empty; leave it out for an open grant');
+	return sealWithPassphrase(new TextEncoder().encode(text), password);
+}
+
+async function openGrantText(locked: FolderGrant['locked'], password: string): Promise<string> {
+	const plain = await openWithPassphrase(locked, password, { maxSealedBytes: MAX_SEALED_GRANT_BYTES }).catch(grantRefusal);
+	return new TextDecoder().decode(plain);
 }
 
 /** The offer and the grant written with it. */
@@ -179,7 +200,7 @@ export function createClientSharedFolder(client: CadreClient, opts: ClientShared
 		const minted = cadreValue(await client.owners.createGrant({ label: JOIN_OFFER_LABEL, expiresInMs: forMs, uses: JOIN_OFFER_USES }));
 		const { key, text } = minted;
 		const expiresAt = minted.expiresAt ?? now() + forMs;
-		const sealed = o.password !== undefined ? { locked: await sealGrant(text, o.password) } : { text };
+		const sealed = o.password !== undefined ? { locked: await sealGrantText(text, o.password) } : { text };
 		const offer: JoinOffer = { partyId: cadre.partyId, key, expiresAt, locked: o.password !== undefined, usesRecorded: 0 };
 		setOffer({ offer, grant: { key, expiresAt, uses: JOIN_OFFER_USES, ...sealed } });
 		await rewrite();
@@ -191,7 +212,7 @@ export function createClientSharedFolder(client: CadreClient, opts: ClientShared
 		if (!grant) throw new CadreFailure('not-found', 'No app is letting other apps join this cadre right now');
 		if (grant.text !== undefined) return grant.text;
 		if (password === undefined) throw new CadreFailure('invalid-credential', 'This join grant is sealed with a password', { reason: 'passphrase-required' });
-		return openGrant(grant.locked as NonNullable<FolderGrant['locked']>, password);
+		return openGrantText(grant.locked, password);
 	}
 
 	return {

@@ -1,5 +1,6 @@
 // `@serfab/cadre-rn/polyfills/native-crypto`: native Ed25519 and SHA-256/512 behind
-// `crypto.subtle`, through react-native-quick-crypto, from boot. The app imports it right
+// `crypto.subtle`, and native scrypt for cadre-client's password seal, through
+// react-native-quick-crypto, from boot. The app imports it right
 // after `@serfab/cadre-rn/polyfills` and before any libp2p or app code.
 //
 // Why at boot. @libp2p/crypto decides once, when its Ed25519 module is evaluated, whether to
@@ -19,6 +20,7 @@
 import * as quickCrypto from 'react-native-quick-crypto';
 import { installNativeDigest } from '../dist/native-digest.js';
 import { installNativeEd25519 } from '../dist/native-ed25519.js';
+import { installNativeScrypt } from '../dist/native-scrypt.js';
 import { markPolyfilled } from './registry';
 
 const qc = quickCrypto.default ?? quickCrypto;
@@ -29,3 +31,7 @@ else if (ed25519 === 'unavailable') console.warn('[cadre-rn] native Ed25519 unav
 
 // installNativeDigest warns on its own if the native hash fails its check.
 installNativeDigest(algorithm => qc.createHash(algorithm));
+
+// Sealing under a password (a member backup, the Sereus folder's join grant): native scrypt, about
+// 140 ms a derivation on a Galaxy S20 against 34 s in pure JS. cadre-client's seal module loads no libp2p.
+installNativeScrypt((...args) => qc.scrypt(...args));

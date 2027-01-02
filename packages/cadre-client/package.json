@@ -34,6 +34,10 @@
 			"types": "./dist/shared-folder/index.d.ts",
 			"import": "./dist/shared-folder/index.js"
 		},
+		"./passphrase-seal": {
+			"types": "./dist/passphrase-seal.d.ts",
+			"import": "./dist/passphrase-seal.js"
+		},
 		"./package.json": "./package.json"
 	},
 	"repository": {

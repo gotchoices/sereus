@@ -168,6 +168,10 @@ picker inside it, the grant kept across a reinstall and a force-stop, each app r
 entries and published settings, and "Stop using" deleting only the leaving app's files. On iOS it
 builds and starts in the reference app (React Native 0.79).
 
+The same two apps on a Samsung Galaxy S20 FE (Android 13): Samsung's folder picker opened inside
+Documents › org-sereus with the marker already created, asked "Allow … to access files in
+org-sereus?", and the second app read the first's entry and published setting and added its own.
+
 Two build constraints came out of it. A native call named `create` clashes with the generated C++
 base class, which React Native 0.82 builds with `-Werror`, so the calls end in `File`. And React Native
 0.83 or earlier with `react-native-nitro-modules` 0.37 needs glog's headers made textual
@@ -181,8 +185,8 @@ grant is refused.
 **Not yet checked,** on real phones: the iOS sandbox refusing an app with no grant; apps from
 different developers (a shipping app that opens folders the same way, such as Working Copy, reading
 what a Sereus app wrote, and the reverse); iCloud Drive placeholders; provider apps; access after a
-reboot and after an app update; iPad layout; iOS 15's `.medium` sheet; and manufacturers' own
-Android pickers.
+reboot and after an app update; iPad layout; iOS 15's `.medium` sheet; and Android pickers from
+manufacturers other than Samsung.
 
 ## Example screen
 

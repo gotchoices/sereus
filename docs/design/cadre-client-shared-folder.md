@@ -551,7 +551,7 @@ Section 2 (creating the client) gains `sharedFolder(access, choices)`, and the c
     the real iPhone first;
   - moving each built part's description into `docs/cadre/apps.md` and the platform docs once an app
     has used the folder.
-- **The password seal is a copy.** `src/sereus/grant-seal.ts` repeats the scheme and limits that
+- **The password seal is a copy.** `src/sereus/passphrase-seal.ts` repeats the scheme and limits that
   cadre-core keeps private to `owner-key-export.ts`, which is why cadre-client depends on the
   `@noble` ciphers and hashes. If cadre-core exports a generic passphrase seal, the module becomes a
   call to it: gotchoices/sereus#115 exports it, and once merged the module is replaced by those calls and the `@noble` dependency dropped.
