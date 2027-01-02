@@ -152,6 +152,16 @@ export {
   type DecodedOwnerKeyExport
 } from './owner-key-export.js';
 export {
+  sealWithPassphrase,
+  openWithPassphrase,
+  checkPassphraseSealed,
+  PassphraseSealError,
+  MAX_SCRYPT_N,
+  MAX_SCRYPT_R_TIMES_P,
+  type PassphraseSealed,
+  type PassphraseSealErrorCode
+} from './passphrase-seal.js';
+export {
   exportOwnerKey,
   importOwnerKeyInto,
   type ExportedOwnerKey,

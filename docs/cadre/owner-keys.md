@@ -92,6 +92,8 @@ Importing stores the key in the device's owner slot, and the device is then an o
 
 The decoders refuse with `OwnerKeyExportError`, whose `code` an app can switch on (`OwnerKeyExportErrorCode` in [`owner-key-export.ts`](../../packages/cadre-core/src/owner-key-export.ts)). Two codes have a reason behind them. A wrong passphrase and an altered text both fail the same authentication check and refuse as `wrong-passphrase`, so a garbled key is never returned. A locked text that asks for more scrypt work than the decoder allows is refused `cost-too-high` before any derivation, so a hostile file cannot keep a device busy for minutes.
 
+The seal under the locked form is exported on its own (`sealWithPassphrase`, `openWithPassphrase` and `checkPassphraseSealed` in [`passphrase-seal.ts`](../../packages/cadre-core/src/passphrase-seal.ts)), so an app that seals a secret of its own under a password uses the same scheme and the same cost cap; cadre-client seals the join grant it leaves in the Sereus folder with it.
+
 The kinds of text a user pastes refuse each other by name: the owner-key decoder refuses an invitation, a grant, a join request and a node's claim code, and each of those decoders refuses an owner key. A private key pasted into the wrong field is therefore refused locally and never sent to a member.
 
 An export is a copy of the device's own key and needs no network to use. A [backup grant](#backup-grants) is different: it holds no owner key, and whoever redeems it becomes an owner with a key of their own, through a machine of the cadre.
